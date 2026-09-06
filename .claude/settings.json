@@ -1,0 +1,72 @@
+{
+  "env": {
+    "PATH": "/home/mihir/Data/research-harness/.venv/bin:/home/mihir/.local/bin:${PATH}",
+    "RH_ROOT": "/home/mihir/Data/research-harness"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "bd prime --hook-json",
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(rh:*)",
+      "Bash(uv:*)",
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(pytest:*)",
+      "Bash(git clone:*)",
+      "Bash(git checkout:*)",
+      "Bash(git log:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(nvidia-smi:*)",
+      "Bash(tectonic:*)",
+      "Bash(latexmk:*)",
+      "Bash(bd:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(wc:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)",
+      "Bash(sed -n:*)",
+      "Bash(mkdir:*)",
+      "Bash(cp:*)",
+      "Bash(mv:*)",
+      "Bash(chmod:*)",
+      "Bash(du:*)",
+      "Bash(df:*)",
+      "Bash(free:*)",
+      "Bash(nproc:*)",
+      "Bash(curl -fsSL:*)",
+      "Bash(wget:*)",
+      "Bash(tar:*)",
+      "Bash(unzip:*)",
+      "WebSearch",
+      "WebFetch",
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Skill",
+      "Agent"
+    ],
+    "deny": [
+      "Bash(rm -rf /:*)",
+      "Bash(git push:*)",
+      "Bash(sudo:*)"
+    ]
+  }
+}

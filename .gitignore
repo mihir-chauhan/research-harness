@@ -1,0 +1,21 @@
+.venv/
+projects/*/.venv/
+projects/*/data/
+projects/*/baselines/*/repo/
+projects/*/baselines/*/.venv/
+projects/*/results/raw/
+projects/*/paper/*.aux
+projects/*/paper/*.log
+projects/*/paper/*.out
+projects/*/paper/*.bbl
+projects/*/paper/*.blg
+projects/*/paper/*.xdv
+__pycache__/
+*.pyc
+.beads/*.db
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
