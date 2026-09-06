@@ -6,13 +6,24 @@ direction → novelty search → method → baselines → experiments → ablati
 ## How to work here
 - Entry point: `/research <direction>` (or `/research --project <slug>` to resume). It orchestrates
   the phase skills `rh-novelty`, `rh-setup`, `rh-baselines`, `rh-experiments`, `rh-ablations`,
-  `rh-results`, `rh-paper`. `/rh-status` shows where a project is.
+  `rh-results`, `rh-improve`, `rh-paper`. `/rh-status` shows where a project is.
 - All bookkeeping goes through the `rh` CLI (`rh --help`). Do not hand-write tables, figures, or
   state; the skills tell you which `rh` command to use.
 - Each research project lives in `projects/<slug>/` with its own `.venv`, `research.yaml`
   (manifest), `state.json` (phase machine), `results/runs.jsonl` (append-only registry).
+- Task tracking: `bd` (see the Beads block below). One issue per baseline, per experiment group,
+  per ablation; `bd remember` for durable facts such as env quirks and dataset locations.
 - Subagents in `.claude/agents/`: `lit-scout`, `repo-engineer`, `experiment-runner`, `reviewer`,
-  `paper-writer`. Spawn them where the skills say so; they are the intended parallelism.
+  `paper-writer`, `strategist`. Spawn them where the skills say so; they are the intended parallelism.
+
+## The loop
+`/research` runs under `/loop` (self-paced). One tick = `rh tick` → handle jobs in flight → advance
+the current phase → pace the next wake-up. After results, `rh verdict` scores the result on the
+ambition ladder (0-4, thresholds frozen in `research.yaml: ambition`). Below target → the `improve`
+phase iterates (one hypothesis, one change, pre-registered prediction, validation-only selection)
+until target tier, `rh budget` exhaustion, a user gate, or a hard block. Better-than-baseline is the
+floor; the goal is a groundbreaking result when one is reachable and the strongest honest one
+otherwise. Change move type after `patience` non-improving iterations; never repeat blind tuning.
 
 ## Non-negotiables
 1. **Provenance.** No experimental number appears in proposal/thesis/paper unless it is in
@@ -24,17 +35,18 @@ direction → novelty search → method → baselines → experiments → ablati
 4. **Negative results are results.** If the method loses, narrow the claim; never hide a run.
 5. **Ablations are config flags**, never code forks.
 6. **`rh check` must print READY** before the paper is declared finished.
-7. Never `git push` or commit without being asked. Never `sudo`.
+8. **Claims match the verdict.** Tier-4 language only with TARGET REACHED; iterations that failed
+   are reported as analysis, never deleted. Ambition thresholds are never loosened after results exist.
+7. **Git goes through `rh git`.** The harness commits and pushes its own work at the end of every
+   tick and phase (`rh git commit -m "<phase>: <summary>" --push`) under the git identity already
+   configured for the logged-in user. Never `git commit` directly, never set an identity, never add
+   trailers or co-authors, never mention an assistant in a message (a commit-msg hook and `rh git
+   guard` enforce this). Never `sudo`. Never force-push.
 
 ## Compute
 Two RTX 5080 (16 GB each). Run one job per GPU with `CUDA_VISIBLE_DEVICES`; background long runs
 and do independent work meanwhile. Budget the whole matrix in the setup phase.
 
-## Beads Issue Tracker
-This project uses **bd** for task tracking. Run `bd prime` for the workflow. Create one issue per
-baseline, per experiment group, per ablation; claim and close them as work proceeds. Use
-`bd remember` for durable facts (env quirks, dataset locations). Conservative git profile: report
-`git status` at handoff; no commits or pushes unless asked.
 
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:6cd5cc61 -->

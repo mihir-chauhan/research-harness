@@ -1,0 +1,612 @@
+"""`rh` command line. Run `rh --help`. Every subcommand is small and deterministic; the reasoning
+lives in the Claude Code skills, the bookkeeping lives here."""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+import time
+
+from . import checks, figures, gitops, lit, paper, registry, state, tables, verdict
+from .paths import HARNESS_ROOT
+from .paths import PROJECTS, TEMPLATES, ProjectPaths, find_project
+
+
+def _pp(args) -> ProjectPaths:
+    return ProjectPaths(find_project(getattr(args, "project", None)))
+
+
+def _slug(s: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+    return s[:48] or "project"
+
+
+def _metric_dirs(pp: ProjectPaths, higher: list[str] | None, lower: list[str] | None) -> set[str]:
+    hi = set(higher or [])
+    ry = yaml.safe_load(pp.research_yaml.read_text()) if pp.research_yaml.exists() else {}
+    for m, spec in ((ry or {}).get("metrics") or {}).items():
+        if isinstance(spec, dict) and spec.get("higher_is_better", True) or spec is None or spec is True:
+            hi.add(m)
+    for m in lower or []:
+        hi.discard(m)
+    return hi
+
+
+def _all_metrics(pp: ProjectPaths) -> list[str]:
+    ry = yaml.safe_load(pp.research_yaml.read_text()) if pp.research_yaml.exists() else {}
+    return list(((ry or {}).get("metrics") or {}).keys())
+
+
+def _ours(pp: ProjectPaths) -> str:
+    ry = yaml.safe_load(pp.research_yaml.read_text()) if pp.research_yaml.exists() else {}
+    return ((ry or {}).get("method") or {}).get("name", "Ours")
+
+
+# ------------------------------------------------------------------ init / state
+def cmd_init(a):
+    slug = _slug(a.slug)
+    root = PROJECTS / slug
+    if root.exists() and (root / "state.json").exists():
+        raise SystemExit(f"project {slug} already exists at {root}")
+    pp = ProjectPaths(root)
+    pp.ensure()
+    paper.copy_tree_no_clobber(TEMPLATES / "project", root)
+    st = state.new_state(slug, a.direction)
+    if a.auto:
+        st["gates"] = []
+    state.save(pp.state, st)
+    ry = yaml.safe_load(pp.research_yaml.read_text())
+    ry["slug"] = slug
+    ry["direction"] = a.direction
+    pp.research_yaml.write_text(yaml.safe_dump(ry, sort_keys=False, allow_unicode=True))
+    print(f"created {root}")
+    print(state.render(st))
+
+
+def cmd_status(a):
+    pp = _pp(a)
+    st = state.load(pp.state)
+    print(state.render(st))
+    df = registry.read(pp.runs, ok_only=False)
+    if not df.empty:
+        ok = df[df.status == "ok"]
+        print(f"\nruns: {len(ok)} ok / {len(df) - len(ok)} failed")
+        summ = ok.groupby(["group", "kind", "name"]).agg(tasks=("task", "nunique"), seeds=("seed", "nunique"), runs=("run_id", "count"))
+        print(summ.to_string())
+    if a.json:
+        print(json.dumps(st, indent=2))
+
+
+def cmd_phase(a):
+    pp = _pp(a)
+    st = state.load(pp.state)
+    state.set_phase(st, a.phase, a.status, note=a.note, artifacts=a.artifact)
+    state.save(pp.state, st)
+    print(state.render(st))
+
+
+def cmd_decide(a):
+    pp = _pp(a)
+    st = state.load(pp.state)
+    st["decisions"].append({"t": state.now(), "phase": a.phase, "decision": a.text})
+    state.save(pp.state, st)
+    print(f"recorded decision #{len(st['decisions'])}")
+
+
+def cmd_next(a):
+    pp = _pp(a)
+    st = state.load(pp.state)
+    print(state.next_phase(st) or "done")
+
+
+# ------------------------------------------------------------------ registry
+def cmd_log(a):
+    pp = _pp(a)
+    metrics = registry.parse_metric_args(a.metric or [])
+    if a.metrics_file:
+        metrics.update(registry.load_metrics_file(Path(a.metrics_file)))
+    if not metrics:
+        raise SystemExit("no metrics given (use --metric k=v or --metrics-file)")
+    cfg = _load_config(a.config)
+    row = registry.make_row(a.kind, a.name, a.group, a.task, a.seed, metrics, config=cfg,
+                            tags=a.tag, note=a.note or "",
+                            provenance={"command": a.command or "", "log": a.log or ""})
+    registry.append(pp.runs, row)
+    print(f"logged {row['run_id']} {a.kind}/{a.name} {a.task} seed={a.seed} {metrics}")
+
+
+def _load_config(c):
+    if not c:
+        return {}
+    p = Path(c)
+    if p.exists():
+        txt = p.read_text()
+        try:
+            return yaml.safe_load(txt) if p.suffix in (".yml", ".yaml") else json.loads(txt)
+        except Exception:
+            return {"config_path": str(p)}
+    try:
+        return json.loads(c)
+    except Exception:
+        return {"config": c}
+
+
+def cmd_run(a):
+    pp = _pp(a)
+    cmd = a.cmd
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        raise SystemExit("usage: rh run [opts] -- <command ...>")
+    mf = Path(a.metrics_file) if a.metrics_file else None
+    if mf and mf.exists() and not a.keep_metrics:
+        mf.unlink()  # never read a stale metrics file
+    row = registry.run_and_log(pp.runs, pp.logs, cmd, kind=a.kind, name=a.name, group=a.group,
+                               task=a.task, seed=a.seed, metrics_file=mf,
+                               cwd=Path(a.cwd) if a.cwd else None, config=_load_config(a.config),
+                               tags=a.tag, note=a.note or "", timeout=a.timeout)
+    status = row["status"]
+    print(f"[{status}] {row['run_id']} {a.kind}/{a.name} {a.task} seed={a.seed} "
+          f"{row['metrics']} ({row['provenance']['duration_s']}s) log={row['provenance']['log']}")
+    if status != "ok":
+        print("--- tail of log ---")
+        print("\n".join(Path(row["provenance"]["log"]).read_text(errors="ignore").splitlines()[-30:]))
+        sys.exit(1)
+
+
+def cmd_runs(a):
+    pp = _pp(a)
+    df = registry.read(pp.runs, ok_only=not a.all)
+    if df.empty:
+        print("no runs")
+        return
+    if a.group:
+        df = df[df.group == a.group]
+    cols = ["run_id", "status", "kind", "group", "name", "task", "seed", "metrics"]
+    print(df[cols].to_string(index=False))
+
+
+def cmd_agg(a):
+    pp = _pp(a)
+    from .stats import aggregate
+    long = registry.long_metrics(registry.read(pp.runs))
+    if a.group:
+        long = long[long.group == a.group]
+    agg = aggregate(long)
+    if agg.empty:
+        print("no data")
+        return
+    print(agg.drop(columns=["seeds"]).to_string(index=False, float_format=lambda x: f"{x:.4g}"))
+
+
+def cmd_compare(a):
+    pp = _pp(a)
+    from .stats import compare
+    long = registry.long_metrics(registry.read(pp.runs))
+    ref = a.ref or _ours(pp)
+    df = compare(long, ref, a.group, a.metric, a.task)
+    if df.empty:
+        print("nothing to compare")
+        return
+    print(df.to_string(index=False, float_format=lambda x: f"{x:.4g}"))
+    out = pp.tables / f"compare_{a.group}_{a.metric}.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(out, index=False)
+    print(f"wrote {out}")
+
+
+# ------------------------------------------------------------------ tables / figures
+def cmd_table(a):
+    pp = _pp(a)
+    long = registry.long_metrics(registry.read(pp.runs))
+    metrics = a.metrics.split(",") if a.metrics else _all_metrics(pp) or sorted(set(long.metric))
+    hi = _metric_dirs(pp, a.higher.split(",") if a.higher else None, a.lower.split(",") if a.lower else None)
+    if not a.higher and not a.lower and not _all_metrics(pp):
+        hi = set(metrics)  # default: higher is better
+    built = tables.build(long, a.group, metrics, hi, order=a.order.split(",") if a.order else None,
+                         prec=a.prec, ours=_ours(pp))
+    md, tex, csv = tables.write(pp.tables, a.group, built)
+    print(built["md"])
+    print(f"\nwrote {md}\n      {tex}\n      {csv}")
+
+
+def cmd_fig(a):
+    pp = _pp(a)
+    long = registry.long_metrics(registry.read(pp.runs))
+    ours = a.ours or _ours(pp)
+    if a.kind == "bars":
+        paths = figures.bars(long, a.group, a.metric, pp.figures, ours=ours,
+                             order=a.order.split(",") if a.order else None, ylabel=a.ylabel, name=a.name,
+                             width_in=figures.IEEE_FULL_W if a.wide else figures.IEEE_COL_W)
+    elif a.kind == "ablation":
+        hi = a.metric in _metric_dirs(pp, None, None) if _all_metrics(pp) else not a.lower_is_better
+        paths = figures.ablation(long, a.group, a.metric, pp.figures, full_name=ours, task=a.task,
+                                 higher=hi, name=a.name)
+    elif a.kind == "curves":
+        paths = figures.curves(a.glob, pp.figures, x=a.x, y=a.y, smooth=a.smooth, ours=ours,
+                               xlabel=a.xlabel, ylabel=a.ylabel, name=a.name or "curves",
+                               width_in=figures.IEEE_FULL_W if a.wide else figures.IEEE_COL_W)
+    elif a.kind == "sweep":
+        df = registry.read(pp.runs)
+        df = df[df.group == a.group].copy()
+        df["param"] = df.config.map(lambda c: c.get(a.param) if isinstance(c, dict) else None)
+        long = registry.long_metrics(df)
+        long = long.merge(df[["run_id", "param"]], on="run_id")
+        paths = figures.sweep(long, a.group, a.metric, a.param, pp.figures, ours=ours, name=a.name, logx=a.logx)
+    for p in paths:
+        print(f"wrote {p}")
+
+
+# ------------------------------------------------------------------ literature
+def cmd_lit(a):
+    pp = _pp(a)
+    if a.lit_cmd == "search":
+        items = []
+        srcs = a.source.split(",")
+        if "arxiv" in srcs:
+            try:
+                items += lit.arxiv_search(a.query, a.limit, a.since)
+            except Exception as e:
+                print(f"(arxiv failed: {e})", file=sys.stderr)
+        if "s2" in srcs:
+            try:
+                items += lit.s2_search(a.query, a.limit, a.since)
+            except Exception as e:  # S2 is flaky without a key
+                print(f"(semantic scholar failed: {e})", file=sys.stderr)
+        if "openalex" in srcs:
+            try:
+                items += lit.openalex_search(a.query, a.limit, a.since)
+            except Exception as e:
+                print(f"(openalex failed: {e})", file=sys.stderr)
+        items = lit.dedup(items)
+        items.sort(key=lambda d: (-(d.get("citations") or 0), -(d.get("year") or 0)))
+        n = lit.save_candidates(pp.literature / "candidates.jsonl", items, a.query)
+        for it in items:
+            cit = f"{it['citations']:>5}" if it.get("citations") is not None else "    ?"
+            ax = it.get("arxiv") or (it["id"] if it["source"] == "arxiv" else "")
+            print(f"{it.get('year')}  {cit}  {ax:<12} {it['title'][:90]}  [{it.get('venue','')[:25]}]")
+        print(f"\n{n} candidates appended to {pp.literature / 'candidates.jsonl'}")
+    elif a.lit_cmd == "citations":
+        items = lit.s2_citations(a.arxiv_id, a.limit, a.since)
+        lit.save_candidates(pp.literature / "candidates.jsonl", items, f"citations:{a.arxiv_id}")
+        for it in items:
+            print(f"{it.get('year')}  {(it.get('citations') or 0):>5}  {(it.get('arxiv') or ''):<12} {(it.get('title') or '')[:90]}  [{(it.get('venue') or '')[:25]}]")
+    elif a.lit_cmd == "repos":
+        items = lit.github_repos(a.query, a.limit, a.since, a.min_stars)
+        lit.save_candidates(pp.literature / "repos.jsonl", items, a.query)
+        for it in items:
+            flag = " ARCHIVED" if it["archived"] else ""
+            print(f"{it['stars']:>6}  pushed {it['pushed']}  {it['full_name']:<45} {it['language'] or '':<8} {it['license'] or '':<10}{flag}\n        {it['description'][:110]}")
+    elif a.lit_cmd == "cite":
+        entries = []
+        for ident in a.ids:
+            try:
+                b = lit.bibtex_for(ident)
+                if b:
+                    entries.append(b)
+            except Exception as e:
+                print(f"failed {ident}: {e}", file=sys.stderr)
+        added = lit.add_bib(pp.paper / "refs.bib", entries)
+        print(f"added keys: {added}" if added else "nothing added (already present or failed)")
+
+
+# ------------------------------------------------------------------ paper / thesis / check
+def cmd_paper(a):
+    pp = _pp(a)
+    if a.paper_cmd == "init":
+        made = paper.paper_init(pp.paper)
+        print(f"created {len(made)} files under {pp.paper}")
+    elif a.paper_cmd == "sync":
+        copied = paper.sync(pp.tables, pp.figures, pp.paper)
+        print("\n".join(str(c) for c in copied) or "nothing to sync (no tables/figures yet)")
+    elif a.paper_cmd == "build":
+        paper.sync(pp.tables, pp.figures, pp.paper)
+        rc, summary = paper.build(pp.paper, a.main)
+        print(summary)
+        pdf = pp.paper / (Path(a.main).stem + ".pdf")
+        print(f"\n{'BUILD OK' if rc == 0 else 'BUILD FAILED'}  {pdf if pdf.exists() else ''}")
+        sys.exit(rc)
+
+
+def cmd_thesis(a):
+    pp = _pp(a)
+    made = paper.thesis_init(pp.thesis)
+    print(f"created {len(made)} files under {pp.thesis}")
+
+
+def cmd_check(a):
+    pp = _pp(a)
+    fails, warns = checks.run(pp, min_seeds=a.min_seeds)
+    print(checks.render(fails, warns))
+    sys.exit(1 if fails else 0)
+
+
+def cmd_baseline(a):
+    """Scaffold baselines/<name>/ with baseline.yaml + run.sh + adapter.py."""
+    pp = _pp(a)
+    d = pp.baselines / _slug(a.name)
+    if d.exists():
+        raise SystemExit(f"{d} exists")
+    d.mkdir(parents=True)
+    (d / "baseline.yaml").write_text(yaml.safe_dump({
+        "name": a.name, "repo": a.repo or "", "commit": "", "paper": a.paper or "", "year": a.year or None,
+        "venue": "", "why_this_baseline": "", "official_code": True, "reported_numbers": {},
+        "setup": ["# commands that create the env, e.g. uv venv .venv && uv pip install -r requirements.txt"],
+        "run": "bash run.sh $TASK $SEED $RH_METRICS_FILE",
+        "notes": "",
+    }, sort_keys=False))
+    (d / "run.sh").write_text("#!/usr/bin/env bash\n# usage: run.sh <task> <seed> <metrics_json_out>\n"
+                              "set -euo pipefail\nTASK=$1; SEED=$2; OUT=$3\ncd \"$(dirname \"$0\")/repo\"\n"
+                              "# TODO: activate env and launch the baseline with $TASK and $SEED\n"
+                              "# then write metrics with: python ../adapter.py <raw_output> \"$OUT\"\n")
+    (d / "adapter.py").write_text('"""Convert this baseline\'s raw output into the flat metrics JSON rh expects.\n'
+                                  'usage: adapter.py <raw_output_path> <metrics_json_out>\n"""\n'
+                                  "import json, sys\nraw, out = sys.argv[1], sys.argv[2]\n"
+                                  "metrics = {}\n# TODO: parse `raw` and fill metrics with the SAME metric names as research.yaml\n"
+                                  "json.dump(metrics, open(out, 'w'), indent=2)\n")
+    (d / "run.sh").chmod(0o755)
+    print(f"scaffolded {d}")
+
+
+# ------------------------------------------------------------------ loop / improve
+def cmd_verdict(a):
+    pp = _pp(a)
+    res = verdict.compute(pp)
+    out = verdict.write(pp, res)
+    print(verdict.render(res))
+    print(f"\nwrote {out}")
+    if a.json:
+        print(json.dumps({k: v for k, v in res.items() if k != "ambition"}, default=str, indent=2))
+    sys.exit(0 if res["tier"] >= res["target_tier"] else 2)
+
+
+def cmd_iter(a):
+    pp = _pp(a)
+    st = state.load(pp.state)
+    its = st.setdefault("iterations", [])
+    itdir = pp.root / "iterations"
+    itdir.mkdir(exist_ok=True)
+    if a.iter_cmd == "new":
+        n = len(its) + 1
+        res = verdict.compute(pp)
+        it = {"n": n, "t": state.now(), "hypothesis": a.hypothesis, "prediction": a.prediction or "",
+              "move": a.move or "", "tier_before": res["tier"], "tier_after": None, "outcome": None, "note": ""}
+        its.append(it)
+        f = itdir / f"{n:03d}.md"
+        f.write_text(f"""# Iteration {n:03d}
+
+- started: {it['t']}
+- tier before: {res['tier']} ({verdict.TIER_NAMES[res['tier']]}) / target {res['target_tier']}
+- move type: {a.move or ''}
+
+## Diagnosis (what the data says is limiting us)
+
+## Hypothesis
+{a.hypothesis}
+
+## Pre-registered prediction (write BEFORE running)
+{a.prediction or ''}
+
+## Change (config/code diff summary, variant name, groups)
+
+## Validation result (validation split / primary task only)
+
+## Decision
+<!-- promote | discard | pivot ; then `rh iter close {n} --outcome ...` -->
+""")
+        state.save(pp.state, st)
+        print(f"iteration {n:03d} opened -> {f}")
+    elif a.iter_cmd == "close":
+        it = next((x for x in its if x["n"] == a.n), None)
+        if not it:
+            raise SystemExit(f"no iteration {a.n}")
+        res = verdict.compute(pp)
+        it.update({"outcome": a.outcome, "note": a.note or "", "tier_after": res["tier"], "closed": state.now()})
+        state.save(pp.state, st)
+        f = itdir / f"{a.n:03d}.md"
+        if f.exists():
+            f.write_text(f.read_text() + f"\n\n**Closed {it['closed']}: {a.outcome}** — tier {it['tier_before']} -> {res['tier']}. {a.note or ''}\n")
+        print(f"iteration {a.n:03d} closed: {a.outcome}; tier {it['tier_before']} -> {res['tier']}")
+    else:  # list
+        if not its:
+            print("no iterations yet")
+            return
+        for it in its:
+            print(f"#{it['n']:03d} {it['t'][:16]} [{it.get('move') or '-':<10}] {it.get('outcome') or 'open':<9} "
+                  f"tier {it['tier_before']}->{it.get('tier_after') if it.get('tier_after') is not None else '?'}  {it['hypothesis'][:80]}")
+        outs = [it.get("outcome") for it in its]
+        streak = 0
+        for o in reversed(outs):
+            if o in ("no_change", "worse", "failed"):
+                streak += 1
+            elif o is None:
+                continue
+            else:
+                break
+        print(f"\nconsecutive non-improving iterations: {streak}")
+
+
+def cmd_supersede(a):
+    pp = _pp(a)
+    row = registry.supersede(pp.runs, group=a.group, name=a.name, note=a.note or "", tag=a.tag)
+    print(f"appended control row {row['run_id']}: earlier ok rows for ({a.group}, {a.name}{', tag=' + a.tag if a.tag else ''}) are now superseded")
+
+
+def cmd_jobs(a):
+    pp = _pp(a)
+    js = registry.jobs(pp.runs, pp.logs)
+    if not js:
+        print("no runs in flight")
+        return
+    for j in js:
+        stale = "  (no output for a while — check it)" if j["last_write_min"] > 30 else ""
+        print(f"{j['running_min']:>7.1f} min  {j['name']}{stale}\n           {j['command'][:120]}")
+    if a.json:
+        print(json.dumps(js, indent=2))
+
+
+def cmd_budget(a):
+    pp = _pp(a)
+    ry = verdict.load_manifest(pp)
+    amb = verdict.ambition(ry)
+    used = registry.gpu_hours(pp.runs)
+    st = state.load(pp.state)
+    its = st.get("iterations", [])
+    print(f"gpu-hours used: {used:.1f} / {amb['gpu_hour_budget']:.0f}")
+    print(f"iterations: {len(its)} / {amb['max_iterations']}")
+    streak = 0
+    for it in reversed(its):
+        if it.get("outcome") in ("no_change", "worse", "failed"):
+            streak += 1
+        elif it.get("outcome") is None:
+            continue
+        else:
+            break
+    print(f"non-improving streak: {streak} / patience {amb['patience']}")
+    exhausted = used >= amb["gpu_hour_budget"] or len(its) >= amb["max_iterations"]
+    print("BUDGET EXHAUSTED" if exhausted else ("PATIENCE EXHAUSTED (pivot required)" if streak >= amb["patience"] else "budget ok"))
+    sys.exit(3 if exhausted else 0)
+
+
+def cmd_tick(a):
+    """One orchestrator heartbeat: record the tick and print a compact machine-readable brief."""
+    pp = _pp(a)
+    st = state.tick(state.load(pp.state))
+    if a.stop:
+        st["loop"]["stop_reason"] = a.stop
+    state.save(pp.state, st)
+    js = registry.jobs(pp.runs, pp.logs)
+    ry = verdict.load_manifest(pp)
+    amb = verdict.ambition(ry)
+    brief = {"tick": st["loop"]["ticks"], "next_phase": state.next_phase(st),
+             "jobs_in_flight": len(js), "oldest_job_min": max([j["running_min"] for j in js], default=0),
+             "max_hours_per_run": (ry.get("compute") or {}).get("max_hours_per_run"),
+             "gpu_hours_used": round(registry.gpu_hours(pp.runs), 1), "gpu_hour_budget": amb["gpu_hour_budget"],
+             "iterations": len(st.get("iterations", [])), "max_iterations": amb["max_iterations"],
+             "gates": st.get("gates", []), "stop_reason": st["loop"].get("stop_reason")}
+    if pp.runs.exists() and (pp.results / "VERDICT.md").exists():
+        first = (pp.results / "VERDICT.md").read_text().splitlines()[0]
+        brief["verdict"] = first.replace("# Verdict: ", "")
+    print(json.dumps(brief, indent=2))
+
+
+def cmd_reopen(a):
+    pp = _pp(a)
+    st = state.reopen(state.load(pp.state), a.phase)
+    state.save(pp.state, st)
+    print(state.render(st))
+
+
+# ------------------------------------------------------------------ git
+def cmd_git(a):
+    cwd = HARNESS_ROOT
+    if a.git_cmd == "init":
+        info = gitops.init(cwd, remote=a.remote, create=a.create, private=not a.public)
+        print(json.dumps(info, indent=2))
+    elif a.git_cmd == "guard":
+        bad = gitops.guard(a.msg)
+        print("forbidden: " + ", ".join(bad) if bad else "ok")
+        sys.exit(1 if bad else 0)
+    elif a.git_cmd == "commit":
+        out = gitops.commit(cwd, a.message, paths=a.paths or None, push=a.push)
+        print(json.dumps(out, indent=2))
+        if a.push and not out.get("pushed") and out.get("committed"):
+            sys.exit(4)
+    elif a.git_cmd == "push":
+        out = gitops.push_current(cwd)
+        print(json.dumps(out, indent=2))
+        sys.exit(0 if out.get("pushed") else 4)
+    elif a.git_cmd == "status":
+        print(gitops.status(cwd))
+
+
+# ------------------------------------------------------------------ parser
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="rh", description=__doc__)
+    p.add_argument("--project", "-p", help="project slug or path (default: inferred)")
+    sp = p.add_subparsers(dest="cmd", required=True)
+
+    s = sp.add_parser("init", help="create a project"); s.add_argument("slug"); s.add_argument("--direction", required=True)
+    s.add_argument("--auto", action="store_true", help="no user gates; orchestrator runs all phases unattended"); s.set_defaults(fn=cmd_init)
+    s = sp.add_parser("status", help="phase status + run summary"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_status)
+    s = sp.add_parser("next", help="print next incomplete phase"); s.set_defaults(fn=cmd_next)
+    s = sp.add_parser("phase", help="set phase status"); s.add_argument("phase", choices=state.PHASE_NAMES)
+    s.add_argument("status", choices=state.STATUSES); s.add_argument("--note"); s.add_argument("--artifact", action="append"); s.set_defaults(fn=cmd_phase)
+    s = sp.add_parser("decide", help="record a consequential decision"); s.add_argument("phase"); s.add_argument("text"); s.set_defaults(fn=cmd_decide)
+
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--kind", choices=registry.KINDS, required=True)
+    common.add_argument("--name", required=True, help="system display name, e.g. 'Ours', 'MAPPO', 'Ours w/o gate'")
+    common.add_argument("--group", default="main", help="table group: main, abl_<x>, sweep_<x>, ...")
+    common.add_argument("--task", required=True)
+    common.add_argument("--seed", type=int, required=True)
+    common.add_argument("--config", help="config file path or JSON string")
+    common.add_argument("--tag", action="append"); common.add_argument("--note")
+    s = sp.add_parser("log", parents=[common], help="log an already-known result")
+    s.add_argument("--metric", action="append", help="name=value (repeatable)"); s.add_argument("--metrics-file")
+    s.add_argument("--command"); s.add_argument("--log"); s.set_defaults(fn=cmd_log)
+    s = sp.add_parser("run", parents=[common], help="run a command, capture log, log metrics from --metrics-file")
+    s.add_argument("--metrics-file", help="JSON/CSV the command writes; also exported as $RH_METRICS_FILE")
+    s.add_argument("--keep-metrics", action="store_true", help="do not delete a pre-existing metrics file")
+    s.add_argument("--cwd"); s.add_argument("--timeout", type=float)
+    s.add_argument("cmd", nargs=argparse.REMAINDER); s.set_defaults(fn=cmd_run)
+    s = sp.add_parser("runs", help="list runs"); s.add_argument("--group"); s.add_argument("--all", action="store_true"); s.set_defaults(fn=cmd_runs)
+    s = sp.add_parser("agg", help="aggregate over seeds"); s.add_argument("--group"); s.set_defaults(fn=cmd_agg)
+    s = sp.add_parser("compare", help="significance vs reference system"); s.add_argument("--group", default="main")
+    s.add_argument("--metric", required=True); s.add_argument("--ref"); s.add_argument("--task"); s.set_defaults(fn=cmd_compare)
+
+    s = sp.add_parser("table", help="build md+tex table for a group"); s.add_argument("--group", default="main")
+    s.add_argument("--metrics", help="comma list (default: research.yaml metrics)"); s.add_argument("--higher"); s.add_argument("--lower")
+    s.add_argument("--order", help="comma list of system names, top to bottom"); s.add_argument("--prec", type=int, default=2); s.set_defaults(fn=cmd_table)
+
+    s = sp.add_parser("fig", help="make a figure"); s.add_argument("kind", choices=["bars", "ablation", "curves", "sweep"])
+    s.add_argument("--group", default="main"); s.add_argument("--metric"); s.add_argument("--task"); s.add_argument("--param")
+    s.add_argument("--glob"); s.add_argument("--x", default="step"); s.add_argument("--y", default="value"); s.add_argument("--smooth", type=int, default=1)
+    s.add_argument("--order"); s.add_argument("--ours"); s.add_argument("--name"); s.add_argument("--xlabel"); s.add_argument("--ylabel")
+    s.add_argument("--wide", action="store_true", help="double-column width"); s.add_argument("--logx", action="store_true")
+    s.add_argument("--lower-is-better", action="store_true"); s.set_defaults(fn=cmd_fig)
+
+    s = sp.add_parser("lit", help="literature / repo discovery"); ls = s.add_subparsers(dest="lit_cmd", required=True)
+    q = ls.add_parser("search"); q.add_argument("query"); q.add_argument("--since", type=int); q.add_argument("--limit", type=int, default=25)
+    q.add_argument("--source", default="arxiv,s2,openalex", help="comma list of arxiv,s2,openalex")
+    q = ls.add_parser("citations"); q.add_argument("arxiv_id"); q.add_argument("--since", type=int); q.add_argument("--limit", type=int, default=50)
+    q = ls.add_parser("repos"); q.add_argument("query"); q.add_argument("--since", type=int); q.add_argument("--limit", type=int, default=20); q.add_argument("--min-stars", type=int, default=5)
+    q = ls.add_parser("cite"); q.add_argument("ids", nargs="+")
+    s.set_defaults(fn=cmd_lit)
+
+    s = sp.add_parser("baseline", help="scaffold a baseline directory"); s.add_argument("name"); s.add_argument("--repo"); s.add_argument("--paper"); s.add_argument("--year", type=int); s.set_defaults(fn=cmd_baseline)
+    s = sp.add_parser("paper", help="IEEE paper: init | sync | build"); s.add_argument("paper_cmd", choices=["init", "sync", "build"]); s.add_argument("--main", default="main.tex"); s.set_defaults(fn=cmd_paper)
+    s = sp.add_parser("thesis", help="scaffold thesis document"); s.set_defaults(fn=cmd_thesis)
+    s = sp.add_parser("verdict", help="ambition-ladder tier from the registry; exit 0 if target reached else 2"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_verdict)
+    s = sp.add_parser("iter", help="improve-phase iterations: new | close | list"); its = s.add_subparsers(dest="iter_cmd", required=True)
+    q = its.add_parser("new"); q.add_argument("hypothesis"); q.add_argument("--prediction"); q.add_argument("--move", help="mechanism|regime|theory|efficiency|scale|combine|tune|pivot")
+    q = its.add_parser("close"); q.add_argument("n", type=int); q.add_argument("--outcome", required=True, choices=["improved", "no_change", "worse", "failed", "pivot"]); q.add_argument("--note")
+    its.add_parser("list"); s.set_defaults(fn=cmd_iter)
+    s = sp.add_parser("supersede", help="retire earlier ok rows for (group, name) when a new method version replaces them"); s.add_argument("--group", required=True); s.add_argument("--name", required=True); s.add_argument("--tag"); s.add_argument("--note"); s.set_defaults(fn=cmd_supersede)
+    s = sp.add_parser("jobs", help="runs in flight (log without registry row)"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_jobs)
+    s = sp.add_parser("budget", help="gpu-hours, iterations, patience vs research.yaml ambition; exit 3 if exhausted"); s.set_defaults(fn=cmd_budget)
+    s = sp.add_parser("tick", help="record a loop heartbeat and print a JSON brief for the orchestrator"); s.add_argument("--stop", help="record why the loop is stopping"); s.set_defaults(fn=cmd_tick)
+    s = sp.add_parser("reopen", help="set a phase and all later phases back to pending"); s.add_argument("phase", choices=state.PHASE_NAMES); s.set_defaults(fn=cmd_reopen)
+    s = sp.add_parser("git", help="guarded commit/push under the logged-in user's git identity"); gs = s.add_subparsers(dest="git_cmd", required=True)
+    q = gs.add_parser("init"); q.add_argument("--remote"); q.add_argument("--create", help="create a GitHub repo with this name (uses the user's stored credential)"); q.add_argument("--public", action="store_true")
+    q = gs.add_parser("commit"); q.add_argument("-m", "--message", required=True); q.add_argument("--push", action="store_true"); q.add_argument("paths", nargs="*")
+    gs.add_parser("push"); gs.add_parser("status")
+    q = gs.add_parser("guard"); q.add_argument("msg")
+    s.set_defaults(fn=cmd_git)
+    s = sp.add_parser("check", help="integrity / readiness report"); s.add_argument("--min-seeds", type=int, default=3); s.set_defaults(fn=cmd_check)
+    return p
+
+
+def main(argv=None):
+    p = build_parser()
+    a = p.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

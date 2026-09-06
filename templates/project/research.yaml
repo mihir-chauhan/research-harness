@@ -1,0 +1,52 @@
+# Research project manifest. The skills read and update this; `rh` reads it for metric
+# directions, the method name, and the ablation list. Keep it truthful and current.
+slug: ""
+direction: ""            # the user's original research direction, verbatim
+
+# Filled in by /rh-novelty
+problem: ""              # one paragraph: what is being solved and why it matters
+gap: ""                  # what existing work cannot do (with citations keys)
+contribution: ""         # the sharpened, novel claim (1-3 sentences)
+hypotheses:              # each must be falsifiable and mapped to an experiment
+  - id: H1
+    statement: ""
+    test: ""             # which experiment group + metric decides it
+
+# Filled in by /rh-setup
+method:
+  name: Ours             # display name used in every table/figure (keep short)
+  summary: ""
+  components: []         # named parts that ablations will remove/replace
+  entrypoint: ""         # e.g. method/train.py --task {task} --seed {seed} --out $RH_METRICS_FILE
+tasks: []                # datasets / environments / benchmarks (display names used in tables)
+metrics:                 # name -> direction. Names must match what runs write into metrics JSON.
+  # accuracy: {higher_is_better: true, unit: "%"}
+seeds: [0, 1, 2]
+compute:
+  gpus: 2
+  gpu_mem_gb: 16
+  max_hours_per_run: 4
+
+# Filled in by /rh-baselines (one entry per baselines/<dir>/baseline.yaml)
+baselines: []            # names only; details live in baselines/*/baseline.yaml
+
+# Filled in by /rh-ablations
+ablations: []            # - {name: "Ours w/o X", removes: "X", group: abl_components}
+
+# Ambition ladder (read by `rh verdict`; set BEFORE results exist, never loosened afterwards).
+# Tiers: 0 not best | 1 marginal | 2 solid (significant everywhere) | 3 strong (>= min gain, big
+# effect, every component matters) | 4 groundbreaking (>= groundbreaking_gain on the primary task,
+# OR an accepted qualitative breakthrough: new capability / new regime / order-of-magnitude cost).
+ambition:
+  target_tier: 4
+  primary_metric: ""       # defaults to the first metric
+  primary_task: ""         # defaults to the first task
+  alpha: 0.05
+  min_relative_gain: 0.10
+  min_effect_size: 0.8
+  groundbreaking_gain: 0.30
+  max_iterations: 12       # improve-phase iterations before the loop must stop
+  patience: 3              # consecutive non-improving iterations before a forced pivot
+  gpu_hour_budget: 96      # sum of run durations across the whole project
+
+gates: [proposal]        # orchestrator pauses for user after these checkpoints; [] = fully unattended
