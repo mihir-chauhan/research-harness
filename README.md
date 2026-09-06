@@ -6,12 +6,31 @@ main experiments, ablations, results tables and figures, a long-form thesis, and
 IEEE-formatted paper.
 
 ```
-./setup.sh                     # venv, rh CLI, tectonic (LaTeX), git + beads
-claude                         # start Claude Code in this directory
+git clone https://github.com/mihir-chauhan/research-harness.git && cd research-harness
+./setup.sh                     # rh CLI (global), tectonic (LaTeX), git checks, beads; add --global for /research from any directory
+claude                         # start a NEW Claude Code session in this directory
 /research <your direction>     # runs the whole pipeline; pauses at the proposal gate
 /research --project <slug>     # resume later
 /rh-status                     # where are we
 ```
+
+## On another machine
+Everything Claude needs is in the repo: the slash commands are `.claude/skills/`, the subagents are
+`.claude/agents/`, permissions are `.claude/settings.json` (no machine-specific paths), and the
+project state travels in `projects/<slug>/` (state.json, research.yaml, runs.jsonl, tables, figures,
+paper, thesis). So on a new machine:
+
+1. `git clone ... && cd research-harness && ./setup.sh` (needs `uv`, `git`, and the Claude Code CLI;
+   `setup.sh` installs `uv` and `tectonic` if missing).
+2. Make sure that machine is logged in to git as you (`git config user.name/email` set and a
+   credential helper or `GITHUB_TOKEN` that can push) — the harness commits and pushes as that user.
+3. `claude` in the repo directory, then `/research --project <slug>` to continue an existing project.
+
+What does *not* travel (gitignored, rebuilt per machine): project venvs, downloaded data, baseline
+repo clones (`baselines/<name>/repo`, re-cloned at the pinned commit from `baseline.yaml`), raw run
+outputs. `rh-setup`/`rh-baselines` rebuild them from the recorded commands. Run the loop on **one
+machine at a time** per project; `state.json` and `runs.jsonl` are append-only but not merge-aware.
+`git pull` before resuming.
 
 ## It loops until the result is groundbreaking (or the budget is spent)
 

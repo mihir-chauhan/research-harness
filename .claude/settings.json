@@ -1,8 +1,4 @@
 {
-  "env": {
-    "PATH": "/home/mihir/Data/research-harness/.venv/bin:/home/mihir/.local/bin:${PATH}",
-    "RH_ROOT": "/home/mihir/Data/research-harness"
-  },
   "hooks": {
     "SessionStart": [
       {
