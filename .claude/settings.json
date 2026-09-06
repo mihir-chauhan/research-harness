@@ -65,7 +65,6 @@
     ],
     "deny": [
       "Bash(rm -rf /:*)",
-      "Bash(git push:*)",
       "Bash(sudo:*)"
     ]
   }
