@@ -75,27 +75,26 @@ method:
   entrypoint: python -m macrlwlc.analysis.arena_crossplay (to be written; port of macrlwlc/analysis/crossplay.py
     to the EnvSpec registry)
 tasks:
-- name: cocarry
-  split: VAL keys (64 frozen); TEST keys untouched
-  role: primary (T3 tests)
-- name: speaker_listener
-  role: fixes
-- name: bimanual
-  role: fixes
-- name: mission_fv_h48d8
-  role: fixes
+- cocarry
+- speaker_listener
+- speaker_listener_dense
+- bimanual
+- mission_fv_h48d8
 metrics:
-- name: val_success
-  direction: max
-- name: crossplay_gap_aligned
-  direction: min
-  definition: mean over seed pairs of self-play success minus Ĝ-aligned cross-play success
-- name: crossplay_gap_unaligned
-  direction: min
-- name: decoder_transfer_acc
-  direction: max
-- name: bits_per_decision
-  direction: min
+  crossplay_gap_aligned:
+    higher_is_better: false
+    definition: mean over seed pairs of self-play success minus Ĝ-aligned cross-play success
+  crossplay_gap_unaligned:
+    higher_is_better: false
+  recovery_fraction:
+    higher_is_better: true
+    definition: (aligned - unaligned)/(self - unaligned)
+  val_success:
+    higher_is_better: true
+  decoder_transfer_acc:
+    higher_is_better: true
+  bits_per_decision:
+    higher_is_better: false
 seeds:
 - 0
 - 1
