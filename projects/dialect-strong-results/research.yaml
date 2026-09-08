@@ -1,0 +1,64 @@
+slug: dialect-strong-results
+direction: 'Reviewer read of DIALECT (ICLR 2027 target), used as the direction: What is strong — three
+  theorems with exact validation (T1 advantage sufficiency, 47% waste at matched rate; T2 Θ(εH) vs Θ(εH²),
+  measured exponents 1.08 and 2.01; T3 single Ĝ-orbit under A3/A4/A9 with the exhaustive sweep showing
+  A9 is load-bearing); statistical hygiene (n=10/20, seed-paired, t-intervals, generated tables); controls
+  close the obvious objections (categorical straight-through arm on silence in both arenas, VQ codebooks
+  active, dense-shaping rescues the oracle but not the discrete arms, warm-start arms D/B/E separate maintenance
+  from discovery); the three-arena picture is informative (co-carry traces a real rate-return curve reaching
+  the engineered point at 3 bits; which side of the channel fails depends on reward structure). What a
+  tough reviewer will hit — the headline mission-world effect is small and shrank (+0.089 at n=10 to +0.059
+  at n=20, second batch n.s.); theory and experiments are loosely coupled (T1–T3 characterise the optimum,
+  nothing predicts the failure); "emergence fails" is not new (Hill et al.), so position as replication-with-diagnosis;
+  no F2 cross-play and no operator study, so T3 (the most novel theorem) has no empirical leg; scale (small
+  grids, CPU-only, 1.5–2.5M steps, one PPO configuration); "NL" is a structured-record proxy and must
+  be said early. Read: borderline-to-accept (5–6) with upside if the three-arena mechanism story is the
+  spine. Goal: continue from the controls and work towards strong results.'
+problem: ''
+gap: ''
+contribution: ''
+hypotheses:
+- id: H1
+  statement: ''
+  test: ''
+method:
+  name: Ours
+  summary: ''
+  components: []
+  entrypoint: ''
+tasks: []
+metrics: null
+seeds:
+- 0
+- 1
+- 2
+- 3
+- 4
+- 5
+- 6
+- 7
+- 8
+- 9
+compute:
+  gpus: 0
+  gpu_mem_gb: 0
+  max_hours_per_run: 4
+  note: CPU only (JAX_PLATFORMS=cpu). GPU0 is reserved for the user; GPU1 is occupied by HEROIC. All DIALECT
+    runs are CPU, ~12 concurrent processes max on a 48-core host shared with HEROIC jobs.
+baselines: []
+ablations: []
+ambition:
+  target_tier: 4
+  primary_metric: ''
+  primary_task: ''
+  alpha: 0.05
+  min_relative_gain: 0.1
+  min_effect_size: 0.8
+  groundbreaking_gain: 0.3
+  max_iterations: 12
+  patience: 3
+  gpu_hour_budget: 96
+gates:
+- proposal
+code_repo: /home/mihir/Data/DIALECT (GitHub mihir-chauhan/DIALECT); rh project holds bookkeeping, results
+  and paper artefacts; experiments run from the DIALECT repo with .venv/bin/python
