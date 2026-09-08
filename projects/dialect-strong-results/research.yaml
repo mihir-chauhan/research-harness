@@ -14,20 +14,74 @@ direction: 'Reviewer read of DIALECT (ICLR 2027 target), used as the direction: 
   grids, CPU-only, 1.5–2.5M steps, one PPO configuration); "NL" is a structured-record proxy and must
   be said early. Read: borderline-to-accept (5–6) with upside if the three-arena mechanism story is the
   spine. Goal: continue from the controls and work towards strong results.'
-problem: ''
-gap: ''
-contribution: ''
+problem: 'Learned communication protocols in rate-limited Dec-POMDPs: when do independently trained teams
+  learn the same protocol up to relabeling, and why does self-play so often fail to learn one at all while
+  an engineered symbol at the same rate works?'
+gap: T3 (identifiability of optimal protocols under a binding rate) has never been tested empirically
+  because no arena produced informative learned protocols; co-carry now does. The discovery failure on
+  one-shot-payoff tasks has been diagnosed with one learner only; the standard emergence fixes have not
+  been run at matched rate with power.
+contribution: Under a binding rate, independently trained protocols on co-carry are per-context relabelings
+  of one another (Ĝ-aligned cross-play closes the self-play gap, decoders transfer across seeds, global
+  alignment does not), with the rate constraint as the switch, while the field's emergence fixes do not
+  close the learned-vs-engineered gap on one-shot-payoff arenas.
 hypotheses:
 - id: H1
-  statement: ''
-  test: ''
+  statement: Ĝ-aligned cross-play closes the self-play gap at binding rate on co-carry (T3 P1).
+  test: 10x10 seed pairs at vq_k2 and vq_k4; aligned gap <= 0.05 success with 95% CI excluding the unaligned
+    gap.
+- id: H2
+  statement: Per-context (Ĝ) alignment beats a single global (G) permutation (T3 P2 / Remark T3.2).
+  test: paired difference of Ĝ-aligned minus G-aligned cross-play over seed pairs > 0, p < 0.05.
+- id: H3
+  statement: The aligned cross-play gap reopens at slack rate (vq_k8, 3 bits > H(symbol)) — the A3 switch.
+  test: gap(k8) > gap(k2), gap(k4) with p < 0.05 (bootstrap over seed pairs).
+- id: H4
+  statement: 'Decoder consistency (T3 P4): a lookup decoder code->engineered symbol fitted on seed A reads
+    seed B after alignment at within-seed accuracy and at chance without alignment.'
+  test: cross-seed decoder accuracy aligned vs unaligned vs within-seed, 10x10 pairs.
+- id: H5
+  statement: The field's emergence fixes (RIAL, positive signalling/listening biases, autoencoder grounding,
+    IB regulariser) do not close the learned-vs-engineered gap at matched rate on one-shot-payoff arenas.
+  test: 'each fix at n=10 on speaker-listener, bimanual and fv_h48d8; paired vs engineered; prediction:
+    every fix recovers < 50% of the engineered gain and none beats silence on speaker-listener.'
+- id: H6
+  statement: 'T1 rate tax: learned co-carry codes encode information beyond the advantage-sufficient statistic.'
+  test: I(msg; non-symbol state features) > 0 for learned codes and ~0 for the engineered symbol, n=10.
 method:
-  name: Ours
-  summary: ''
-  components: []
-  entrypoint: ''
-tasks: []
-metrics: null
+  name: DIALECT-XP
+  summary: Per-context (Ĝ) protocol alignment + cross-play + cross-seed decoders on EnvSpec arenas, evaluated
+    against theorem-derived predictions; DIAL/PPO self-play through VQ/categorical channels with unified
+    bit accounting as the learner.
+  components:
+  - ghat_alignment
+  - crossplay_matrix
+  - cross_seed_decoder
+  - rate_switch
+  entrypoint: python -m macrlwlc.analysis.arena_crossplay (to be written; port of macrlwlc/analysis/crossplay.py
+    to the EnvSpec registry)
+tasks:
+- name: cocarry
+  split: VAL keys (64 frozen); TEST keys untouched
+  role: primary (T3 tests)
+- name: speaker_listener
+  role: fixes
+- name: bimanual
+  role: fixes
+- name: mission_fv_h48d8
+  role: fixes
+metrics:
+- name: val_success
+  direction: max
+- name: crossplay_gap_aligned
+  direction: min
+  definition: mean over seed pairs of self-play success minus Ĝ-aligned cross-play success
+- name: crossplay_gap_unaligned
+  direction: min
+- name: decoder_transfer_acc
+  direction: max
+- name: bits_per_decision
+  direction: min
 seeds:
 - 0
 - 1
@@ -45,12 +99,40 @@ compute:
   max_hours_per_run: 4
   note: CPU only (JAX_PLATFORMS=cpu). GPU0 is reserved for the user; GPU1 is occupied by HEROIC. All DIALECT
     runs are CPU, ~12 concurrent processes max on a 48-core host shared with HEROIC jobs.
-baselines: []
-ablations: []
+baselines:
+- name: DIAL (current)
+  year: 2016
+  source: in-repo
+  note: champion learner
+- name: RIAL
+  year: 2016
+  source: in-repo flag
+  note: REINFORCE message actions, no straight-through pathway
+- name: Positive signalling + listening biases (Eccles et al.)
+  year: 2019
+  source: in-repo flag
+- name: Autoencoder-grounded comm (Lin et al.)
+  year: 2021
+  source: in-repo flag
+- name: IB+VQ bandwidth-efficient MARL (Farooq & Iqbal)
+  year: 2026
+  source: in-repo flag
+  note: most recent rate-constrained method
+- name: Global-permutation alignment (G)
+  year: 2020
+  source: in-repo (crossplay.align_global)
+  note: the symmetry-class alignment of Other-Play-style theory; P2 contrast
+ablations:
+- 'alignment: none / G / Ĝ'
+- 'rate: vq_k2 / vq_k4 / vq_k8'
+- Ĝ context granularity
+- probe episodes for alignment 16/32/64
+- population size 5 vs 10
+- each fix on/off and coefficient
 ambition:
   target_tier: 4
-  primary_metric: ''
-  primary_task: ''
+  primary_metric: crossplay_gap_aligned
+  primary_task: cocarry
   alpha: 0.05
   min_relative_gain: 0.1
   min_effect_size: 0.8
@@ -58,6 +140,13 @@ ambition:
   max_iterations: 12
   patience: 3
   gpu_hour_budget: 96
+  reference_system: global-permutation alignment (G) and unaligned cross-play
+  tier_definitions:
+    '4': Ĝ-aligned cross-play recovers >= 90% of self-play at binding rate, unaligned at silence level,
+      G materially worse (P2), gap reopens at slack rate (A3 switch), decoders transfer (P4)
+    '3': 70-90% recovery or switch partially visible
+    '2': alignment works, no rate switch
+    '1': alignment works only with G
 gates:
 - proposal
 code_repo: /home/mihir/Data/DIALECT (GitHub mihir-chauhan/DIALECT); rh project holds bookkeeping, results
