@@ -83,51 +83,71 @@ Two gaps, one empirical and one in the coupling of theory to experiment.
 
 ## Sharpened contribution
 
-**Under a binding rate, independently trained protocols on a task where self-play discovers
-communication are per-context relabelings of one another: Ĝ-aligned cross-play closes the
-self-play gap and a decoder fitted on one seed transfers to another, while a single global
-relabeling does not — the first empirical confirmation of rate-induced protocol
-identifiability (T3), obtained on the same arenas whose one-shot-payoff variants show that the
-field's emergence fixes do not close the learned-vs-engineered gap.**
+**On a task where self-play discovers communication, independently trained protocols under a
+binding rate and a diverse task family are per-context relabelings of one another: Ĝ-aligned
+cross-play recovers the self-play value where unaligned and globally-aligned cross-play do not,
+and the recovery switches off when the rate is slack or the task family is not diverse — the
+first empirical test of a theorem (T3) that predicts *when* a standard learner's protocols
+coincide, on the same arenas whose one-shot-payoff variants show, at matched bit rate against an
+engineered symbol, which of the field's emergence fixes work and which do not.**
 
-What is new: a theorem-derived, falsifiable prediction about the *relationship between
-independently learned protocols* (not about their quality), with the rate constraint as the
-switch that turns identifiability on and off, and the per-context (Ĝ) vs global (G) alignment
-dichotomy that one-step referential-game theory cannot produce (Remark T3.2). Nobody has this
-because (a) the theory is ours and (b) the standard emergent-communication testbeds either have
-no rate constraint or no sequential public context.
+What is new relative to the closest work: OBL (Hu et al. 2021) and Other-Play / label-free
+coordination (Hu et al. 2020; Treutlein et al. 2021) *engineer* uniqueness into the learner and
+prove it for time-constant relabelings (the group G); the IB line (Zaslavsky et al. 2018; Tucker
+et al. 2022) shows complexity selects near-unique partitions in one-shot games without dynamics
+or cross-play; Levy et al. 2025 and Kim 2026 document that unaligned cross-seed protocols do not
+transfer. T3 predicts task-induced uniqueness of the *optimum* for a standard learner in a
+sequential Dec-POMDP, with the rate constraint and task diversity as switches and a per-context
+group Ĝ that one-step theory cannot produce. We test exactly that triple — aligned recovery,
+Ĝ > G, switch — with Hungarian codeword matching (standard since convergent-learning /
+re-basin work) as the tool, not the contribution.
 
 ## Novelty checks performed
-- Closest prior work and why ours differs: <!-- filled after the reviewer agent pass -->
-- Search queries run (see literature/candidates.jsonl): <!-- filled from scouts -->
+- Closest prior work and why ours differs: OBL (2103.04000) — unique policy by algorithm, no
+  channel, no rate; Treutlein et al. LFC (2106.06613) — constant relabelings = G, we test Ĝ vs G;
+  Zaslavsky et al. IB (1808.03353) and VQ-VIB (2207.00088) — one-shot partitions, no dynamics or
+  cross-play; Levy et al. (2502.07552) and Kim (2606.10582) — unaligned cross-seed failure, no
+  alignment, no rate; Lin et al. (2110.15349) and Vanneste et al. (2204.05669) — the fixes
+  head-to-head but not at matched bit rate against an engineered symbol; Eccles et al.
+  (1912.05676) and Rita et al. (2204.12982, 2209.15342) — the listener-first hypothesis and the
+  learning-speed asymmetry that H7 replicates and tests. Full adversarial pass and responses:
+  `reviews/novelty_review.md`.
+- Search queries run (see literature/candidates.jsonl, 1261 unique candidates, 463 from 2025–26):
+  three scouts (direct prior work; last 24 months; adjacent mechanisms) with 4–13 queries each,
+  forward-citation chases on 2504.12714, 2409.02645, 1912.05676, 1903.05168, 2303.10733,
+  2204.05669, 2011.14890, 2508.02912, 2511.01554; reviewer's own searches on identifiability,
+  cross-seed alignment, rate as a switch, and fixes at matched rate.
 
 ## Path to a groundbreaking result
 
-Tier 4 is: on co-carry at binding rate (vq_k2, vq_k4), Ĝ-aligned cross-play recovers ≥ 90% of
-self-play success over 10 × 10 seed pairs while unaligned cross-play is at the silence level and
-global-G alignment recovers materially less (P2); at slack rate (vq_k8, 3 bits > H(symbol) ≈
-1.6–1.8 bits) the aligned gap reopens (the A3 switch); a lookup decoder fitted on seed A reads
-seed B's codes after alignment at within-seed accuracy (P4). That is a phase diagram predicted
-before the runs by a theorem, on a learned system, with the switch variable being the channel
-rate. Combined with the mechanism result (which side of the channel fails is set by the reward
-structure) and a negative result for the field's fixes at matched rate, the paper's spine
-becomes "what learned protocols are when they exist, and why they often do not" rather than a
-+0.06 on one arena.
+Tier 4: on co-carry at the binding rate `vq_k4` (self-play above silence, below the oracle),
+Ĝ-aligned cross-play is equivalent to self-play (TOST, margin 0.05, seed-level cluster
+bootstrap) while unaligned cross-play is at the silence level and global-G alignment recovers
+significantly less (fitted on probe episodes, evaluated on held-out episodes, shuffled-context
+null); and the recovery switches off under either P1 switch — a slack rate (`vq_k32`, self-play
+n.s. vs oracle) or no task diversity (single fixed goal). That is a phase diagram predicted by a
+theorem before the runs, on a learned system, with two independent switch variables. Combined
+with (i) the mechanism result (which side of the channel fails is set by the reward structure),
+(ii) the matched-rate verdict on the field's fixes, and (iii) the H5b pre-registration (if a
+grounded or noise-regularised unit closes speaker-listener, the claim narrows honestly and that
+unit becomes the cross-play champion), the paper's spine becomes "what learned protocols are when
+they exist, and why they often do not".
 
-Tier 3 is the same with 70–90% recovery or the switch only partially visible; tier 2 is
-alignment working but no rate switch; tier 1 is alignment working only with G.
+Tier 3: recovery 70–90% or only one switch visible. Tier 2: aligned recovery without a switch.
+Tier 1: recovery only with G. Tier 0: alignment does not recover the self-play value.
 
 ## Hypotheses -> experiments
 | ID | Hypothesis | Experiment group | Metric | Decides if |
 |---|---|---|---|---|
-| H1 | Ĝ-aligned cross-play closes the self-play gap at binding rate on co-carry (P1) | xplay_cc | aligned cross-play gap (self − aligned cross, success) | gap ≤ 0.05 with 95% CI excluding the unaligned gap |
-| H2 | Per-context Ĝ alignment beats global G alignment (P2) | xplay_cc | G-aligned vs Ĝ-aligned cross-play | paired difference > 0, p < 0.05 |
-| H3 | The rate switch: aligned gap reopens at slack rate vq_k8 (A3) | xplay_cc | aligned gap by rate | gap(k8) > gap(k2, k4), p < 0.05 |
-| H4 | Decoder consistency (P4): lookup decoder code→symbol fitted on seed A transfers to seed B after alignment | decoder_cc | cross-seed decoder accuracy | aligned ≈ within-seed; unaligned ≈ chance |
-| H5 | The field's fixes (DRU/ST-DRU channel, RIAL, positive-signalling/listening biases, autoencoder grounding, IB regulariser) do not close the learned-vs-engineered gap at matched rate on one-shot-payoff arenas | fixes_sl, fixes_bm, fixes_fv | val_success vs engineered, paired | every fix < 50% of the engineered gain on speaker-listener and bimanual (pre-registered; a fix that reaches ≥ 50% is reported as such and becomes the new learned champion) |
-| H5a | Noise-regularised discretisation (DRU / ST-DRU, Vanneste et al. 2022) is the exception *only under dense reward*: on `sls` (dense shaping) a K = 6 DRU channel leaves silence by ≥ 50% of the engineered gain, where STE-type VQ/categorical did not; on `sl` (terminal reward) it stays below 50% | fixes_sl, fixes_sls | val_success vs engineered, paired | both halves hold ⟹ the STE-vs-noise distinction explains Vanneste's result and the terminal-payoff structure explains ours; if DRU also solves `sl`, the discovery-failure claim narrows to STE-type units and is reported that way |
-| H7 | Dynamics prediction: emergence occurs iff the receiver's message-sensitivity grows before the sender's code collapses; early-training receiver TV (first 10% of updates) predicts final success across arenas and arms | dyn_all | early receiver TV vs final success, per run | rank correlation > 0.5 over ≥ 60 runs, and co-carry vs one-shot arenas separate on early TV |
-| H6 | T1 rate tax: learned co-carry codes carry information that is not advantage-sufficient | diag_cc | I(msg; non-symbol state) | > 0 for learned, ≈ 0 for engineered |
+| H1 (primary) | Ĝ-aligned cross-play is equivalent to self-play at the binding rate `vq_k4` on co-carry (T3 P1) | xplay_cc | aligned cross-play gap (self − Ĝ-aligned cross, success) | TOST margin 0.05 passes (seed-level cluster bootstrap, 2000 resamples); unaligned gap > 0.15 with 95% CI excluding 0.05 |
+| H2 | Per-context Ĝ alignment beats global G alignment (T3 P2 / Remark T3.2) | xplay_cc | Ĝ-aligned − G-aligned cross-play on held-out episodes | paired difference > 0, Holm-corrected p < 0.05; shuffled-context null does not beat G |
+| H3a | Rate switch: at a slack rate (`vq_k32`, self-play n.s. vs oracle) the aligned recovery fraction falls | xplay_cc_k32 | recovery fraction (aligned − unaligned)/(self − unaligned) | recovery(k32) < recovery(k4) − 0.2, cluster-bootstrap p < 0.05 |
+| H3b | Diversity switch: with a single fixed goal (no A4 diversity) the aligned recovery fraction falls | xplay_cc_fixed | recovery fraction | recovery(fixed) < recovery(k4) − 0.2, p < 0.05 |
+| H4 | Decoder consistency (P4): lookup decoder code → symbol fitted on seed A reads seed B after Ĝ alignment | decoder_cc | cross-seed decoder accuracy | aligned ≥ within-seed − 0.05; unaligned ≤ majority-class chance + 0.05 |
+| H5 | Matched-rate verdict on the fixes (DRU/ST-DRU channel, RIAL, Eccles biases, AE grounding, IB) on one-shot-payoff arenas | fixes_sl, fixes_bm, fixes_fv | val_success vs engineered, paired | pre-registered expectation: each fix < 50% of the engineered gain on `sl` and `bm`; reported either way |
+| H5a | DRU is the exception only under dense reward (Vanneste): DRU K = 6 leaves silence by ≥ 50% of the engineered gain on `sls`, < 50% on `sl` | fixes_sl, fixes_sls | val_success vs engineered | both halves hold |
+| H5b | Headline-changing outcome: if AE-grounded VQ or ST-DRU reaches ≥ 50% of the engineered gain on `sl`, the claim becomes "ungrounded STE-type self-play does not reach it" and that arm becomes the cross-play champion | fixes_sl | val_success | decided by H5/H5a |
+| H7 | Listener-first replication (Eccles 2019; Rita et al. 2022): within arena × arm, early receiver TV (first 10% of updates) predicts final success | dyn_all | Spearman ρ within arena × arm | ρ > 0.5 in ≥ 2 of 3 arenas, Holm-corrected |
 
 ## Planned baselines
 | Name | Year | Why it is the right comparison | Repo |
@@ -141,12 +161,13 @@ alignment working but no rate switch; tier 1 is alignment working only with G.
 | Global-permutation alignment (Other-Play-style symmetry class) | 2020 | the alignment a symmetric-group theory would use; the G of P2 | in-repo (`crossplay.align_global`) |
 
 ## Planned ablations
-- Alignment: none / global G / per-context Ĝ (the P2 contrast).
-- Rate: vq_k2 / vq_k4 / vq_k8 (binding → slack; the A3 switch).
-- Context granularity for Ĝ: time buckets only / time × object region.
-- Number of probe episodes for alignment (16 / 32 / 64) — alignment sample size.
-- Population size sensitivity (N = 5 vs 10) for the cross-play gap CI.
-- For the fixes: each auxiliary loss on / off, coefficient at two values.
+- Alignment: none / global G / per-context Ĝ / Ĝ with shuffled context labels (null).
+- Rate: `vq_k2` (binding but n.s. vs silence — reported, not a test), `vq_k4` (primary), `vq_k8`, `vq_k32` (slack).
+- Diversity: random goal (A4) vs single fixed goal.
+- Ĝ context granularity: time bucket only / time × object region / time × object region × local wall pattern.
+- Probe episodes for alignment: 32·K/4 default; 16 / 64 / 128 sensitivity; held-out evaluation always.
+- Population size 5 vs 10 (cluster-bootstrap CI width).
+- Fixes: each on/off, coefficient from a 3-value validation sweep on seeds 0–2; sender/listener learning-rate ratio (Rita et al.) as a dynamics ablation.
 
 ## Risks and fallbacks
 - Co-carry protocols may not be relabelings at all (different seeds might encode different

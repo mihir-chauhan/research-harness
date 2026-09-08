@@ -21,39 +21,47 @@ gap: T3 (identifiability of optimal protocols under a binding rate) has never be
   because no arena produced informative learned protocols; co-carry now does. The discovery failure on
   one-shot-payoff tasks has been diagnosed with one learner only; the standard emergence fixes have not
   been run at matched rate with power.
-contribution: Under a binding rate, independently trained protocols on co-carry are per-context relabelings
-  of one another (Ĝ-aligned cross-play closes the self-play gap, decoders transfer across seeds, global
-  alignment does not), with the rate constraint as the switch, while the field's emergence fixes do not
-  close the learned-vs-engineered gap on one-shot-payoff arenas.
+contribution: On a task where self-play discovers communication, independently trained protocols under
+  a binding rate and a diverse task family are per-context relabelings of one another (Ĝ-aligned cross-play
+  recovers self-play where unaligned and G-aligned do not; recovery switches off at slack rate or without
+  task diversity), the first empirical test of T3, on arenas whose one-shot-payoff variants give a matched-rate
+  verdict on the field's emergence fixes against an engineered symbol.
 hypotheses:
 - id: H1
-  statement: Ĝ-aligned cross-play closes the self-play gap at binding rate on co-carry (T3 P1).
-  test: 10x10 seed pairs at vq_k2 and vq_k4; aligned gap <= 0.05 success with 95% CI excluding the unaligned
-    gap.
+  primary: true
+  statement: Ĝ-aligned cross-play is equivalent to self-play at the binding rate vq_k4 on co-carry (T3
+    P1).
+  test: 10x10 seed pairs; TOST margin 0.05 with seed-level cluster bootstrap (2000 resamples); unaligned
+    gap > 0.15 with CI excluding 0.05.
 - id: H2
-  statement: Per-context (Ĝ) alignment beats a single global (G) permutation (T3 P2 / Remark T3.2).
-  test: paired difference of Ĝ-aligned minus G-aligned cross-play over seed pairs > 0, p < 0.05.
-- id: H3
-  statement: The aligned cross-play gap reopens at slack rate (vq_k8, 3 bits > H(symbol)) — the A3 switch.
-  test: gap(k8) > gap(k2), gap(k4) with p < 0.05 (bootstrap over seed pairs).
+  statement: Per-context Ĝ alignment beats global G alignment (T3 P2).
+  test: Ĝ-aligned minus G-aligned cross-play on held-out episodes > 0, Holm p < 0.05; shuffled-context
+    null does not beat G.
+- id: H3a
+  statement: 'Rate switch: at slack rate vq_k32 (self-play n.s. vs oracle) aligned recovery fraction falls.'
+  test: recovery(k32) < recovery(k4) - 0.2, cluster-bootstrap p < 0.05.
+- id: H3b
+  statement: 'Diversity switch: single fixed goal (no A4) lowers aligned recovery fraction.'
+  test: recovery(fixed) < recovery(k4) - 0.2, p < 0.05.
 - id: H4
-  statement: 'Decoder consistency (T3 P4): a lookup decoder code->engineered symbol fitted on seed A reads
-    seed B after alignment at within-seed accuracy and at chance without alignment.'
-  test: cross-seed decoder accuracy aligned vs unaligned vs within-seed, 10x10 pairs.
+  statement: 'Decoder consistency (P4): lookup decoder fitted on seed A reads seed B after alignment.'
+  test: aligned >= within-seed - 0.05; unaligned <= majority-class chance + 0.05.
 - id: H5
-  statement: The field's emergence fixes (DRU/ST-DRU channel, RIAL, positive-signalling/listening biases,
-    autoencoder grounding, IB regulariser) do not close the learned-vs-engineered gap at matched rate
-    on one-shot-payoff arenas.
-  test: 'each fix at n=10 on speaker-listener, bimanual and fv_h48d8; paired vs engineered; prediction:
-    every fix recovers < 50% of the engineered gain and none beats silence on speaker-listener.'
-- id: H6
-  statement: 'T1 rate tax: learned co-carry codes encode information beyond the advantage-sufficient statistic.'
-  test: I(msg; non-symbol state features) > 0 for learned codes and ~0 for the engineered symbol, n=10.
+  statement: Matched-rate verdict on the fixes (DRU/ST-DRU, RIAL, Eccles biases, AE grounding, IB) on
+    one-shot-payoff arenas; expectation each < 50% of engineered gain on sl and bm.
+  test: n=10 per fix per arena, paired vs engineered, Holm-corrected; reported either way.
+- id: H5a
+  statement: 'DRU is the exception only under dense reward: DRU K=6 >= 50% of engineered gain on sls,
+    < 50% on sl.'
+  test: n=10 each; both halves.
+- id: H5b
+  statement: 'Headline-changing outcome: AE-grounded VQ or ST-DRU >= 50% of engineered gain on sl narrows
+    the claim to ungrounded STE-type self-play and makes that arm the cross-play champion.'
+  test: decided by H5/H5a.
 - id: H7
-  statement: 'Dynamics prediction: emergence occurs iff the receiver''s message sensitivity grows before
-    the sender''s code collapses; early-training receiver TV predicts final success.'
-  test: log receiver TV and I(msg;symbol) every eval during training for all arms on all arenas; rank
-    correlation of early TV with final success > 0.5 over >= 60 runs.
+  statement: 'Listener-first replication: within arena x arm, early receiver TV predicts final success.'
+  test: Spearman rho > 0.5 in >= 2 of 3 arenas, Holm-corrected; learning-rate ratio ablation (Rita et
+    al.).
 method:
   name: DIALECT-XP
   summary: Per-context (Ĝ) protocol alignment + cross-play + cross-seed decoders on EnvSpec arenas, evaluated
@@ -133,12 +141,13 @@ baselines:
   source: in-repo (crossplay.align_global)
   note: the symmetry-class alignment of Other-Play-style theory; P2 contrast
 ablations:
-- 'alignment: none / G / Ĝ'
-- 'rate: vq_k2 / vq_k4 / vq_k8'
+- 'alignment: none / G / Ĝ / Ĝ shuffled-context null'
+- 'rate: vq_k2 / vq_k4 (primary) / vq_k8 / vq_k32 (slack)'
+- 'diversity: random goal vs single fixed goal'
 - Ĝ context granularity
-- probe episodes for alignment 16/32/64
+- probe episodes 16/32/64/128 with held-out evaluation
 - population size 5 vs 10
-- each fix on/off and coefficient
+- fixes on/off with 3-value validation sweep; sender/listener learning-rate ratio
 ambition:
   target_tier: 4
   primary_metric: crossplay_gap_aligned
@@ -152,11 +161,14 @@ ambition:
   gpu_hour_budget: 96
   reference_system: global-permutation alignment (G) and unaligned cross-play
   tier_definitions:
-    '4': Ĝ-aligned cross-play recovers >= 90% of self-play at binding rate, unaligned at silence level,
-      G materially worse (P2), gap reopens at slack rate (A3 switch), decoders transfer (P4)
-    '3': 70-90% recovery or switch partially visible
-    '2': alignment works, no rate switch
-    '1': alignment works only with G
+    '4': Ĝ-aligned cross-play equivalent to self-play at vq_k4 (TOST 0.05), unaligned at silence, G significantly
+      worse, recovery switches off under both slack rate and no-diversity
+    '3': recovery 70-90% or one switch visible
+    '2': aligned recovery without a switch
+    '1': recovery only with G
+    '0': alignment does not recover self-play
+  statistics: seed-level cluster bootstrap for cross-play; TOST for equivalence; Holm within families;
+    H1 at vq_k4 primary
 gates:
 - proposal
 code_repo: /home/mihir/Data/DIALECT (GitHub mihir-chauhan/DIALECT); rh project holds bookkeeping, results
