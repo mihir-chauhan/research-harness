@@ -41,13 +41,19 @@ hypotheses:
     seed B after alignment at within-seed accuracy and at chance without alignment.'
   test: cross-seed decoder accuracy aligned vs unaligned vs within-seed, 10x10 pairs.
 - id: H5
-  statement: The field's emergence fixes (RIAL, positive signalling/listening biases, autoencoder grounding,
-    IB regulariser) do not close the learned-vs-engineered gap at matched rate on one-shot-payoff arenas.
+  statement: The field's emergence fixes (DRU/ST-DRU channel, RIAL, positive-signalling/listening biases,
+    autoencoder grounding, IB regulariser) do not close the learned-vs-engineered gap at matched rate
+    on one-shot-payoff arenas.
   test: 'each fix at n=10 on speaker-listener, bimanual and fv_h48d8; paired vs engineered; prediction:
     every fix recovers < 50% of the engineered gain and none beats silence on speaker-listener.'
 - id: H6
   statement: 'T1 rate tax: learned co-carry codes encode information beyond the advantage-sufficient statistic.'
   test: I(msg; non-symbol state features) > 0 for learned codes and ~0 for the engineered symbol, n=10.
+- id: H7
+  statement: 'Dynamics prediction: emergence occurs iff the receiver''s message sensitivity grows before
+    the sender''s code collapses; early-training receiver TV predicts final success.'
+  test: log receiver TV and I(msg;symbol) every eval during training for all arms on all arenas; rank
+    correlation of early TV with final success > 0.5 over >= 60 runs.
 method:
   name: DIALECT-XP
   summary: Per-context (Ĝ) protocol alignment + cross-play + cross-seed decoders on EnvSpec arenas, evaluated
@@ -104,6 +110,10 @@ baselines:
   year: 2016
   source: in-repo
   note: champion learner
+- name: DIAL with DRU / ST-DRU channel
+  year: 2016
+  source: in-repo channel variant
+  note: noise-regularised discrete unit; Vanneste et al. 2022 report ST-DRU never fails on MPE speaker-listener
 - name: RIAL
   year: 2016
   source: in-repo flag
