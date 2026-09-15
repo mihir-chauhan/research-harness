@@ -79,8 +79,14 @@ def run_crossplay(task, seed, cfg, limit):
     cmd = [PY, "-m", "macrlwlc.analysis.arena_crossplay", "--arena", arena, "--tag", tag, "--condition", cfg["condition"],
            "--seeds", *seeds, "--n-probe", str(n_probe), "--context", cfg.get("context", "time_region"), "--out", out,
            "--n-boot", str(cfg.get("n_boot", 2000))]
-    subprocess.run(cmd, cwd=DIALECT, env=os.environ | {"JAX_PLATFORMS": "cpu"}, check=True)
-    r = json.loads((DIALECT / out / f"{tag}_{cfg['condition']}_{cfg.get('context', 'time_region')}.json").read_text())
+    if cfg.get("modes"):
+        cmd += ["--modes", *cfg["modes"]]
+    result = DIALECT / out / f"{tag}_{cfg['condition']}_{cfg.get('context', 'time_region')}.json"
+    # Studies are resumable like the training summaries: an existing result file of record is
+    # re-read, not recomputed (set force: true in the config to recompute).
+    if cfg.get("force") or not result.exists():
+        subprocess.run(cmd, cwd=DIALECT, env=os.environ | {"JAX_PLATFORMS": "cpu"}, check=True)
+    r = json.loads(result.read_text())
     s, mode = r["stats"], cfg.get("align", "sem_ghat")
     return {"crossplay_gap_aligned": s[f"{mode}_gap"]["point"], "crossplay_gap_unaligned": s["none_gap"]["point"],
             "recovery_fraction": s[f"{mode}_recovery"]["point"], "decoder_transfer_acc": r["decoder"][mode]["aligned"],
