@@ -1,0 +1,15 @@
+# rh run | Tue Sep 15 01:26:46 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task mission_fv_h48d8 --seed 8 --config experiments/configs/base__ae_vq_k4.yaml --out results/metrics/main_AE-ground_mission_fv_h48d8_s8.json
+
+[commgap] starting fv_h48d8_ae_default_vq_k4_s8 (2500000 env steps)
+[train] update 50/305 steps 409600 t 105s | train ret 0.298 succ 0.26 | eval ret 0.026 succ 0.12 len 43.3 |msg| 0.503
+[train] update 100/305 steps 819200 t 205s | train ret 0.513 succ 0.41 | eval ret 0.349 succ 0.31 len 37.3 |msg| 0.502
+[train] update 150/305 steps 1228800 t 296s | train ret 0.731 succ 0.59 | eval ret 0.766 succ 0.61 len 31.3 |msg| 0.498
+[train] update 200/305 steps 1638400 t 388s | train ret 0.735 succ 0.60 | eval ret 0.740 succ 0.59 len 31.7 |msg| 0.474
+[train] update 250/305 steps 2048000 t 484s | train ret 0.680 succ 0.55 | eval ret 0.654 succ 0.52 len 34.8 |msg| 0.458
+[train] update 300/305 steps 2457600 t 577s | train ret 0.731 succ 0.61 | eval ret 0.791 succ 0.64 len 32.4 |msg| 0.457
+[train] update 305/305 steps 2498560 t 587s | train ret 0.774 succ 0.63 | eval ret 0.838 succ 0.69 len 30.9 |msg| 0.466
+[commgap] finished fv_h48d8_ae_default_vq_k4_s8: val succ 0.688 ret 0.831 (601s)
+{}
+{"val_success": 0.6875}

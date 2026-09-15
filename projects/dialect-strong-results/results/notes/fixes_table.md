@@ -1,4 +1,4 @@
-# Emergence fixes at matched rate (H5)
+# Emergence fixes at matched rate (H5) — metric `val_success`
 
 n = 10 seeds per arm; mean ± 95% t-CI; paired differences are seed-paired with Holm correction within each arena's family of fixes (the reference arms are not corrected). Positive Δ = fix better. Coefficients were selected on speaker_listener seeds 0–2 (results/notes in the rh project).
 
@@ -46,4 +46,28 @@ n = 10 seeds per arm; mean ± 95% t-CI; paired differences are seed-paired with 
 | RIAL (Foerster 2016) | 0.333 ± 0.042 | -0.106 ± 0.103 | 0.252 | +0.048 ± 0.048 | 0.048 | -0.439 ± 0.148 | 0.000 |
 | DRU (Foerster 2016), 2 bits | 0.475 ± 0.136 | +0.036 ± 0.150 | 1.000 | +0.191 ± 0.159 | 0.024 | -0.297 ± 0.175 | 0.004 |
 | ST-DRU (Vanneste 2022), 2 bits | 0.433 ± 0.117 | -0.006 ± 0.103 | 1.000 | +0.148 ± 0.115 | 0.017 | -0.339 ± 0.143 | 0.000 |
+
+## co-carry (`cc`)
+
+| arm | success | Δ vs DIAL vq_k4 | p (Holm) | Δ vs silence | p | Δ vs oracle | p |
+|---|---|---|---|---|---|---|---|
+| *DIAL vq_k4* | 0.811 ± 0.076 | | | | | | |
+| *silence* | 0.623 ± 0.091 | | | | | | |
+| *oracle* | 0.980 ± 0.005 | | | | | | |
+| *engineered* | 0.916 ± 0.024 | | | | | | |
+| AE grounding (Lin 2021), λ=1 | 0.456 ± 0.069 | -0.355 ± 0.103 | 0.000 | -0.167 ± 0.109 | 0.007 | -0.523 ± 0.067 | 0.000 |
+| Eccles biases (2019), λ=0.01 | 0.809 ± 0.064 | -0.002 ± 0.070 | 1.000 | +0.186 ± 0.116 | 0.006 | -0.170 ± 0.062 | 0.000 |
+| IB penalty (Farooq & Iqbal 2026), λ=0.001 | 0.781 ± 0.096 | -0.030 ± 0.135 | 1.000 | +0.158 ± 0.139 | 0.030 | -0.198 ± 0.096 | 0.001 |
+| RIAL (Foerster 2016) | 0.911 ± 0.044 | +0.100 ± 0.085 | 0.133 | +0.287 ± 0.129 | 0.001 | -0.069 ± 0.043 | 0.006 |
+| DRU (Foerster 2016), 2 bits | 0.853 ± 0.116 | +0.042 ± 0.160 | 1.000 | +0.230 ± 0.142 | 0.005 | -0.127 ± 0.111 | 0.030 |
+| ST-DRU (Vanneste 2022), 2 bits | 0.917 ± 0.083 | +0.106 ± 0.123 | 0.327 | +0.294 ± 0.145 | 0.001 | -0.062 ± 0.084 | 0.127 |
+
+## mission fv_h48d8 (`fv_h48d8`)
+
+| arm | success | Δ vs DIAL vq_k4 | p (Holm) | Δ vs silence | p | Δ vs oracle | p |
+|---|---|---|---|---|---|---|---|
+| *DIAL vq_k4* | 0.714 ± 0.041 | | | | | | |
+| *silence* | 0.684 ± 0.036 | | | | | | |
+| *oracle* | 0.686 ± 0.042 | | | | | | |
+| AE grounding (Lin 2021), λ=1 | 0.675 ± 0.052 | -0.039 ± 0.074 | 0.263 | -0.009 ± 0.056 | 0.713 | -0.011 ± 0.058 | 0.682 |
 

@@ -6,3 +6,10 @@
 [train] update 50/305 steps 409600 t 136s | train ret 0.369 succ 0.31 | eval ret -0.031 succ 0.09 len 44.4 |msg| 0.502
 [train] update 100/305 steps 819200 t 281s | train ret 0.541 succ 0.47 | eval ret 0.298 succ 0.34 len 36.6 |msg| 0.501
 [train] update 150/305 steps 1228800 t 423s | train ret 0.626 succ 0.53 | eval ret 0.635 succ 0.62 len 28.4 |msg| 0.488
+[train] update 200/305 steps 1638400 t 564s | train ret 0.704 succ 0.57 | eval ret 0.908 succ 0.73 len 26.2 |msg| 0.495
+[train] update 250/305 steps 2048000 t 709s | train ret 0.620 succ 0.52 | eval ret 0.674 succ 0.59 len 29.2 |msg| 0.498
+[train] update 300/305 steps 2457600 t 833s | train ret 0.802 succ 0.66 | eval ret 0.855 succ 0.70 len 29.8 |msg| 0.346
+[train] update 305/305 steps 2498560 t 842s | train ret 0.710 succ 0.59 | eval ret 0.826 succ 0.66 len 28.5 |msg| 0.306
+[commgap] finished fv_h48d8_ae_default_vq_k4_s5: val succ 0.688 ret 0.829 (857s)
+{}
+{"val_success": 0.6875}

@@ -3,3 +3,10 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 9 --config experiments/configs/base__stdru_b2.yaml --out results/metrics/main_ST-DRU_cocarry_s9.json
 
 [commgap] starting cc_stdru_default_stdru_b2_s9 (1500000 env steps)
+[train] update 50/183 steps 409600 t 98s | train ret 1.038 succ 0.88 | eval ret 0.519 succ 0.59 len 21.5 |msg| 1.898
+[train] update 100/183 steps 819200 t 196s | train ret 1.249 succ 0.95 | eval ret 1.068 succ 0.83 len 13.9 |msg| 3.113
+[train] update 150/183 steps 1228800 t 295s | train ret 1.286 succ 0.96 | eval ret 1.224 succ 0.91 len 11.2 |msg| 3.326
+[train] update 183/183 steps 1499136 t 353s | train ret 1.330 succ 0.97 | eval ret 1.158 succ 0.88 len 13.0 |msg| 3.705
+[commgap] finished cc_stdru_default_stdru_b2_s9: val succ 0.922 ret 1.274 (363s)
+{}
+{"val_success": 0.921875}

@@ -114,3 +114,7 @@
 01:19 IB-VQ cocarry s7 {"val_success": 0.640625}
 01:19 DRU cocarry s8 {"val_success": 0.953125}
 01:20 ST-DRU cocarry s8 {"val_success": 0.953125}
+01:25 IB-VQ cocarry s8 {"val_success": 0.5625}
+01:25 DRU cocarry s9 {"val_success": 0.96875}
+01:25 ST-DRU cocarry s9 {"val_success": 0.921875}
+01:26 IB-VQ cocarry s9 {"val_success": 0.9375}

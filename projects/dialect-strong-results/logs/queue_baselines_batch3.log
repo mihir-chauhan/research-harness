@@ -2,3 +2,15 @@
 01:12 AE-ground mission_fv_h48d8 s3 {"val_success": 0.71875}
 01:12 AE-ground mission_fv_h48d8 s2 {"val_success": 0.71875}
 01:12 AE-ground mission_fv_h48d8 s1 {"val_success": 0.6875}
+01:26 AE-ground mission_fv_h48d8 s4 {"val_success": 0.5}
+01:26 AE-ground mission_fv_h48d8 s5 {"val_success": 0.6875}
+01:26 AE-ground mission_fv_h48d8 s6 {"val_success": 0.65625}
+01:26 AE-ground mission_fv_h48d8 s7 {"val_success": 0.671875}
+01:36 AE-ground mission_fv_h48d8 s8 {"val_success": 0.6875}
+01:36 AE-ground mission_fv_h48d8 s9 {"val_success": 0.78125}
+01:37 Eccles-biases mission_fv_h48d8 s0 {"val_success": 0.546875}
+01:37 Eccles-biases mission_fv_h48d8 s1 {"val_success": 0.5625}
+01:46 Eccles-biases mission_fv_h48d8 s2 {"val_success": 0.53125}
+01:46 Eccles-biases mission_fv_h48d8 s3 {"val_success": 0.59375}
+01:47 Eccles-biases mission_fv_h48d8 s4 {"val_success": 0.640625}
+01:47 Eccles-biases mission_fv_h48d8 s5 {"val_success": 0.515625}

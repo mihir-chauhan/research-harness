@@ -1,0 +1,9 @@
+# rh run | Tue Sep 15 01:47:35 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task mission_fv_h48d8 --seed 9 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_mission_fv_h48d8_s9.json
+
+[commgap] starting fv_h48d8_ecc_default_vq_k4_s9 (2500000 env steps)
+[train] update 50/305 steps 409600 t 99s | train ret 0.360 succ 0.25 | eval ret 0.284 succ 0.17 len 41.6 |msg| 0.367
+[train] update 100/305 steps 819200 t 197s | train ret 0.494 succ 0.36 | eval ret 0.337 succ 0.28 len 39.6 |msg| 0.468
+[train] update 150/305 steps 1228800 t 294s | train ret 0.591 succ 0.47 | eval ret 0.542 succ 0.39 len 36.0 |msg| 0.538
+[train] update 200/305 steps 1638400 t 392s | train ret 0.711 succ 0.57 | eval ret 0.693 succ 0.53 len 33.3 |msg| 0.587

@@ -3,3 +3,10 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 9 --config experiments/configs/base__ib_vq_k4.yaml --out results/metrics/main_IB-VQ_cocarry_s9.json
 
 [commgap] starting cc_ib_default_vq_k4_s9 (1500000 env steps)
+[train] update 50/183 steps 409600 t 106s | train ret 0.955 succ 0.85 | eval ret 0.264 succ 0.45 len 26.2 |msg| 0.538
+[train] update 100/183 steps 819200 t 208s | train ret 1.250 succ 0.95 | eval ret 0.969 succ 0.80 len 15.0 |msg| 0.621
+[train] update 150/183 steps 1228800 t 308s | train ret 1.248 succ 0.94 | eval ret 0.962 succ 0.78 len 15.4 |msg| 0.685
+[train] update 183/183 steps 1499136 t 359s | train ret 1.280 succ 0.95 | eval ret 1.176 succ 0.89 len 13.1 |msg| 0.687
+[commgap] finished cc_ib_default_vq_k4_s9: val succ 0.938 ret 1.297 (369s)
+{}
+{"val_success": 0.9375}
