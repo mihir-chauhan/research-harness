@@ -1,0 +1,12 @@
+name: "IB + VQ (Farooq & Iqbal)"
+slug: ib
+paper: 2602.02035
+year: 2026
+reference_repo: "none (no official code; ported from the paper)"
+source: in-repo port in DIALECT (github.com/mihir-chauhan/DIALECT), commit 5693d23
+port: "PPOConfig.ib_coef: mean KL(pi_M(.|x) || pi_M-bar) on the VQ soft assignment"
+why_this_baseline: "the most recent rate-constrained MARL method (last 24 months); IB penalty on top of the VQ channel"
+reported_numbers: "MPE / SMAC success-bandwidth Pareto (paper Fig. 5); numbers not comparable to our arenas"
+reproduced: "not reproduced on the original benchmark (no CPU-feasible original benchmark shared with our arenas); port validated by unit tests (tests/test_channels_core.py, tests/test_training_core.py) and 20k-step smoke on all five tasks; the matched-rate protocol (identical bits/decision, seeds, VAL keys, episode count) is the comparison of record"
+tuning: "validation sweep on speaker_listener seeds 0-2 over 3 coefficient values (results/fixes in DIALECT); the value with the best mean VAL success is promoted to n=10 on every task"
+run: "python method/train.py --task <task> --seed <seed> --config experiments/configs/base__<config>.yaml --out <metrics>"

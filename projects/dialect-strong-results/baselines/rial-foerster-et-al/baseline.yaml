@@ -1,0 +1,13 @@
+name: RIAL (Foerster et al.)
+repo: https://github.com/iassael/learning-to-communicate
+commit: ''
+paper: '1605.06676'
+year: 2016
+venue: ''
+why_this_baseline: ''
+official_code: true
+reported_numbers: {}
+setup:
+- '# commands that create the env, e.g. uv venv .venv && uv pip install -r requirements.txt'
+run: bash run.sh $TASK $SEED $RH_METRICS_FILE
+notes: ''

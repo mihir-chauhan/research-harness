@@ -1,0 +1,13 @@
+name: IB + VQ (Farooq & Iqbal)
+repo: ''
+commit: ''
+paper: '2602.02035'
+year: 2026
+venue: ''
+why_this_baseline: ''
+official_code: true
+reported_numbers: {}
+setup:
+- '# commands that create the env, e.g. uv venv .venv && uv pip install -r requirements.txt'
+run: bash run.sh $TASK $SEED $RH_METRICS_FILE
+notes: ''

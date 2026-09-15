@@ -1,0 +1,13 @@
+name: Positive signalling + listening (Eccles et al.)
+repo: ''
+commit: ''
+paper: '1912.05676'
+year: 2019
+venue: ''
+why_this_baseline: ''
+official_code: true
+reported_numbers: {}
+setup:
+- '# commands that create the env, e.g. uv venv .venv && uv pip install -r requirements.txt'
+run: bash run.sh $TASK $SEED $RH_METRICS_FILE
+notes: ''

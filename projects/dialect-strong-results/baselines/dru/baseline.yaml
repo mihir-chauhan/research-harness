@@ -1,0 +1,12 @@
+name: "DRU (Foerster et al.)"
+slug: dru
+paper: 1605.06676
+year: 2016
+reference_repo: "https://github.com/iassael/learning-to-communicate"
+source: in-repo port in DIALECT (github.com/mihir-chauhan/DIALECT), commit 5693d23
+port: "macrlwlc/channels/dru.py DRUChannel (sigma=2, sigmoid train / hard threshold execute); condition dru_b2 (2 bits, matched to vq_k4)"
+why_this_baseline: "the classic DIAL discretise/regularise unit; the noise-regularised channel our VQ/categorical arms lack"
+reported_numbers: "Switch riddle and MNIST games (paper Fig. 3-4): DIAL-DRU solves the 3-agent switch riddle; ST-DRU never fails on MPE speaker-listener (Vanneste et al. 2022 Table 1)"
+reproduced: "not reproduced on the original benchmark (no CPU-feasible original benchmark shared with our arenas); port validated by unit tests (tests/test_channels_core.py, tests/test_training_core.py) and 20k-step smoke on all five tasks; the matched-rate protocol (identical bits/decision, seeds, VAL keys, episode count) is the comparison of record"
+tuning: "validation sweep on speaker_listener seeds 0-2 over 3 coefficient values (results/fixes in DIALECT); the value with the best mean VAL success is promoted to n=10 on every task"
+run: "python method/train.py --task <task> --seed <seed> --config experiments/configs/base__<config>.yaml --out <metrics>"
