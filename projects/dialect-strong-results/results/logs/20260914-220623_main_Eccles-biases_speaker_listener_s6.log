@@ -1,0 +1,6 @@
+# rh run | Mon Sep 14 22:06:23 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 6 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_speaker_listener_s6.json
+
+{}
+{"val_success": 0.21875}

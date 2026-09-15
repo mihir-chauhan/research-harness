@@ -39,6 +39,8 @@ TASK_OUT = {"mission_fv_h48d8": "results/commgap"}
 def run_train(task, seed, cfg, limit):
     arena = TASK_ARENA[task]
     tag = cfg.get("tag", TASK_TAG[task])
+    if cfg.get("suffix"):  # baseline/ablation arms get their own run ids (summaries are resumable by id)
+        tag = f"{tag}_{cfg['suffix']}"
     out = cfg.get("out", TASK_OUT.get(task, "results/arenas"))
     steps = int(limit) if limit else int(cfg.get("total_env_steps", TASK_STEPS[task]))
     if limit:  # smoke runs never touch the results of record

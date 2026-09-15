@@ -1,3 +1,4 @@
 kind: train
 condition: cat_k4
 trainer_overrides: [rial=true]
+suffix: rial

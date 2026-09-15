@@ -1,13 +1,25 @@
 name: Autoencoder-grounded comm (Lin et al.)
 repo: https://github.com/ToruOwO/marl-ae-comm
-commit: ''
+commit: 5693d23 (DIALECT in-repo port; reference repo not cloned)
 paper: '2110.15349'
 year: 2021
 venue: ''
-why_this_baseline: ''
-official_code: true
-reported_numbers: {}
+why_this_baseline: removes the task gradient from the sender; fixes the sender side
+  by construction
+official_code: reference only
+reported_numbers:
+  paper: 'FindGoal / RedBlueDoors: autoencoder-grounded comm beats DIAL-style comm
+    (paper Fig. 4)'
 setup:
-- '# commands that create the env, e.g. uv venv .venv && uv pip install -r requirements.txt'
+- '# no separate env: runs inside the DIALECT venv (method/ENV.md)'
 run: bash run.sh $TASK $SEED $RH_METRICS_FILE
-notes: ''
+notes: 'PPOConfig.ae_ground (linear decoder of the sender observation from the delivered
+  message) + detach_msg_grad | tuning: validation sweep on speaker_listener seeds
+  0-2 over 3 coefficient values (results/fixes in DIALECT); the value with the best
+  mean VAL success is promoted to n=10 on every task'
+reproduced: not reproduced on the original benchmark (no CPU-feasible original benchmark
+  shared with our arenas); port validated by unit tests (tests/test_channels_core.py,
+  tests/test_training_core.py) and 20k-step smoke on all five tasks; the matched-rate
+  protocol (identical bits/decision, seeds, VAL keys, episode count) is the comparison
+  of record
+config: experiments/configs/base__ae_vq_k4.yaml

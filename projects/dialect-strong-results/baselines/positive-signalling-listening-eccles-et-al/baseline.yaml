@@ -1,13 +1,26 @@
 name: Positive signalling + listening (Eccles et al.)
 repo: ''
-commit: ''
+commit: 5693d23 (DIALECT in-repo port; reference repo not cloned)
 paper: '1912.05676'
 year: 2019
 venue: ''
-why_this_baseline: ''
-official_code: true
-reported_numbers: {}
+why_this_baseline: the standard emergence-inducing biases; a fix the reviewer will
+  expect to see fail or succeed at matched rate
+official_code: false
+reported_numbers:
+  paper: 'Treasure Hunt: biases raise return from ~0 to near the oracle (paper Fig.
+    3)'
 setup:
-- '# commands that create the env, e.g. uv venv .venv && uv pip install -r requirements.txt'
+- '# no separate env: runs inside the DIALECT venv (method/ENV.md)'
 run: bash run.sh $TASK $SEED $RH_METRICS_FILE
-notes: ''
+notes: 'PPOConfig.aux_pos_signal / aux_pos_listen (entropy-target signalling loss
+  on the message distribution; L1 listening loss vs the zero-message action distribution)
+  | tuning: validation sweep on speaker_listener seeds 0-2 over 3 coefficient values
+  (results/fixes in DIALECT); the value with the best mean VAL success is promoted
+  to n=10 on every task'
+reproduced: not reproduced on the original benchmark (no CPU-feasible original benchmark
+  shared with our arenas); port validated by unit tests (tests/test_channels_core.py,
+  tests/test_training_core.py) and 20k-step smoke on all five tasks; the matched-rate
+  protocol (identical bits/decision, seeds, VAL keys, episode count) is the comparison
+  of record
+config: experiments/configs/base__eccles_vq_k4.yaml

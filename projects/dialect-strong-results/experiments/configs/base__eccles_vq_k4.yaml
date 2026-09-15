@@ -1,3 +1,4 @@
 kind: train
 condition: vq_k4
-trainer_overrides: [aux_pos_signal=0.1, aux_pos_listen=0.1]
+trainer_overrides: [aux_pos_signal=0.01, aux_pos_listen=0.01]
+suffix: ecc

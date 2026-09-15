@@ -1,13 +1,25 @@
 name: ST-DRU (Vanneste et al.)
 repo: ''
-commit: ''
+commit: 5693d23 (DIALECT in-repo port; reference repo not cloned)
 paper: '2204.05669'
 year: 2022
 venue: ''
-why_this_baseline: ''
-official_code: true
-reported_numbers: {}
+why_this_baseline: the discretisation Vanneste et al. report never fails on speaker-listener;
+  last-4-year comparator of the channel itself
+official_code: false
+reported_numbers:
+  paper: 'Vanneste et al. 2022 Table 1: ST-DRU reaches the maximum reward on speaker-listener
+    in every run'
 setup:
-- '# commands that create the env, e.g. uv venv .venv && uv pip install -r requirements.txt'
+- '# no separate env: runs inside the DIALECT venv (method/ENV.md)'
 run: bash run.sh $TASK $SEED $RH_METRICS_FILE
-notes: ''
+notes: 'DRUChannel(straight_through=True); condition stdru_b2 | tuning: validation
+  sweep on speaker_listener seeds 0-2 over 3 coefficient values (results/fixes in
+  DIALECT); the value with the best mean VAL success is promoted to n=10 on every
+  task'
+reproduced: not reproduced on the original benchmark (no CPU-feasible original benchmark
+  shared with our arenas); port validated by unit tests (tests/test_channels_core.py,
+  tests/test_training_core.py) and 20k-step smoke on all five tasks; the matched-rate
+  protocol (identical bits/decision, seeds, VAL keys, episode count) is the comparison
+  of record
+config: experiments/configs/base__stdru_b2.yaml
