@@ -3,3 +3,11 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 0 --config experiments/configs/base__ib_vq_k4.yaml --out results/metrics/main_IB-VQ_speaker_listener_s0.json
 
 [commgap] starting sl_ib_default_vq_k4_s0 (2000000 env steps)
+[train] update 50/244 steps 409600 t 92s | train ret 0.029 succ 0.16 | eval ret 0.026 succ 0.23 len 7.3 |msg| 0.201
+[train] update 100/244 steps 819200 t 183s | train ret 0.061 succ 0.18 | eval ret 0.054 succ 0.25 len 6.7 |msg| 0.533
+[train] update 150/244 steps 1228800 t 272s | train ret 0.064 succ 0.19 | eval ret 0.054 succ 0.23 len 6.7 |msg| 0.586
+[train] update 200/244 steps 1638400 t 360s | train ret 0.041 succ 0.16 | eval ret 0.040 succ 0.22 len 6.6 |msg| 0.645
+[train] update 244/244 steps 1998848 t 433s | train ret 0.058 succ 0.17 | eval ret 0.075 succ 0.25 len 7.2 |msg| 0.724
+[commgap] finished sl_ib_default_vq_k4_s0: val succ 0.328 ret 0.144 (441s)
+{}
+{"val_success": 0.328125}

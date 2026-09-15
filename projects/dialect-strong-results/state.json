@@ -2,7 +2,7 @@
   "slug": "dialect-strong-results",
   "direction": "Reviewer read of DIALECT (ICLR 2027 target), used as the direction: What is strong \u2014 three theorems with exact validation (T1 advantage sufficiency, 47% waste at matched rate; T2 \u0398(\u03b5H) vs \u0398(\u03b5H\u00b2), measured exponents 1.08 and 2.01; T3 single \u011c-orbit under A3/A4/A9 with the exhaustive sweep showing A9 is load-bearing); statistical hygiene (n=10/20, seed-paired, t-intervals, generated tables); controls close the obvious objections (categorical straight-through arm on silence in both arenas, VQ codebooks active, dense-shaping rescues the oracle but not the discrete arms, warm-start arms D/B/E separate maintenance from discovery); the three-arena picture is informative (co-carry traces a real rate-return curve reaching the engineered point at 3 bits; which side of the channel fails depends on reward structure). What a tough reviewer will hit \u2014 the headline mission-world effect is small and shrank (+0.089 at n=10 to +0.059 at n=20, second batch n.s.); theory and experiments are loosely coupled (T1\u2013T3 characterise the optimum, nothing predicts the failure); \"emergence fails\" is not new (Hill et al.), so position as replication-with-diagnosis; no F2 cross-play and no operator study, so T3 (the most novel theorem) has no empirical leg; scale (small grids, CPU-only, 1.5\u20132.5M steps, one PPO configuration); \"NL\" is a structured-record proxy and must be said early. Read: borderline-to-accept (5\u20136) with upside if the three-arena mechanism story is the spine. Goal: continue from the controls and work towards strong results.",
   "created": "2026-09-08T03:13:53",
-  "updated": "2026-09-14T22:08:53",
+  "updated": "2026-09-14T22:37:00",
   "gates": [
     "proposal"
   ],
@@ -98,8 +98,8 @@
   ],
   "iterations": [],
   "loop": {
-    "ticks": 8,
-    "last_tick": "2026-09-14T22:08:53",
+    "ticks": 9,
+    "last_tick": "2026-09-14T22:37:00",
     "stop_reason": "proposal gate: waiting for user approve/edit/redirect"
   }
 }

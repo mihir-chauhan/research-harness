@@ -48,3 +48,20 @@ training-side change (baselines/improve phases), not by a better aligner: the or
 - Gap to oracle vs residual after the best relabelling, K = 2 / 4 / 8: 0.31 / 0.17 / 0.09 vs 0.30 / 0.27
   / 0.07. The orbit-incompatibility across seeds tracks how far self-play is from the optimum — the
   quantitative relation to test with the K = 32 point (prediction: residual → 0).
+
+## Addendum 2: switch-arm cross-play (n = 10 each)
+
+- **Slack rate, vq_k32**: self 0.956; identity 0.130; random 0.332; G 0.806; Ĝ 0.854 (recovery 0.877
+  [0.839, 0.913]); shuffled = Ĝ again. Residual under Ĝ is 0.10; the oracle-relabelling ceiling was not
+  run at K = 32 (swap search over 32! is too slow for 90 pairs) — so whether the residual reaches 0 at
+  slack rate is still open (Ĝ at K = 32 with 36 sparse cells is itself noisy: semantic Ĝ 0.835).
+- **No diversity, fixed-goal co-carry**: silence = vq_k4 = oracle ≈ 0.92, i.e. the messages have *no
+  task value*, yet identity cross-play collapses to 0.576, random 0.695, Ĝ 0.623 and even the best
+  single relabelling only reaches 0.772 (residual 0.146 [0.094, 0.217]). Receivers depend on their own
+  partner's message statistics even when those messages are worthless. **Cross-play collapse is therefore
+  not evidence of protocol content**, and part of the K = 4 residual (0.27) may be receiver over-reliance
+  rather than partition disagreement. Filed: `marginal` / `silence` cross-play modes (bead under
+  dialect-r5q) to separate the two; the teacher-forced partition diagnostic remains the other half.
+- Reading: the two switches do what T3's hypotheses say they should *not* do for an identifiable
+  protocol — with nothing to say (fixed goal) there is no orbit to align, and the collapse is a
+  receiver artefact; with slack rate the seeds are nearly relabellings of each other.

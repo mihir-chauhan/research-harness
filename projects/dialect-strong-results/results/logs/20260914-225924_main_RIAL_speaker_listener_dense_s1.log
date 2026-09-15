@@ -1,0 +1,13 @@
+# rh run | Mon Sep 14 22:59:24 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener_dense --seed 1 --config experiments/configs/base__rial_cat_k4.yaml --out results/metrics/main_RIAL_speaker_listener_dense_s1.json
+
+[commgap] starting sls_rial_default_cat_k4_s1 (2000000 env steps)
+[train] update 50/244 steps 409600 t 94s | train ret 0.152 succ 0.17 | eval ret 0.064 succ 0.12 len 6.9 |msg| 0.222
+[train] update 100/244 steps 819200 t 186s | train ret 0.122 succ 0.14 | eval ret 0.161 succ 0.17 len 6.3 |msg| 0.136
+[train] update 150/244 steps 1228800 t 272s | train ret 0.187 succ 0.16 | eval ret 0.129 succ 0.20 len 6.5 |msg| 0.213
+[train] update 200/244 steps 1638400 t 345s | train ret 0.147 succ 0.15 | eval ret 0.057 succ 0.14 len 6.9 |msg| 0.976
+[train] update 244/244 steps 1998848 t 405s | train ret 0.190 succ 0.18 | eval ret 0.201 succ 0.20 len 6.7 |msg| 1.003
+[commgap] finished sls_rial_default_cat_k4_s1: val succ 0.188 ret 0.117 (413s)
+{}
+{"val_success": 0.1875}

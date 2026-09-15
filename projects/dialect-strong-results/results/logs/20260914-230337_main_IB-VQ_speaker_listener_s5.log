@@ -1,0 +1,9 @@
+# rh run | Mon Sep 14 23:03:37 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 5 --config experiments/configs/base__ib_vq_k4.yaml --out results/metrics/main_IB-VQ_speaker_listener_s5.json
+
+[commgap] starting sl_ib_default_vq_k4_s5 (2000000 env steps)
+[train] update 50/244 steps 409600 t 81s | train ret 0.039 succ 0.17 | eval ret 0.120 succ 0.27 len 5.7 |msg| 0.205
+[train] update 100/244 steps 819200 t 150s | train ret 0.042 succ 0.17 | eval ret 0.071 succ 0.20 len 5.1 |msg| 0.407
+[train] update 150/244 steps 1228800 t 223s | train ret 0.030 succ 0.16 | eval ret 0.009 succ 0.14 len 5.8 |msg| 0.557
+[train] update 200/244 steps 1638400 t 296s | train ret 0.045 succ 0.17 | eval ret 0.005 succ 0.12 len 5.2 |msg| 0.636

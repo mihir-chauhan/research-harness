@@ -1,0 +1,17 @@
+22:42 ST-DRU speaker_listener s0 {"val_success": 0.390625}
+22:42 DRU speaker_listener s1 {"val_success": 0.21875}
+22:42 DRU speaker_listener s0 {"val_success": 0.203125}
+22:42 IB-VQ speaker_listener s0 {"val_success": 0.328125}
+22:49 ST-DRU speaker_listener s1 {"val_success": 0.1875}
+22:49 DRU speaker_listener s2 {"val_success": 0.25}
+22:50 ST-DRU speaker_listener s2 {"val_success": 0.296875}
+22:50 IB-VQ speaker_listener s1 {"val_success": 0.21875}
+22:56 DRU speaker_listener s3 {"val_success": 0.28125}
+22:56 IB-VQ speaker_listener s2 {"val_success": 0.296875}
+22:56 ST-DRU speaker_listener s3 {"val_success": 0.21875}
+22:57 IB-VQ speaker_listener s3 {"val_success": 0.34375}
+23:03 DRU speaker_listener s4 {"val_success": 0.15625}
+23:03 ST-DRU speaker_listener s4 {"val_success": 0.25}
+23:04 IB-VQ speaker_listener s4 {"val_success": 0.234375}
+23:04 DRU speaker_listener s5 {"val_success": 0.1875}
+23:09 ST-DRU speaker_listener s5 {"val_success": 0.25}

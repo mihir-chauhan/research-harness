@@ -3,3 +3,11 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 0 --config experiments/configs/base__stdru_b2.yaml --out results/metrics/main_ST-DRU_speaker_listener_s0.json
 
 [commgap] starting sl_stdru_default_stdru_b2_s0 (2000000 env steps)
+[train] update 50/244 steps 409600 t 85s | train ret 0.020 succ 0.15 | eval ret 0.043 succ 0.22 len 6.4 |msg| 0.088
+[train] update 100/244 steps 819200 t 170s | train ret 0.039 succ 0.16 | eval ret 0.029 succ 0.20 len 6.4 |msg| 0.226
+[train] update 150/244 steps 1228800 t 253s | train ret 0.040 succ 0.16 | eval ret 0.085 succ 0.28 len 7.5 |msg| 0.459
+[train] update 200/244 steps 1638400 t 335s | train ret 0.041 succ 0.16 | eval ret -0.003 succ 0.19 len 7.2 |msg| 0.992
+[train] update 244/244 steps 1998848 t 405s | train ret 0.046 succ 0.16 | eval ret 0.030 succ 0.22 len 7.1 |msg| 1.463
+[commgap] finished sl_stdru_default_stdru_b2_s0: val succ 0.391 ret 0.158 (412s)
+{}
+{"val_success": 0.390625}

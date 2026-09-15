@@ -3,3 +3,11 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 7 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_speaker_listener_s7.json
 
 [commgap] starting sl_ecc_default_vq_k4_s7 (2000000 env steps)
+[train] update 50/244 steps 409600 t 103s | train ret 0.025 succ 0.17 | eval ret -0.087 succ 0.09 len 7.5 |msg| 0.221
+[train] update 100/244 steps 819200 t 201s | train ret 0.034 succ 0.17 | eval ret -0.057 succ 0.11 len 7.5 |msg| 0.314
+[train] update 150/244 steps 1228800 t 298s | train ret 0.018 succ 0.15 | eval ret -0.070 succ 0.11 len 8.2 |msg| 0.515
+[train] update 200/244 steps 1638400 t 392s | train ret 0.031 succ 0.17 | eval ret -0.063 succ 0.12 len 7.9 |msg| 0.616
+[train] update 244/244 steps 1998848 t 480s | train ret 0.025 succ 0.16 | eval ret -0.056 succ 0.11 len 7.5 |msg| 0.632
+[commgap] finished sl_ecc_default_vq_k4_s7: val succ 0.281 ret 0.064 (489s)
+{}
+{"val_success": 0.28125}
