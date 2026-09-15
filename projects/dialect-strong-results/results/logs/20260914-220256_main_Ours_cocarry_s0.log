@@ -1,0 +1,5 @@
+# rh run | Mon Sep 14 22:02:56 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 0 --config experiments/configs/main__ours.yaml --out logs/main_xp_k4.json
+
+{"crossplay_gap_aligned": 0.2652777777777777, "crossplay_gap_unaligned": 0.6604166666666667, "recovery_fraction": 0.5983175604626709, "decoder_transfer_acc": 0.4500434813807751, "val_success": 0.8109375}

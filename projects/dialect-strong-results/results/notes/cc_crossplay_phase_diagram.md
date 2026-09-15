@@ -1,0 +1,37 @@
+# Cross-play phase diagram — tag `cc`, context `time_region`
+
+n = 10 seeds per condition; entries are off-diagonal means over ordered seed pairs on 64 held-out VAL episodes with seed-level cluster-bootstrap 95% CIs (128 probe episodes for alignment). Modes: `none` identity relabelling; `random` an independent random permutation per cell (information-free null); `global` pooled Hungarian; `global_norm` Hungarian on per-cell-normalised counts; `oracle_global` best single relabelling selected on the probe keys (ceiling, not a method); `ghat` per-cell Hungarian (Ĝ); `shuffled` Ĝ with cell labels permuted (null for context-dependence); `sem_*` white-box pairing through (cell, engineered symbol).
+
+| quantity | vq_k2 (K=2) | vq_k4 (K=4) | vq_k8 (K=8) |
+|---|---|---|---|
+| self-play | 0.672 [0.591, 0.759] | 0.811 [0.745, 0.869] | 0.892 [0.834, 0.944] |
+| none cross-play | 0.259 [0.166, 0.403] | 0.151 [0.107, 0.235] | 0.142 [0.108, 0.184] |
+| random cross-play | 0.435 [0.385, 0.488] | 0.346 [0.306, 0.385] | 0.325 [0.293, 0.355] |
+| global cross-play | 0.368 [0.296, 0.468] | 0.427 [0.341, 0.534] | 0.753 [0.635, 0.890] |
+| global_norm cross-play | 0.363 [0.292, 0.468] | 0.368 [0.277, 0.474] | 0.722 [0.601, 0.870] |
+| oracle_global cross-play | 0.371 [0.310, 0.468] | 0.537 [0.465, 0.623] | 0.819 [0.746, 0.905] |
+| ghat cross-play | 0.455 [0.371, 0.542] | 0.546 [0.468, 0.624] | 0.781 [0.688, 0.885] |
+| shuffled cross-play | 0.475 [0.412, 0.551] | 0.550 [0.481, 0.632] | 0.791 [0.705, 0.890] |
+| sem_global cross-play | 0.335 [0.248, 0.452] | 0.421 [0.335, 0.540] | 0.748 [0.622, 0.890] |
+| sem_ghat cross-play | 0.416 [0.350, 0.506] | 0.499 [0.422, 0.571] | 0.763 [0.677, 0.859] |
+| ghat recovery fraction | 0.476 [0.364, 0.609] | 0.598 [0.474, 0.698] | 0.852 [0.775, 0.934] |
+| oracle_global recovery fraction | 0.273 [0.102, 0.402] | 0.585 [0.497, 0.691] | 0.902 [0.854, 0.954] |
+| sem_ghat recovery fraction | 0.381 [0.237, 0.496] | 0.527 [0.417, 0.622] | 0.828 [0.753, 0.908] |
+| residual gap after oracle relabelling (self − oracle_global) | 0.301 [0.196, 0.392] | 0.274 [0.204, 0.324] | 0.074 [0.036, 0.107] |
+| Ĝ − G (Hungarian) | 0.088 [0.052, 0.136] (P(≤0) = 0.000) | 0.119 [0.053, 0.186] (P(≤0) = 0.000) | 0.028 [-0.012, 0.059] (P(≤0) = 0.084) |
+| Ĝ − best single relabelling | 0.084 [0.044, 0.134] (P(≤0) = 0.000) | 0.009 [-0.049, 0.058] (P(≤0) = 0.366) | -0.037 [-0.076, -0.008] (P(≤0) = 0.996) |
+| Ĝ − shuffled-cell null | -0.019 [-0.053, 0.014] (P(≤0) = 0.859) | -0.005 [-0.047, 0.037] (P(≤0) = 0.591) | -0.010 [-0.043, 0.018] (P(≤0) = 0.741) |
+| Ĝ − random-permutation null | 0.020 [-0.030, 0.074] (P(≤0) = 0.204) | 0.199 [0.127, 0.274] (P(≤0) = 0.000) | 0.456 [0.367, 0.553] (P(≤0) = 0.000) |
+| normalised G − G | -0.005 [-0.028, 0.014] (P(≤0) = 0.748) | -0.059 [-0.128, 0.009] (P(≤0) = 0.952) | -0.031 [-0.092, 0.001] (P(≤0) = 0.972) |
+
+Decoder consistency (lookup code → engineered symbol; fitted on seed A, applied to seed B's codes after Ĝ relabelling):
+
+| quantity | vq_k2 (K=2) | vq_k4 (K=4) | vq_k8 (K=8) |
+|---|---|---|---|
+| within-seed | 0.616 | 0.595 | 0.635 |
+| aligned Ĝ (B → A) | 0.462 | 0.450 | 0.534 |
+| unaligned | 0.416 | 0.282 | 0.196 |
+| majority chance | 0.426 | 0.430 | 0.412 |
+| aligned semantic Ĝ | 0.527 | 0.496 | 0.571 |
+
+P3 (snap-in) Spearman ρ(off-diagonal cross-play, min self-play of the pair): vq_k2: ghat 0.29, oracle_global 0.17; vq_k4: ghat 0.19, oracle_global 0.35; vq_k8: ghat 0.76, oracle_global 0.69
