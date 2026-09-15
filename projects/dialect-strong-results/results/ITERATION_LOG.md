@@ -24,3 +24,20 @@ only because self-play fell. Lesson: a receiver that cannot use the labelling ca
 permutation-invariant features of the message stream, so invariance to the Ĝ-orbit costs channel
 capacity; identifiability becomes trivial and useless. Three non-improving iterations (mechanism,
 tune, mechanism) → move type changes to theory.
+
+## 004 — residual decomposition proposition (theory) — refuted
+Fit of residual-after-best-relabelling on sender orbit distance and receiver dependence across 7
+populations: R² = 0.18 (pre-registered ≥ 0.8), max leave-one-out error 0.24. K = 8 decides it: a
+receiver that depends heavily on the channel (0.87) loses almost nothing when senders agree (0.80),
+so the two error sources interact instead of adding. Lesson: the residual is not a sum of a sender
+term and a receiver term; the paper can report the two diagnostics, not a bound.
+
+## Status after 4 iterations
+Non-improving streak 4 across mechanism (×2), tune and theory. Absolute Ĝ-aligned cross-play on
+co-carry at K = 4 has not moved from 0.55 by any training change; the aligner is at the
+relabelling ceiling. Remaining untried move types: regime (a second arena where DIAL emerges —
+none exists among sl/sls/bm; co-carry variants only), scale, efficiency, combine — none addresses
+the blocking criterion. Proposed pivot: the paper's claim becomes the *diagnosis* (T3 identifiability
+as the yardstick; PPO's binding-rate protocols fail it; recovery 60 % at K = 4 rising to 88 % at
+slack rate; the residual is receiver brittleness + partition disagreement; no emergence fix helps
+at matched rate except RIAL/ST-DRU on co-carry; other-play buys invariance with capacity).
