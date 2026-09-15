@@ -5,3 +5,11 @@
 [commgap] starting fv_h48d8_stdru_default_stdru_b2_s7 (2500000 env steps)
 [train] update 50/305 steps 409600 t 103s | train ret 0.339 succ 0.25 | eval ret 0.277 succ 0.14 len 44.5 |msg| 0.239
 [train] update 100/305 steps 819200 t 212s | train ret 0.666 succ 0.53 | eval ret 0.645 succ 0.45 len 35.0 |msg| 0.286
+[train] update 150/305 steps 1228800 t 318s | train ret 0.760 succ 0.60 | eval ret 0.814 succ 0.62 len 28.6 |msg| 0.279
+[train] update 200/305 steps 1638400 t 422s | train ret 0.767 succ 0.61 | eval ret 0.799 succ 0.61 len 30.9 |msg| 0.529
+[train] update 250/305 steps 2048000 t 523s | train ret 0.833 succ 0.68 | eval ret 0.758 succ 0.56 len 32.0 |msg| 0.616
+[train] update 300/305 steps 2457600 t 620s | train ret 0.857 succ 0.71 | eval ret 0.911 succ 0.70 len 28.0 |msg| 0.697
+[train] update 305/305 steps 2498560 t 630s | train ret 0.809 succ 0.66 | eval ret 0.880 succ 0.69 len 28.7 |msg| 0.753
+[commgap] finished fv_h48d8_stdru_default_stdru_b2_s7: val succ 0.781 ret 0.942 (646s)
+{}
+{"val_success": 0.78125}

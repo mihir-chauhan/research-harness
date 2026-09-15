@@ -1,0 +1,60 @@
+\begin{tabular}{llccccccc}
+\toprule
+Method & Task & crossplay\_gap\_aligned $\downarrow$ & crossplay\_gap\_unaligned $\downarrow$ & recovery\_fraction $\uparrow$ & val\_success $\uparrow$ & decoder\_transfer\_acc $\uparrow$ & bits\_per\_decision $\downarrow$ & $n$ \\
+\midrule
+RIAL & cocarry & -- & -- & -- & 0.91 $\pm$ 0.06 & -- & -- & 10 \\
+Eccles-biases & cocarry & -- & -- & -- & 0.81 $\pm$ 0.09 & -- & -- & 10 \\
+AE-ground & cocarry & -- & -- & -- & 0.46 $\pm$ 0.10 & -- & -- & 10 \\
+IB-VQ & cocarry & -- & -- & -- & 0.78 $\pm$ 0.13 & -- & -- & 10 \\
+DRU & cocarry & -- & -- & -- & 0.85 $\pm$ 0.16 & -- & -- & 10 \\
+ST-DRU & cocarry & -- & -- & -- & \underline{0.92 $\pm$ 0.12} & -- & -- & 10 \\
+Engineered & cocarry & -- & -- & -- & 0.92 $\pm$ 0.03 & -- & \textbf{1.16 $\pm$ 0.00} & 10 \\
+Silence & cocarry & -- & -- & -- & 0.62 $\pm$ 0.13 & -- & -- & 10 \\
+Oracle & cocarry & -- & -- & -- & \textbf{0.98 $\pm$ 0.01} & -- & -- & 10 \\
+Ours & cocarry & \textbf{0.27} & \textbf{0.66} & \textbf{0.60} & 0.81 $\pm$ 0.11 & \textbf{0.45} & -- & 1/10 \\
+\midrule
+RIAL & speaker\_listener & -- & -- & -- & 0.20 $\pm$ 0.05 & -- & -- & 10 \\
+Eccles-biases & speaker\_listener & -- & -- & -- & 0.22 $\pm$ 0.04 & -- & -- & 10 \\
+AE-ground & speaker\_listener & -- & -- & -- & 0.24 $\pm$ 0.10 & -- & -- & 10 \\
+IB-VQ & speaker\_listener & -- & -- & -- & 0.26 $\pm$ 0.06 & -- & -- & 10 \\
+DRU & speaker\_listener & -- & -- & -- & 0.21 $\pm$ 0.05 & -- & -- & 10 \\
+ST-DRU & speaker\_listener & -- & -- & -- & 0.25 $\pm$ 0.06 & -- & -- & 10 \\
+Engineered & speaker\_listener & -- & -- & -- & \textbf{0.75 $\pm$ 0.03} & -- & \textbf{1.29 $\pm$ 0.00} & 10 \\
+Silence & speaker\_listener & -- & -- & -- & 0.23 $\pm$ 0.04 & -- & -- & 10 \\
+Oracle & speaker\_listener & -- & -- & -- & \underline{0.47 $\pm$ 0.13} & -- & -- & 10 \\
+Ours & speaker\_listener & -- & -- & -- & 0.24 $\pm$ 0.07 & -- & -- & 10 \\
+\midrule
+RIAL & speaker\_listener\_dense & -- & -- & -- & 0.23 $\pm$ 0.06 & -- & -- & 10 \\
+Eccles-biases & speaker\_listener\_dense & -- & -- & -- & 0.30 $\pm$ 0.05 & -- & -- & 10 \\
+AE-ground & speaker\_listener\_dense & -- & -- & -- & 0.28 $\pm$ 0.13 & -- & -- & 10 \\
+IB-VQ & speaker\_listener\_dense & -- & -- & -- & 0.28 $\pm$ 0.06 & -- & -- & 10 \\
+DRU & speaker\_listener\_dense & -- & -- & -- & 0.24 $\pm$ 0.03 & -- & -- & 10 \\
+ST-DRU & speaker\_listener\_dense & -- & -- & -- & 0.23 $\pm$ 0.05 & -- & -- & 10 \\
+Engineered & speaker\_listener\_dense & -- & -- & -- & \textbf{0.78 $\pm$ 0.02} & -- & \textbf{1.29 $\pm$ 0.00} & 10 \\
+Silence & speaker\_listener\_dense & -- & -- & -- & 0.21 $\pm$ 0.04 & -- & -- & 10 \\
+Oracle & speaker\_listener\_dense & -- & -- & -- & \underline{0.75 $\pm$ 0.04} & -- & -- & 10 \\
+Ours & speaker\_listener\_dense & -- & -- & -- & 0.32 $\pm$ 0.05 & -- & -- & 10 \\
+\midrule
+RIAL & bimanual & -- & -- & -- & 0.33 $\pm$ 0.06 & -- & -- & 10 \\
+Eccles-biases & bimanual & -- & -- & -- & 0.47 $\pm$ 0.12 & -- & -- & 10 \\
+AE-ground & bimanual & -- & -- & -- & 0.33 $\pm$ 0.06 & -- & -- & 10 \\
+IB-VQ & bimanual & -- & -- & -- & 0.38 $\pm$ 0.11 & -- & -- & 10 \\
+DRU & bimanual & -- & -- & -- & 0.47 $\pm$ 0.19 & -- & -- & 10 \\
+ST-DRU & bimanual & -- & -- & -- & 0.43 $\pm$ 0.16 & -- & -- & 10 \\
+Engineered & bimanual & -- & -- & -- & \textbf{0.97 $\pm$ 0.08} & -- & \textbf{1.29 $\pm$ 0.00} & 10 \\
+Silence & bimanual & -- & -- & -- & 0.28 $\pm$ 0.06 & -- & -- & 10 \\
+Oracle & bimanual & -- & -- & -- & \underline{0.77 $\pm$ 0.20} & -- & -- & 10 \\
+Ours & bimanual & -- & -- & -- & 0.44 $\pm$ 0.12 & -- & -- & 10 \\
+\midrule
+RIAL & mission\_fv\_h48d8 & -- & -- & -- & 0.68 $\pm$ 0.06 & -- & -- & 10 \\
+Eccles-biases & mission\_fv\_h48d8 & -- & -- & -- & 0.57 $\pm$ 0.04 & -- & -- & 10 \\
+AE-ground & mission\_fv\_h48d8 & -- & -- & -- & 0.68 $\pm$ 0.07 & -- & -- & 10 \\
+IB-VQ & mission\_fv\_h48d8 & -- & -- & -- & 0.68 $\pm$ 0.06 & -- & -- & 10 \\
+DRU & mission\_fv\_h48d8 & -- & -- & -- & 0.68 $\pm$ 0.06 & -- & -- & 10 \\
+ST-DRU & mission\_fv\_h48d8 & -- & -- & -- & \underline{0.74 $\pm$ 0.06} & -- & -- & 10 \\
+Engineered & mission\_fv\_h48d8 & -- & -- & -- & \textbf{0.77 $\pm$ 0.06} & -- & -- & 10 \\
+Silence & mission\_fv\_h48d8 & -- & -- & -- & 0.68 $\pm$ 0.05 & -- & -- & 10 \\
+Oracle & mission\_fv\_h48d8 & -- & -- & -- & 0.69 $\pm$ 0.06 & -- & -- & 10 \\
+Ours & mission\_fv\_h48d8 & -- & -- & -- & 0.71 $\pm$ 0.06 & -- & -- & 10 \\
+\bottomrule
+\end{tabular}

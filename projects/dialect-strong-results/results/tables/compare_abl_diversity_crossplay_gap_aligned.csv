@@ -1,0 +1,2 @@
+task,ref,name,metric,ref_mean,mean,delta,n_ref,n,welch_p,paired_p,cohen_d
+cocarry,Ours,Ours-fixed-goal,crossplay_gap_aligned,0.2652777777777777,0.2944444444444445,-0.029166666666666785,1,1,,,

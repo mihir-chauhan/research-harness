@@ -1,0 +1,9 @@
+task,ref,name,metric,ref_mean,mean,delta,n_ref,n,welch_p,paired_p,cohen_d
+cocarry,Ours,Ours-align-global,crossplay_gap_aligned,0.2652777777777777,0.38402777777777775,-0.11875000000000002,1,1,,,
+cocarry,Ours,Ours-align-global_norm,crossplay_gap_aligned,0.2652777777777777,0.4425347222222222,-0.17725694444444445,1,1,,,
+cocarry,Ours,Ours-align-none,crossplay_gap_aligned,0.2652777777777777,0.6604166666666667,-0.39513888888888893,1,1,,,
+cocarry,Ours,Ours-align-oracle_global,crossplay_gap_aligned,0.2652777777777777,0.2739583333333333,-0.00868055555555558,1,1,,,
+cocarry,Ours,Ours-align-random,crossplay_gap_aligned,0.2652777777777777,0.4645833333333333,-0.19930555555555557,1,1,,,
+cocarry,Ours,Ours-align-sem_ghat,crossplay_gap_aligned,0.2652777777777777,0.3121527777777778,-0.046875000000000056,1,1,,,
+cocarry,Ours,Ours-align-sem_global,crossplay_gap_aligned,0.2652777777777777,0.3902777777777778,-0.12500000000000006,1,1,,,
+cocarry,Ours,Ours-align-shuffled,crossplay_gap_aligned,0.2652777777777777,0.26059027777777777,0.004687499999999956,1,1,,,

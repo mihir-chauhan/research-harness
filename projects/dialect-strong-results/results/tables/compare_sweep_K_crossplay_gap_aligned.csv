@@ -1,0 +1,5 @@
+task,ref,name,metric,ref_mean,mean,delta,n_ref,n,welch_p,paired_p,cohen_d
+cocarry,Ours,Ours-K2,crossplay_gap_aligned,0.2652777777777777,0.21649305555555554,0.04878472222222219,1,1,,,
+cocarry,Ours,Ours-K32,crossplay_gap_aligned,0.2652777777777777,0.10190972222222228,0.16336805555555545,1,1,,,
+cocarry,Ours,Ours-K4,crossplay_gap_aligned,0.2652777777777777,0.2652777777777777,0.0,1,1,,,
+cocarry,Ours,Ours-K8,crossplay_gap_aligned,0.2652777777777777,0.11111111111111116,0.15416666666666656,1,1,,,
