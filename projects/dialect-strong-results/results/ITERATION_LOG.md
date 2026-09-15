@@ -10,3 +10,8 @@ p < 0.05; silence ≥ 0.40) not met → discarded. What we learned: receivers ke
 estimation onto the channel even when the message is absent a quarter of the time; the brittleness is
 to *foreign code semantics*, not to missing messages. Next: dose-response at 0.5 (cheap), then
 population exposure (train against other seeds' senders).
+
+## 002 — message dropout 0.5 (tune, dose-response) — worse
+Ĝ-aligned gap 0.265 → 0.183 (paired p = 0.12) but self-play 0.811 → 0.677 (p = 0.035) and absolute
+Ĝ cross-play 0.546 → 0.493; silence control 0.125 → 0.226. Lesson: absence training does not buy
+robustness to foreign codes; it buys less use of the channel. Dropout is closed as a direction.

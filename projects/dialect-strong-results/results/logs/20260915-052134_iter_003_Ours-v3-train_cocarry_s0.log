@@ -5,3 +5,4 @@
 [commgap] starting cc_op50_default_vq_k4_s0 (1500000 env steps)
 [train] update 50/183 steps 409600 t 77s | train ret 0.607 succ 0.66 | eval ret 0.152 succ 0.38 len 30.0 |msg| 0.584
 [train] update 100/183 steps 819200 t 151s | train ret 1.000 succ 0.87 | eval ret 0.577 succ 0.59 len 23.0 |msg| 0.716
+[train] update 150/183 steps 1228800 t 218s | train ret 1.080 succ 0.92 | eval ret 0.624 succ 0.61 len 21.8 |msg| 0.723
