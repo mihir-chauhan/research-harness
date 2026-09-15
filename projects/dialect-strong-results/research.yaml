@@ -119,6 +119,7 @@ baselines:
   config: experiments/configs/base__dru_b2.yaml
   tuning: none (2 bits = matched rate)
   registry_name: DRU
+  full_name: DRU
 - name: ST-DRU
   year: 2022
   paper: '2204.05669'
@@ -126,6 +127,7 @@ baselines:
   config: experiments/configs/base__stdru_b2.yaml
   tuning: none
   registry_name: ST-DRU
+  full_name: ST-DRU
 - name: RIAL
   year: 2016
   paper: '1605.06676'
@@ -133,27 +135,31 @@ baselines:
   config: experiments/configs/base__rial_cat_k4.yaml
   tuning: none
   registry_name: RIAL
-- name: Positive signalling + listening biases
+  full_name: RIAL
+- name: Eccles-biases
   year: 2019
   paper: '1912.05676'
   source: in-repo flags aux_pos_signal/aux_pos_listen
   config: experiments/configs/base__eccles_vq_k4.yaml
   tuning: λ ∈ {0.01, 0.1, 1.0} on speaker_listener seeds 0-2 → 0.01
   registry_name: Eccles-biases
-- name: Autoencoder-grounded communication
+  full_name: Positive signalling + listening biases
+- name: AE-ground
   year: 2021
   paper: '2110.15349'
   source: in-repo flags ae_ground + detach_msg_grad
   config: experiments/configs/base__ae_vq_k4.yaml
   tuning: λ ∈ {0.1, 1, 10} → 1.0
   registry_name: AE-ground
-- name: IB + VQ bandwidth-efficient MARL
+  full_name: Autoencoder-grounded communication
+- name: IB-VQ
   year: 2026
   paper: '2602.02035'
   source: in-repo flag ib_coef on the VQ soft assignment
   config: experiments/configs/base__ib_vq_k4.yaml
   tuning: λ ∈ {0.001, 0.01, 0.1} → 0.001
   registry_name: IB-VQ
+  full_name: IB + VQ bandwidth-efficient MARL
 - name: Reference arms
   year: 2026
   source: 'in-repo: Engineered (receiver-only, engineered sender), Oracle (full observation), Silence (no channel)'
@@ -164,32 +170,47 @@ baselines:
   source: in-repo (macrlwlc/analysis/arena_crossplay.py)
   note: P2 contrast and nulls for the cross-play champion; group abl_alignment
 ablations:
-- name: Ours w/o alignment (identity)
-  removes: ghat_alignment
+- name: Ours-align-none
+  removes: ghat_alignment (identity relabelling)
   group: abl_alignment
-- name: Ours w/o per-context alignment (global G)
-  removes: per-cell permutations
+- name: Ours-align-global
+  removes: per-cell permutations (one pooled Hungarian G)
   group: abl_alignment
-- name: Ours w/ normalised global G
-  removes: cell weighting
+- name: Ours-align-global_norm
+  removes: cell weighting (Hungarian on per-cell-normalised counts)
   group: abl_alignment
-- name: Ours w/ semantic pairing (sem_ghat / sem_global)
-  removes: time pairing
+- name: Ours-align-sem_ghat
+  removes: time pairing (white-box semantic pairing, per cell)
   group: abl_alignment
-- name: Best single relabelling (oracle ceiling)
-  removes: count-based solver
+- name: Ours-align-sem_global
+  removes: time pairing + per-cell (semantic pairing, one permutation)
   group: abl_alignment
-- name: 'Nulls: shuffled cells, random permutations'
-  removes: information in the alignment
+- name: Ours-align-oracle_global
+  removes: count-based solver (probe-selected best single relabelling; ceiling)
   group: abl_alignment
-- name: Codebook size sweep K in {2,4,8,32}
-  removes: —
+- name: Ours-align-shuffled
+  removes: cell identity (Ĝ on permuted cells; null)
+  group: abl_alignment
+- name: Ours-align-random
+  removes: all alignment information (random permutation per cell; null)
+  group: abl_alignment
+- name: Ours-K2
+  removes: — (rate sweep K=2)
   group: sweep_K
-- name: Fixed-goal co-carry (no diversity)
-  removes: task diversity
+- name: Ours-K4
+  removes: — (rate sweep K=4)
+  group: sweep_K
+- name: Ours-K8
+  removes: — (rate sweep K=8)
+  group: sweep_K
+- name: Ours-K32
+  removes: — (rate sweep K=32)
+  group: sweep_K
+- name: Ours-fixed-goal
+  removes: task diversity (fixed-goal co-carry)
   group: abl_diversity
-- name: Time-only public context
-  removes: object-region context
+- name: Ours-context-time
+  removes: object-region context (time buckets only)
   group: abl_context
 ambition:
   target_tier: 4

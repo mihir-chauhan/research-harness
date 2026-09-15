@@ -1,4 +1,4 @@
-name: RIAL (Foerster et al.)
+name: RIAL
 repo: https://github.com/iassael/learning-to-communicate
 commit: 5693d23 (DIALECT in-repo port; reference repo not cloned)
 paper: '1605.06676'
@@ -23,3 +23,4 @@ reproduced: not reproduced on the original benchmark (no CPU-feasible original b
   protocol (identical bits/decision, seeds, VAL keys, episode count) is the comparison
   of record
 config: experiments/configs/base__rial_cat_k4.yaml
+full_name: RIAL (Foerster et al.)

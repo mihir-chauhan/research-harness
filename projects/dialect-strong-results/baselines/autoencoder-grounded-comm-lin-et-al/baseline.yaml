@@ -1,4 +1,4 @@
-name: Autoencoder-grounded comm (Lin et al.)
+name: AE-ground
 repo: https://github.com/ToruOwO/marl-ae-comm
 commit: 5693d23 (DIALECT in-repo port; reference repo not cloned)
 paper: '2110.15349'
@@ -23,3 +23,4 @@ reproduced: not reproduced on the original benchmark (no CPU-feasible original b
   protocol (identical bits/decision, seeds, VAL keys, episode count) is the comparison
   of record
 config: experiments/configs/base__ae_vq_k4.yaml
+full_name: Autoencoder-grounded comm (Lin et al.)

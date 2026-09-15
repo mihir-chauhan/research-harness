@@ -1,4 +1,4 @@
-name: IB + VQ (Farooq & Iqbal)
+name: IB-VQ
 repo: ''
 commit: 5693d23 (DIALECT in-repo port; reference repo not cloned)
 paper: '2602.02035'
@@ -23,3 +23,4 @@ reproduced: not reproduced on the original benchmark (no CPU-feasible original b
   protocol (identical bits/decision, seeds, VAL keys, episode count) is the comparison
   of record
 config: experiments/configs/base__ib_vq_k4.yaml
+full_name: IB + VQ (Farooq & Iqbal)
