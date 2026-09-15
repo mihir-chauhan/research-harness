@@ -1,0 +1,12 @@
+# rh run | Tue Sep 15 00:02:47 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 6 --config experiments/configs/base__ae_vq_k4.yaml --out results/metrics/main_AE-ground_bimanual_s6.json
+
+[commgap] starting bm_ae_default_vq_k4_s6 (1500000 env steps)
+[train] update 50/183 steps 409600 t 72s | train ret -0.094 succ 0.07 | eval ret 0.214 succ 0.22 len 14.4 |msg| 0.309
+[train] update 100/183 steps 819200 t 145s | train ret 0.502 succ 0.34 | eval ret 0.124 succ 0.17 len 15.2 |msg| 0.483
+[train] update 150/183 steps 1228800 t 217s | train ret 0.536 succ 0.33 | eval ret 0.539 succ 0.31 len 5.4 |msg| 0.404
+[train] update 183/183 steps 1499136 t 265s | train ret 0.559 succ 0.34 | eval ret 0.555 succ 0.31 len 4.8 |msg| 0.411
+[commgap] finished bm_ae_default_vq_k4_s6: val succ 0.359 ret 0.592 (273s)
+{}
+{"val_success": 0.359375}

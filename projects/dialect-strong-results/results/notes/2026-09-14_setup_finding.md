@@ -79,3 +79,20 @@ Comm-trained receivers score far below the silence-trained arm when the message 
 at K = 4): they have off-loaded state estimation onto the channel. The relabelling residual therefore mixes
 two things — partition disagreement between senders and receiver brittleness — and the teacher-forced
 partition diagnostic (`--partition`, in flight for all five studies) is what separates them.
+
+## Addendum 4 (2026-09-15): partition agreement (teacher-forced, message-blind senders on identical states)
+
+| | K=2 | K=4 | K=8 | K=32 | fixed-goal K=4 |
+|---|---|---|---|---|---|
+| cross-seed NMI | 0.076 | 0.189 | 0.253 | 0.350 | 0.095 |
+| best-relabelling agreement | 0.722 | 0.634 | 0.619 | 0.502 | 0.694 |
+| within-run ceiling (real vs blind) | 0.932 | 0.771 | 0.740 | 0.621 | 0.963 |
+| chance-adjusted agreement | 0.51 | 0.74 | 0.80 | 0.80 | 0.62 |
+
+Sender partitions agree, up to a relabelling, on 74 % of the achievable steps at K = 4 and 80 % at K = 8
+and K = 32; only K = 2 (0.51) and the fixed goal (0.62) are markedly lower. Partition disagreement
+therefore rises K = 2 → 4 → 8 but cannot by itself explain the drop in the cross-play residual from
+0.27 (K = 4) to 0.07 (K = 8): most of the K = 4 residual is receiver brittleness (a receiver trained
+against one sender fails on codes that agree with its partner's 74 % of the time), which shrinks with a
+richer code. Caveat: the within-run ceiling itself falls with K (0.93 → 0.62), i.e. senders at larger
+K condition heavily on the incoming message, so the message-blind comparison is noisier there.

@@ -1,0 +1,13 @@
+# rh run | Mon Sep 14 23:51:49 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener_dense --seed 7 --config experiments/configs/base__dru_b2.yaml --out results/metrics/main_DRU_speaker_listener_dense_s7.json
+
+[commgap] starting sls_dru_default_dru_b2_s7 (2000000 env steps)
+[train] update 50/244 steps 409600 t 77s | train ret 0.163 succ 0.16 | eval ret 0.095 succ 0.19 len 6.9 |msg| 0.398
+[train] update 100/244 steps 819200 t 150s | train ret 0.171 succ 0.17 | eval ret 0.013 succ 0.16 len 6.1 |msg| 0.897
+[train] update 150/244 steps 1228800 t 224s | train ret 0.172 succ 0.17 | eval ret 0.080 succ 0.19 len 6.1 |msg| 1.438
+[train] update 200/244 steps 1638400 t 297s | train ret 0.148 succ 0.15 | eval ret 0.052 succ 0.12 len 5.9 |msg| 1.799
+[train] update 244/244 steps 1998848 t 358s | train ret 0.133 succ 0.14 | eval ret 0.094 succ 0.19 len 5.8 |msg| 2.558
+[commgap] finished sls_dru_default_dru_b2_s7: val succ 0.250 ret 0.149 (365s)
+{}
+{"val_success": 0.25}

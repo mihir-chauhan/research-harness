@@ -3,3 +3,10 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 0 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_bimanual_s0.json
 
 [commgap] starting bm_ecc_default_vq_k4_s0 (1500000 env steps)
+[train] update 50/183 steps 409600 t 84s | train ret -0.024 succ 0.11 | eval ret 0.149 succ 0.23 len 18.0 |msg| 0.410
+[train] update 100/183 steps 819200 t 170s | train ret 0.506 succ 0.34 | eval ret 0.183 succ 0.19 len 13.5 |msg| 0.615
+[train] update 150/183 steps 1228800 t 247s | train ret 0.519 succ 0.32 | eval ret 0.553 succ 0.33 len 5.0 |msg| 0.654
+[train] update 183/183 steps 1499136 t 298s | train ret 0.555 succ 0.34 | eval ret 0.557 succ 0.33 len 4.8 |msg| 0.680
+[commgap] finished bm_ecc_default_vq_k4_s0: val succ 0.359 ret 0.594 (306s)
+{}
+{"val_success": 0.359375}

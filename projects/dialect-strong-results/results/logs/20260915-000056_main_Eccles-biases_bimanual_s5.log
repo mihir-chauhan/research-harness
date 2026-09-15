@@ -1,0 +1,12 @@
+# rh run | Tue Sep 15 00:00:56 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 5 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_bimanual_s5.json
+
+[commgap] starting bm_ecc_default_vq_k4_s5 (1500000 env steps)
+[train] update 50/183 steps 409600 t 86s | train ret -0.022 succ 0.12 | eval ret 0.037 succ 0.12 len 16.4 |msg| 0.303
+[train] update 100/183 steps 819200 t 166s | train ret 0.503 succ 0.34 | eval ret 0.101 succ 0.14 len 13.8 |msg| 0.590
+[train] update 150/183 steps 1228800 t 245s | train ret 0.560 succ 0.35 | eval ret 0.491 succ 0.28 len 4.7 |msg| 0.642
+[train] update 183/183 steps 1499136 t 299s | train ret 0.562 succ 0.35 | eval ret 0.497 succ 0.28 len 4.4 |msg| 0.651
+[commgap] finished bm_ecc_default_vq_k4_s5: val succ 0.359 ret 0.594 (308s)
+{}
+{"val_success": 0.359375}

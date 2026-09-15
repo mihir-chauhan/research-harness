@@ -47,7 +47,11 @@ def run_train(task, seed, cfg, limit):
         tag, out = f"smoke_{tag}", "results/smoke"
     cond = cfg["condition"]
     env = os.environ | {"JAX_PLATFORMS": "cpu"}
-    if cond == "engineered":
+    if cond == "engineered" and arena == "mission":
+        # the mission world's engineered comparator is the structured-record scripted sender
+        cond = "nl_scripted"
+        cmd = [PY, "scripts/scripted_probe.py", "--seeds", str(seed), "--total-env-steps", str(steps), "--tag", tag, "--out", out]
+    elif cond == "engineered":
         cmd = [PY, "scripts/engineered_probe.py", "--arena", arena, "--seeds", str(seed), "--total-env-steps", str(steps), "--tag", tag, "--out", out]
     else:
         cmd = [PY, "-m", "macrlwlc.training.baselines", "--envs", "default", "--conditions", cond, "--seeds", str(seed),

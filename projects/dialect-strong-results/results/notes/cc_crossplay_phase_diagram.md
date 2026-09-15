@@ -52,3 +52,13 @@ Companion table for `ccfix_vq_k4` (same tag conventions):
 | sem_global cross-play | 0.589 [0.482, 0.692] |
 | sem_ghat cross-play | 0.623 [0.529, 0.719] |
 | residual gap after oracle relabelling | 0.146 [0.094, 0.217] |
+
+Partition agreement (message-blind senders on identical states; chance-adjusted = (agreement − 1/K) / (ceiling − 1/K)):
+
+| quantity | vq_k2 (K=2) | vq_k4 (K=4) | vq_k8 (K=8) | vq_k32 (K=32) |
+|---|---|---|---|---|
+| cross-seed NMI | 0.076 [0.038, 0.115] | 0.189 [0.161, 0.218] | 0.253 [0.231, 0.276] | 0.350 [0.325, 0.377] |
+| best-relabelling agreement | 0.722 [0.652, 0.795] | 0.634 [0.578, 0.692] | 0.619 [0.582, 0.668] | 0.502 [0.471, 0.534] |
+| within-run ceiling (real vs blind) | 0.932 | 0.771 | 0.740 | 0.621 |
+| chance (1/K) | 0.500 | 0.250 | 0.125 | 0.031 |
+| chance-adjusted agreement | 0.51 | 0.74 | 0.80 | 0.80 |

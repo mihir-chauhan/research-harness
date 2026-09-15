@@ -5,3 +5,9 @@
 [commgap] starting sls_dru_default_dru_b2_s4 (2000000 env steps)
 [train] update 50/244 steps 409600 t 71s | train ret 0.174 succ 0.17 | eval ret 0.290 succ 0.27 len 5.8 |msg| 0.554
 [train] update 100/244 steps 819200 t 142s | train ret 0.162 succ 0.16 | eval ret 0.241 succ 0.25 len 5.8 |msg| 1.136
+[train] update 150/244 steps 1228800 t 214s | train ret 0.173 succ 0.17 | eval ret 0.244 succ 0.23 len 5.9 |msg| 2.134
+[train] update 200/244 steps 1638400 t 290s | train ret 0.170 succ 0.16 | eval ret 0.212 succ 0.22 len 6.4 |msg| 3.571
+[train] update 244/244 steps 1998848 t 352s | train ret 0.158 succ 0.15 | eval ret 0.243 succ 0.22 len 6.1 |msg| 4.562
+[commgap] finished sls_dru_default_dru_b2_s4: val succ 0.266 ret 0.196 (359s)
+{}
+{"val_success": 0.265625}

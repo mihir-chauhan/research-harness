@@ -6,3 +6,8 @@
 [train] update 50/244 steps 409600 t 72s | train ret 0.138 succ 0.16 | eval ret 0.217 succ 0.20 len 6.4 |msg| 0.282
 [train] update 100/244 steps 819200 t 143s | train ret 0.143 succ 0.14 | eval ret 0.130 succ 0.14 len 6.1 |msg| 0.602
 [train] update 150/244 steps 1228800 t 211s | train ret 0.162 succ 0.16 | eval ret 0.266 succ 0.25 len 6.9 |msg| 0.784
+[train] update 200/244 steps 1638400 t 283s | train ret 0.158 succ 0.16 | eval ret 0.162 succ 0.19 len 6.7 |msg| 1.455
+[train] update 244/244 steps 1998848 t 350s | train ret 0.172 succ 0.16 | eval ret 0.097 succ 0.14 len 7.1 |msg| 2.218
+[commgap] finished sls_stdru_default_stdru_b2_s3: val succ 0.219 ret 0.131 (358s)
+{}
+{"val_success": 0.21875}

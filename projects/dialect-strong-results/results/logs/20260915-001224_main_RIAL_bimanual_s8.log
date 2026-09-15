@@ -1,0 +1,7 @@
+# rh run | Tue Sep 15 00:12:24 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 8 --config experiments/configs/base__rial_cat_k4.yaml --out results/metrics/main_RIAL_bimanual_s8.json
+
+[commgap] starting bm_rial_default_cat_k4_s8 (1500000 env steps)
+[train] update 50/183 steps 409600 t 73s | train ret -0.036 succ 0.10 | eval ret -0.097 succ 0.23 len 18.4 |msg| 0.478
+[train] update 100/183 steps 819200 t 142s | train ret 0.430 succ 0.31 | eval ret 0.104 succ 0.19 len 16.1 |msg| 0.586

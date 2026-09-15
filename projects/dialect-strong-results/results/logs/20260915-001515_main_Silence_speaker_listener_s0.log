@@ -1,0 +1,6 @@
+# rh run | Tue Sep 15 00:15:15 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 0 --config experiments/configs/ref__silence.yaml --out results/metrics/main_Silence_speaker_listener_s0.json
+
+{}
+{"val_success": 0.21875}

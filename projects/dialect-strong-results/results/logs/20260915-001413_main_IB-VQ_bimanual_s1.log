@@ -1,0 +1,6 @@
+# rh run | Tue Sep 15 00:14:13 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 1 --config experiments/configs/base__ib_vq_k4.yaml --out results/metrics/main_IB-VQ_bimanual_s1.json
+
+[commgap] starting bm_ib_default_vq_k4_s1 (1500000 env steps)
+[train] update 50/183 steps 409600 t 73s | train ret 0.140 succ 0.19 | eval ret 0.248 succ 0.28 len 14.6 |msg| 0.422

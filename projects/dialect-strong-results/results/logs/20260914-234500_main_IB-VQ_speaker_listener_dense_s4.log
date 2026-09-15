@@ -1,0 +1,13 @@
+# rh run | Mon Sep 14 23:45:00 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener_dense --seed 4 --config experiments/configs/base__ib_vq_k4.yaml --out results/metrics/main_IB-VQ_speaker_listener_dense_s4.json
+
+[commgap] starting sls_ib_default_vq_k4_s4 (2000000 env steps)
+[train] update 50/244 steps 409600 t 74s | train ret 0.153 succ 0.17 | eval ret 0.232 succ 0.23 len 6.6 |msg| 0.457
+[train] update 100/244 steps 819200 t 147s | train ret 0.187 succ 0.18 | eval ret 0.143 succ 0.19 len 7.2 |msg| 0.554
+[train] update 150/244 steps 1228800 t 220s | train ret 0.171 succ 0.16 | eval ret 0.168 succ 0.19 len 7.2 |msg| 0.638
+[train] update 200/244 steps 1638400 t 294s | train ret 0.223 succ 0.19 | eval ret 0.283 succ 0.27 len 6.0 |msg| 0.680
+[train] update 244/244 steps 1998848 t 360s | train ret 0.235 succ 0.21 | eval ret 0.331 succ 0.30 len 6.1 |msg| 0.728
+[commgap] finished sls_ib_default_vq_k4_s4: val succ 0.359 ret 0.274 (368s)
+{}
+{"val_success": 0.359375}

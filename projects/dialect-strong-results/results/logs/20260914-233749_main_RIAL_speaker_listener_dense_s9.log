@@ -7,3 +7,7 @@
 [train] update 100/244 steps 819200 t 151s | train ret 0.143 succ 0.15 | eval ret 0.059 succ 0.14 len 6.0 |msg| 1.132
 [train] update 150/244 steps 1228800 t 224s | train ret 0.176 succ 0.17 | eval ret 0.080 succ 0.17 len 6.3 |msg| 0.898
 [train] update 200/244 steps 1638400 t 296s | train ret 0.148 succ 0.15 | eval ret 0.114 succ 0.19 len 6.2 |msg| 1.197
+[train] update 244/244 steps 1998848 t 362s | train ret 0.145 succ 0.14 | eval ret 0.114 succ 0.19 len 6.3 |msg| 0.660
+[commgap] finished sls_rial_default_cat_k4_s9: val succ 0.234 ret 0.163 (370s)
+{}
+{"val_success": 0.234375}

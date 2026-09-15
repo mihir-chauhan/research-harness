@@ -1,0 +1,30 @@
+00:15 Engineered speaker_listener s0 {"val_success": 0.71875, "bits_per_decision": 1.292481250360578}
+00:15 Ours speaker_listener s0 {"val_success": 0.171875}
+00:15 Silence speaker_listener s0 {"val_success": 0.21875}
+00:15 Oracle speaker_listener s0 {"val_success": 0.5}
+00:15 Ours speaker_listener s1 {"val_success": 0.28125}
+00:15 Engineered speaker_listener s1 {"val_success": 0.75, "bits_per_decision": 1.292481250360578}
+00:15 Oracle speaker_listener s1 {"val_success": 0.46875}
+00:15 Silence speaker_listener s1 {"val_success": 0.21875}
+00:15 Ours speaker_listener s2 {"val_success": 0.34375}
+00:15 Engineered speaker_listener s2 {"val_success": 0.71875, "bits_per_decision": 1.292481250360578}
+00:15 Oracle speaker_listener s2 {"val_success": 0.609375}
+00:15 Silence speaker_listener s2 {"val_success": 0.203125}
+00:15 Ours speaker_listener s3 {"val_success": 0.1875}
+00:15 Engineered speaker_listener s3 {"val_success": 0.765625, "bits_per_decision": 1.292481250360578}
+00:15 Oracle speaker_listener s3 {"val_success": 0.484375}
+00:15 Silence speaker_listener s3 {"val_success": 0.296875}
+00:15 Ours speaker_listener s4 {"val_success": 0.140625}
+00:15 Engineered speaker_listener s4 {"val_success": 0.765625, "bits_per_decision": 1.292481250360578}
+00:15 Oracle speaker_listener s4 {"val_success": 0.453125}
+00:15 Silence speaker_listener s4 {"val_success": 0.15625}
+00:15 Ours speaker_listener s5 {"val_success": 0.21875}
+00:15 Engineered speaker_listener s5 {"val_success": 0.71875, "bits_per_decision": 1.292481250360578}
+00:15 Silence speaker_listener s5 {"val_success": 0.21875}
+00:15 Oracle speaker_listener s5 {"val_success": 0.28125}
+00:15 Ours speaker_listener s6 {"val_success": 0.21875}
+00:15 Engineered speaker_listener s6 {"val_success": 0.75, "bits_per_decision": 1.292481250360578}
+00:15 Silence speaker_listener s6 {"val_success": 0.28125}
+00:15 Oracle speaker_listener s6 {"val_success": 0.6875}
+00:16 Engineered speaker_listener s7 {"val_success": 0.71875, "bits_per_decision": 1.292481250360578}
+00:16 Ours speaker_listener s7 {"val_success": 0.265625}
