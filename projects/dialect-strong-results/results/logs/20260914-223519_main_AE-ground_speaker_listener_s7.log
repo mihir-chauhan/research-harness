@@ -1,0 +1,6 @@
+# rh run | Mon Sep 14 22:35:19 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 7 --config experiments/configs/base__ae_vq_k4.yaml --out results/metrics/main_AE-ground_speaker_listener_s7.json
+
+[commgap] starting sl_ae_default_vq_k4_s7 (2000000 env steps)
+[train] update 50/244 steps 409600 t 75s | train ret 0.046 succ 0.18 | eval ret 0.036 succ 0.23 len 7.6 |msg| 0.382

@@ -3,3 +3,11 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 1 --config experiments/configs/base__ae_vq_k4.yaml --out results/metrics/main_AE-ground_speaker_listener_s1.json
 
 [commgap] starting sl_ae_default_vq_k4_s1 (2000000 env steps)
+[train] update 50/244 steps 409600 t 96s | train ret 0.029 succ 0.16 | eval ret -0.008 succ 0.16 len 6.7 |msg| 0.425
+[train] update 100/244 steps 819200 t 189s | train ret 0.053 succ 0.18 | eval ret -0.034 succ 0.11 len 6.4 |msg| 0.455
+[train] update 150/244 steps 1228800 t 282s | train ret 0.071 succ 0.19 | eval ret 0.022 succ 0.19 len 5.9 |msg| 0.474
+[train] update 200/244 steps 1638400 t 369s | train ret 0.114 succ 0.24 | eval ret 0.125 succ 0.31 len 6.3 |msg| 0.454
+[train] update 244/244 steps 1998848 t 432s | train ret 0.248 succ 0.36 | eval ret 0.186 succ 0.30 len 4.8 |msg| 0.467
+[commgap] finished sl_ae_default_vq_k4_s1: val succ 0.453 ret 0.268 (440s)
+{}
+{"val_success": 0.453125}

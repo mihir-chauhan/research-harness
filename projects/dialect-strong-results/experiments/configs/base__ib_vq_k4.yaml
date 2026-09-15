@@ -1,4 +1,4 @@
 kind: train
 condition: vq_k4
-trainer_overrides: [ib_coef=0.01]
+trainer_overrides: [ib_coef=0.001]
 suffix: ib

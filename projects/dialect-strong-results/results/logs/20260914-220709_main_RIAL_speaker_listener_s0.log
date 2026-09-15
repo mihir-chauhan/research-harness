@@ -3,3 +3,11 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 0 --config experiments/configs/base__rial_cat_k4.yaml --out results/metrics/main_RIAL_speaker_listener_s0.json
 
 [commgap] starting sl_rial_default_cat_k4_s0 (2000000 env steps)
+[train] update 50/244 steps 409600 t 100s | train ret 0.024 succ 0.15 | eval ret 0.067 succ 0.27 len 6.8 |msg| 0.901
+[train] update 100/244 steps 819200 t 196s | train ret 0.025 succ 0.15 | eval ret 0.028 succ 0.19 len 5.7 |msg| 0.921
+[train] update 150/244 steps 1228800 t 292s | train ret 0.052 succ 0.17 | eval ret 0.060 succ 0.25 len 5.6 |msg| 0.748
+[train] update 200/244 steps 1638400 t 379s | train ret 0.043 succ 0.16 | eval ret 0.044 succ 0.23 len 5.6 |msg| 0.670
+[train] update 244/244 steps 1998848 t 442s | train ret 0.044 succ 0.16 | eval ret 0.043 succ 0.20 len 5.6 |msg| 0.606
+[commgap] finished sl_rial_default_cat_k4_s0: val succ 0.141 ret -0.037 (450s)
+{}
+{"val_success": 0.140625}

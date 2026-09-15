@@ -1,0 +1,5 @@
+# rh run | Mon Sep 14 22:35:35 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 0 --config experiments/configs/base__stdru_b2.yaml --out results/metrics/main_ST-DRU_speaker_listener_s0.json
+
+[commgap] starting sl_stdru_default_stdru_b2_s0 (2000000 env steps)

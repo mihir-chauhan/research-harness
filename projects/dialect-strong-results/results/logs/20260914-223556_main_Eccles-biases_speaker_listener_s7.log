@@ -1,0 +1,5 @@
+# rh run | Mon Sep 14 22:35:56 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 7 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_speaker_listener_s7.json
+
+[commgap] starting sl_ecc_default_vq_k4_s7 (2000000 env steps)

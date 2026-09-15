@@ -37,3 +37,14 @@ H2 (Ĝ > G) holds only against the Hungarian G and is explained away by the orac
 fixed-goal) remain in flight and now test whether slack rate / no diversity drives the residual to 0.
 The champion metric (crossplay_gap_aligned, Ĝ at K = 4) stands at 0.265 and can only be improved by a
 training-side change (baselines/improve phases), not by a better aligner: the oracle bounds aligners.
+
+## Addendum (same day): switch arms landed
+
+- **Slack rate (vq_k32, n = 10)**: self-play 0.956 ± 0.017, above the engineered reference (0.916) and
+  0.023 below the oracle (paired p = 0.018) — "binding" by the p < 0.05 rule but with a negligible gap.
+  Cross-play study in flight (no oracle-relabelling mode at K = 32: the swap search is too slow).
+- **No diversity (fixed-goal co-carry, n = 10)**: no_comm 0.917 = vq_k4 0.917 = oracle 0.923. Nothing to
+  communicate, so the rate does not bind and cross-play is expected to be trivially at self-play.
+- Gap to oracle vs residual after the best relabelling, K = 2 / 4 / 8: 0.31 / 0.17 / 0.09 vs 0.30 / 0.27
+  / 0.07. The orbit-incompatibility across seeds tracks how far self-play is from the optimum — the
+  quantitative relation to test with the K = 32 point (prediction: residual → 0).
