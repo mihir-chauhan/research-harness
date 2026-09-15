@@ -3,3 +3,10 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 2 --config experiments/configs/iter_002__ours_v2_train.yaml --out results/metrics/iter_002_Ours-v2-train_cocarry_s2.json
 
 [commgap] starting cc_drop50_default_vq_k4_s2 (1500000 env steps)
+[train] update 50/183 steps 409600 t 72s | train ret 0.956 succ 0.84 | eval ret 0.425 succ 0.55 len 24.2 |msg| 0.616
+[train] update 100/183 steps 819200 t 139s | train ret 1.191 succ 0.94 | eval ret 0.884 succ 0.77 len 17.8 |msg| 0.741
+[train] update 150/183 steps 1228800 t 207s | train ret 1.215 succ 0.94 | eval ret 0.897 succ 0.77 len 17.1 |msg| 0.754
+[train] update 183/183 steps 1499136 t 252s | train ret 1.211 succ 0.94 | eval ret 0.695 succ 0.66 len 21.6 |msg| 0.806
+[commgap] finished cc_drop50_default_vq_k4_s2: val succ 0.703 ret 0.769 (260s)
+{}
+{"val_success": 0.703125}

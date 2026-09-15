@@ -1,0 +1,4 @@
+kind: train
+condition: vq_k4
+trainer_overrides: [op_label=0.5]
+suffix: op50
