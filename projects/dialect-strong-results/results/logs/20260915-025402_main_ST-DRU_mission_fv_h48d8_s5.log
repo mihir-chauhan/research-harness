@@ -1,0 +1,8 @@
+# rh run | Tue Sep 15 02:54:02 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task mission_fv_h48d8 --seed 5 --config experiments/configs/base__stdru_b2.yaml --out results/metrics/main_ST-DRU_mission_fv_h48d8_s5.json
+
+[commgap] starting fv_h48d8_stdru_default_stdru_b2_s5 (2500000 env steps)
+[train] update 50/305 steps 409600 t 99s | train ret 0.428 succ 0.31 | eval ret 0.201 succ 0.09 len 44.2 |msg| 0.215
+[train] update 100/305 steps 819200 t 204s | train ret 0.471 succ 0.36 | eval ret 0.358 succ 0.22 len 40.1 |msg| 0.334
+[train] update 150/305 steps 1228800 t 312s | train ret 0.634 succ 0.51 | eval ret 0.594 succ 0.44 len 34.3 |msg| 0.406

@@ -164,13 +164,33 @@ baselines:
   source: in-repo (macrlwlc/analysis/arena_crossplay.py)
   note: P2 contrast and nulls for the cross-play champion; group abl_alignment
 ablations:
-- 'alignment: none / G / Ĝ / Ĝ shuffled-context null'
-- 'rate: vq_k2 / vq_k4 (primary) / vq_k8 / vq_k32 (slack)'
-- 'diversity: random goal vs single fixed goal'
-- Ĝ context granularity
-- probe episodes 16/32/64/128 with held-out evaluation
-- population size 5 vs 10
-- fixes on/off with 3-value validation sweep; sender/listener learning-rate ratio
+- name: Ours w/o alignment (identity)
+  removes: ghat_alignment
+  group: abl_alignment
+- name: Ours w/o per-context alignment (global G)
+  removes: per-cell permutations
+  group: abl_alignment
+- name: Ours w/ normalised global G
+  removes: cell weighting
+  group: abl_alignment
+- name: Ours w/ semantic pairing (sem_ghat / sem_global)
+  removes: time pairing
+  group: abl_alignment
+- name: Best single relabelling (oracle ceiling)
+  removes: count-based solver
+  group: abl_alignment
+- name: 'Nulls: shuffled cells, random permutations'
+  removes: information in the alignment
+  group: abl_alignment
+- name: Codebook size sweep K in {2,4,8,32}
+  removes: —
+  group: sweep_K
+- name: Fixed-goal co-carry (no diversity)
+  removes: task diversity
+  group: abl_diversity
+- name: Time-only public context
+  removes: object-region context
+  group: abl_context
 ambition:
   target_tier: 4
   primary_metric: crossplay_gap_aligned

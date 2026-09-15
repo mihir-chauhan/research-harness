@@ -1,0 +1,5 @@
+# rh run | Tue Sep 15 02:58:39 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 0 --config experiments/configs/sweep_K__k32.yaml --out results/metrics/sweep_K_Ours-K32_cocarry_s0.json
+
+{"crossplay_gap_aligned": 0.10190972222222228, "crossplay_gap_unaligned": 0.826388888888889, "recovery_fraction": 0.8766806722689076, "decoder_transfer_acc": 0.5667137234699418, "self_play_success": 0.95625}

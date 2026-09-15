@@ -1,0 +1,15 @@
+# rh run | Tue Sep 15 02:43:49 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task mission_fv_h48d8 --seed 1 --config experiments/configs/base__stdru_b2.yaml --out results/metrics/main_ST-DRU_mission_fv_h48d8_s1.json
+
+[commgap] starting fv_h48d8_stdru_default_stdru_b2_s1 (2500000 env steps)
+[train] update 50/305 steps 409600 t 98s | train ret 0.426 succ 0.29 | eval ret 0.236 succ 0.11 len 44.2 |msg| 0.342
+[train] update 100/305 steps 819200 t 193s | train ret 0.639 succ 0.48 | eval ret 0.681 succ 0.50 len 33.3 |msg| 0.978
+[train] update 150/305 steps 1228800 t 290s | train ret 0.706 succ 0.58 | eval ret 0.917 succ 0.70 len 27.6 |msg| 0.943
+[train] update 200/305 steps 1638400 t 388s | train ret 0.801 succ 0.65 | eval ret 0.944 succ 0.75 len 27.7 |msg| 1.121
+[train] update 250/305 steps 2048000 t 483s | train ret 0.825 succ 0.66 | eval ret 0.798 succ 0.61 len 30.2 |msg| 1.042
+[train] update 300/305 steps 2457600 t 584s | train ret 0.798 succ 0.66 | eval ret 0.820 succ 0.64 len 29.7 |msg| 1.198
+[train] update 305/305 steps 2498560 t 595s | train ret 0.821 succ 0.67 | eval ret 0.950 succ 0.77 len 27.9 |msg| 1.153
+[commgap] finished fv_h48d8_stdru_default_stdru_b2_s1: val succ 0.719 ret 0.862 (610s)
+{}
+{"val_success": 0.71875}

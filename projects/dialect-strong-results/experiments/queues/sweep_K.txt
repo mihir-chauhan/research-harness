@@ -1,0 +1,4 @@
+ablation Ours-K2 sweep_K cocarry 0 experiments/configs/sweep_K__k2.yaml
+ablation Ours-K4 sweep_K cocarry 0 experiments/configs/sweep_K__k4.yaml
+ablation Ours-K8 sweep_K cocarry 0 experiments/configs/sweep_K__k8.yaml
+ablation Ours-K32 sweep_K cocarry 0 experiments/configs/sweep_K__k32.yaml

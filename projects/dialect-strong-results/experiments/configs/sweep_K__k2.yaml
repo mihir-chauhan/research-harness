@@ -1,0 +1,11 @@
+# rate sweep point: codebook size K (bits = log2 K)
+kind: crossplay
+condition: vq_k2
+K: 2
+bits_per_decision: 1.0
+tag: cc
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+n_probe: 128
+context: time_region
+align: ghat
+modes: [none, silence, modal, random, global, global_norm, ghat, shuffled, sem_global, sem_ghat, oracle_global]

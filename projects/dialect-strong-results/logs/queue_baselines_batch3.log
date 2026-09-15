@@ -30,3 +30,15 @@
 02:24 RIAL mission_fv_h48d8 s9 {"val_success": 0.703125}
 02:25 DRU mission_fv_h48d8 s0 {"val_success": 0.734375}
 02:25 DRU mission_fv_h48d8 s1 {"val_success": 0.59375}
+02:34 DRU mission_fv_h48d8 s2 {"val_success": 0.625}
+02:34 DRU mission_fv_h48d8 s3 {"val_success": 0.703125}
+02:34 DRU mission_fv_h48d8 s4 {"val_success": 0.65625}
+02:34 DRU mission_fv_h48d8 s5 {"val_success": 0.65625}
+02:43 DRU mission_fv_h48d8 s6 {"val_success": 0.609375}
+02:43 DRU mission_fv_h48d8 s7 {"val_success": 0.75}
+02:44 DRU mission_fv_h48d8 s8 {"val_success": 0.734375}
+02:44 DRU mission_fv_h48d8 s9 {"val_success": 0.703125}
+02:54 ST-DRU mission_fv_h48d8 s0 {"val_success": 0.8125}
+02:54 ST-DRU mission_fv_h48d8 s1 {"val_success": 0.71875}
+02:55 ST-DRU mission_fv_h48d8 s2 {"val_success": 0.671875}
+02:55 ST-DRU mission_fv_h48d8 s3 {"val_success": 0.828125}
