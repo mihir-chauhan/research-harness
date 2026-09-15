@@ -1,0 +1,13 @@
+# rh run | Mon Sep 14 23:28:57 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener_dense --seed 7 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_speaker_listener_dense_s7.json
+
+[commgap] starting sls_ecc_default_vq_k4_s7 (2000000 env steps)
+[train] update 50/244 steps 409600 t 84s | train ret 0.167 succ 0.17 | eval ret -0.005 succ 0.14 len 7.0 |msg| 0.403
+[train] update 100/244 steps 819200 t 166s | train ret 0.150 succ 0.16 | eval ret 0.129 succ 0.20 len 6.0 |msg| 0.498
+[train] update 150/244 steps 1228800 t 247s | train ret 0.178 succ 0.18 | eval ret 0.155 succ 0.20 len 6.5 |msg| 0.646
+[train] update 200/244 steps 1638400 t 327s | train ret 0.207 succ 0.20 | eval ret 0.228 succ 0.28 len 6.8 |msg| 0.710
+[train] update 244/244 steps 1998848 t 398s | train ret 0.228 succ 0.21 | eval ret 0.225 succ 0.23 len 6.6 |msg| 0.762
+[commgap] finished sls_ecc_default_vq_k4_s7: val succ 0.266 ret 0.226 (406s)
+{}
+{"val_success": 0.265625}

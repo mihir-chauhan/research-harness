@@ -65,3 +65,17 @@ training-side change (baselines/improve phases), not by a better aligner: the or
 - Reading: the two switches do what T3's hypotheses say they should *not* do for an identifiable
   protocol — with nothing to say (fixed goal) there is no orbit to align, and the collapse is a
   receiver artefact; with slack rate the seeds are nearly relabellings of each other.
+
+## Addendum 3: receiver over-reliance controls (silence / modal), n = 10
+
+| | K=2 | K=4 | K=8 | K=32 | fixed-goal K=4 |
+|---|---|---|---|---|---|
+| silence (zero message, comm-trained receivers) | 0.203 | 0.125 | 0.116 | 0.120 | 0.570 |
+| modal (partner's per-cell most-common code) | 0.297 | 0.189 | 0.220 | 0.224 | 0.612 |
+| random per-cell permutation | 0.435 | 0.346 | 0.325 | 0.332 | 0.695 |
+| silence-trained self-play (no_comm arm) | 0.623 (cc) | | | | 0.917 |
+
+Comm-trained receivers score far below the silence-trained arm when the message is removed (0.12 vs 0.62
+at K = 4): they have off-loaded state estimation onto the channel. The relabelling residual therefore mixes
+two things — partition disagreement between senders and receiver brittleness — and the teacher-forced
+partition diagnostic (`--partition`, in flight for all five studies) is what separates them.

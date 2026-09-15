@@ -7,3 +7,7 @@
 [train] update 100/244 steps 819200 t 139s | train ret 0.044 succ 0.17 | eval ret 0.048 succ 0.22 len 6.2 |msg| 0.547
 [train] update 150/244 steps 1228800 t 209s | train ret 0.054 succ 0.18 | eval ret 0.078 succ 0.23 len 6.3 |msg| 0.856
 [train] update 200/244 steps 1638400 t 279s | train ret 0.035 succ 0.16 | eval ret 0.059 succ 0.20 len 5.6 |msg| 1.497
+[train] update 244/244 steps 1998848 t 339s | train ret 0.034 succ 0.15 | eval ret 0.054 succ 0.22 len 5.9 |msg| 1.742
+[commgap] finished sl_dru_default_dru_b2_s6: val succ 0.188 ret 0.020 (347s)
+{}
+{"val_success": 0.1875}

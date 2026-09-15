@@ -5,3 +5,9 @@
 [commgap] starting sls_ae_default_vq_k4_s3 (2000000 env steps)
 [train] update 50/244 steps 409600 t 73s | train ret 0.162 succ 0.17 | eval ret 0.178 succ 0.17 len 5.8 |msg| 0.502
 [train] update 100/244 steps 819200 t 144s | train ret 0.158 succ 0.16 | eval ret 0.122 succ 0.14 len 6.7 |msg| 0.502
+[train] update 150/244 steps 1228800 t 212s | train ret 0.178 succ 0.17 | eval ret 0.105 succ 0.12 len 6.5 |msg| 0.503
+[train] update 200/244 steps 1638400 t 283s | train ret 0.155 succ 0.16 | eval ret 0.150 succ 0.14 len 6.2 |msg| 0.503
+[train] update 244/244 steps 1998848 t 343s | train ret 0.130 succ 0.16 | eval ret 0.167 succ 0.20 len 6.1 |msg| 0.503
+[commgap] finished sls_ae_default_vq_k4_s3: val succ 0.234 ret 0.121 (351s)
+{}
+{"val_success": 0.234375}

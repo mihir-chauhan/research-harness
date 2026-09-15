@@ -1,0 +1,5 @@
+# rh run | Mon Sep 14 23:41:56 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 0 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_bimanual_s0.json
+
+[commgap] starting bm_ecc_default_vq_k4_s0 (1500000 env steps)

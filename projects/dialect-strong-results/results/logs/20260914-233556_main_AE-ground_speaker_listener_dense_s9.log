@@ -1,0 +1,13 @@
+# rh run | Mon Sep 14 23:35:56 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener_dense --seed 9 --config experiments/configs/base__ae_vq_k4.yaml --out results/metrics/main_AE-ground_speaker_listener_dense_s9.json
+
+[commgap] starting sls_ae_default_vq_k4_s9 (2000000 env steps)
+[train] update 50/244 steps 409600 t 72s | train ret 0.161 succ 0.17 | eval ret 0.128 succ 0.19 len 6.9 |msg| 0.339
+[train] update 100/244 steps 819200 t 143s | train ret 0.167 succ 0.17 | eval ret 0.096 succ 0.09 len 5.4 |msg| 0.340
+[train] update 150/244 steps 1228800 t 216s | train ret 0.172 succ 0.17 | eval ret 0.169 succ 0.14 len 5.5 |msg| 0.332
+[train] update 200/244 steps 1638400 t 285s | train ret 0.139 succ 0.14 | eval ret 0.120 succ 0.14 len 6.2 |msg| 0.339
+[train] update 244/244 steps 1998848 t 349s | train ret 0.169 succ 0.17 | eval ret 0.062 succ 0.11 len 5.9 |msg| 0.324
+[commgap] finished sls_ae_default_vq_k4_s9: val succ 0.219 ret 0.118 (357s)
+{}
+{"val_success": 0.21875}
