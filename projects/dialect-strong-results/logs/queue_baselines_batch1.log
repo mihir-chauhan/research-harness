@@ -110,3 +110,11 @@
 00:46 Eccles-biases cocarry s6 {"val_success": 0.8125}
 00:47 RIAL cocarry s6 {"val_success": 0.890625}
 00:48 AE-ground cocarry s7 {"val_success": 0.265625}
+00:50 Eccles-biases cocarry s7 {"val_success": 0.734375}
+00:51 RIAL cocarry s7 {"val_success": 0.96875}
+00:52 AE-ground cocarry s8 {"val_success": 0.359375}
+00:53 Eccles-biases cocarry s8 {"val_success": 0.734375}
+00:55 RIAL cocarry s8 {"val_success": 0.890625}
+00:55 AE-ground cocarry s9 {"val_success": 0.484375}
+00:57 Eccles-biases cocarry s9 {"val_success": 0.75}
+00:58 RIAL cocarry s9 {"val_success": 0.96875}

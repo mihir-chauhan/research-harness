@@ -5,3 +5,8 @@
 [commgap] starting cc_ecc_default_vq_k4_s7 (1500000 env steps)
 [train] update 50/183 steps 409600 t 89s | train ret 0.836 succ 0.78 | eval ret 0.064 succ 0.33 len 31.4 |msg| 0.576
 [train] update 100/183 steps 819200 t 174s | train ret 0.984 succ 0.84 | eval ret 0.657 succ 0.64 len 23.1 |msg| 0.653
+[train] update 150/183 steps 1228800 t 261s | train ret 1.149 succ 0.92 | eval ret 0.636 succ 0.64 len 21.7 |msg| 0.720
+[train] update 183/183 steps 1499136 t 318s | train ret 1.255 succ 0.95 | eval ret 0.919 succ 0.77 len 17.5 |msg| 0.736
+[commgap] finished cc_ecc_default_vq_k4_s7: val succ 0.734 ret 0.875 (327s)
+{}
+{"val_success": 0.734375}

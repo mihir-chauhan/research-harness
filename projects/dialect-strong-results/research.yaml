@@ -1,42 +1,40 @@
 slug: dialect-strong-results
-direction: 'Reviewer read of DIALECT (ICLR 2027 target), used as the direction: What is strong — three
-  theorems with exact validation (T1 advantage sufficiency, 47% waste at matched rate; T2 Θ(εH) vs Θ(εH²),
-  measured exponents 1.08 and 2.01; T3 single Ĝ-orbit under A3/A4/A9 with the exhaustive sweep showing
-  A9 is load-bearing); statistical hygiene (n=10/20, seed-paired, t-intervals, generated tables); controls
-  close the obvious objections (categorical straight-through arm on silence in both arenas, VQ codebooks
-  active, dense-shaping rescues the oracle but not the discrete arms, warm-start arms D/B/E separate maintenance
-  from discovery); the three-arena picture is informative (co-carry traces a real rate-return curve reaching
-  the engineered point at 3 bits; which side of the channel fails depends on reward structure). What a
-  tough reviewer will hit — the headline mission-world effect is small and shrank (+0.089 at n=10 to +0.059
-  at n=20, second batch n.s.); theory and experiments are loosely coupled (T1–T3 characterise the optimum,
-  nothing predicts the failure); "emergence fails" is not new (Hill et al.), so position as replication-with-diagnosis;
-  no F2 cross-play and no operator study, so T3 (the most novel theorem) has no empirical leg; scale (small
-  grids, CPU-only, 1.5–2.5M steps, one PPO configuration); "NL" is a structured-record proxy and must
-  be said early. Read: borderline-to-accept (5–6) with upside if the three-arena mechanism story is the
-  spine. Goal: continue from the controls and work towards strong results.'
-problem: 'Learned communication protocols in rate-limited Dec-POMDPs: when do independently trained teams
-  learn the same protocol up to relabeling, and why does self-play so often fail to learn one at all while
-  an engineered symbol at the same rate works?'
-gap: T3 (identifiability of optimal protocols under a binding rate) has never been tested empirically
-  because no arena produced informative learned protocols; co-carry now does. The discovery failure on
-  one-shot-payoff tasks has been diagnosed with one learner only; the standard emergence fixes have not
-  been run at matched rate with power.
-contribution: On a task where self-play discovers communication, independently trained protocols under
-  a binding rate and a diverse task family are per-context relabelings of one another (Ĝ-aligned cross-play
-  recovers self-play where unaligned and G-aligned do not; recovery switches off at slack rate or without
-  task diversity), the first empirical test of T3, on arenas whose one-shot-payoff variants give a matched-rate
-  verdict on the field's emergence fixes against an engineered symbol.
+direction: 'Reviewer read of DIALECT (ICLR 2027 target), used as the direction: What is strong — three theorems
+  with exact validation (T1 advantage sufficiency, 47% waste at matched rate; T2 Θ(εH) vs Θ(εH²), measured exponents
+  1.08 and 2.01; T3 single Ĝ-orbit under A3/A4/A9 with the exhaustive sweep showing A9 is load-bearing); statistical
+  hygiene (n=10/20, seed-paired, t-intervals, generated tables); controls close the obvious objections (categorical
+  straight-through arm on silence in both arenas, VQ codebooks active, dense-shaping rescues the oracle but not
+  the discrete arms, warm-start arms D/B/E separate maintenance from discovery); the three-arena picture is informative
+  (co-carry traces a real rate-return curve reaching the engineered point at 3 bits; which side of the channel fails
+  depends on reward structure). What a tough reviewer will hit — the headline mission-world effect is small and
+  shrank (+0.089 at n=10 to +0.059 at n=20, second batch n.s.); theory and experiments are loosely coupled (T1–T3
+  characterise the optimum, nothing predicts the failure); "emergence fails" is not new (Hill et al.), so position
+  as replication-with-diagnosis; no F2 cross-play and no operator study, so T3 (the most novel theorem) has no empirical
+  leg; scale (small grids, CPU-only, 1.5–2.5M steps, one PPO configuration); "NL" is a structured-record proxy and
+  must be said early. Read: borderline-to-accept (5–6) with upside if the three-arena mechanism story is the spine.
+  Goal: continue from the controls and work towards strong results.'
+problem: 'Learned communication protocols in rate-limited Dec-POMDPs: when do independently trained teams learn
+  the same protocol up to relabeling, and why does self-play so often fail to learn one at all while an engineered
+  symbol at the same rate works?'
+gap: T3 (identifiability of optimal protocols under a binding rate) has never been tested empirically because no
+  arena produced informative learned protocols; co-carry now does. The discovery failure on one-shot-payoff tasks
+  has been diagnosed with one learner only; the standard emergence fixes have not been run at matched rate with
+  power.
+contribution: On a task where self-play discovers communication, independently trained protocols under a binding
+  rate and a diverse task family are per-context relabelings of one another (Ĝ-aligned cross-play recovers self-play
+  where unaligned and G-aligned do not; recovery switches off at slack rate or without task diversity), the first
+  empirical test of T3, on arenas whose one-shot-payoff variants give a matched-rate verdict on the field's emergence
+  fixes against an engineered symbol.
 hypotheses:
 - id: H1
   primary: true
-  statement: Ĝ-aligned cross-play is equivalent to self-play at the binding rate vq_k4 on co-carry (T3
-    P1).
-  test: 10x10 seed pairs; TOST margin 0.05 with seed-level cluster bootstrap (2000 resamples); unaligned
-    gap > 0.15 with CI excluding 0.05.
+  statement: Ĝ-aligned cross-play is equivalent to self-play at the binding rate vq_k4 on co-carry (T3 P1).
+  test: 10x10 seed pairs; TOST margin 0.05 with seed-level cluster bootstrap (2000 resamples); unaligned gap > 0.15
+    with CI excluding 0.05.
 - id: H2
   statement: Per-context Ĝ alignment beats global G alignment (T3 P2).
-  test: Ĝ-aligned minus G-aligned cross-play on held-out episodes > 0, Holm p < 0.05; shuffled-context
-    null does not beat G.
+  test: Ĝ-aligned minus G-aligned cross-play on held-out episodes > 0, Holm p < 0.05; shuffled-context null does
+    not beat G.
 - id: H3a
   statement: 'Rate switch: at slack rate vq_k32 (self-play n.s. vs oracle) aligned recovery fraction falls.'
   test: recovery(k32) < recovery(k4) - 0.2, cluster-bootstrap p < 0.05.
@@ -47,26 +45,24 @@ hypotheses:
   statement: 'Decoder consistency (P4): lookup decoder fitted on seed A reads seed B after alignment.'
   test: aligned >= within-seed - 0.05; unaligned <= majority-class chance + 0.05.
 - id: H5
-  statement: Matched-rate verdict on the fixes (DRU/ST-DRU, RIAL, Eccles biases, AE grounding, IB) on
-    one-shot-payoff arenas; expectation each < 50% of engineered gain on sl and bm.
+  statement: Matched-rate verdict on the fixes (DRU/ST-DRU, RIAL, Eccles biases, AE grounding, IB) on one-shot-payoff
+    arenas; expectation each < 50% of engineered gain on sl and bm.
   test: n=10 per fix per arena, paired vs engineered, Holm-corrected; reported either way.
 - id: H5a
-  statement: 'DRU is the exception only under dense reward: DRU K=6 >= 50% of engineered gain on sls,
-    < 50% on sl.'
+  statement: 'DRU is the exception only under dense reward: DRU K=6 >= 50% of engineered gain on sls, < 50% on sl.'
   test: n=10 each; both halves.
 - id: H5b
-  statement: 'Headline-changing outcome: AE-grounded VQ or ST-DRU >= 50% of engineered gain on sl narrows
-    the claim to ungrounded STE-type self-play and makes that arm the cross-play champion.'
+  statement: 'Headline-changing outcome: AE-grounded VQ or ST-DRU >= 50% of engineered gain on sl narrows the claim
+    to ungrounded STE-type self-play and makes that arm the cross-play champion.'
   test: decided by H5/H5a.
 - id: H7
   statement: 'Listener-first replication: within arena x arm, early receiver TV predicts final success.'
-  test: Spearman rho > 0.5 in >= 2 of 3 arenas, Holm-corrected; learning-rate ratio ablation (Rita et
-    al.).
+  test: Spearman rho > 0.5 in >= 2 of 3 arenas, Holm-corrected; learning-rate ratio ablation (Rita et al.).
 method:
   name: DIALECT-XP
-  summary: Per-context (Ĝ) protocol alignment + cross-play + cross-seed decoders on EnvSpec arenas, evaluated
-    against theorem-derived predictions; DIAL/PPO self-play through VQ/categorical channels with unified
-    bit accounting as the learner.
+  summary: Per-context (Ĝ) protocol alignment + cross-play + cross-seed decoders on EnvSpec arenas, evaluated against
+    theorem-derived predictions; DIAL/PPO self-play through VQ/categorical channels with unified bit accounting
+    as the learner.
   components:
   - ghat_alignment
   - crossplay_matrix
@@ -110,36 +106,63 @@ compute:
   gpus: 0
   gpu_mem_gb: 0
   max_hours_per_run: 4
-  budget_decision: "2026-09-14: CPU-only; gpu_hour_budget is read as CPU-process-hours (96). Training arms n=10 x ~0.5 h = 5 h per arm; cross-play studies ~0.3 h each. Baseline sweep (6 fixes x 3 coefs x 3 seeds x 3 arenas) ~ 30 h, then n=10 promotion ~ 15 h per promoted arm."
-  note: CPU only (JAX_PLATFORMS=cpu). GPU0 is reserved for the user; GPU1 is occupied by HEROIC. All DIALECT
-    runs are CPU, ~12 concurrent processes max on a 48-core host shared with HEROIC jobs.
+  budget_decision: '2026-09-14: CPU-only; gpu_hour_budget is read as CPU-process-hours (96). Training arms n=10
+    x ~0.5 h = 5 h per arm; cross-play studies ~0.3 h each. Baseline sweep (6 fixes x 3 coefs x 3 seeds x 3 arenas)
+    ~ 30 h, then n=10 promotion ~ 15 h per promoted arm.'
+  note: CPU only (JAX_PLATFORMS=cpu). GPU0 is reserved for the user; GPU1 is occupied by HEROIC. All DIALECT runs
+    are CPU, ~12 concurrent processes max on a 48-core host shared with HEROIC jobs.
 baselines:
-- name: DIAL (current)
+- name: DRU
   year: 2016
-  source: in-repo
-  note: champion learner
-- name: DIAL with DRU / ST-DRU channel
-  year: 2016
-  source: in-repo channel variant
-  note: noise-regularised discrete unit; Vanneste et al. 2022 report ST-DRU never fails on MPE speaker-listener
+  paper: '1605.06676'
+  source: in-repo port (macrlwlc/channels/dru.py), reference repo iassael/learning-to-communicate
+  config: experiments/configs/base__dru_b2.yaml
+  tuning: none (2 bits = matched rate)
+  registry_name: DRU
+- name: ST-DRU
+  year: 2022
+  paper: '2204.05669'
+  source: in-repo (DRUChannel straight_through=True)
+  config: experiments/configs/base__stdru_b2.yaml
+  tuning: none
+  registry_name: ST-DRU
 - name: RIAL
   year: 2016
-  source: in-repo flag
-  note: REINFORCE message actions, no straight-through pathway
-- name: Positive signalling + listening biases (Eccles et al.)
+  paper: '1605.06676'
+  source: in-repo flag PPOConfig.rial (cat_k4)
+  config: experiments/configs/base__rial_cat_k4.yaml
+  tuning: none
+  registry_name: RIAL
+- name: Positive signalling + listening biases
   year: 2019
-  source: in-repo flag
-- name: Autoencoder-grounded comm (Lin et al.)
+  paper: '1912.05676'
+  source: in-repo flags aux_pos_signal/aux_pos_listen
+  config: experiments/configs/base__eccles_vq_k4.yaml
+  tuning: λ ∈ {0.01, 0.1, 1.0} on speaker_listener seeds 0-2 → 0.01
+  registry_name: Eccles-biases
+- name: Autoencoder-grounded communication
   year: 2021
-  source: in-repo flag
-- name: IB+VQ bandwidth-efficient MARL (Farooq & Iqbal)
+  paper: '2110.15349'
+  source: in-repo flags ae_ground + detach_msg_grad
+  config: experiments/configs/base__ae_vq_k4.yaml
+  tuning: λ ∈ {0.1, 1, 10} → 1.0
+  registry_name: AE-ground
+- name: IB + VQ bandwidth-efficient MARL
   year: 2026
-  source: in-repo flag
-  note: most recent rate-constrained method
-- name: Global-permutation alignment (G)
+  paper: '2602.02035'
+  source: in-repo flag ib_coef on the VQ soft assignment
+  config: experiments/configs/base__ib_vq_k4.yaml
+  tuning: λ ∈ {0.001, 0.01, 0.1} → 0.001
+  registry_name: IB-VQ
+- name: Reference arms
+  year: 2026
+  source: 'in-repo: Engineered (receiver-only, engineered sender), Oracle (full observation), Silence (no channel)'
+  registry_name: Engineered / Oracle / Silence
+  note: not learners; the bounds every fix is judged against
+- name: Alignment ablations (G, normalised G, semantic Ĝ, oracle relabelling, shuffled/random/silence/modal nulls)
   year: 2020
-  source: in-repo (crossplay.align_global)
-  note: the symmetry-class alignment of Other-Play-style theory; P2 contrast
+  source: in-repo (macrlwlc/analysis/arena_crossplay.py)
+  note: P2 contrast and nulls for the cross-play champion; group abl_alignment
 ablations:
 - 'alignment: none / G / Ĝ / Ĝ shuffled-context null'
 - 'rate: vq_k2 / vq_k4 (primary) / vq_k8 / vq_k32 (slack)'
@@ -167,9 +190,9 @@ ambition:
     '2': aligned recovery without a switch
     '1': recovery only with G
     '0': alignment does not recover self-play
-  statistics: seed-level cluster bootstrap for cross-play; TOST for equivalence; Holm within families;
-    H1 at vq_k4 primary
+  statistics: seed-level cluster bootstrap for cross-play; TOST for equivalence; Holm within families; H1 at vq_k4
+    primary
 gates:
 - proposal
-code_repo: /home/mihir/Data/DIALECT (GitHub mihir-chauhan/DIALECT); rh project holds bookkeeping, results
-  and paper artefacts; experiments run from the DIALECT repo with .venv/bin/python
+code_repo: /home/mihir/Data/DIALECT (GitHub mihir-chauhan/DIALECT); rh project holds bookkeeping, results and paper
+  artefacts; experiments run from the DIALECT repo with .venv/bin/python

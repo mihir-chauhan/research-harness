@@ -4,3 +4,9 @@
 
 [commgap] starting cc_dru_default_dru_b2_s1 (1500000 env steps)
 [train] update 50/183 steps 409600 t 76s | train ret 1.002 succ 0.87 | eval ret 0.246 succ 0.45 len 28.6 |msg| 1.941
+[train] update 100/183 steps 819200 t 153s | train ret 1.216 succ 0.94 | eval ret 0.217 succ 0.42 len 27.1 |msg| 2.866
+[train] update 150/183 steps 1228800 t 228s | train ret 1.313 succ 0.96 | eval ret 0.650 succ 0.62 len 21.4 |msg| 3.297
+[train] update 183/183 steps 1499136 t 277s | train ret 1.313 succ 0.96 | eval ret 0.609 succ 0.64 len 21.8 |msg| 3.533
+[commgap] finished cc_dru_default_dru_b2_s1: val succ 0.531 ret 0.419 (286s)
+{}
+{"val_success": 0.53125}

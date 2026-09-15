@@ -1,0 +1,12 @@
+# rh run | Tue Sep 15 00:56:09 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 3 --config experiments/configs/base__stdru_b2.yaml --out results/metrics/main_ST-DRU_cocarry_s3.json
+
+[commgap] starting cc_stdru_default_stdru_b2_s3 (1500000 env steps)
+[train] update 50/183 steps 409600 t 68s | train ret 0.920 succ 0.83 | eval ret 0.539 succ 0.58 len 23.1 |msg| 2.152
+[train] update 100/183 steps 819200 t 132s | train ret 1.218 succ 0.95 | eval ret 0.636 succ 0.62 len 20.9 |msg| 3.041
+[train] update 150/183 steps 1228800 t 233s | train ret 1.274 succ 0.96 | eval ret 0.738 succ 0.66 len 19.6 |msg| 3.040
+[train] update 183/183 steps 1499136 t 299s | train ret 1.311 succ 0.96 | eval ret 1.307 succ 0.94 len 11.1 |msg| 3.295
+[commgap] finished cc_stdru_default_stdru_b2_s3: val succ 0.906 ret 1.222 (308s)
+{}
+{"val_success": 0.90625}

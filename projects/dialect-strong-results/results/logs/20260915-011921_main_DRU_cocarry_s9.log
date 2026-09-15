@@ -1,0 +1,5 @@
+# rh run | Tue Sep 15 01:19:21 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 9 --config experiments/configs/base__dru_b2.yaml --out results/metrics/main_DRU_cocarry_s9.json
+
+[commgap] starting cc_dru_default_dru_b2_s9 (1500000 env steps)

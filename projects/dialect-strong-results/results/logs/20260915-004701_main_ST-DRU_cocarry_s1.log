@@ -4,3 +4,9 @@
 
 [commgap] starting cc_stdru_default_stdru_b2_s1 (1500000 env steps)
 [train] update 50/183 steps 409600 t 76s | train ret 0.935 succ 0.83 | eval ret 0.351 succ 0.52 len 27.9 |msg| 1.669
+[train] update 100/183 steps 819200 t 153s | train ret 1.237 succ 0.95 | eval ret 0.865 succ 0.73 len 18.2 |msg| 2.045
+[train] update 150/183 steps 1228800 t 229s | train ret 1.299 succ 0.96 | eval ret 1.219 succ 0.89 len 12.7 |msg| 2.703
+[train] update 183/183 steps 1499136 t 277s | train ret 1.322 succ 0.97 | eval ret 1.212 succ 0.89 len 13.3 |msg| 2.814
+[commgap] finished cc_stdru_default_stdru_b2_s1: val succ 0.969 ret 1.361 (286s)
+{}
+{"val_success": 0.96875}

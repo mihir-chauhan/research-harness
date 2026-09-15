@@ -3,3 +3,10 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 8 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_cocarry_s8.json
 
 [commgap] starting cc_ecc_default_vq_k4_s8 (1500000 env steps)
+[train] update 50/183 steps 409600 t 90s | train ret 0.674 succ 0.72 | eval ret -0.050 succ 0.30 len 32.3 |msg| 0.531
+[train] update 100/183 steps 819200 t 177s | train ret 0.983 succ 0.85 | eval ret 0.479 succ 0.55 len 26.4 |msg| 0.683
+[train] update 150/183 steps 1228800 t 260s | train ret 1.218 succ 0.94 | eval ret 0.791 succ 0.70 len 19.0 |msg| 0.687
+[train] update 183/183 steps 1499136 t 319s | train ret 1.249 succ 0.95 | eval ret 0.824 succ 0.70 len 18.9 |msg| 0.655
+[commgap] finished cc_ecc_default_vq_k4_s8: val succ 0.734 ret 0.856 (328s)
+{}
+{"val_success": 0.734375}
