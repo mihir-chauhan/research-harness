@@ -2,7 +2,7 @@
   "slug": "dialect-strong-results",
   "direction": "Reviewer read of DIALECT (ICLR 2027 target), used as the direction: What is strong \u2014 three theorems with exact validation (T1 advantage sufficiency, 47% waste at matched rate; T2 \u0398(\u03b5H) vs \u0398(\u03b5H\u00b2), measured exponents 1.08 and 2.01; T3 single \u011c-orbit under A3/A4/A9 with the exhaustive sweep showing A9 is load-bearing); statistical hygiene (n=10/20, seed-paired, t-intervals, generated tables); controls close the obvious objections (categorical straight-through arm on silence in both arenas, VQ codebooks active, dense-shaping rescues the oracle but not the discrete arms, warm-start arms D/B/E separate maintenance from discovery); the three-arena picture is informative (co-carry traces a real rate-return curve reaching the engineered point at 3 bits; which side of the channel fails depends on reward structure). What a tough reviewer will hit \u2014 the headline mission-world effect is small and shrank (+0.089 at n=10 to +0.059 at n=20, second batch n.s.); theory and experiments are loosely coupled (T1\u2013T3 characterise the optimum, nothing predicts the failure); \"emergence fails\" is not new (Hill et al.), so position as replication-with-diagnosis; no F2 cross-play and no operator study, so T3 (the most novel theorem) has no empirical leg; scale (small grids, CPU-only, 1.5\u20132.5M steps, one PPO configuration); \"NL\" is a structured-record proxy and must be said early. Read: borderline-to-accept (5\u20136) with upside if the three-arena mechanism story is the spine. Goal: continue from the controls and work towards strong results.",
   "created": "2026-09-08T03:13:53",
-  "updated": "2026-09-15T05:25:41",
+  "updated": "2026-09-15T06:10:13",
   "gates": [
     "proposal"
   ],
@@ -165,6 +165,18 @@
       "hypothesis": "Other-play over the channel's label symmetry (per-episode random codebook relabelling with p=0.5 during training) makes receivers infer the partner's convention online, so cross-play no longer depends on the labelling: identity cross-play rises and the aligned gap shrinks",
       "prediction": "on cocarry, none (identity) cross-play rises from 0.151 to >= 0.40 and crossplay_gap_aligned falls from 0.265 to <= 0.18 with paired p < 0.05 vs champion in group iter_003; self-play within 0.08 of 0.811",
       "move": "mechanism",
+      "tier_before": 1,
+      "tier_after": 1,
+      "outcome": "no_change",
+      "note": "op_label 0.5: \u011c gap 0.265\u21920.110 (p=2e-4) and identity gap 0.66\u21920.29, but self-play 0.81\u21920.65 (p=0.004) and absolute \u011c cross-play unchanged (0.54); receivers become label-invariant (random relabelling = \u011c). Trade-off, not promoted.",
+      "closed": "2026-09-15T06:10:11"
+    },
+    {
+      "n": 4,
+      "t": "2026-09-15T06:10:13",
+      "hypothesis": "Decomposition of the residual cross-play gap: after the best relabelling, the gap is explained by two measured quantities \u2014 sender orbit distance (1 \u2212 chance-adjusted partition agreement) and receiver brittleness ((self \u2212 silence)/self) \u2014 across all seven co-carry populations (K = 2/4/8/32, fixed goal, dropout 0.25/0.5, other-play)",
+      "prediction": "least-squares fit residual_after_best_relabelling ~ b1*(1 \u2212 a) + b2*brittleness across the 7 populations gives R^2 >= 0.8 with b1, b2 > 0; leave-one-out prediction error <= 0.06 on every population; documented in method/THEORY.md with results/scripts/check_decomposition.py",
+      "move": "theory",
       "tier_before": 1,
       "tier_after": null,
       "outcome": null,

@@ -1,0 +1,12 @@
+# rh run | Tue Sep 15 05:26:05 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 6 --config experiments/configs/iter_003__ours_v3_train.yaml --out results/metrics/iter_003_Ours-v3-train_cocarry_s6.json
+
+[commgap] starting cc_op50_default_vq_k4_s6 (1500000 env steps)
+[train] update 50/183 steps 409600 t 72s | train ret 0.504 succ 0.60 | eval ret -0.132 succ 0.27 len 31.9 |msg| 0.619
+[train] update 100/183 steps 819200 t 141s | train ret 0.863 succ 0.80 | eval ret 0.462 succ 0.55 len 24.4 |msg| 0.749
+[train] update 150/183 steps 1228800 t 207s | train ret 1.091 succ 0.91 | eval ret 0.634 succ 0.64 len 21.3 |msg| 0.725
+[train] update 183/183 steps 1499136 t 253s | train ret 1.030 succ 0.86 | eval ret 0.546 succ 0.58 len 22.1 |msg| 0.738
+[commgap] finished cc_op50_default_vq_k4_s6: val succ 0.578 ret 0.565 (261s)
+{}
+{"val_success": 0.578125}

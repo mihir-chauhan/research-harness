@@ -15,3 +15,12 @@ population exposure (train against other seeds' senders).
 Ĝ-aligned gap 0.265 → 0.183 (paired p = 0.12) but self-play 0.811 → 0.677 (p = 0.035) and absolute
 Ĝ cross-play 0.546 → 0.493; silence control 0.125 → 0.226. Lesson: absence training does not buy
 robustness to foreign codes; it buys less use of the channel. Dropout is closed as a direction.
+
+## 003 — other-play over the codebook label symmetry, p = 0.5 (mechanism) — no_change (trade-off)
+Receivers become label-invariant exactly as designed: identity cross-play 0.15 → 0.36, silence
+0.13 → 0.36, random relabelling = Ĝ = 0.54. But self-play falls 0.81 → 0.65 (p = 0.004) and the
+absolute Ĝ cross-play does not move (0.55 → 0.54): the Ĝ-aligned gap shrinks (0.27 → 0.11, p = 2e-4)
+only because self-play fell. Lesson: a receiver that cannot use the labelling can only read
+permutation-invariant features of the message stream, so invariance to the Ĝ-orbit costs channel
+capacity; identifiability becomes trivial and useless. Three non-improving iterations (mechanism,
+tune, mechanism) → move type changes to theory.

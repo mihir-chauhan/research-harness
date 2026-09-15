@@ -6,3 +6,7 @@
 [train] update 50/183 steps 409600 t 76s | train ret 0.432 succ 0.56 | eval ret -0.199 succ 0.22 len 32.7 |msg| 0.608
 [train] update 100/183 steps 819200 t 151s | train ret 0.851 succ 0.78 | eval ret 0.192 succ 0.41 len 27.4 |msg| 0.734
 [train] update 150/183 steps 1228800 t 218s | train ret 0.995 succ 0.86 | eval ret 0.378 succ 0.50 len 25.8 |msg| 0.772
+[train] update 183/183 steps 1499136 t 260s | train ret 1.077 succ 0.90 | eval ret 0.734 succ 0.69 len 20.4 |msg| 0.763
+[commgap] finished cc_op50_default_vq_k4_s2: val succ 0.641 ret 0.678 (268s)
+{}
+{"val_success": 0.640625}
