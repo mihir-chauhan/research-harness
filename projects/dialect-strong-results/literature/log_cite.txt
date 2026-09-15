@@ -1,1 +1,47 @@
 added keys: ['Hill2025CommunicatingPN']
+failed 2511.01554: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:2511.01554
+nothing added (already present or failed)
+added keys: ['Nixon2026SemanticRF']
+failed 1912.05676: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:1912.05676
+nothing added (already present or failed)
+failed 1903.05168: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:1903.05168
+nothing added (already present or failed)
+failed 2110.15349: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:2110.15349
+nothing added (already present or failed)
+added keys: ['Vanneste2023AnIA']
+failed 2303.10733: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:2303.10733
+nothing added (already present or failed)
+failed 2602.12035: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:2602.12035
+nothing added (already present or failed)
+added keys: ['Hu2011ReinforcementLI']
+failed 1605.06676: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:1605.06676
+nothing added (already present or failed)
+added keys: ['Kharitonov2019InformationMI']
+added keys: ['Canesse2026DecouplingCF']
+failed 2512.11179: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:2512.11179
+nothing added (already present or failed)
+added keys: ['Zheng2025ThoughtCI']
+added keys: ['Hu2020OtherPlayFZ']
+failed 2103.04000: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:2103.04000
+nothing added (already present or failed)
+added keys: ['Treutlein2021ANF']
+added keys: ['Zaslavsky2018EfficientHS']
+added keys: ['Tucker2022TowardsHC']
+added keys: ['Levy2025UnsupervisedTO']
+added keys: ['Kim2026DrawingWS']
+added keys: ['Li2015ConvergentLD']
+added keys: ['Ainsworth2022GitRM']
+failed 2204.12982: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:2204.12982
+nothing added (already present or failed)
+failed 2209.15342: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:2209.15342
+nothing added (already present or failed)
+failed 2608.03644: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:2608.03644
+nothing added (already present or failed)
+added keys: ['Farooq2026BandwidthEfficientMC']
+added keys: ['Zhang2026DoLC']
+failed 1911.06992: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:1911.06992
+nothing added (already present or failed)
+failed 1910.05366: 429 from https://api.semanticscholar.org/graph/v1/paper/arXiv:1910.05366
+nothing added (already present or failed)
+added keys: ['Jaques2018IntrinsicSM']
+CITE_DONE
