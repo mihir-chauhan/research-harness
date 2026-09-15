@@ -1,0 +1,9 @@
+# Champion: cross-play study of the DIAL/PPO VQ protocols with per-context Ĝ alignment (pre-registered H1)
+kind: crossplay
+condition: vq_k4
+tag: cc
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+n_probe: 128
+context: time_region
+align: global_norm
+modes: [none, random, global, ghat, shuffled, sem_global, sem_ghat, oracle_global]

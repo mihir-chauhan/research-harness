@@ -1,0 +1,5 @@
+# rh run | Tue Sep 15 02:25:35 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 0 --config experiments/configs/abl_rate__vq_k32.yaml --out results/metrics/abl_rate_Ours-vq_k32_cocarry_s0.json
+
+{"crossplay_gap_aligned": 0.12100694444444449, "crossplay_gap_unaligned": 0.826388888888889, "recovery_fraction": 0.8535714285714285, "decoder_transfer_acc": 0.6022175990294838, "self_play_success": 0.95625}

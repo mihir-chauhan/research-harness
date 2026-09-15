@@ -1,0 +1,13 @@
+02:25 Ours-align-global cocarry s0 
+02:25 Ours-align-none cocarry s0 
+02:25 Ours-align-random cocarry s0 
+02:25 Ours-align-global_norm cocarry s0 
+02:25 Ours-align-shuffled cocarry s0 
+02:25 Ours-align-sem_global cocarry s0 
+02:25 Ours-align-sem_ghat cocarry s0 {"crossplay_gap_aligned": 0.3121527777777778, "crossplay_gap_unaligned": 0.6604166666666667, "recovery_fraction": 0.5273
+02:25 Ours-align-oracle_global cocarry s0 
+02:25 Ours-vq_k2 cocarry s0 {"crossplay_gap_aligned": 0.25590277777777776, "crossplay_gap_unaligned": 0.4131944444444444, "recovery_fraction": 0.380
+02:25 Ours-vq_k8 cocarry s0 {"crossplay_gap_aligned": 0.1293402777777778, "crossplay_gap_unaligned": 0.7505208333333333, "recovery_fraction": 0.8276
+02:25 Ours-fixed-goal cocarry s0 {"crossplay_gap_aligned": 0.2944444444444445, "crossplay_gap_unaligned": 0.3416666666666667, "recovery_fraction": 0.1382
+02:25 Ours-vq_k32 cocarry s0 {"crossplay_gap_aligned": 0.12100694444444449, "crossplay_gap_unaligned": 0.826388888888889, "recovery_fraction": 0.8535
+02:25 Ours-context-time cocarry s0 {"crossplay_gap_aligned": 0.30156249999999996, "crossplay_gap_unaligned": 0.6604166666666667, "recovery_fraction": 0.543

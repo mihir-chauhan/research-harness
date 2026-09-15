@@ -1,0 +1,5 @@
+# rh run | Tue Sep 15 02:26:18 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 0 --config experiments/configs/abl_context__time.yaml --out results/metrics/abl_context_Ours-context-time_cocarry_s0.json
+
+{"crossplay_gap_aligned": 0.2690972222222222, "crossplay_gap_unaligned": 0.6604166666666667, "recovery_fraction": 0.592534174553102, "decoder_transfer_acc": 0.45301629218724915, "self_play_success": 0.8109375}

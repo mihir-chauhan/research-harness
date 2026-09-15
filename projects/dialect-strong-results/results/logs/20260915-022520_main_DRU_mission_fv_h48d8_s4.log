@@ -1,0 +1,6 @@
+# rh run | Tue Sep 15 02:25:20 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task mission_fv_h48d8 --seed 4 --config experiments/configs/base__dru_b2.yaml --out results/metrics/main_DRU_mission_fv_h48d8_s4.json
+
+[commgap] starting fv_h48d8_dru_default_dru_b2_s4 (2500000 env steps)
+[train] update 50/305 steps 409600 t 98s | train ret 0.419 succ 0.31 | eval ret 0.225 succ 0.11 len 44.9 |msg| 0.187

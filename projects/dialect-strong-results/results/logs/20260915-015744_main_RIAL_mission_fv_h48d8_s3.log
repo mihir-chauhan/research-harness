@@ -1,0 +1,15 @@
+# rh run | Tue Sep 15 01:57:44 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task mission_fv_h48d8 --seed 3 --config experiments/configs/base__rial_cat_k4.yaml --out results/metrics/main_RIAL_mission_fv_h48d8_s3.json
+
+[commgap] starting fv_h48d8_rial_default_cat_k4_s3 (2500000 env steps)
+[train] update 50/305 steps 409600 t 92s | train ret 0.394 succ 0.28 | eval ret 0.228 succ 0.22 len 39.5 |msg| 0.969
+[train] update 100/305 steps 819200 t 179s | train ret 0.545 succ 0.43 | eval ret 0.434 succ 0.33 len 35.1 |msg| 0.970
+[train] update 150/305 steps 1228800 t 262s | train ret 0.668 succ 0.53 | eval ret 0.652 succ 0.53 len 30.6 |msg| 0.849
+[train] update 200/305 steps 1638400 t 345s | train ret 0.794 succ 0.64 | eval ret 0.740 succ 0.61 len 29.3 |msg| 0.488
+[train] update 250/305 steps 2048000 t 428s | train ret 0.796 succ 0.64 | eval ret 0.713 succ 0.59 len 29.3 |msg| 1.099
+[train] update 300/305 steps 2457600 t 510s | train ret 0.752 succ 0.60 | eval ret 0.694 succ 0.58 len 30.7 |msg| 0.941
+[train] update 305/305 steps 2498560 t 518s | train ret 0.748 succ 0.60 | eval ret 0.821 succ 0.69 len 27.2 |msg| 0.910
+[commgap] finished fv_h48d8_rial_default_cat_k4_s3: val succ 0.703 ret 0.858 (532s)
+{}
+{"val_success": 0.703125}
