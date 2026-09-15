@@ -1,0 +1,5 @@
+# rh run | Tue Sep 15 04:56:55 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 0 --config experiments/configs/iter_002__ours_v2_train.yaml --out results/metrics/iter_002_Ours-v2-train_cocarry_s0.json
+
+[commgap] starting cc_drop50_default_vq_k4_s0 (1500000 env steps)

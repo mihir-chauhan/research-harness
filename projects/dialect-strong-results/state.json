@@ -2,7 +2,7 @@
   "slug": "dialect-strong-results",
   "direction": "Reviewer read of DIALECT (ICLR 2027 target), used as the direction: What is strong \u2014 three theorems with exact validation (T1 advantage sufficiency, 47% waste at matched rate; T2 \u0398(\u03b5H) vs \u0398(\u03b5H\u00b2), measured exponents 1.08 and 2.01; T3 single \u011c-orbit under A3/A4/A9 with the exhaustive sweep showing A9 is load-bearing); statistical hygiene (n=10/20, seed-paired, t-intervals, generated tables); controls close the obvious objections (categorical straight-through arm on silence in both arenas, VQ codebooks active, dense-shaping rescues the oracle but not the discrete arms, warm-start arms D/B/E separate maintenance from discovery); the three-arena picture is informative (co-carry traces a real rate-return curve reaching the engineered point at 3 bits; which side of the channel fails depends on reward structure). What a tough reviewer will hit \u2014 the headline mission-world effect is small and shrank (+0.089 at n=10 to +0.059 at n=20, second batch n.s.); theory and experiments are loosely coupled (T1\u2013T3 characterise the optimum, nothing predicts the failure); \"emergence fails\" is not new (Hill et al.), so position as replication-with-diagnosis; no F2 cross-play and no operator study, so T3 (the most novel theorem) has no empirical leg; scale (small grids, CPU-only, 1.5\u20132.5M steps, one PPO configuration); \"NL\" is a structured-record proxy and must be said early. Read: borderline-to-accept (5\u20136) with upside if the three-arena mechanism story is the spine. Goal: continue from the controls and work towards strong results.",
   "created": "2026-09-08T03:13:53",
-  "updated": "2026-09-15T04:02:00",
+  "updated": "2026-09-15T04:56:54",
   "gates": [
     "proposal"
   ],
@@ -142,14 +142,26 @@
       "prediction": "crossplay_gap_aligned on cocarry moves from 0.265 to <= 0.20 (paired p < 0.05 vs the champion in group iter_001), silence-mode cross-play rises from 0.125 to >= 0.40, self-play stays within 0.05 of 0.811",
       "move": "mechanism",
       "tier_before": 1,
+      "tier_after": 1,
+      "outcome": "no_change",
+      "note": "\u011c gap 0.265\u21920.209 (paired p=0.19, n.s.), recovery 0.60\u21920.70 (p=0.04), silence control 0.125\u21920.176 (prediction \u22650.40 not met); self-play unchanged. Dropout 0.25 does not remove receiver dependence on the channel.",
+      "closed": "2026-09-15T04:56:44"
+    },
+    {
+      "n": 2,
+      "t": "2026-09-15T04:56:54",
+      "hypothesis": "Dose-response of message dropout: p=0.5 makes receivers robust enough to close the aligned gap further; if the silence control still does not move, dropout saturates and the brittleness is semantic",
+      "prediction": "crossplay_gap_aligned on cocarry <= 0.18 with paired p < 0.05 vs champion in group iter_002; silence-mode cross-play >= 0.35; self-play within 0.05 of 0.811",
+      "move": "tune",
+      "tier_before": 1,
       "tier_after": null,
       "outcome": null,
       "note": ""
     }
   ],
   "loop": {
-    "ticks": 18,
-    "last_tick": "2026-09-15T03:58:05",
+    "ticks": 19,
+    "last_tick": "2026-09-15T04:03:11",
     "stop_reason": "proposal gate: waiting for user approve/edit/redirect"
   }
 }

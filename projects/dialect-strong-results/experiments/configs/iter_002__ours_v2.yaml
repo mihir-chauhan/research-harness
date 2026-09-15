@@ -1,0 +1,9 @@
+# Ours-v2: DIAL vq_k4 + message dropout 0.5 (receiver robustness); cross-play study on the new checkpoints
+kind: crossplay
+condition: vq_k4
+tag: cc_drop50
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+n_probe: 128
+context: time_region
+align: ghat
+modes: [none, silence, modal, random, global, global_norm, ghat, shuffled, sem_global, sem_ghat, oracle_global]

@@ -51,7 +51,13 @@ def per_seed(r, mode):
 
 
 def main():
-    for study, mode, kind, name, group, cfg in SPECS:
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--study"); ap.add_argument("--mode", default="ghat"); ap.add_argument("--kind", default="method")
+    ap.add_argument("--name"); ap.add_argument("--group"); ap.add_argument("--config")
+    a = ap.parse_args()
+    specs = [(a.study, a.mode, a.kind, a.name, a.group, a.config)] if a.study else SPECS
+    for study, mode, kind, name, group, cfg in specs:
         r = json.loads((DIALECT / f"{study}.json").read_text())
         for seed, met in zip(r["seeds"], per_seed(r, mode)):
             cmd = ["rh", "log", "--kind", kind, "--name", name, "--group", group, "--task", "cocarry", "--seed", str(seed), "--config", cfg,

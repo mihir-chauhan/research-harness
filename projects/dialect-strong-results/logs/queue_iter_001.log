@@ -1,0 +1,10 @@
+04:07 Ours-v1-train cocarry s1 {"val_success": 0.9375}
+04:07 Ours-v1-train cocarry s3 {"val_success": 0.796875}
+04:07 Ours-v1-train cocarry s2 {"val_success": 0.9375}
+04:07 Ours-v1-train cocarry s0 {"val_success": 0.703125}
+04:11 Ours-v1-train cocarry s5 {"val_success": 0.546875}
+04:11 Ours-v1-train cocarry s4 {"val_success": 0.90625}
+04:11 Ours-v1-train cocarry s7 {"val_success": 0.671875}
+04:11 Ours-v1-train cocarry s6 {"val_success": 0.875}
+04:15 Ours-v1-train cocarry s8 {"val_success": 0.796875}
+04:15 Ours-v1-train cocarry s9 {"val_success": 0.953125}
