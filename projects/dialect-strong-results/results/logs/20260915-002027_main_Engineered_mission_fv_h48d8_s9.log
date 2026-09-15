@@ -1,0 +1,8 @@
+# rh run | Tue Sep 15 00:20:27 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task mission_fv_h48d8 --seed 9 --config experiments/configs/base__engineered.yaml --out results/metrics/main_Engineered_mission_fv_h48d8_s9.json
+
+
+[probe] summary
+  fv_h48d8_default_nl_scripted_s9: val_success 0.781
+{"val_success": 0.78125}

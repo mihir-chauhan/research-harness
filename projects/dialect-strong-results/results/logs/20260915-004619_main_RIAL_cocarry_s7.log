@@ -1,0 +1,6 @@
+# rh run | Tue Sep 15 00:46:19 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 7 --config experiments/configs/base__rial_cat_k4.yaml --out results/metrics/main_RIAL_cocarry_s7.json
+
+[commgap] starting cc_rial_default_cat_k4_s7 (1500000 env steps)
+[train] update 50/183 steps 409600 t 77s | train ret 0.916 succ 0.82 | eval ret 0.726 succ 0.70 len 23.6 |msg| 0.650

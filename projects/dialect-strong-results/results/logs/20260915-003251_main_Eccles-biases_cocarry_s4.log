@@ -1,0 +1,12 @@
+# rh run | Tue Sep 15 00:32:51 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 4 --config experiments/configs/base__eccles_vq_k4.yaml --out results/metrics/main_Eccles-biases_cocarry_s4.json
+
+[commgap] starting cc_ecc_default_vq_k4_s4 (1500000 env steps)
+[train] update 50/183 steps 409600 t 91s | train ret 0.736 succ 0.72 | eval ret 0.605 succ 0.61 len 22.1 |msg| 0.602
+[train] update 100/183 steps 819200 t 181s | train ret 1.219 succ 0.94 | eval ret 1.294 succ 0.95 len 12.9 |msg| 0.716
+[train] update 150/183 steps 1228800 t 268s | train ret 1.226 succ 0.93 | eval ret 1.101 succ 0.86 len 14.2 |msg| 0.784
+[train] update 183/183 steps 1499136 t 323s | train ret 1.247 succ 0.93 | eval ret 1.137 succ 0.86 len 14.2 |msg| 0.765
+[commgap] finished cc_ecc_default_vq_k4_s4: val succ 0.859 ret 1.110 (333s)
+{}
+{"val_success": 0.859375}

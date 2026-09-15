@@ -1,0 +1,12 @@
+# rh run | Tue Sep 15 00:17:02 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 0 --config experiments/configs/base__ae_vq_k4.yaml --out results/metrics/main_AE-ground_cocarry_s0.json
+
+[commgap] starting cc_ae_default_vq_k4_s0 (1500000 env steps)
+[train] update 50/183 steps 409600 t 83s | train ret -0.064 succ 0.30 | eval ret -0.320 succ 0.16 len 35.6 |msg| 0.311
+[train] update 100/183 steps 819200 t 162s | train ret 0.906 succ 0.81 | eval ret -0.162 succ 0.23 len 33.1 |msg| 0.358
+[train] update 150/183 steps 1228800 t 238s | train ret 1.031 succ 0.89 | eval ret 0.180 succ 0.36 len 29.8 |msg| 0.338
+[train] update 183/183 steps 1499136 t 287s | train ret 1.109 succ 0.92 | eval ret 0.232 succ 0.39 len 28.4 |msg| 0.371
+[commgap] finished cc_ae_default_vq_k4_s0: val succ 0.500 ret 0.412 (297s)
+{}
+{"val_success": 0.5}

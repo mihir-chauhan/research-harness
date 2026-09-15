@@ -5,3 +5,8 @@
 [commgap] starting bm_rial_default_cat_k4_s8 (1500000 env steps)
 [train] update 50/183 steps 409600 t 73s | train ret -0.036 succ 0.10 | eval ret -0.097 succ 0.23 len 18.4 |msg| 0.478
 [train] update 100/183 steps 819200 t 142s | train ret 0.430 succ 0.31 | eval ret 0.104 succ 0.19 len 16.1 |msg| 0.586
+[train] update 150/183 steps 1228800 t 215s | train ret 0.523 succ 0.33 | eval ret 0.554 succ 0.36 len 5.4 |msg| 0.608
+[train] update 183/183 steps 1499136 t 266s | train ret 0.543 succ 0.33 | eval ret 0.567 succ 0.36 len 4.7 |msg| 0.810
+[commgap] finished bm_rial_default_cat_k4_s8: val succ 0.391 ret 0.628 (275s)
+{}
+{"val_success": 0.390625}

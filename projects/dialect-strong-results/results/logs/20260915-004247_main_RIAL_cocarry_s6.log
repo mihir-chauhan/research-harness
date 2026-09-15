@@ -1,0 +1,12 @@
+# rh run | Tue Sep 15 00:42:47 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 6 --config experiments/configs/base__rial_cat_k4.yaml --out results/metrics/main_RIAL_cocarry_s6.json
+
+[commgap] starting cc_rial_default_cat_k4_s6 (1500000 env steps)
+[train] update 50/183 steps 409600 t 81s | train ret 0.539 succ 0.63 | eval ret -0.032 succ 0.31 len 31.8 |msg| 0.656
+[train] update 100/183 steps 819200 t 158s | train ret 1.155 succ 0.92 | eval ret 0.901 succ 0.80 len 18.2 |msg| 0.856
+[train] update 150/183 steps 1228800 t 233s | train ret 1.231 succ 0.94 | eval ret 1.025 succ 0.84 len 16.5 |msg| 1.102
+[train] update 183/183 steps 1499136 t 282s | train ret 1.245 succ 0.94 | eval ret 1.167 succ 0.91 len 14.5 |msg| 1.176
+[commgap] finished cc_rial_default_cat_k4_s6: val succ 0.891 ret 1.175 (291s)
+{}
+{"val_success": 0.890625}

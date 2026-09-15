@@ -1,0 +1,12 @@
+# rh run | Tue Sep 15 00:24:18 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 5 --config experiments/configs/base__dru_b2.yaml --out results/metrics/main_DRU_bimanual_s5.json
+
+[commgap] starting bm_dru_default_dru_b2_s5 (1500000 env steps)
+[train] update 50/183 steps 409600 t 73s | train ret 0.317 succ 0.30 | eval ret 0.042 succ 0.11 len 15.1 |msg| 0.865
+[train] update 100/183 steps 819200 t 148s | train ret 0.519 succ 0.33 | eval ret 0.259 succ 0.19 len 10.6 |msg| 1.962
+[train] update 150/183 steps 1228800 t 221s | train ret 0.526 succ 0.32 | eval ret 0.473 succ 0.27 len 4.7 |msg| 2.064
+[train] update 183/183 steps 1499136 t 267s | train ret 0.529 succ 0.32 | eval ret 0.473 succ 0.27 len 4.6 |msg| 2.139
+[commgap] finished bm_dru_default_dru_b2_s5: val succ 0.250 ret 0.463 (276s)
+{}
+{"val_success": 0.25}

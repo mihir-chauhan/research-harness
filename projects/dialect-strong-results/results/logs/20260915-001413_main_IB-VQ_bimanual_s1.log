@@ -4,3 +4,9 @@
 
 [commgap] starting bm_ib_default_vq_k4_s1 (1500000 env steps)
 [train] update 50/183 steps 409600 t 73s | train ret 0.140 succ 0.19 | eval ret 0.248 succ 0.28 len 14.6 |msg| 0.422
+[train] update 100/183 steps 819200 t 150s | train ret 0.436 succ 0.37 | eval ret 0.388 succ 0.52 len 13.0 |msg| 0.581
+[train] update 150/183 steps 1228800 t 225s | train ret 0.848 succ 0.64 | eval ret 0.515 succ 0.48 len 13.3 |msg| 0.715
+[train] update 183/183 steps 1499136 t 274s | train ret 0.900 succ 0.66 | eval ret 0.649 succ 0.53 len 10.7 |msg| 0.720
+[commgap] finished bm_ib_default_vq_k4_s1: val succ 0.547 ret 0.734 (282s)
+{}
+{"val_success": 0.546875}

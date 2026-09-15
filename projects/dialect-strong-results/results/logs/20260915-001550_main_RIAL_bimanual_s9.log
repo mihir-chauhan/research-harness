@@ -3,3 +3,10 @@
 # cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 9 --config experiments/configs/base__rial_cat_k4.yaml --out results/metrics/main_RIAL_bimanual_s9.json
 
 [commgap] starting bm_rial_default_cat_k4_s9 (1500000 env steps)
+[train] update 50/183 steps 409600 t 81s | train ret -0.031 succ 0.09 | eval ret -0.082 succ 0.08 len 19.1 |msg| 0.454
+[train] update 100/183 steps 819200 t 157s | train ret 0.478 succ 0.32 | eval ret 0.182 succ 0.23 len 15.4 |msg| 0.723
+[train] update 150/183 steps 1228800 t 231s | train ret 0.543 succ 0.34 | eval ret 0.702 succ 0.47 len 5.0 |msg| 1.020
+[train] update 183/183 steps 1499136 t 280s | train ret 0.578 succ 0.36 | eval ret 0.706 succ 0.47 len 4.9 |msg| 1.129
+[commgap] finished bm_rial_default_cat_k4_s9: val succ 0.359 ret 0.592 (289s)
+{}
+{"val_success": 0.359375}

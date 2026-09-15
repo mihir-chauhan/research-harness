@@ -1,0 +1,6 @@
+# rh run | Tue Sep 15 00:18:44 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 2 --config experiments/configs/ref__silence.yaml --out results/metrics/main_Silence_cocarry_s2.json
+
+{}
+{"val_success": 0.75}

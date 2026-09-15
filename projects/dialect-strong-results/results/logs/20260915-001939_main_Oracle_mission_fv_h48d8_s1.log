@@ -1,0 +1,6 @@
+# rh run | Tue Sep 15 00:19:39 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task mission_fv_h48d8 --seed 1 --config experiments/configs/ref__oracle.yaml --out results/metrics/main_Oracle_mission_fv_h48d8_s1.json
+
+{}
+{"val_success": 0.59375}

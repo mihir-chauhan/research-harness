@@ -1,0 +1,5 @@
+# rh run | Tue Sep 15 00:19:00 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task cocarry --seed 5 --config experiments/configs/base__engineered.yaml --out results/metrics/main_Engineered_cocarry_s5.json
+
+{"val_success": 0.921875, "bits_per_decision": 1.160964047443681}

@@ -28,3 +28,173 @@
 00:15 Oracle speaker_listener s6 {"val_success": 0.6875}
 00:16 Engineered speaker_listener s7 {"val_success": 0.71875, "bits_per_decision": 1.292481250360578}
 00:16 Ours speaker_listener s7 {"val_success": 0.265625}
+00:16 Oracle speaker_listener s7 {"val_success": 0.3125}
+00:16 Silence speaker_listener s7 {"val_success": 0.25}
+00:16 Ours speaker_listener s8 {"val_success": 0.328125}
+00:16 Engineered speaker_listener s8 {"val_success": 0.765625, "bits_per_decision": 1.292481250360578}
+00:16 Oracle speaker_listener s8 {"val_success": 0.328125}
+00:16 Silence speaker_listener s8 {"val_success": 0.21875}
+00:16 Ours speaker_listener s9 {"val_success": 0.234375}
+00:16 Engineered speaker_listener s9 {"val_success": 0.796875, "bits_per_decision": 1.292481250360578}
+00:16 Oracle speaker_listener s9 {"val_success": 0.578125}
+00:16 Silence speaker_listener s9 {"val_success": 0.203125}
+00:16 Ours speaker_listener_dense s0 {"val_success": 0.3125}
+00:16 Engineered speaker_listener_dense s0 {"val_success": 0.78125, "bits_per_decision": 1.292481250360578}
+00:16 Oracle speaker_listener_dense s0 {"val_success": 0.78125}
+00:16 Silence speaker_listener_dense s0 {"val_success": 0.25}
+00:16 Ours speaker_listener_dense s1 {"val_success": 0.359375}
+00:16 Engineered speaker_listener_dense s1 {"val_success": 0.796875, "bits_per_decision": 1.292481250360578}
+00:16 Oracle speaker_listener_dense s1 {"val_success": 0.75}
+00:16 Silence speaker_listener_dense s1 {"val_success": 0.265625}
+00:16 Ours speaker_listener_dense s2 {"val_success": 0.265625}
+00:16 Engineered speaker_listener_dense s2 {"val_success": 0.765625, "bits_per_decision": 1.292481250360578}
+00:16 Oracle speaker_listener_dense s2 {"val_success": 0.71875}
+00:16 Silence speaker_listener_dense s2 {"val_success": 0.234375}
+00:16 Engineered speaker_listener_dense s3 {"val_success": 0.8125, "bits_per_decision": 1.292481250360578}
+00:16 Ours speaker_listener_dense s3 {"val_success": 0.296875}
+00:16 Oracle speaker_listener_dense s3 {"val_success": 0.796875}
+00:16 Silence speaker_listener_dense s3 {"val_success": 0.1875}
+00:16 Ours speaker_listener_dense s4 {"val_success": 0.328125}
+00:16 Engineered speaker_listener_dense s4 {"val_success": 0.734375, "bits_per_decision": 1.292481250360578}
+00:16 Oracle speaker_listener_dense s4 {"val_success": 0.8125}
+00:16 Silence speaker_listener_dense s4 {"val_success": 0.171875}
+00:16 Ours speaker_listener_dense s5 {"val_success": 0.265625}
+00:16 Engineered speaker_listener_dense s5 {"val_success": 0.78125, "bits_per_decision": 1.292481250360578}
+00:16 Oracle speaker_listener_dense s5 {"val_success": 0.71875}
+00:16 Silence speaker_listener_dense s5 {"val_success": 0.234375}
+00:17 Engineered speaker_listener_dense s6 {"val_success": 0.765625, "bits_per_decision": 1.292481250360578}
+00:17 Ours speaker_listener_dense s6 {"val_success": 0.296875}
+00:17 Oracle speaker_listener_dense s6 {"val_success": 0.75}
+00:17 Silence speaker_listener_dense s6 {"val_success": 0.1875}
+00:17 Ours speaker_listener_dense s7 {"val_success": 0.296875}
+00:17 Engineered speaker_listener_dense s7 {"val_success": 0.796875, "bits_per_decision": 1.292481250360578}
+00:17 Oracle speaker_listener_dense s7 {"val_success": 0.765625}
+00:17 Silence speaker_listener_dense s7 {"val_success": 0.171875}
+00:17 Ours speaker_listener_dense s8 {"val_success": 0.3125}
+00:17 Engineered speaker_listener_dense s8 {"val_success": 0.8125, "bits_per_decision": 1.292481250360578}
+00:17 Oracle speaker_listener_dense s8 {"val_success": 0.734375}
+00:17 Silence speaker_listener_dense s8 {"val_success": 0.171875}
+00:17 Ours speaker_listener_dense s9 {"val_success": 0.453125}
+00:17 Engineered speaker_listener_dense s9 {"val_success": 0.78125, "bits_per_decision": 1.292481250360578}
+00:17 Oracle speaker_listener_dense s9 {"val_success": 0.703125}
+00:17 Silence speaker_listener_dense s9 {"val_success": 0.25}
+00:17 Ours bimanual s0 {"val_success": 0.546875}
+00:17 Engineered bimanual s0 {"val_success": 1.0, "bits_per_decision": 1.292481250360578}
+00:17 Oracle bimanual s0 {"val_success": 1.0}
+00:17 Silence bimanual s0 {"val_success": 0.25}
+00:17 Ours bimanual s1 {"val_success": 0.578125}
+00:17 Engineered bimanual s1 {"val_success": 1.0, "bits_per_decision": 1.292481250360578}
+00:17 Oracle bimanual s1 {"val_success": 0.609375}
+00:17 Silence bimanual s1 {"val_success": 0.25}
+00:17 Ours bimanual s2 {"val_success": 0.515625}
+00:17 Engineered bimanual s2 {"val_success": 1.0, "bits_per_decision": 1.292481250360578}
+00:17 Oracle bimanual s2 {"val_success": 1.0}
+00:17 Silence bimanual s2 {"val_success": 0.25}
+00:17 Engineered bimanual s3 {"val_success": 1.0, "bits_per_decision": 1.292481250360578}
+00:17 Ours bimanual s3 {"val_success": 0.25}
+00:17 Oracle bimanual s3 {"val_success": 0.640625}
+00:17 Silence bimanual s3 {"val_success": 0.375}
+00:17 Engineered bimanual s4 {"val_success": 1.0, "bits_per_decision": 1.292481250360578}
+00:17 Ours bimanual s4 {"val_success": 0.390625}
+00:17 Oracle bimanual s4 {"val_success": 0.609375}
+00:17 Silence bimanual s4 {"val_success": 0.25}
+00:17 Ours bimanual s5 {"val_success": 0.359375}
+00:17 Engineered bimanual s5 {"val_success": 1.0, "bits_per_decision": 1.292481250360578}
+00:18 Oracle bimanual s5 {"val_success": 0.640625}
+00:18 Silence bimanual s5 {"val_success": 0.25}
+00:18 Ours bimanual s6 {"val_success": 0.390625}
+00:18 Engineered bimanual s6 {"val_success": 0.75, "bits_per_decision": 1.292481250360578}
+00:18 Silence bimanual s6 {"val_success": 0.25}
+00:18 Oracle bimanual s6 {"val_success": 1.0}
+00:18 Ours bimanual s7 {"val_success": 0.359375}
+00:18 Engineered bimanual s7 {"val_success": 1.0, "bits_per_decision": 1.292481250360578}
+00:18 Oracle bimanual s7 {"val_success": 1.0}
+00:18 Silence bimanual s7 {"val_success": 0.359375}
+00:18 Ours bimanual s8 {"val_success": 0.390625}
+00:18 Engineered bimanual s8 {"val_success": 1.0, "bits_per_decision": 1.292481250360578}
+00:18 Oracle bimanual s8 {"val_success": 0.609375}
+00:18 Silence bimanual s8 {"val_success": 0.25}
+00:18 Engineered bimanual s9 {"val_success": 1.0, "bits_per_decision": 1.292481250360578}
+00:18 Ours bimanual s9 {"val_success": 0.609375}
+00:18 Oracle bimanual s9 {"val_success": 0.609375}
+00:18 Silence bimanual s9 {"val_success": 0.359375}
+00:18 Engineered cocarry s0 {"val_success": 0.90625, "bits_per_decision": 1.160964047443681}
+00:18 Ours cocarry s0 {"val_success": 0.703125}
+00:18 Oracle cocarry s0 {"val_success": 0.984375}
+00:18 Silence cocarry s0 {"val_success": 0.546875}
+00:18 Ours cocarry s1 {"val_success": 0.828125}
+00:18 Engineered cocarry s1 {"val_success": 0.9375, "bits_per_decision": 1.160964047443681}
+00:18 Oracle cocarry s1 {"val_success": 0.96875}
+00:18 Silence cocarry s1 {"val_success": 0.625}
+00:18 Ours cocarry s2 {"val_success": 0.84375}
+00:18 Engineered cocarry s2 {"val_success": 0.90625, "bits_per_decision": 1.160964047443681}
+00:18 Oracle cocarry s2 {"val_success": 0.984375}
+00:18 Silence cocarry s2 {"val_success": 0.75}
+00:18 Ours cocarry s3 {"val_success": 0.765625}
+00:18 Engineered cocarry s3 {"val_success": 0.953125, "bits_per_decision": 1.160964047443681}
+00:18 Oracle cocarry s3 {"val_success": 0.96875}
+00:18 Silence cocarry s3 {"val_success": 0.8125}
+00:18 Ours cocarry s4 {"val_success": 0.890625}
+00:18 Engineered cocarry s4 {"val_success": 0.859375, "bits_per_decision": 1.160964047443681}
+00:18 Oracle cocarry s4 {"val_success": 0.984375}
+00:18 Silence cocarry s4 {"val_success": 0.5625}
+00:19 Ours cocarry s5 {"val_success": 0.921875}
+00:19 Engineered cocarry s5 {"val_success": 0.921875, "bits_per_decision": 1.160964047443681}
+00:19 Oracle cocarry s5 {"val_success": 0.984375}
+00:19 Silence cocarry s5 {"val_success": 0.453125}
+00:19 Ours cocarry s6 {"val_success": 0.890625}
+00:19 Engineered cocarry s6 {"val_success": 0.953125, "bits_per_decision": 1.160964047443681}
+00:19 Oracle cocarry s6 {"val_success": 0.984375}
+00:19 Silence cocarry s6 {"val_success": 0.75}
+00:19 Ours cocarry s7 {"val_success": 0.9375}
+00:19 Engineered cocarry s7 {"val_success": 0.921875, "bits_per_decision": 1.160964047443681}
+00:19 Oracle cocarry s7 {"val_success": 0.96875}
+00:19 Silence cocarry s7 {"val_success": 0.546875}
+00:19 Ours cocarry s8 {"val_success": 0.625}
+00:19 Engineered cocarry s8 {"val_success": 0.9375, "bits_per_decision": 1.160964047443681}
+00:19 Oracle cocarry s8 {"val_success": 0.984375}
+00:19 Silence cocarry s8 {"val_success": 0.71875}
+00:19 Ours cocarry s9 {"val_success": 0.703125}
+00:19 Engineered cocarry s9 {"val_success": 0.859375, "bits_per_decision": 1.160964047443681}
+00:19 Oracle cocarry s9 {"val_success": 0.984375}
+00:19 Silence cocarry s9 {"val_success": 0.46875}
+00:19 Ours mission_fv_h48d8 s0 {"val_success": 0.75}
+00:19 Engineered mission_fv_h48d8 s0 {"val_success": 0.734375}
+00:19 Oracle mission_fv_h48d8 s0 {"val_success": 0.703125}
+00:19 Silence mission_fv_h48d8 s0 {"val_success": 0.65625}
+00:19 Engineered mission_fv_h48d8 s1 {"val_success": 0.75}
+00:19 Ours mission_fv_h48d8 s1 {"val_success": 0.6875}
+00:19 Oracle mission_fv_h48d8 s1 {"val_success": 0.59375}
+00:19 Silence mission_fv_h48d8 s1 {"val_success": 0.65625}
+00:19 Ours mission_fv_h48d8 s2 {"val_success": 0.6875}
+00:19 Engineered mission_fv_h48d8 s2 {"val_success": 0.796875}
+00:19 Oracle mission_fv_h48d8 s2 {"val_success": 0.734375}
+00:19 Silence mission_fv_h48d8 s2 {"val_success": 0.65625}
+00:19 Engineered mission_fv_h48d8 s3 {"val_success": 0.75}
+00:19 Ours mission_fv_h48d8 s3 {"val_success": 0.8125}
+00:19 Silence mission_fv_h48d8 s3 {"val_success": 0.796875}
+00:19 Oracle mission_fv_h48d8 s3 {"val_success": 0.625}
+00:19 Ours mission_fv_h48d8 s4 {"val_success": 0.765625}
+00:19 Engineered mission_fv_h48d8 s4 {"val_success": 0.859375}
+00:20 Silence mission_fv_h48d8 s4 {"val_success": 0.6875}
+00:20 Oracle mission_fv_h48d8 s4 {"val_success": 0.6875}
+00:20 Ours mission_fv_h48d8 s5 {"val_success": 0.65625}
+00:20 Engineered mission_fv_h48d8 s5 {"val_success": 0.734375}
+00:20 Silence mission_fv_h48d8 s5 {"val_success": 0.640625}
+00:20 Oracle mission_fv_h48d8 s5 {"val_success": 0.75}
+00:20 Ours mission_fv_h48d8 s6 {"val_success": 0.734375}
+00:20 Engineered mission_fv_h48d8 s6 {"val_success": 0.75}
+00:20 Oracle mission_fv_h48d8 s6 {"val_success": 0.640625}
+00:20 Silence mission_fv_h48d8 s6 {"val_success": 0.625}
+00:20 Ours mission_fv_h48d8 s7 {"val_success": 0.71875}
+00:20 Engineered mission_fv_h48d8 s7 {"val_success": 0.6875}
+00:20 Oracle mission_fv_h48d8 s7 {"val_success": 0.671875}
+00:20 Silence mission_fv_h48d8 s7 {"val_success": 0.71875}
+00:20 Ours mission_fv_h48d8 s8 {"val_success": 0.609375}
+00:20 Engineered mission_fv_h48d8 s8 {"val_success": 0.890625}
+00:20 Oracle mission_fv_h48d8 s8 {"val_success": 0.671875}
+00:20 Silence mission_fv_h48d8 s8 {"val_success": 0.6875}
+00:20 Ours mission_fv_h48d8 s9 {"val_success": 0.71875}
+00:20 Engineered mission_fv_h48d8 s9 {"val_success": 0.78125}
+00:20 Oracle mission_fv_h48d8 s9 {"val_success": 0.78125}
+00:20 Silence mission_fv_h48d8 s9 {"val_success": 0.71875}

@@ -96,7 +96,7 @@ def run_crossplay(task, seed, cfg, limit):
     s, mode = r["stats"], cfg.get("align", "sem_ghat")
     return {"crossplay_gap_aligned": s[f"{mode}_gap"]["point"], "crossplay_gap_unaligned": s["none_gap"]["point"],
             "recovery_fraction": s[f"{mode}_recovery"]["point"], "decoder_transfer_acc": r["decoder"][mode]["aligned"],
-            "val_success": s["self"]["point"]}
+            "self_play_success": s["self"]["point"]}
 
 
 def main():

@@ -1,0 +1,5 @@
+# rh run | Tue Sep 15 00:18:01 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 6 --config experiments/configs/base__engineered.yaml --out results/metrics/main_Engineered_bimanual_s6.json
+
+{"val_success": 0.75, "bits_per_decision": 1.292481250360578}
