@@ -1,0 +1,3 @@
+kind: train
+condition: vq_k4
+trainer_overrides: [ae_ground=1.0, detach_msg_grad=true]

@@ -1,0 +1,9 @@
+# rh run | Mon Sep 14 21:24:29 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task speaker_listener --seed 0 --config experiments/configs/base__dial_vq_k4.yaml --out logs/smoke/speaker_listener.json --limit 20000
+
+[commgap] starting smoke_sl_default_vq_k4_s0 (20000 env steps)
+[train] update 2/2 steps 16384 t 6s | train ret -0.159 succ 0.10 | eval ret -0.299 succ 0.05 len 16.5 |msg| 0.013
+[commgap] finished smoke_sl_default_vq_k4_s0: val succ 0.094 ret -0.291 (14s)
+{}
+{"val_success": 0.09375}

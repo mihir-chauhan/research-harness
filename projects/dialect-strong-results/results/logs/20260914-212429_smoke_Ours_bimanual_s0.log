@@ -1,0 +1,9 @@
+# rh run | Mon Sep 14 21:24:29 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task bimanual --seed 0 --config experiments/configs/base__dial_vq_k4.yaml --out logs/smoke/bimanual.json --limit 20000
+
+[commgap] starting smoke_bm_default_vq_k4_s0 (20000 env steps)
+[train] update 2/2 steps 16384 t 6s | train ret -0.656 succ 0.00 | eval ret -0.647 succ 0.00 len 30.0 |msg| 0.014
+[commgap] finished smoke_bm_default_vq_k4_s0: val succ 0.000 ret -0.633 (15s)
+{}
+{"val_success": 0.0}

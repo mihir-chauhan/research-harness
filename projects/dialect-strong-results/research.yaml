@@ -110,6 +110,7 @@ compute:
   gpus: 0
   gpu_mem_gb: 0
   max_hours_per_run: 4
+  budget_decision: "2026-09-14: CPU-only; gpu_hour_budget is read as CPU-process-hours (96). Training arms n=10 x ~0.5 h = 5 h per arm; cross-play studies ~0.3 h each. Baseline sweep (6 fixes x 3 coefs x 3 seeds x 3 arenas) ~ 30 h, then n=10 promotion ~ 15 h per promoted arm."
   note: CPU only (JAX_PLATFORMS=cpu). GPU0 is reserved for the user; GPU1 is occupied by HEROIC. All DIALECT
     runs are CPU, ~12 concurrent processes max on a 48-core host shared with HEROIC jobs.
 baselines:

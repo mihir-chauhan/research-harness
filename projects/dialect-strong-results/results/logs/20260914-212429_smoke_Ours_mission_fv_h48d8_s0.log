@@ -1,0 +1,9 @@
+# rh run | Mon Sep 14 21:24:29 2026
+# cwd: /home/mihir/Data/research-harness/projects/dialect-strong-results
+# cmd: /home/mihir/Data/DIALECT/.venv/bin/python method/train.py --task mission_fv_h48d8 --seed 0 --config experiments/configs/base__dial_vq_k4.yaml --out logs/smoke/mission_fv_h48d8.json --limit 20000
+
+[commgap] starting smoke_fv_h48d8_default_vq_k4_s0 (20000 env steps)
+[train] update 2/2 steps 16384 t 7s | train ret 0.234 succ 0.21 | eval ret -0.104 succ 0.03 len 46.5 |msg| 0.061
+[commgap] finished smoke_fv_h48d8_default_vq_k4_s0: val succ 0.031 ret -0.092 (25s)
+{}
+{"val_success": 0.03125}
