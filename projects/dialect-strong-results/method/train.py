@@ -94,9 +94,10 @@ def run_crossplay(task, seed, cfg, limit):
         subprocess.run(cmd, cwd=DIALECT, env=os.environ | {"JAX_PLATFORMS": "cpu"}, check=True)
     r = json.loads(result.read_text())
     s, mode = r["stats"], cfg.get("align", "sem_ghat")
+    dec = r["decoder"].get(mode, r["decoder"]["ghat"])  # decoders are fitted for ghat / sem_ghat only
+    rec = s[f"{mode}_recovery"]["point"] if f"{mode}_recovery" in s else 0.0  # identity defines zero recovery
     return {"crossplay_gap_aligned": s[f"{mode}_gap"]["point"], "crossplay_gap_unaligned": s["none_gap"]["point"],
-            "recovery_fraction": s[f"{mode}_recovery"]["point"], "decoder_transfer_acc": r["decoder"][mode]["aligned"],
-            "self_play_success": s["self"]["point"]}
+            "recovery_fraction": rec, "decoder_transfer_acc": dec["aligned"], "self_play_success": s["self"]["point"]}
 
 
 def main():

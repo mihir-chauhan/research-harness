@@ -1,0 +1,7 @@
+ablation Ours-align-none abl_alignment cocarry 0 experiments/configs/abl_alignment__none.yaml
+ablation Ours-align-global abl_alignment cocarry 0 experiments/configs/abl_alignment__global.yaml
+ablation Ours-align-global_norm abl_alignment cocarry 0 experiments/configs/abl_alignment__global_norm.yaml
+ablation Ours-align-random abl_alignment cocarry 0 experiments/configs/abl_alignment__random.yaml
+ablation Ours-align-shuffled abl_alignment cocarry 0 experiments/configs/abl_alignment__shuffled.yaml
+ablation Ours-align-sem_global abl_alignment cocarry 0 experiments/configs/abl_alignment__sem_global.yaml
+ablation Ours-align-oracle_global abl_alignment cocarry 0 experiments/configs/abl_alignment__oracle_global.yaml
