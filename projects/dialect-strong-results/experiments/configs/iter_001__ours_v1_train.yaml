@@ -1,0 +1,4 @@
+kind: train
+condition: vq_k4
+trainer_overrides: [msg_dropout=0.25]
+suffix: drop25
