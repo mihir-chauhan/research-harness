@@ -1,6 +1,6 @@
 # Verdict: tier 1 (marginal) — target tier 4 (groundbreaking)
 
-Method: DIALECT-XP | primary metric: crossplay_gap_aligned | primary task: cocarry
+Method: DIAL-VQ | primary metric: crossplay_gap_aligned | primary task: cocarry
 
 | Task | Ours | Best baseline | Their mean | Rel. gain | p | Cohen d | n |
 |---|---|---|---|---|---|---|---|

@@ -1,47 +1,47 @@
-                  task        ref          name      metric  ref_mean   mean     delta  n_ref  n   welch_p  paired_p  cohen_d
-              bimanual DIALECT-XP     AE-ground val_success    0.4391 0.3328    0.1063     10 10   0.02234   0.04199    1.156
-              bimanual DIALECT-XP           DRU val_success    0.4391  0.475  -0.03594     10 10    0.6166     0.602  -0.2287
-              bimanual DIALECT-XP Eccles-biases val_success    0.4391 0.4656  -0.02656     10 10    0.6184    0.5773  -0.2267
-              bimanual DIALECT-XP    Engineered val_success    0.4391  0.975   -0.5359     10 10 2.092e-09 3.925e-07   -5.396
-              bimanual DIALECT-XP         IB-VQ val_success    0.4391 0.3844   0.05469     10 10     0.285    0.1289    0.493
-              bimanual DIALECT-XP        Oracle val_success    0.4391 0.7719   -0.3328     10 10 0.0003662  0.001049   -2.061
-              bimanual DIALECT-XP          RIAL val_success    0.4391 0.3328    0.1063     10 10   0.02234   0.04509    1.156
-              bimanual DIALECT-XP        ST-DRU val_success    0.4391 0.4328   0.00625     10 10    0.9229    0.8939  0.04395
-              bimanual DIALECT-XP       Silence val_success    0.4391 0.2844    0.1547     10 10  0.002228  0.006796      1.7
-               cocarry DIALECT-XP     AE-ground val_success    0.8109 0.4562    0.3547     10 10 3.808e-07 2.791e-05    3.483
-               cocarry DIALECT-XP           DRU val_success    0.8109 0.8531  -0.04219     10 10    0.5021    0.5647  -0.3073
-               cocarry DIALECT-XP Eccles-biases val_success    0.8109 0.8094  0.001563     10 10    0.9721    0.9608  0.01589
-               cocarry DIALECT-XP    Engineered val_success    0.8109 0.9156   -0.1047     10 10   0.01322   0.01505   -1.323
-               cocarry DIALECT-XP         IB-VQ val_success    0.8109 0.7812   0.02969     10 10     0.592    0.6305   0.2443
-               cocarry DIALECT-XP        Oracle val_success    0.8109 0.9797   -0.1688     10 10 0.0007235 0.0008242   -2.233
-               cocarry DIALECT-XP          RIAL val_success    0.8109 0.9109      -0.1     10 10   0.02193   0.02664   -1.148
-               cocarry DIALECT-XP        ST-DRU val_success    0.8109 0.9172   -0.1063     10 10   0.04686   0.08168  -0.9548
-               cocarry DIALECT-XP       Silence val_success    0.8109 0.6234    0.1875     10 10  0.002247  0.009066    1.599
-      mission_fv_h48d8 DIALECT-XP     AE-ground val_success    0.7141  0.675   0.03906     10 10    0.2008     0.263   0.5951
-      mission_fv_h48d8 DIALECT-XP           DRU val_success    0.7141 0.6766    0.0375     10 10    0.1574    0.1645   0.6597
-      mission_fv_h48d8 DIALECT-XP Eccles-biases val_success    0.7141 0.5687    0.1453     10 10 7.561e-06 1.008e-05    2.844
-      mission_fv_h48d8 DIALECT-XP    Engineered val_success    0.7141 0.7734  -0.05937     10 10   0.03853   0.08366  -0.9987
-      mission_fv_h48d8 DIALECT-XP         IB-VQ val_success    0.7141 0.6781   0.03594     10 10    0.1949    0.3137   0.6023
-      mission_fv_h48d8 DIALECT-XP        Oracle val_success    0.7141 0.6859   0.02813     10 10    0.2916    0.3527   0.4859
-      mission_fv_h48d8 DIALECT-XP          RIAL val_success    0.7141 0.6844   0.02969     10 10    0.2537    0.1659   0.5273
-      mission_fv_h48d8 DIALECT-XP        ST-DRU val_success    0.7141 0.7391    -0.025     10 10    0.3681   0.03679   -0.413
-      mission_fv_h48d8 DIALECT-XP       Silence val_success    0.7141 0.6844   0.02969     10 10    0.2358    0.1182   0.5489
-      speaker_listener DIALECT-XP     AE-ground val_success    0.2391 0.2391         0     10 10         1         1        0
-      speaker_listener DIALECT-XP           DRU val_success    0.2391 0.2125   0.02656     10 10    0.3099    0.2371    0.469
-      speaker_listener DIALECT-XP Eccles-biases val_success    0.2391 0.2219   0.01719     10 10    0.4977     0.561   0.3106
-      speaker_listener DIALECT-XP    Engineered val_success    0.2391 0.7469   -0.5078     10 10 3.436e-11 5.094e-09   -10.06
-      speaker_listener DIALECT-XP         IB-VQ val_success    0.2391 0.2625  -0.02344     10 10     0.403     0.482  -0.3833
-      speaker_listener DIALECT-XP        Oracle val_success    0.2391 0.4703   -0.2313     10 10 0.0002751  0.000966   -2.197
-      speaker_listener DIALECT-XP          RIAL val_success    0.2391    0.2   0.03906     10 10    0.1492   0.07996   0.6767
-      speaker_listener DIALECT-XP        ST-DRU val_success    0.2391 0.2484 -0.009375     10 10    0.7442    0.7723  -0.1482
-      speaker_listener DIALECT-XP       Silence val_success    0.2391 0.2266    0.0125     10 10    0.6168    0.6209   0.2285
-speaker_listener_dense DIALECT-XP     AE-ground val_success    0.3187 0.2797   0.03906     10 10    0.4001    0.4185   0.3901
-speaker_listener_dense DIALECT-XP           DRU val_success    0.3187 0.2437     0.075     10 10  0.001831  0.001851    1.741
-speaker_listener_dense DIALECT-XP Eccles-biases val_success    0.3187 0.3016   0.01719     10 10    0.4686     0.476   0.3312
-speaker_listener_dense DIALECT-XP    Engineered val_success    0.3187 0.7828   -0.4641     10 10 7.973e-12   1.4e-09      -11
-speaker_listener_dense DIALECT-XP         IB-VQ val_success    0.3187 0.2844   0.03437     10 10    0.2001    0.1944   0.5951
-speaker_listener_dense DIALECT-XP        Oracle val_success    0.3187 0.7531   -0.4344     10 10 7.994e-13 1.329e-08   -9.383
-speaker_listener_dense DIALECT-XP          RIAL val_success    0.3187 0.2344   0.08437     10 10  0.003269  0.008192    1.516
-speaker_listener_dense DIALECT-XP        ST-DRU val_success    0.3187 0.2344   0.08437     10 10  0.002223  0.008192    1.595
-speaker_listener_dense DIALECT-XP       Silence val_success    0.3187 0.2125    0.1062     10 10 0.0001175 0.0001663    2.261
+                  task     ref          name      metric  ref_mean   mean     delta  n_ref  n   welch_p  paired_p  cohen_d
+              bimanual DIAL-VQ     AE-ground val_success    0.4391 0.3328    0.1063     10 10   0.02234   0.04199    1.156
+              bimanual DIAL-VQ           DRU val_success    0.4391  0.475  -0.03594     10 10    0.6166     0.602  -0.2287
+              bimanual DIAL-VQ Eccles-biases val_success    0.4391 0.4656  -0.02656     10 10    0.6184    0.5773  -0.2267
+              bimanual DIAL-VQ    Engineered val_success    0.4391  0.975   -0.5359     10 10 2.092e-09 3.925e-07   -5.396
+              bimanual DIAL-VQ         IB-VQ val_success    0.4391 0.3844   0.05469     10 10     0.285    0.1289    0.493
+              bimanual DIAL-VQ        Oracle val_success    0.4391 0.7719   -0.3328     10 10 0.0003662  0.001049   -2.061
+              bimanual DIAL-VQ          RIAL val_success    0.4391 0.3328    0.1063     10 10   0.02234   0.04509    1.156
+              bimanual DIAL-VQ        ST-DRU val_success    0.4391 0.4328   0.00625     10 10    0.9229    0.8939  0.04395
+              bimanual DIAL-VQ       Silence val_success    0.4391 0.2844    0.1547     10 10  0.002228  0.006796      1.7
+               cocarry DIAL-VQ     AE-ground val_success    0.8109 0.4562    0.3547     10 10 3.808e-07 2.791e-05    3.483
+               cocarry DIAL-VQ           DRU val_success    0.8109 0.8531  -0.04219     10 10    0.5021    0.5647  -0.3073
+               cocarry DIAL-VQ Eccles-biases val_success    0.8109 0.8094  0.001563     10 10    0.9721    0.9608  0.01589
+               cocarry DIAL-VQ    Engineered val_success    0.8109 0.9156   -0.1047     10 10   0.01322   0.01505   -1.323
+               cocarry DIAL-VQ         IB-VQ val_success    0.8109 0.7812   0.02969     10 10     0.592    0.6305   0.2443
+               cocarry DIAL-VQ        Oracle val_success    0.8109 0.9797   -0.1688     10 10 0.0007235 0.0008242   -2.233
+               cocarry DIAL-VQ          RIAL val_success    0.8109 0.9109      -0.1     10 10   0.02193   0.02664   -1.148
+               cocarry DIAL-VQ        ST-DRU val_success    0.8109 0.9172   -0.1063     10 10   0.04686   0.08168  -0.9548
+               cocarry DIAL-VQ       Silence val_success    0.8109 0.6234    0.1875     10 10  0.002247  0.009066    1.599
+      mission_fv_h48d8 DIAL-VQ     AE-ground val_success    0.7141  0.675   0.03906     10 10    0.2008     0.263   0.5951
+      mission_fv_h48d8 DIAL-VQ           DRU val_success    0.7141 0.6766    0.0375     10 10    0.1574    0.1645   0.6597
+      mission_fv_h48d8 DIAL-VQ Eccles-biases val_success    0.7141 0.5687    0.1453     10 10 7.561e-06 1.008e-05    2.844
+      mission_fv_h48d8 DIAL-VQ    Engineered val_success    0.7141 0.7734  -0.05937     10 10   0.03853   0.08366  -0.9987
+      mission_fv_h48d8 DIAL-VQ         IB-VQ val_success    0.7141 0.6781   0.03594     10 10    0.1949    0.3137   0.6023
+      mission_fv_h48d8 DIAL-VQ        Oracle val_success    0.7141 0.6859   0.02813     10 10    0.2916    0.3527   0.4859
+      mission_fv_h48d8 DIAL-VQ          RIAL val_success    0.7141 0.6844   0.02969     10 10    0.2537    0.1659   0.5273
+      mission_fv_h48d8 DIAL-VQ        ST-DRU val_success    0.7141 0.7391    -0.025     10 10    0.3681   0.03679   -0.413
+      mission_fv_h48d8 DIAL-VQ       Silence val_success    0.7141 0.6844   0.02969     10 10    0.2358    0.1182   0.5489
+      speaker_listener DIAL-VQ     AE-ground val_success    0.2391 0.2391         0     10 10         1         1        0
+      speaker_listener DIAL-VQ           DRU val_success    0.2391 0.2125   0.02656     10 10    0.3099    0.2371    0.469
+      speaker_listener DIAL-VQ Eccles-biases val_success    0.2391 0.2219   0.01719     10 10    0.4977     0.561   0.3106
+      speaker_listener DIAL-VQ    Engineered val_success    0.2391 0.7469   -0.5078     10 10 3.436e-11 5.094e-09   -10.06
+      speaker_listener DIAL-VQ         IB-VQ val_success    0.2391 0.2625  -0.02344     10 10     0.403     0.482  -0.3833
+      speaker_listener DIAL-VQ        Oracle val_success    0.2391 0.4703   -0.2313     10 10 0.0002751  0.000966   -2.197
+      speaker_listener DIAL-VQ          RIAL val_success    0.2391    0.2   0.03906     10 10    0.1492   0.07996   0.6767
+      speaker_listener DIAL-VQ        ST-DRU val_success    0.2391 0.2484 -0.009375     10 10    0.7442    0.7723  -0.1482
+      speaker_listener DIAL-VQ       Silence val_success    0.2391 0.2266    0.0125     10 10    0.6168    0.6209   0.2285
+speaker_listener_dense DIAL-VQ     AE-ground val_success    0.3187 0.2797   0.03906     10 10    0.4001    0.4185   0.3901
+speaker_listener_dense DIAL-VQ           DRU val_success    0.3187 0.2437     0.075     10 10  0.001831  0.001851    1.741
+speaker_listener_dense DIAL-VQ Eccles-biases val_success    0.3187 0.3016   0.01719     10 10    0.4686     0.476   0.3312
+speaker_listener_dense DIAL-VQ    Engineered val_success    0.3187 0.7828   -0.4641     10 10 7.973e-12   1.4e-09      -11
+speaker_listener_dense DIAL-VQ         IB-VQ val_success    0.3187 0.2844   0.03437     10 10    0.2001    0.1944   0.5951
+speaker_listener_dense DIAL-VQ        Oracle val_success    0.3187 0.7531   -0.4344     10 10 7.994e-13 1.329e-08   -9.383
+speaker_listener_dense DIAL-VQ          RIAL val_success    0.3187 0.2344   0.08437     10 10  0.003269  0.008192    1.516
+speaker_listener_dense DIAL-VQ        ST-DRU val_success    0.3187 0.2344   0.08437     10 10  0.002223  0.008192    1.595
+speaker_listener_dense DIAL-VQ       Silence val_success    0.3187 0.2125    0.1062     10 10 0.0001175 0.0001663    2.261
 wrote /home/mihir/Data/research-harness/projects/dialect-strong-results/results/tables/compare_main_val_success.csv

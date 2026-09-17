@@ -59,7 +59,7 @@ hypotheses:
   statement: 'Listener-first replication: within arena x arm, early receiver TV predicts final success.'
   test: Spearman rho > 0.5 in >= 2 of 3 arenas, Holm-corrected; learning-rate ratio ablation (Rita et al.).
 method:
-  name: DIALECT-XP
+  name: DIAL-VQ
   summary: Per-context (Ĝ) protocol alignment + cross-play + cross-seed decoders on EnvSpec arenas, evaluated against
     theorem-derived predictions; DIAL/PPO self-play through VQ/categorical channels with unified bit accounting
     as the learner.

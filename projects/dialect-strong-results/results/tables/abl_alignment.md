@@ -8,6 +8,6 @@
 | Ours-align-oracle_global | 0.27 ± 0.07 | 0.59 ± 0.07 | 0.66 ± 0.12 | 10 |
 | Ours-align-shuffled | **0.26 ± 0.09** | **0.61 ± 0.10** | 0.66 ± 0.12 | 10 |
 | Ours-align-random | 0.46 ± 0.11 | 0.30 ± 0.09 | 0.66 ± 0.12 | 10 |
-| DIALECT-XP | _0.27 ± 0.08_ | _0.60 ± 0.10_ | 0.66 ± 0.12 | 10 |
+| DIAL-VQ | _0.27 ± 0.08_ | _0.60 ± 0.10_ | 0.66 ± 0.12 | 10 |
 
 Mean ± std over seeds; bold = best, underline = second. Directions: crossplay_gap_aligned ↓, recovery_fraction ↑, crossplay_gap_unaligned ↓.

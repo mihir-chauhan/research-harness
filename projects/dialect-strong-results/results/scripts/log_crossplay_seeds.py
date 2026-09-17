@@ -16,21 +16,21 @@ DIALECT = Path("/home/mihir/Data/DIALECT/results/crossplay")
 CFG = "experiments/configs"
 # (study file, mode, kind, name, group, config)
 SPECS = [
-    ("cc_vq_k4_time_region", "ghat", "method", "DIALECT-XP", "main", f"{CFG}/main__ours.yaml"),
+    ("cc_vq_k4_time_region", "ghat", "method", "DIAL-VQ", "main", f"{CFG}/main__ours.yaml"),
     ("cc_vq_k4_time_region", "global", "baseline", "Global-alignment-G", "main", f"{CFG}/abl_alignment__global.yaml"),
     ("cc_vq_k4_time_region", "none", "baseline", "No-alignment", "main", f"{CFG}/abl_alignment__none.yaml"),
     ("cc_vq_k4_time_region", "oracle_global", "baseline", "Oracle-relabelling", "main", f"{CFG}/abl_alignment__oracle_global.yaml"),
 ]
 for m in ["none", "global", "global_norm", "sem_ghat", "sem_global", "oracle_global", "shuffled", "random"]:
     SPECS.append(("cc_vq_k4_time_region", m, "ablation", f"Ours-align-{m}", "abl_alignment", f"{CFG}/abl_alignment__{m}.yaml"))
-SPECS.append(("cc_vq_k4_time_region", "ghat", "method", "DIALECT-XP", "abl_alignment", f"{CFG}/main__ours.yaml"))
+SPECS.append(("cc_vq_k4_time_region", "ghat", "method", "DIAL-VQ", "abl_alignment", f"{CFG}/main__ours.yaml"))
 for k in [2, 4, 8, 32]:
     SPECS.append((f"cc_vq_k{k}_time_region", "ghat", "ablation", f"Ours-K{k}", "sweep_K", f"{CFG}/sweep_K__k{k}.yaml"))
-SPECS.append(("cc_vq_k4_time_region", "ghat", "method", "DIALECT-XP", "sweep_K", f"{CFG}/main__ours.yaml"))
+SPECS.append(("cc_vq_k4_time_region", "ghat", "method", "DIAL-VQ", "sweep_K", f"{CFG}/main__ours.yaml"))
 SPECS.append(("ccfix_vq_k4_time_region", "ghat", "ablation", "Ours-fixed-goal", "abl_diversity", f"{CFG}/abl_diversity__fixed_goal.yaml"))
-SPECS.append(("cc_vq_k4_time_region", "ghat", "method", "DIALECT-XP", "abl_diversity", f"{CFG}/main__ours.yaml"))
+SPECS.append(("cc_vq_k4_time_region", "ghat", "method", "DIAL-VQ", "abl_diversity", f"{CFG}/main__ours.yaml"))
 SPECS.append(("cc_vq_k4_time", "ghat", "ablation", "Ours-context-time", "abl_context", f"{CFG}/abl_context__time.yaml"))
-SPECS.append(("cc_vq_k4_time_region", "ghat", "method", "DIALECT-XP", "abl_context", f"{CFG}/main__ours.yaml"))
+SPECS.append(("cc_vq_k4_time_region", "ghat", "method", "DIAL-VQ", "abl_context", f"{CFG}/main__ours.yaml"))
 
 
 def per_seed(r, mode):
