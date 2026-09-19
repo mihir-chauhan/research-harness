@@ -60,7 +60,7 @@ configuration graduates from candidate measurement arena to control. The cross-p
 and partition instruments still need porting to continuous actions before the
 identifiability leg of T3 can be run on any of these.
 
-## First learning result on the blind variant (single seed, not yet reportable)
+## RETRACTED: first learning result on the blind variant
 
 At 1.6M environment steps on `mjx_bimanual` with the physical channel closed, the
 oracle and a four-code learned discrete channel both reach 1.00 evaluation success
@@ -77,3 +77,44 @@ it turns the emergence verdict from a flat negative into a statement about when
 emergence works.
 
 This is one seed. Nothing goes into the paper until the full arm set has run at n=10.
+
+
+## Retraction and what replaced it
+
+The section above is wrong and is kept only so the record shows what was believed and
+why. The four-code arm's 1.00 came from a trainer defect, not from a protocol.
+
+The continuous policy clipped each Gaussian sample to the action bound before storing
+it, then scored that clipped value against a mean that is free to drift past the
+bound. Once the mean drifts, the stored log-probability stops tracking it and the
+importance ratio explodes. On that run approximate KL went 0.025 at update 50, 7.1 at
+100 and 78.6 at the end, and on the no-communication arm past a million, while policy
+entropy stayed flat. The 1.00 at update 50 was the transient before the blow-up; by
+the end of training the same arm sat at 0.48.
+
+The policy is now a tanh-squashed diagonal Gaussian with the change-of-variables
+correction, checked against a numerical Jacobian. Optimisation is healthy: approximate
+KL around 0.003 and a clipped fraction around 0.03 across arms.
+
+Re-run at two million steps with the corrected trainer:
+
+| arena | oracle | no communication | four-code learned channel |
+| --- | --- | --- | --- |
+| bimanual, blind | 1.00 | 0.25 | 0.25 |
+| UAV-UGV | 1.00 | 0.00 | in flight |
+
+The learned channel does not emerge. Its codebook perplexity is exactly 1.00 with four
+codes allocated, which is a sender emitting one constant symbol regardless of the
+target. The oracle reaches 1.00 by update 30 on the same arena, so neither the control
+problem nor the arena is the obstacle.
+
+That is the grid-world result reproduced in physically simulated continuous control,
+with a larger gap and cleaner controls than the grid arenas gave. The UAV-UGV arena is
+the sharpest instance so far: a full 1.00 gap between oracle and silence, and it
+trains in about three minutes per two million steps, roughly four times cheaper than
+the bimanual arena.
+
+The next control is the engineered sender, which hands the receiver the correct symbol
+over the same two-bit channel. If it closes the gap, the failure is in learning to
+speak; if it does not, the receiver cannot use the symbol either, and that is a
+different paper.
