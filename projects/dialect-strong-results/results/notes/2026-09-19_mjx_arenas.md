@@ -355,3 +355,48 @@ because no arena had ever produced protocols to align. The UAV-UGV arena produce
 them: six independent seeds, each with a learned four-code protocol and a saved
 checkpoint. Cross-play across those seeds, with the full null set and the per-context
 alignment, is running now on CPU so it does not compete with training.
+
+
+## Cross-play on six emerged protocols: they are not relabellings of each other
+
+This is the first time the cross-play instrument has had real emerged protocols to
+work on. Six independently trained seeds on the UAV-UGV arena, each reaching about
+0.94 in self-play, sixteen probe episodes per pair, five hundred bootstrap resamples.
+
+| pairing | cross-play success | recovery fraction | equivalent to self-play |
+| --- | --- | --- | --- |
+| identity (no alignment) | 0.227 | -- | no |
+| best single global relabelling | 0.349 [0.130, 0.628] | 0.168 [-0.269, 0.451] | no |
+| per-context relabelling | 0.293 [0.124, 0.476] | 0.091 [-0.343, 0.295] | no |
+| shuffled-label control | 0.235 | 0.011 | no |
+| random permutation control | 0.148 | -0.109 | no |
+| silence | 0.128 | -- | -- |
+
+Three things follow.
+
+**Protocols emerge and are mutually unintelligible.** A sender from one seed paired
+with a receiver from another scores 0.227 where each scores about 0.94 with itself.
+The gap is 0.60 to 0.80 depending on alignment, and the bootstrap puts the probability
+of no gap at zero in every mode.
+
+**No relabelling fixes it.** The best single global permutation recovers 17 per cent
+of the gap and the interval spans zero; the per-context version recovers 9 per cent
+and also spans zero. The identifiability theorem predicts optimal protocols form one
+orbit under relabelling, so on its own terms this is a negative empirical leg. The
+careful statement is narrower than "the theorem is false": these protocols reach 0.94,
+not the oracle's 1.000, so they are not optimal, and the generic-value-separation
+assumption may simply not hold on this arena. What the data rule out is the practical
+reading, that protocols found by independent runs differ only by naming.
+
+**Per-context alignment is again not load-bearing.** The per-context minus global
+difference is -0.056 with the bootstrap putting the probability of it being at most
+zero at 0.71, so per-context alignment is if anything slightly worse. That replicates
+the grid-world negative on a physically simulated arena. A methodological caveat
+belongs with it: the paired-step counts per time bucket are 639, 268, 7 and 0, so the
+later buckets fit a permutation on almost no data.
+
+**A fourth thing, unlooked for.** The decoder from code to goal sector reads 0.365
+within seed against a majority-class rate of 0.366. Exactly chance, on six seeds
+rather than one. That independently corroborates the semantics finding: the emergent
+code does not name the sector, which is why a decoder built to read sector names finds
+nothing to read.
