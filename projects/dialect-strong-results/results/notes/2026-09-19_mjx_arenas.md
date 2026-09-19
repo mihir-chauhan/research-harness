@@ -259,3 +259,43 @@ arena. Nothing from below fifteen million steps goes in the paper.
 | silence | 0.000 | 0.000 |
 
 The gap is the full width of the metric and the learned protocol very nearly closes it.
+
+
+## The bimanual failure is a listening failure, not a speaking failure
+
+Earlier this was recorded as "the message collapsed to one constant code". That was
+true at two million steps and false by thirteen. Run to fifteen million, the two
+arenas' codebooks look like this:
+
+| steps | bimanual blind: perplexity / success | UAV-UGV: perplexity / success |
+| --- | --- | --- |
+| 1.6M | 1.00 / 0.29 | 1.00 / 0.00 |
+| 3.3M | 1.00 / 0.27 | 2.09 / 0.58 |
+| 6.6M | 1.00 / 0.27 | 2.45 / 0.87 |
+| 9.8M | 2.27 / 0.26 | 3.35 / 0.83 |
+| 13.1M | 2.95 / 0.25 | 3.59 / 0.98 |
+
+On the bimanual arena the sender does eventually learn to vary its symbol: perplexity
+reaches 2.95 of a maximum 4.0. Success never moves off the four-target chance rate.
+The sender speaks and the receiver does not listen. On the UAV-UGV arena the two rise
+together.
+
+That is the positive-signalling versus positive-listening distinction, and it is
+sharper here than an ablation could make it, because the engineered arm pins down what
+the receiver is capable of. Handed a *fixed, correct* two-bit code, the same receiver
+on the same arena reaches 1.000 inside two million steps. Handed a *learned,
+co-adapting* code, it is still at chance after fifteen million. Neither party is
+individually incapable. The joint learning dynamics are what fail.
+
+There is a plausible mechanism, and it is specific to physically coupled teams. In the
+bimanual arena both hands act on one object, so acting on a symbol that is not yet
+reliable actively destroys progress: the receiver pushes the wrong way, fights its
+partner, and drops the bar. Early attempts at listening are punished, so listening
+never gets off the ground. In the UAV-UGV arena the aerial agent cannot damage the
+ground vehicle, so the receiver can experiment with acting on the message at no cost
+to the team.
+
+If that mechanism is right, the listening-bonus fix already implemented as a trainer
+flag should rescue the bimanual arena specifically, and should do little on UAV-UGV
+where listening already emerges. That is the next experiment and it is pre-registered
+here before it runs.
