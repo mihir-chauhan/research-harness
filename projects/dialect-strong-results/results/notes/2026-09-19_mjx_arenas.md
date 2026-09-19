@@ -191,3 +191,41 @@ mechanisms -- vision in one, proprioception through a rigid constraint in the ot
 where physical coupling substitutes for communication and the measured gap is zero.
 Both are kept as controls. The pattern across all four configurations is that a
 communication gap exists only where the agents are not physically coupled.
+
+
+## Pre-registered: the emergent code is a steering signal, not a name
+
+Cross-play's decoder fits code to *engineered symbol*, which on the UAV-UGV arena is
+the goal sector. On a protocol that solves the task at 0.98 success, that decoder reads
+0.29 within seed, barely above the 0.25 four-sector chance rate. The code is carrying
+something; it is not the sector's name.
+
+T1 says the optimal message is a sufficient statistic for the receiver's *advantage*,
+not for the sender's private variable. Here the receiver acts every control step, so
+its advantage is a steering correction rather than a label it hears once at the start.
+The prediction is therefore that the code tracks the bearing the ground vehicle must
+turn through and ignores the fixed sector label.
+
+First seed, all four codes in use over 2508 steps, normalised mutual information with
+the transmitted code:
+
+| candidate meaning | NMI | lookup lift over majority |
+| --- | --- | --- |
+| already aligned with the goal | 0.336 | +0.010 |
+| bearing bucket | 0.266 | +0.126 |
+| goal sector (the engineered symbol) | 0.106 | +0.138 |
+| range bucket | 0.037 | +0.037 |
+| clock | 0.042 | +0.001 |
+| turn direction alone | 0.024 | +0.000 |
+
+The direction matches the prediction, and the clock control rules out the code being a
+timer. It also explains why the engineered two-bit sender, which names the sector,
+reaches only 0.86 where the learned code reaches 0.98: naming the sector is not the
+advantage-sufficient statistic, so a hand-designed protocol that names it is
+measurably worse than the one the agents find.
+
+This is registered as a hypothesis, not reported as a result. Six candidate meanings on
+one seed is an exploratory sweep, and the alignment row's high NMI comes with almost no
+lift because that variable is skewed. It gets seed-level bootstrap intervals and Holm
+correction across the candidates once the ten-seed set lands, and only then does any of
+it go in the paper.
