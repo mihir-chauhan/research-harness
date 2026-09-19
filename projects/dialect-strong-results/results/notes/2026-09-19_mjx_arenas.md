@@ -299,3 +299,26 @@ If that mechanism is right, the listening-bonus fix already implemented as a tra
 flag should rescue the bimanual arena specifically, and should do little on UAV-UGV
 where listening already emerges. That is the next experiment and it is pre-registered
 here before it runs.
+
+
+## Rate-return on the UAV-UGV arena, first seed
+
+| bits per message | success |
+| --- | --- |
+| 1 (two codes) | 0.875 |
+| 2 (four codes) | 0.984 |
+| 3 (eight codes) | 1.000 |
+
+Monotone, and the one-bit point is the interesting one. Naming which of four sectors
+holds the goal needs two bits; with one bit a naming protocol can separate at best two
+of the four and should cap somewhere near half. Reaching 0.875 on a single bit is hard
+to reconcile with naming and easy to reconcile with steering, which is the reading the
+message-semantics analysis already pointed to. One seed per rate so far.
+
+## The contrast, settled
+
+The bimanual blind learned channel finished its fifteen-million-step run at 0.297,
+against 1.000 for both the oracle and the engineered two-bit sender on the same arena.
+Paired with the UAV-UGV arena's 0.941 at five seeds, the two arenas separate cleanly:
+a protocol emerges where the agents are not physically coupled and fails where they
+are coupled but masked.
