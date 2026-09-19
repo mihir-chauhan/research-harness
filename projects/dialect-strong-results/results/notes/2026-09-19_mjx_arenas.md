@@ -118,3 +118,35 @@ The next control is the engineered sender, which hands the receiver the correct 
 over the same two-bit channel. If it closes the gap, the failure is in learning to
 speak; if it does not, the receiver cannot use the symbol either, and that is a
 different paper.
+
+
+## The engineered control settles it: the channel is sufficient, the learner is not
+
+All four arms at two million steps with the corrected trainer, one seed:
+
+| arena | oracle | silence | engineered two-bit sender | learned four-code channel |
+| --- | --- | --- | --- | --- |
+| bimanual, blind | 1.00 | 0.25 | 1.00 | 0.25 |
+| UAV-UGV | 1.00 | 0.00 | 0.86 | 0.38 |
+
+The engineered sender hands the receiver the correct symbol over exactly the channel
+the learned arm has: four codes, one bit per decision per agent. On the bimanual arena
+it recovers the oracle outright. On the UAV-UGV arena it recovers most of a gap that
+runs the full width from zero to one. So the receiver can act on a two-bit symbol, the
+rate is sufficient, and nothing about the arenas prevents a protocol from working.
+
+The learned channel is what fails. On the bimanual arena its codebook perplexity sits
+at 1.00 across all four allocated codes for the whole run, which is a sender emitting
+one constant symbol; success never leaves the four-target chance rate.
+
+The UAV-UGV arena is more interesting, and the two-million-step number understates it.
+Perplexity there holds at 1.00 for most of training and then lifts to 1.12 in the last
+few updates, with training success moving off zero at the same moment. The protocol is
+beginning to emerge exactly when the budget runs out. That arena costs about three
+minutes per two million steps, so the honest thing is to train it long rather than
+report the transient; a fifteen-million-step run is in flight.
+
+This is the paper's claim, now in physically simulated continuous control rather than
+grid worlds: information is not the bottleneck, emergence is. And the arenas are
+better instruments than the grids were, because the gap is the full width of the
+metric instead of a few points of success.
