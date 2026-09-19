@@ -150,3 +150,44 @@ This is the paper's claim, now in physically simulated continuous control rather
 grid worlds: information is not the bottleneck, emergence is. And the arenas are
 better instruments than the grids were, because the gap is the full width of the
 metric instead of a few points of success.
+
+
+## A protocol emerges on the UAV-UGV arena, given budget
+
+The two-million-step number was the pre-emergence transient, as suspected. Trained to
+thirteen million steps, one seed, the four-code learned channel goes from a constant
+symbol to a nearly saturated codebook:
+
+| steps | codebook perplexity (max 4.0) | train success |
+| --- | --- | --- |
+| 1.6M | 1.00 | 0.00 |
+| 3.3M | 2.09 | 0.58 |
+| 6.6M | 2.45 | 0.87 |
+| 9.8M | 3.35 | 0.83 |
+| 13.1M | 3.59 | 0.98 |
+
+Evaluation success reaches 0.98 against silence at 0.00, and it exceeds the engineered
+two-bit sender's 0.86. Approximate KL stays between 0.02 and 0.05 throughout, so this
+is a real protocol found by a healthy learner, not another artefact.
+
+That is a positive capability result: rate-limited emergent communication solving a
+physically simulated aerial-plus-ground task from scratch. It matters that it took
+thirteen million steps, because at two million the same run looks like a flat failure.
+
+Whether the bimanual arena also emerges given the same budget is now the open
+question, and the contrast only exists if it does not. A fifteen-million-step run is in
+flight.
+
+## The bi-humanoid arena cannot be blinded, and that is itself the finding
+
+Its blind variant shows no gap at all: oracle and no-communication both sit at exactly
+1.00 by 1.6M steps. Masking the box pose out of agent 1's observation did not close the
+side channel, because the robots are attached to the box by handle constraints, so the
+partner's pad position is rigidly tied to the box end. Agent 1 reads the box through
+its own proprioception. You cannot blind an agent that is bolted to the object.
+
+Taken with the bimanual default configuration, that is two arenas and two distinct
+mechanisms -- vision in one, proprioception through a rigid constraint in the other --
+where physical coupling substitutes for communication and the measured gap is zero.
+Both are kept as controls. The pattern across all four configurations is that a
+communication gap exists only where the agents are not physically coupled.
