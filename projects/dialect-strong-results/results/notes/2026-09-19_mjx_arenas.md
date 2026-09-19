@@ -229,3 +229,33 @@ one seed is an exploratory sweep, and the alignment row's high NMI comes with al
 lift because that variable is skewed. It gets seed-level bootstrap intervals and Holm
 correction across the candidates once the ten-seed set lands, and only then does any of
 it go in the paper.
+
+
+## Correction: the engineered sender is not worse, it was undertrained
+
+The previous section argued that the learned code beats the engineered sector-naming
+sender, 0.98 against 0.86, and read that as evidence that naming the sector is not the
+advantage-sufficient statistic. The 0.86 was measured at two million steps. At fifteen
+million, the budget the ten-seed set uses, the engineered sender reaches 1.000, the
+same as the oracle.
+
+So the comparison does not support the stronger claim. What survives is the descriptive
+part: the code that *emerges* tracks the receiver's steering state rather than the
+sector label, even though a protocol that names the sector would also work. That is
+still worth reporting, because it says something about which of several sufficient
+protocols a learner finds, but it is no longer evidence that the engineered one is
+suboptimal.
+
+This is the second time a two-million-step reading has pointed the wrong way on this
+arena. Nothing from below fifteen million steps goes in the paper.
+
+## Ten-seed set, first six runs
+
+| arm | seed 0 | seed 1 |
+| --- | --- | --- |
+| oracle | 1.000 | 1.000 |
+| engineered two-bit | 1.000 | running |
+| learned four-code | 0.984 | running |
+| silence | 0.000 | 0.000 |
+
+The gap is the full width of the metric and the learned protocol very nearly closes it.
