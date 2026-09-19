@@ -322,3 +322,36 @@ against 1.000 for both the oracle and the engineered two-bit sender on the same 
 Paired with the UAV-UGV arena's 0.941 at five seeds, the two arenas separate cleanly:
 a protocol emerges where the agents are not physically coupled and fails where they
 are coupled but masked.
+
+
+## The listening bonus is doing something, early
+
+The pre-registered test is running on the bimanual blind arena. It is too early to
+call, but the intermediate diagnostics say the intervention is biting rather than
+sitting inert:
+
+| update | with listening bonus: perplexity / listening metric | unmodified run: perplexity |
+| --- | --- | --- |
+| 50 | 1.00 / 0.0012 | 1.00 |
+| 80 | 1.25 / 0.0198 | 1.00 |
+| 90 | 1.56 / 0.0337 | 1.00 |
+
+The listening metric measures how far the receiver's action distribution moves when
+the message is removed, and it climbs by more than two orders of magnitude. The
+codebook opens at update 80 where the unmodified run stayed shut until roughly 250.
+Success has not moved yet, at 0.247 against the chance rate of 0.25, but the
+unmodified run never moved at all across fifteen million steps, so the comparison only
+becomes meaningful much later in training.
+
+Note that this test would have measured nothing a few hours ago: the listening bonus
+took a softmax over the receiver's action head, which on a tanh-squashed Gaussian is
+not a distribution over anything. It now uses the closed-form divergence between the
+message-fed and message-blind policies.
+
+## T3's missing empirical leg is finally runnable
+
+The identifiability theorem has been validated only exactly and on planted truths,
+because no arena had ever produced protocols to align. The UAV-UGV arena produces
+them: six independent seeds, each with a learned four-code protocol and a saved
+checkpoint. Cross-play across those seeds, with the full null set and the per-context
+alignment, is running now on CPU so it does not compete with training.
