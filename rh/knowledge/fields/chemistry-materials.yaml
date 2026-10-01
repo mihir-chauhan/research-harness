@@ -1,0 +1,553 @@
+field: chemistry-materials
+title: Machine learning for chemistry and materials science
+summary: >
+  Chemistry and materials ML predicts molecular and crystal properties, replaces quantum-mechanical calculations with
+  learned interatomic potentials, screens and generates new materials and molecules, and plans chemical synthesis.
+  Evaluation uses reference quantum-chemistry or experimental labels with fixed community splits (QM9, MD17, Matbench,
+  Matbench Discovery, OC20, USPTO-50K, GuacaMol / PMO); beyond held-out error, the field increasingly demands
+  task-level checks such as stable molecular dynamics, discovery hit rate, and oracle-budgeted optimisation.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: JCTC, full: Journal of Chemical Theory and Computation, template: journal}
+  - {name: JCIM, full: Journal of Chemical Information and Modeling, template: journal}
+  - {name: npj Comput. Mater., full: npj Computational Materials, template: journal}
+  - {name: Digital Discovery, full: Digital Discovery (Royal Society of Chemistry), template: journal}
+  - {name: Nature Communications, full: Nature Communications, template: journal}
+keywords: [molecule, molecular property, quantum chemistry, dft, qm9, interatomic potential, force field, molecular dynamics,
+           materials discovery, crystal, catalyst, adsorption, retrosynthesis, reaction prediction, molecular generation,
+           drug design, cheminformatics, equivariant network]
+subfields:
+  - id: molecular-property-prediction
+    name: Molecular property prediction (quantum-chemical and physico-chemical)
+    keywords: [qm9, moleculenet, homo-lumo gap, graph neural network, molecular representation, pretraining, fingerprints, 3d conformers]
+    simulators:
+      - {name: RDKit, url: "https://www.rdkit.org", license: BSD-3-Clause, scale: cpu,
+         notes: "Cheminformatics toolkit: SMILES parsing, fingerprints, descriptors, ETKDG conformer generation."}
+      - {name: PySCF, url: "https://pyscf.org", license: Apache-2.0, scale: cpu,
+         notes: "Python quantum chemistry (HF, DFT, coupled cluster); generates labels for small molecules on a laptop."}
+      - {name: Psi4, url: "https://psicode.org", license: LGPL-3.0, scale: cpu,
+         notes: "Open-source ab initio quantum chemistry package."}
+      - {name: xtb, url: "https://github.com/grimme-lab/xtb", license: LGPL-3.0, scale: cpu,
+         notes: "Semiempirical extended tight-binding program (GFN-xTB); cheap geometries and low-fidelity labels for delta-learning."}
+    benchmarks:
+      - {name: QM9 property regression, paper: "doi:10.1038/sdata.2014.22", url: "https://deepchem.readthedocs.io/en/latest/api_reference/moleculenet.html",
+         metrics: [mae], scale: gpu,
+         notes: "Quantum chemistry structures and properties of 134 kilo molecules; 12 targets with the common 110k / 10k / rest split."}
+      - {name: MoleculeNet, paper: "arxiv:1703.00564", url: "https://deepchem.readthedocs.io/en/latest/api_reference/moleculenet.html",
+         metrics: [roc_auc, rmse, mae], scale: cpu,
+         notes: "MoleculeNet: a benchmark for molecular machine learning; quantum, physical-chemistry, biophysics and physiology datasets."}
+      - {name: PCQM4Mv2 (OGB-LSC), paper: "arxiv:2103.09430", url: "https://ogb.stanford.edu/docs/lsc/pcqm4mv2/",
+         metrics: [mae], scale: cluster,
+         notes: "OGB-LSC: a large-scale challenge for machine learning on graphs; HOMO-LUMO gap prediction from 2D graphs (3D for training only)."}
+      - {name: OGB molecular graphs, paper: "arxiv:2005.00687", url: "https://ogb.stanford.edu/docs/graphprop/",
+         metrics: [roc_auc, average_precision], scale: gpu,
+         notes: "Open Graph Benchmark datasets ogbg-molhiv and ogbg-molpcba with scaffold splits."}
+      - {name: MoleculeACE, paper: "doi:10.1021/acs.jcim.2c01073", url: "https://github.com/molML/MoleculeACE",
+         metrics: [rmse], scale: cpu,
+         notes: "Exposing the limitations of molecular machine learning with activity cliffs; RMSE on cliff compounds across 30 targets."}
+    datasets:
+      - {name: QM9, paper: "doi:10.1038/sdata.2014.22", url: "https://deepchem.readthedocs.io/en/latest/api_reference/moleculenet.html",
+         size: "about 134k molecules with up to 9 heavy atoms", license: unknown, scale: cpu,
+         notes: "Quantum chemistry structures and properties of 134 kilo molecules (B3LYP); a CSV with SMILES and targets ships with MoleculeNet."}
+      - {name: PCQM4Mv2, paper: "arxiv:2103.09430", url: "https://ogb.stanford.edu/docs/lsc/pcqm4mv2/",
+         size: "about 3.7M molecules", license: unknown, scale: cluster,
+         notes: "HOMO-LUMO gaps from the PubChemQC project packaged by OGB-LSC."}
+      - {name: GEOM, paper: "arxiv:2006.05531", url: "https://github.com/learningmatter-mit/geom",
+         size: "about 37M conformers of 450k molecules", license: unknown, scale: cluster,
+         notes: "GEOM: energy-annotated molecular conformations for property prediction and molecular generation."}
+      - {name: ZINC, paper: "doi:10.1021/acs.jcim.5b00559", url: "https://zinc.docking.org",
+         size: "hundreds of millions of purchasable compounds; 250k and 12k subsets are standard", license: unknown, scale: cpu,
+         notes: "ZINC 15: ligand discovery for everyone; subsets are used for pre-training and for graph-regression benchmarks."}
+      - {name: QMugs, paper: "doi:10.1038/s41597-022-01390-7", size: "about 665k drug-like molecules, 2M conformers", license: unknown, scale: cluster,
+         notes: "QMugs: quantum mechanical properties of drug-like molecules (GFN2-xTB and DFT levels)."}
+    baselines:
+      - {name: ECFP + random forest, paper: "doi:10.1021/ci100050t", code: "https://github.com/rdkit/rdkit", year: 2010,
+         notes: "Extended-connectivity fingerprints with tree ensembles or kernel ridge; mandatory non-deep baseline."}
+      - {name: MPNN, paper: "arxiv:1704.01212", year: 2017,
+         notes: "Neural message passing for quantum chemistry; the framework behind most 2D molecular GNNs."}
+      - {name: Chemprop (D-MPNN), paper: "arxiv:1904.01561", code: "https://github.com/chemprop/chemprop", year: 2019,
+         notes: "Analyzing learned molecular representations for property prediction; maintained, well-tuned 2D baseline."}
+      - {name: SchNet, paper: "arxiv:1706.08566", code: "https://github.com/atomistic-machine-learning/schnetpack", year: 2017,
+         notes: "SchNet: a continuous-filter convolutional neural network for modeling quantum interactions (3D invariant)."}
+      - {name: DimeNet, paper: "arxiv:2003.03123", code: "https://github.com/gasteigerjo/dimenet", year: 2020,
+         notes: "Directional message passing for molecular graphs (angles in message passing)."}
+      - {name: PaiNN, paper: "arxiv:2102.03150", code: "https://github.com/atomistic-machine-learning/schnetpack", year: 2021,
+         notes: "Equivariant message passing for the prediction of tensorial properties and molecular spectra."}
+      - {name: GIN pre-training, paper: "arxiv:1905.12265", code: "https://github.com/snap-stanford/pretrain-gnns", year: 2019,
+         notes: "Strategies for pre-training graph neural networks; node- and graph-level self-supervision on ZINC / ChEMBL."}
+      - {name: Graphormer, paper: "arxiv:2106.05234", code: "https://github.com/microsoft/Graphormer", year: 2021,
+         notes: "Do transformers really perform bad for graph representation?; graph transformer that led PCQM4M."}
+      - {name: GraphGPS, paper: "arxiv:2205.12454", code: "https://github.com/rampasek/GraphGPS", year: 2022,
+         notes: "Recipe for a general, powerful, scalable graph transformer."}
+      - {name: Uni-Mol, url: "https://github.com/deepmodeling/Uni-Mol", year: 2023,
+         notes: "Universal 3D molecular representation learning framework (ICLR 2023), pre-trained on 3D conformers."}
+    metrics:
+      - {name: mae, higher_is_better: false, notes: "mean absolute error per target in standard units (meV, Debye, ...); compare with chemical
+           accuracy where defined"}
+      - {name: rmse, higher_is_better: false, notes: "root mean squared error for physico-chemical regression sets"}
+      - {name: roc_auc, higher_is_better: true, notes: "area under ROC for classification endpoints"}
+      - {name: average_precision, higher_is_better: true, notes: "average precision for heavily imbalanced multi-task sets (ogbg-molpcba)"}
+    protocol_notes:
+      - "State the split (random for QM9 by convention, scaffold for MoleculeNet / OGB) and whether 3D geometries are DFT-relaxed, cheap (RDKit / xTB)
+           or absent at test time."
+      - "QM9 results are per-target; do not average targets with different units. Multi-task versus single-task training must be stated."
+      - "Report at least 3 seeds; MoleculeNet classification sets are small and seed variance is comparable to method differences."
+      - "Pre-trained models: state the pre-training corpus and check overlap with test molecules."
+    quick_study:
+      - name: Learning curves on a QM9 subset
+        setup: >-
+          Take 20k molecules from the MoleculeNet QM9 CSV (SMILES + targets). Predict the HOMO-LUMO gap with kernel
+          ridge on Morgan fingerprints, random forest on RDKit descriptors and a small message-passing network in
+          PyTorch; train on 500, 2k, 8k, 16k molecules and report test MAE (learning curve on log-log axes).
+        packages: [rdkit, numpy, pandas, scikit-learn, torch]
+        minutes: 15
+      - name: Do cheap 3D conformers help
+        setup: >-
+          For 5k QM9 molecules generate one ETKDG conformer with RDKit. Compare a 2D graph network, the same network
+          with interatomic-distance features from the cheap conformer, and a Coulomb-matrix kernel ridge model on dipole
+          moment and gap MAE; measure sensitivity to the conformer seed.
+        packages: [rdkit, numpy, scikit-learn, torch]
+        minutes: 15
+      - name: Scaffold versus random split on small classification sets
+        setup: >-
+          BACE (1.5k) and BBBP (2k) from MoleculeNet. Compare fingerprint random forest, logistic regression and a small
+          GNN under random and scaffold splits with 10 seeds; report ROC-AUC with confidence intervals and test whether
+          method differences exceed seed variance.
+        packages: [rdkit, numpy, pandas, scikit-learn, torch]
+        minutes: 10
+
+  - id: interatomic-potentials
+    name: Machine-learned interatomic potentials and universal force fields
+    keywords: [interatomic potential, force field, mlip, equivariant, molecular dynamics, md17, universal potential, foundation potential,
+               energy and forces, relaxation]
+    simulators:
+      - {name: ASE, url: "https://ase-lib.org", license: LGPL-2.1-or-later, scale: cpu,
+         notes: "Atomic Simulation Environment: structures, calculators (including the built-in EMT toy potential), MD and relaxations."}
+      - {name: LAMMPS, url: "https://www.lammps.org", license: GPL-2.0, scale: cpu,
+         notes: "Large-scale molecular dynamics code; most ML potentials ship a LAMMPS interface."}
+      - {name: OpenMM, url: "https://openmm.org", license: MIT and LGPL, scale: gpu,
+         notes: "GPU molecular dynamics toolkit with ML-potential plug-ins."}
+      - {name: CP2K, url: "https://www.cp2k.org", license: GPL-2.0, scale: cluster,
+         notes: "DFT and ab initio MD package frequently used to label training data."}
+      - {name: Quantum ESPRESSO, url: "https://www.quantum-espresso.org", license: GPL-2.0, scale: cluster,
+         notes: "Open-source plane-wave DFT suite."}
+      - {name: VASP, url: "https://www.vasp.at", license: "commercial licence", scale: cluster,
+         notes: "Plane-wave DFT code behind Materials Project, OC20 and OMat24 labels; not freely available."}
+      - {name: xtb, url: "https://github.com/grimme-lab/xtb", license: LGPL-3.0, scale: cpu,
+         notes: "Semiempirical tight binding; inexpensive reference energies and forces for small-scale studies."}
+    benchmarks:
+      - {name: rMD17, paper: "arxiv:2007.09593", metrics: [energy_mae, force_mae], scale: gpu,
+         notes: "Revised MD17 from 'On the role of gradients for machine learning of molecular energies and forces'; train on 1000 (or 50)
+           configurations per molecule."}
+      - {name: MD22, paper: "arxiv:2209.14865", url: "http://www.sgdml.org",
+         metrics: [energy_mae, force_mae], scale: gpu,
+         notes: "Accurate global machine learning force fields for molecules with hundreds of atoms; larger biomolecular and supramolecular systems."}
+      - {name: Matbench Discovery, paper: "arxiv:2308.14920", url: "https://matbench-discovery.materialsproject.org",
+         metrics: [stability_f1, discovery_acceleration_factor, kappa_srme], scale: gpu,
+         notes: "Matbench Discovery: a framework to evaluate machine learning crystal stability predictions; the leaderboard for universal potentials."}
+      - {name: OC20 S2EF, paper: "arxiv:2010.09990", url: "https://github.com/facebookresearch/fairchem",
+         metrics: [energy_mae, force_mae], scale: cluster,
+         notes: "The Open Catalyst 2020 (OC20) dataset and community challenges; structure-to-energy-and-forces on adsorbate-catalyst systems."}
+      - {name: MD stability benchmark, paper: "arxiv:2210.07237", url: "https://github.com/kyonofx/MDsim",
+         metrics: [md_stability, force_mae], scale: gpu,
+         notes: "Forces are not enough: benchmark and critical evaluation for machine learning force fields with molecular simulations."}
+      - {name: SPICE, paper: "arxiv:2209.10702", url: "https://github.com/openmm/spice-dataset",
+         metrics: [energy_mae, force_mae], scale: gpu,
+         notes: "SPICE: a dataset of drug-like molecules and peptides for training machine learning potentials."}
+    datasets:
+      - {name: MD17, paper: "doi:10.1126/sciadv.1603015", url: "http://www.sgdml.org",
+         size: "8 small molecules, 100k-1M ab initio MD frames each", license: unknown, scale: cpu,
+         notes: "Machine learning of accurate energy-conserving molecular force fields; prefer the revised rMD17 labels for new work."}
+      - {name: MPtrj, paper: "arxiv:2302.14231", url: "https://github.com/CederGroupHub/chgnet",
+         size: "about 1.6M structures from Materials Project relaxations", license: unknown, scale: gpu,
+         notes: "Materials Project trajectories released with the CHGNet pretrained universal neural network potential; default Matbench Discovery
+           training set."}
+      - {name: OMat24, paper: "arxiv:2410.12771", url: "https://huggingface.co/datasets/facebook/OMAT24",
+         size: "over 100M DFT calculations", license: CC-BY-4.0, scale: cluster,
+         notes: "Open Materials 2024 (OMat24) inorganic materials dataset and models."}
+      - {name: OMol25, paper: "arxiv:2505.08762", url: "https://huggingface.co/facebook/OMol25",
+         size: "over 100M DFT calculations on molecules up to 350 atoms", license: "custom licence, gated", scale: cluster,
+         notes: "The Open Molecules 2025 (OMol25) dataset, evaluations, and models; gated on Hugging Face (manual approval, custom licence)."}
+      - {name: ANI-1x / ANI-1ccx, paper: "doi:10.1038/s41597-020-0473-z", size: "about 5M DFT and 500k CCSD(T) conformations",
+         license: unknown, scale: gpu,
+         notes: "The ANI-1ccx and ANI-1x data sets, coupled-cluster and density functional theory properties for molecules."}
+      - {name: Alexandria, url: "https://alexandria.icams.rub.de", size: "millions of DFT-relaxed crystals", license: unknown, scale: cluster,
+         notes: "Open database of PBE / PBEsol / SCAN calculations used to augment universal-potential training."}
+    baselines:
+      - {name: sGDML, paper: "doi:10.1038/s41467-018-06169-2", code: "https://github.com/stefanch/sGDML", year: 2018,
+         notes: "Towards exact molecular dynamics simulations with machine-learned force fields; symmetric gradient-domain kernel model, CPU-trainable."}
+      - {name: SchNet, paper: "arxiv:1706.08566", code: "https://github.com/atomistic-machine-learning/schnetpack", year: 2017,
+         notes: "Continuous-filter convolutional network; standard invariant baseline."}
+      - {name: DeePMD, paper: "arxiv:1707.09571", code: "https://github.com/deepmodeling/deepmd-kit", year: 2018,
+         notes: "Deep potential molecular dynamics: a scalable model with the accuracy of quantum mechanics."}
+      - {name: NequIP, paper: "arxiv:2101.03164", code: "https://github.com/mir-group/nequip", year: 2021,
+         notes: "E(3)-equivariant graph neural networks for data-efficient and accurate interatomic potentials."}
+      - {name: MACE, paper: "arxiv:2206.07697", code: "https://github.com/ACEsuit/mace", year: 2022,
+         notes: "MACE: higher order equivariant message passing neural networks for fast and accurate force fields."}
+      - {name: MACE-MP-0, paper: "arxiv:2401.00096", code: "https://github.com/ACEsuit/mace-foundations", year: 2023,
+         notes: "A foundation model for atomistic materials chemistry; pretrained universal potential usable off the shelf."}
+      - {name: CHGNet, paper: "arxiv:2302.14231", code: "https://github.com/CederGroupHub/chgnet", year: 2023,
+         notes: "CHGNet: pretrained universal neural network potential for charge-informed atomistic modeling."}
+      - {name: EquiformerV2, paper: "arxiv:2306.12059", code: "https://github.com/atomicarchitects/equiformer_v2", year: 2023,
+         notes: "EquiformerV2: improved equivariant transformer for scaling to higher-degree representations; OC20 / OMat24 workhorse."}
+      - {name: eSEN, paper: "arxiv:2502.12147", code: "https://github.com/facebookresearch/fairchem", year: 2025,
+         notes: "Learning smooth and expressive interatomic potentials for physical property prediction (energy-conserving design)."}
+      - {name: UMA, paper: "arxiv:2506.23971", code: "https://github.com/facebookresearch/fairchem", year: 2025,
+         notes: "UMA: a family of universal models for atoms, trained across molecules, materials and catalysts."}
+    metrics:
+      - {name: energy_mae, higher_is_better: false, notes: "energy MAE in meV (per atom for materials)"}
+      - {name: force_mae, higher_is_better: false, notes: "force-component MAE in meV per Angstrom"}
+      - {name: md_stability, higher_is_better: true, notes: "time a simulation runs before unphysical bond lengths / energy blow-up, plus error of
+           distributions (RDF, h(r))"}
+      - {name: stability_f1, higher_is_better: true, notes: "F1 for classifying crystals as stable relative to the convex hull (Matbench Discovery)"}
+      - {name: discovery_acceleration_factor, higher_is_better: true, notes: "hit-rate improvement over random selection of candidate materials"}
+      - {name: kappa_srme, higher_is_better: false, notes: "symmetric relative mean error of predicted lattice thermal conductivity (Matbench Discovery)"}
+    protocol_notes:
+      - "Report energy and force errors on the standard split and, separately, a simulation-level test (stable MD, RDF, vibrational or thermal properties)."
+      - "State training-set size, cut-off radius, parameter count and inference speed (atoms x steps per second); accuracy without cost is not comparable."
+      - "MD17-family frames are time-correlated; use the published index splits and the revised labels."
+      - "For universal potentials state the training data (MPtrj only versus larger sets); leaderboards separate compliant and non-compliant models."
+      - "Check energy conservation in NVE when forces are not derived as energy gradients."
+    quick_study:
+      - name: Learned potential for a metal with an analytic reference
+        setup: >-
+          Use ASE's built-in EMT calculator as ground truth for bulk and slab copper (32-108 atoms). Run short Langevin MD
+          at 300, 800 and 1200 K to collect 2000 frames. Fit a Behler-Parrinello network on radial / angular symmetry
+          functions and a kernel ridge model on the same descriptors with energy-only versus energy + force loss.
+          Measure energy / force MAE, then run 5 ps of MD with each model and compare radial distribution functions and stability.
+        packages: [ase, numpy, scikit-learn, torch]
+        minutes: 15
+      - name: Force training and data efficiency on one MD17 molecule
+        setup: >-
+          Download one single-molecule MD17 file (e.g. ethanol) from sgdml.org and subsample 50 to 1000 training frames
+          using a strided split. Compare sGDML (pip package, CPU) with a small invariant MLP on interatomic distances
+          trained with and without force supervision. Report force MAE versus training-set size.
+        packages: [sgdml, numpy, torch]
+        minutes: 15
+      - name: Invariant versus equivariant features on Lennard-Jones clusters
+        setup: >-
+          Sample 3000 configurations of 13-atom Lennard-Jones clusters by Metropolis Monte Carlo in NumPy (analytic
+          energies and forces). Compare a pairwise-distance network, a model with angular (three-body) features and a
+          non-invariant coordinate MLP with rotation augmentation on force MAE, rotation-consistency error and extrapolation to 19-atom clusters.
+        packages: [numpy, torch]
+        minutes: 10
+
+  - id: materials-discovery
+    name: Materials property prediction, discovery, catalysis and crystal generation
+    keywords: [materials project, matbench, crystal structure, formation energy, band gap, stability, convex hull, open catalyst,
+               adsorption energy, crystal generation, high-throughput screening]
+    simulators:
+      - {name: pymatgen, url: "https://pymatgen.org", license: MIT, scale: cpu,
+         notes: "Python Materials Genomics: structure objects, phase diagrams / convex hulls, Materials Project API client."}
+      - {name: matminer, url: "https://github.com/hackingmaterials/matminer", license: "BSD-style (LBNL)", scale: cpu,
+         notes: "Feature library (Magpie and many others) and loaders for small materials datasets."}
+      - {name: ASE, url: "https://ase-lib.org", license: LGPL-2.1-or-later, scale: cpu,
+         notes: "Structure manipulation and relaxations with any calculator, including ML potentials."}
+      - {name: FAIRChem, url: "https://github.com/facebookresearch/fairchem", license: MIT, scale: gpu,
+         notes: "Meta FAIR chemistry code base: Open Catalyst data loaders, models and evaluation."}
+    benchmarks:
+      - {name: Matbench, paper: "arxiv:2005.00707", url: "https://matbench.materialsproject.org",
+         metrics: [mae, roc_auc], scale: cpu,
+         notes: "Benchmarking materials property prediction methods: the Matbench test set and Automatminer reference algorithm; 13 tasks from 312 to
+           132k samples with fixed nested CV."}
+      - {name: Matbench Discovery, paper: "arxiv:2308.14920", url: "https://matbench-discovery.materialsproject.org",
+         metrics: [stability_f1, discovery_acceleration_factor], scale: gpu,
+         notes: "Prospective-style crystal stability prediction on the WBM test set; framework to evaluate machine learning crystal stability predictions."}
+      - {name: OC20, paper: "arxiv:2010.09990", url: "https://github.com/facebookresearch/fairchem",
+         metrics: [energy_mae, force_mae, relaxation_success], scale: cluster,
+         notes: "Open Catalyst 2020 dataset and community challenges: S2EF, IS2RE and IS2RS with in-domain and out-of-domain splits."}
+      - {name: OC22, paper: "arxiv:2206.08917", url: "https://github.com/facebookresearch/fairchem",
+         metrics: [energy_mae, force_mae], scale: cluster,
+         notes: "The Open Catalyst 2022 (OC22) dataset and challenges for oxide electrocatalysts."}
+      - {name: JARVIS-Leaderboard, paper: "arxiv:2306.11688", url: "https://pages.nist.gov/jarvis_leaderboard/",
+         metrics: [mae, roc_auc], scale: gpu,
+         notes: "Large scale benchmark of materials design methods across AI, electronic structure, force-field and experimental categories."}
+      - {name: Crystal generation (Perov-5 / Carbon-24 / MP-20), paper: "arxiv:2110.06197", url: "https://github.com/txie-93/cdvae",
+         metrics: [validity, match_rate, sun_rate], scale: gpu,
+         notes: "Benchmarks introduced with the crystal diffusion variational autoencoder for periodic material generation."}
+    datasets:
+      - {name: Materials Project, paper: "doi:10.1063/1.4812323", url: "https://materialsproject.org",
+         size: "about 150k+ inorganic compounds with DFT properties", license: CC-BY-4.0, scale: gpu,
+         notes: "Commentary: The Materials Project: a materials genome approach to accelerating materials innovation; API key required (free registration)."}
+      - {name: OQMD, paper: "doi:10.1038/npjcompumats.2015.10", url: "https://oqmd.org",
+         size: "over 1M DFT entries", license: unknown, scale: gpu,
+         notes: "The Open Quantum Materials Database (OQMD): assessing the accuracy of DFT formation energies."}
+      - {name: JARVIS-DFT, paper: "arxiv:2007.01831", url: "https://jarvis.nist.gov",
+         size: "tens of thousands of materials with many computed properties", license: unknown, scale: gpu,
+         notes: "The joint automated repository for various integrated simulations (JARVIS) for data-driven materials design."}
+      - {name: WBM, paper: "doi:10.1038/s41524-020-00481-6", size: "about 257k hypothetical crystals", license: unknown, scale: gpu,
+         notes: "Predicting stable crystalline compounds using chemical similarity; test set of Matbench Discovery."}
+      - {name: GNoME, paper: "doi:10.1038/s41586-023-06735-9", url: "https://github.com/google-deepmind/materials_discovery",
+         size: "about 380k released stable structures", license: unknown, scale: cluster,
+         notes: "Scaling deep learning for materials discovery; released stable-crystal set."}
+      - {name: NOMAD, url: "https://nomad-lab.eu", size: "over 10M calculations", license: CC-BY-4.0, scale: cluster,
+         notes: "Repository of raw and processed materials calculations from many codes."}
+    baselines:
+      - {name: Magpie features + random forest, paper: "doi:10.1038/npjcompumats.2016.28", code: "https://github.com/hackingmaterials/matminer", year: 2016,
+         notes: "A general-purpose machine learning framework for predicting properties of inorganic materials; composition-only baseline."}
+      - {name: CGCNN, paper: "arxiv:1710.10324", code: "https://github.com/txie-93/cgcnn", year: 2017,
+         notes: "Crystal graph convolutional neural networks for an accurate and interpretable prediction of material properties."}
+      - {name: MEGNet, paper: "arxiv:1812.05055", code: "https://github.com/materialyzeai/megnet", year: 2018,
+         notes: "Graph networks as a universal machine learning framework for molecules and crystals."}
+      - {name: ALIGNN, paper: "arxiv:2106.01829", code: "https://github.com/usnistgov/alignn", year: 2021,
+         notes: "Atomistic line graph neural network for improved materials property predictions."}
+      - {name: MODNet, paper: "arxiv:2004.14766", code: "https://github.com/ppdebreuck/modnet", year: 2020,
+         notes: "Materials property prediction for limited datasets enabled by feature selection and joint learning; strong on small Matbench tasks."}
+      - {name: CDVAE, paper: "arxiv:2110.06197", code: "https://github.com/txie-93/cdvae", year: 2021,
+         notes: "Crystal diffusion variational autoencoder for periodic material generation."}
+      - {name: DiffCSP, paper: "arxiv:2309.04475", code: "https://github.com/jiaor17/DiffCSP", year: 2023,
+         notes: "Crystal structure prediction by joint equivariant diffusion over lattice and fractional coordinates."}
+      - {name: MatterGen, paper: "arxiv:2312.03687", code: "https://github.com/microsoft/mattergen", year: 2023,
+         notes: "MatterGen: a generative model for inorganic materials design with property conditioning."}
+      - {name: GemNet-OC, paper: "arxiv:2204.02782", code: "https://github.com/facebookresearch/fairchem", year: 2022,
+         notes: "GemNet-OC: developing graph neural networks for large and diverse molecular simulation datasets."}
+      - {name: EquiformerV2, paper: "arxiv:2306.12059", code: "https://github.com/atomicarchitects/equiformer_v2", year: 2023,
+         notes: "Equivariant transformer; reference architecture on OC20 / OC22."}
+    metrics:
+      - {name: mae, higher_is_better: false, notes: "mean absolute error of the property (eV per atom, eV, GPa, ...) under the benchmark's folds"}
+      - {name: roc_auc, higher_is_better: true, notes: "area under ROC for classification tasks (metal / non-metal, glass forming)"}
+      - {name: stability_f1, higher_is_better: true, notes: "F1 of stable / unstable classification relative to the convex hull"}
+      - {name: discovery_acceleration_factor, higher_is_better: true, notes: "ratio of model hit rate to the base rate of stable materials"}
+      - {name: energy_mae, higher_is_better: false, notes: "adsorption or total energy MAE in eV"}
+      - {name: force_mae, higher_is_better: false, notes: "force MAE in eV per Angstrom"}
+      - {name: relaxation_success, higher_is_better: true, notes: "fraction of ML relaxations reaching the DFT relaxed energy / structure within tolerance"}
+      - {name: validity, higher_is_better: true, notes: "structural and compositional validity of generated crystals"}
+      - {name: match_rate, higher_is_better: true, notes: "fraction of test structures reproduced by structure prediction (pymatgen StructureMatcher)"}
+      - {name: sun_rate, higher_is_better: true, notes: "fraction of generated crystals that are stable, unique and novel after DFT or ML relaxation"}
+    protocol_notes:
+      - "Use Matbench's fixed 5-fold nested cross-validation; do not create custom splits for those tasks."
+      - "Discovery claims should be evaluated prospectively on unrelaxed inputs (as in Matbench Discovery); relaxed-structure inputs leak the answer."
+      - "Generative models need stability checks against a stated reference hull (and the relaxation method used); validity alone is nearly trivial."
+      - "Report composition-only baselines next to structure-based models; many small-data tasks do not benefit from structure."
+      - "OC20-style results must list each in-domain / out-of-domain split."
+    quick_study:
+      - name: Small Matbench tasks with composition baselines
+        setup: >-
+          Load matbench_steels (312 alloys, yield strength) and matbench_expt_gap (4.6k compositions, band gap) through
+          matminer. Compare Magpie features + random forest, gradient boosting, and a fractional-composition MLP using the
+          official 5-fold splits. Report fold-averaged MAE and uncertainty calibration of the forest.
+        packages: [matminer, matbench, pymatgen, scikit-learn, torch]
+        minutes: 15
+      - name: Structure versus composition on 2D materials
+        setup: >-
+          matbench_jdft2d (636 structures, exfoliation energy) and matbench_phonons (1,265 structures). Compare a
+          composition-only forest, a structure-descriptor model (matminer site statistics) and a small crystal-graph
+          network written in PyTorch under the official folds; measure MAE and when structure information helps.
+        packages: [matminer, matbench, pymatgen, scikit-learn, torch]
+        minutes: 20
+      - name: Stability screening with a toy convex hull
+        setup: >-
+          Build a binary / ternary alloy toy system with ASE's EMT calculator: enumerate 500 ordered structures, compute
+          energies and the convex hull with pymatgen. Train a regressor on 100-300 structures and use it to rank the rest;
+          measure stability F1 and the discovery acceleration factor versus random selection as the training set grows.
+        packages: [ase, pymatgen, numpy, scikit-learn]
+        minutes: 15
+
+  - id: reaction-prediction-retrosynthesis
+    name: Reaction prediction, retrosynthesis and synthesis planning
+    keywords: [retrosynthesis, reaction prediction, uspto, synthesis planning, reaction templates, yield prediction, atom mapping,
+               molecular transformer]
+    simulators:
+      - {name: RDChiral, paper: "doi:10.1021/acs.jcim.9b00286", url: "https://github.com/connorcoley/rdchiral", license: MIT, scale: cpu,
+         notes: "RDChiral: an RDKit wrapper for handling stereochemistry in retrosynthetic template extraction and application."}
+      - {name: AiZynthFinder, paper: "doi:10.1186/s13321-020-00472-1", url: "https://github.com/MolecularAI/aizynthfinder", license: MIT, scale: cpu,
+         notes: "AiZynthFinder: a fast, robust and flexible open-source software for retrosynthetic planning (MCTS over templates)."}
+      - {name: Syntheseus, paper: "arxiv:2310.19796", url: "https://github.com/microsoft/syntheseus", license: MIT, scale: gpu,
+         notes: "Re-evaluating retrosynthesis algorithms with Syntheseus: uniform wrappers for single-step models and search algorithms."}
+      - {name: RXNMapper, paper: "doi:10.1126/sciadv.abe4166", url: "https://github.com/rxn4chemistry/rxnmapper", license: MIT, scale: cpu,
+         notes: "Extraction of organic chemistry grammar from unsupervised learning of chemical reactions; attention-based atom mapping."}
+    benchmarks:
+      - {name: USPTO-50K single-step retrosynthesis, paper: "doi:10.1021/acs.jcim.6b00564",
+         metrics: [top_k_accuracy, round_trip_accuracy], scale: gpu,
+         notes: "50k classified patent reactions from 'What's what: the (nearly) definitive guide to reaction role assignment'; the standard 40k / 5k
+           / 5k split."}
+      - {name: USPTO-MIT forward prediction, paper: "arxiv:1709.04555", url: "https://github.com/wengong-jin/nips17-rexgen",
+         metrics: [top_k_accuracy], scale: gpu,
+         notes: "About 480k reactions prepared for 'Predicting organic reaction outcomes with Weisfeiler-Lehman network'; standard product-prediction
+           benchmark."}
+      - {name: Syntheseus re-evaluation, paper: "arxiv:2310.19796", url: "https://github.com/microsoft/syntheseus",
+         metrics: [top_k_accuracy, solve_rate], scale: gpu,
+         notes: "Controlled re-benchmark of single-step models and multi-step search under consistent post-processing and time budgets."}
+      - {name: PaRoutes, paper: "doi:10.1039/D2DD00015F", url: "https://github.com/MolecularAI/PaRoutes",
+         metrics: [solve_rate, route_accuracy], scale: gpu,
+         notes: "PaRoutes: towards a framework for benchmarking retrosynthesis route predictions (patent-derived reference routes)."}
+      - {name: Retro* USPTO-190 targets, paper: "arxiv:2006.15820", url: "https://github.com/binghong-ml/retro_star",
+         metrics: [solve_rate], scale: gpu,
+         notes: "Hard multi-step test molecules introduced with Retro*: learning retrosynthetic planning with neural guided A* search."}
+      - {name: Buchwald-Hartwig yield prediction, paper: "doi:10.1126/science.aar5169", url: "https://github.com/rxn4chemistry/rxn_yields",
+         metrics: [r2, rmse], scale: cpu,
+         notes: "Predicting reaction performance in C-N cross-coupling using machine learning; 3,955 high-throughput reactions with random and
+           out-of-sample splits."}
+    datasets:
+      - {name: USPTO patent reactions (Lowe), paper: "doi:10.6084/m9.figshare.5104873.v1",
+         url: "https://figshare.com/articles/dataset/Chemical_reactions_from_US_patents_1976-Sep2016_/5104873",
+         size: "about 1.5 GB archive of reactions from patent grants and applications", license: CC0-1.0, scale: gpu,
+         notes: "Chemical reactions from US patents (1976-Sep2016); source of all USPTO subsets."}
+      - {name: Open Reaction Database, paper: "doi:10.1021/jacs.1c09820", url: "https://open-reaction-database.org",
+         size: "millions of reactions in a structured schema", license: CC-BY-SA-4.0, scale: gpu,
+         notes: "The Open Reaction Database; includes conditions and yields where available."}
+      - {name: Reaxys, url: "https://www.reaxys.com", size: "tens of millions of reactions", license: "commercial subscription", scale: cluster,
+         notes: "Proprietary reaction database used in industrial studies; results on it are not reproducible without a licence."}
+    baselines:
+      - {name: NeuralSym, paper: "doi:10.1002/chem.201605499", year: 2017,
+         notes: "Neural-symbolic machine learning for retrosynthesis and reaction prediction; template-relevance classifier on fingerprints."}
+      - {name: RetroSim, paper: "doi:10.1021/acscentsci.7b00355", code: "https://github.com/connorcoley/retrosim", year: 2017,
+         notes: "Computer-assisted retrosynthesis based on molecular similarity; nearest-neighbour template baseline."}
+      - {name: Molecular Transformer, paper: "arxiv:1811.02633", code: "https://github.com/pschwllr/MolecularTransformer", year: 2018,
+         notes: "Molecular Transformer: a model for uncertainty-calibrated chemical reaction prediction (SMILES to SMILES)."}
+      - {name: GLN, paper: "arxiv:2001.01408", code: "https://github.com/Hanjun-Dai/GLN", year: 2019,
+         notes: "Retrosynthesis prediction with conditional graph logic network."}
+      - {name: LocalRetro, paper: "doi:10.1021/jacsau.1c00246", code: "https://github.com/kaist-amsg/LocalRetro", year: 2021,
+         notes: "Deep retrosynthetic reaction prediction using local reactivity and global attention."}
+      - {name: Chemformer, paper: "doi:10.1088/2632-2153/ac3ffb", code: "https://github.com/MolecularAI/Chemformer", year: 2022,
+         notes: "Chemformer: a pre-trained transformer for computational chemistry."}
+      - {name: Root-aligned SMILES, paper: "doi:10.1039/D2SC02763A", code: "https://github.com/otori-bird/retrosynthesis", year: 2022,
+         notes: "Root-aligned SMILES: a tight representation for chemical reaction prediction; strong template-free model."}
+      - {name: Retro*, paper: "arxiv:2006.15820", code: "https://github.com/binghong-ml/retro_star", year: 2020,
+         notes: "Neural-guided A* search for multi-step planning."}
+      - {name: 3N-MCTS, paper: "doi:10.1038/nature25978", year: 2018,
+         notes: "Planning chemical syntheses with deep neural networks and symbolic AI; Monte Carlo tree search with policy networks."}
+      - {name: Yield-BERT, paper: "doi:10.1088/2632-2153/abc81d", code: "https://github.com/rxn4chemistry/rxn_yields", year: 2021,
+         notes: "Prediction of chemical reaction yields using deep learning on reaction SMILES."}
+    metrics:
+      - {name: top_k_accuracy, higher_is_better: true, notes: "exact match of canonical reactant (or product) set within the top k predictions, k in
+           {1, 3, 5, 10, 50}"}
+      - {name: round_trip_accuracy, higher_is_better: true, notes: "fraction of predicted reactants that a forward model maps back to the target"}
+      - {name: solve_rate, higher_is_better: true, notes: "fraction of targets with a route to purchasable building blocks within a search budget"}
+      - {name: route_accuracy, higher_is_better: true, notes: "top-k agreement of predicted routes with the reference route (PaRoutes)"}
+      - {name: r2, higher_is_better: true, notes: "coefficient of determination for yield regression"}
+      - {name: rmse, higher_is_better: false, notes: "root mean squared error of predicted yield"}
+    protocol_notes:
+      - "State whether the reaction class is given (USPTO-50K has both settings) and remove atom-mapping leakage (canonicalise / re-root SMILES)."
+      - "Top-k exact match understates quality since many valid disconnections exist; add round-trip accuracy."
+      - "Multi-step results depend on the single-step model, building-block set and time / call budget; report all three (see Syntheseus)."
+      - "Solve rate does not measure route quality; compare with reference routes where available."
+      - "Yield models: random splits on HTE plates are easy; report out-of-sample (unseen additive / ligand) splits."
+    quick_study:
+      - name: Template relevance versus similarity on a USPTO-50K subset
+        setup: >-
+          Take 10k reactions from USPTO-50K, extract retro templates with rdchiral, keep templates seen at least 3 times.
+          Compare a NeuralSym-style MLP on 2048-bit Morgan fingerprints predicting the template with a RetroSim-style
+          nearest-neighbour baseline. Measure top-1 / 5 / 10 exact-match accuracy of the produced reactants on 1k held-out reactions.
+        packages: [rdkit, rdchiral, numpy, torch, scikit-learn]
+        minutes: 20
+      - name: Yield prediction on Buchwald-Hartwig HTE data
+        setup: >-
+          Load the 3,955-reaction Buchwald-Hartwig table (rxn_yields repository). Compare one-hot reagent encoding,
+          concatenated Morgan fingerprints and differential reaction fingerprints (drfp) with random forest and gradient
+          boosting under a 70 / 30 random split and the out-of-sample additive splits; report R^2 and RMSE over 10 seeds.
+        packages: [rdkit, drfp, numpy, pandas, scikit-learn]
+        minutes: 8
+      - name: Reaction-class classification from difference fingerprints
+        setup: >-
+          Use the 10 reaction classes of USPTO-50K. Featurise each reaction as product-minus-reactant Morgan count
+          fingerprints; compare logistic regression, k-NN and an MLP at 100 to 10k training reactions and inspect the
+          confusion matrix for classes that are hard to separate.
+        packages: [rdkit, numpy, scikit-learn]
+        minutes: 6
+
+  - id: molecular-generation
+    name: Molecular generation and goal-directed design
+    keywords: [molecule generation, de novo design, smiles, diffusion, structure-based drug design, molecular optimisation,
+               oracle budget, generative chemistry]
+    simulators:
+      - {name: RDKit, url: "https://www.rdkit.org", license: BSD-3-Clause, scale: cpu,
+         notes: "Validity checks, QED, logP, synthetic-accessibility scores and fingerprints for generative-model evaluation."}
+      - {name: PyTDC oracles, paper: "arxiv:2102.09548", url: "https://tdcommons.ai/functions/oracles/", license: MIT, scale: cpu,
+         notes: "Therapeutics Data Commons oracle functions (QED, DRD2, GSK3B, JNK3, rediscovery, docking) used as optimisation targets."}
+      - {name: AutoDock Vina, paper: "doi:10.1002/jcc.21334", url: "https://github.com/ccsb-scripps/AutoDock-Vina", license: Apache-2.0, scale: cpu,
+         notes: "Docking score used as an (imperfect) objective in structure-based design benchmarks."}
+    benchmarks:
+      - {name: GuacaMol, paper: "arxiv:1811.09621", url: "https://github.com/BenevolentAI/guacamol",
+         metrics: [validity, uniqueness, novelty, fcd, goal_score], scale: cpu,
+         notes: "GuacaMol: benchmarking models for de novo molecular design; distribution-learning and 20 goal-directed tasks."}
+      - {name: MOSES, paper: "arxiv:1811.12823", url: "https://github.com/molecularsets/moses",
+         metrics: [validity, uniqueness, novelty, fcd], scale: gpu,
+         notes: "Molecular Sets (MOSES): a benchmarking platform for molecular generation models."}
+      - {name: PMO, paper: "arxiv:2206.12411", url: "https://github.com/wenhao-gao/mol_opt",
+         metrics: [auc_top10], scale: cpu,
+         notes: "Sample efficiency matters: a benchmark for practical molecular optimization; 23 oracles under a 10k-call budget."}
+      - {name: CrossDocked2020 pocket-conditioned generation, paper: "doi:10.1021/acs.jcim.0c00411",
+         metrics: [vina_score, validity], scale: gpu,
+         notes: "Three-dimensional convolutional neural networks and a cross-docked data set for structure-based drug design; split used by Pocket2Mol
+           / TargetDiff."}
+      - {name: PoseCheck, paper: "arxiv:2308.07413", url: "https://github.com/cch1999/posecheck",
+         metrics: [vina_score, strain_energy], scale: cpu,
+         notes: "Benchmarking generated poses: how rational is structure-based drug design with generative models? Clash and strain diagnostics."}
+      - {name: QM9 / GEOM-Drugs 3D generation, paper: "arxiv:2203.17003", url: "https://github.com/ehoogeboom/e3_diffusion_for_molecules",
+         metrics: [atom_stability, molecule_stability, validity, uniqueness], scale: gpu,
+         notes: "Unconditional 3D generation protocol from equivariant diffusion for molecule generation in 3D."}
+    datasets:
+      - {name: ZINC250k, paper: "arxiv:1610.02415", url: "https://github.com/the-matter-lab/chemical_vae",
+         size: "about 250k drug-like molecules", license: unknown, scale: cpu,
+         notes: "Subset used in 'Automatic chemical design using a data-driven continuous representation of molecules'; standard small training set."}
+      - {name: MOSES set, paper: "arxiv:1811.12823", url: "https://github.com/molecularsets/moses",
+         size: "about 1.9M filtered ZINC lead-like molecules", license: unknown, scale: gpu,
+         notes: "Training / test / scaffold-test splits of the Molecular Sets benchmark."}
+      - {name: GuacaMol ChEMBL set, paper: "arxiv:1811.09621", url: "https://github.com/BenevolentAI/guacamol",
+         size: "about 1.6M ChEMBL molecules", license: unknown, scale: gpu,
+         notes: "Standardised ChEMBL training set of the GuacaMol benchmark."}
+      - {name: GEOM-Drugs, paper: "arxiv:2006.05531", url: "https://github.com/learningmatter-mit/geom",
+         size: "about 300k drug-like molecules with conformers", license: unknown, scale: cluster,
+         notes: "3D conformer ensembles from GEOM: energy-annotated molecular conformations for property prediction and molecular generation."}
+    baselines:
+      - {name: SMILES LSTM, paper: "arxiv:1701.01329", code: "https://github.com/BenevolentAI/guacamol_baselines", year: 2017,
+         notes: "Generating focused molecule libraries for drug discovery with recurrent neural networks; still a top distribution learner."}
+      - {name: REINVENT, paper: "arxiv:1704.07555", code: "https://github.com/MolecularAI/REINVENT4", year: 2017,
+         notes: "Molecular de-novo design through deep reinforcement learning; consistently strong in PMO."}
+      - {name: Graph GA, paper: "doi:10.1039/C8SC05372C", code: "https://github.com/jensengroup/GB_GA", year: 2019,
+         notes: "A graph-based genetic algorithm and generative model / Monte Carlo tree search for the exploration of chemical space."}
+      - {name: JT-VAE, paper: "arxiv:1802.04364", code: "https://github.com/wengong-jin/icml18-jtnn", year: 2018,
+         notes: "Junction tree variational autoencoder for molecular graph generation."}
+      - {name: EDM, paper: "arxiv:2203.17003", code: "https://github.com/ehoogeboom/e3_diffusion_for_molecules", year: 2022,
+         notes: "Equivariant diffusion for molecule generation in 3D."}
+      - {name: DiGress, paper: "arxiv:2209.14734", code: "https://github.com/cvignac/DiGress", year: 2022,
+         notes: "DiGress: discrete denoising diffusion for graph generation."}
+      - {name: GeoLDM, paper: "arxiv:2305.01140", code: "https://github.com/MinkaiXu/GeoLDM", year: 2023,
+         notes: "Geometric latent diffusion models for 3D molecule generation."}
+      - {name: Pocket2Mol, paper: "arxiv:2205.07249", code: "https://github.com/pengxingang/Pocket2Mol", year: 2022,
+         notes: "Pocket2Mol: efficient molecular sampling based on 3D protein pockets (autoregressive)."}
+      - {name: TargetDiff, paper: "arxiv:2303.03543", code: "https://github.com/guanjq/targetdiff", year: 2023,
+         notes: "3D equivariant diffusion for target-aware molecule generation and affinity prediction."}
+      - {name: SemlaFlow, paper: "arxiv:2406.07266", code: "https://github.com/rssrwn/semla-flow", year: 2024,
+         notes: "SemlaFlow: efficient 3D molecular generation with latent attention and equivariant flow matching."}
+    metrics:
+      - {name: validity, higher_is_better: true, notes: "fraction of generated samples that parse / sanitise as molecules"}
+      - {name: uniqueness, higher_is_better: true, notes: "fraction of valid samples that are distinct"}
+      - {name: novelty, higher_is_better: true, notes: "fraction of unique samples not in the training set"}
+      - {name: fcd, higher_is_better: false, notes: "Frechet ChemNet Distance between generated and reference sets"}
+      - {name: goal_score, higher_is_better: true, notes: "GuacaMol goal-directed score in [0, 1] combining top-1 / 10 / 100 molecules"}
+      - {name: auc_top10, higher_is_better: true, notes: "area under the top-10 average score versus oracle calls curve (PMO)"}
+      - {name: vina_score, higher_is_better: false, notes: "docking score of generated ligands (more negative is better); report with QED / SA and strain"}
+      - {name: strain_energy, higher_is_better: false, notes: "conformational strain of generated poses (PoseCheck)"}
+      - {name: atom_stability, higher_is_better: true, notes: "fraction of atoms with correct valence in generated 3D molecules"}
+      - {name: molecule_stability, higher_is_better: true, notes: "fraction of molecules in which every atom is stable"}
+    protocol_notes:
+      - "Goal-directed work must fix an oracle-call budget and report sample efficiency (PMO protocol), with >= 5 seeds."
+      - "Validity / uniqueness / novelty are saturated and gameable; add distribution metrics and simple baselines (SMILES LSTM, Graph GA)."
+      - "Docking scores reward large greasy molecules; report alongside QED, synthetic accessibility, strain and pose validity."
+      - "Check generated molecules for training-set copies and trivial edits (nearest-neighbour similarity)."
+    quick_study:
+      - name: Character-level SMILES versus SELFIES language model
+        setup: >-
+          Train a 1-layer LSTM (256 units) on 30k ZINC250k molecules as SMILES and as SELFIES tokens, plus a 3-gram
+          baseline. Sample 5k molecules from each and measure validity, uniqueness, novelty and Wasserstein distances of
+          logP / QED / molecular-weight distributions to a held-out set.
+        packages: [rdkit, selfies, numpy, torch, scipy]
+        minutes: 15
+      - name: Oracle-budgeted optimisation with cheap objectives
+        setup: >-
+          Objectives computable with RDKit alone (QED, penalised logP, Tanimoto rediscovery of a target). With a budget of
+          2000 oracle calls compare a SELFIES genetic algorithm, a hill-climbing LSTM and screening random ZINC molecules.
+          Report the AUC of the top-10 average versus calls over 5 seeds.
+        packages: [rdkit, selfies, numpy, torch]
+        minutes: 15
+      - name: Metric sanity check with trivial generators
+        setup: >-
+          Evaluate degenerate generators (training-set copies, 'add one carbon' edits of training molecules, random valid
+          SELFIES strings) under validity, uniqueness, novelty and a fingerprint-based distribution distance. Show which
+          metrics the trivial generators pass, to calibrate what a proposed model must beat.
+        packages: [rdkit, selfies, numpy, scipy]
+        minutes: 5

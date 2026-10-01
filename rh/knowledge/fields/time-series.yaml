@@ -1,0 +1,432 @@
+field: time-series
+title: Time-series analysis (forecasting, foundation models, anomaly detection, classification)
+summary: >
+  Time-series ML covers point and probabilistic forecasting (long-horizon multivariate benchmarks and the M-competition
+  tradition), pretrained zero-shot forecasting models, anomaly detection and classification. The field has repeatedly
+  found that simple baselines (seasonal naive, linear models, classical statistics, 1-NN DTW, random convolution
+  kernels) match or beat complex deep models under fair protocols, so credible results depend on standard splits,
+  scale-free metrics (MASE, CRPS), many datasets, and avoiding known evaluation flaws such as look-back tuning on the
+  test set, drop-last batching and point-adjusted F1.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: KDD, full: ACM SIGKDD Conference on Knowledge Discovery and Data Mining, template: neurips}
+  - {name: IJF, full: International Journal of Forecasting, template: journal}
+  - {name: DMKD, full: Data Mining and Knowledge Discovery, template: journal}
+  - {name: TMLR, full: Transactions on Machine Learning Research, template: journal}
+keywords: [time series, forecasting, long-horizon forecasting, probabilistic forecasting, time-series foundation model,
+           zero-shot forecasting, anomaly detection, time-series classification, seasonality, multivariate time series,
+           temporal data]
+subfields:
+  - id: long-horizon-forecasting
+    name: Supervised forecasting (long-horizon multivariate and M-competition style)
+    keywords: [long-term forecasting, ett, patchtst, dlinear, itransformer, transformer forecasting, m4, probabilistic forecast,
+               channel independence]
+    simulators:
+      - {name: GluonTS, paper: "arxiv:1906.05264", url: "https://github.com/awslabs/gluonts", license: Apache-2.0, scale: cpu,
+         notes: "GluonTS: probabilistic time series models in Python; dataset repository, synthetic generators, evaluation (MASE, CRPS)."}
+      - {name: statsforecast, url: "https://github.com/Nixtla/statsforecast", license: Apache-2.0, scale: cpu,
+         notes: "Fast implementations of AutoARIMA, AutoETS, Theta and seasonal naive; the practical source of statistical baselines."}
+      - {name: Time-Series-Library, url: "https://github.com/thuml/Time-Series-Library", license: MIT, scale: gpu,
+         notes: "Unified code base (TSLib) with the long-horizon benchmark data loaders and dozens of deep forecasting models."}
+      - {name: Darts, paper: "arxiv:2110.03224", url: "https://github.com/unit8co/darts", license: Apache-2.0, scale: cpu,
+         notes: "Darts: user-friendly modern machine learning for time series; classical and neural forecasters behind one API."}
+    benchmarks:
+      - {name: "Long-horizon suite (ETT, Electricity, Traffic, Weather, Exchange, ILI)", paper: "arxiv:2106.13008",
+         url: "https://github.com/thuml/Autoformer",
+         metrics: [mse, mae], scale: gpu,
+         notes: "Datasets and horizons (96 to 720) standardised by Autoformer: decomposition transformers with auto-correlation for long-term series
+           forecasting."}
+      - {name: M4, paper: "doi:10.1016/j.ijforecast.2019.04.014", url: "https://github.com/Mcompetitions/M4-methods",
+         metrics: [smape, mase, owa], scale: cpu,
+         notes: "The M4 competition: 100,000 time series and 61 forecasting methods; univariate series at six frequencies."}
+      - {name: M5, paper: "doi:10.1016/j.ijforecast.2021.11.013", url: "https://github.com/Mcompetitions/M5-methods",
+         metrics: [wrmsse], scale: cpu,
+         notes: "M5 accuracy competition: results, findings, and conclusions; hierarchical Walmart sales where gradient boosting dominated."}
+      - {name: Monash Forecasting Archive, paper: "arxiv:2105.06643", url: "https://forecastingdata.org",
+         metrics: [mase, smape], scale: cpu,
+         notes: "Monash time series forecasting archive: 30+ datasets across domains and frequencies with baseline results."}
+      - {name: TFB, paper: "arxiv:2403.20150", url: "https://github.com/decisionintelligence/TFB",
+         metrics: [mse, mae, mase], scale: gpu,
+         notes: "TFB: towards comprehensive and fair benchmarking of time series forecasting methods (fixes drop-last and other protocol flaws)."}
+      - {name: BasicTS+, paper: "arxiv:2310.06119", url: "https://github.com/GestaltCogTeam/BasicTS",
+         metrics: [mse, mae], scale: gpu,
+         notes: "Exploring progress in multivariate time series forecasting: comprehensive benchmarking and heterogeneity analysis."}
+      - {name: ProbTS, paper: "arxiv:2310.07446", url: "https://github.com/microsoft/ProbTS",
+         metrics: [crps, mse], scale: gpu,
+         notes: "ProbTS: benchmarking point and distributional forecasting across diverse prediction horizons."}
+    datasets:
+      - {name: "ETT (ETTh1/h2, ETTm1/m2)", paper: "arxiv:2012.07436", url: "https://github.com/zhouhaoyi/ETDataset",
+         size: "4 datasets, 7 variables, 17k hourly or 70k 15-minute steps", license: CC-BY-ND-4.0, scale: cpu,
+         notes: "Electricity transformer temperature data released with Informer; small CSV downloads."}
+      - {name: Electricity (ECL), url: "https://archive.ics.uci.edu/dataset/321/electricityloaddiagrams20112014",
+         size: "370 clients at 15-minute resolution (321 hourly series in the benchmark version)", license: CC-BY-4.0, scale: gpu,
+         notes: "UCI ElectricityLoadDiagrams20112014; the benchmark uses an hourly-aggregated subset."}
+      - {name: Traffic (PeMS occupancy), url: "https://pems.dot.ca.gov",
+         size: "862 sensors, hourly, 2 years in the benchmark version", license: unknown, scale: gpu,
+         notes: "California freeway occupancy; raw PeMS requires an account, preprocessed copies ship with the Autoformer / TSLib data bundle."}
+      - {name: METR-LA / PEMS-BAY, paper: "arxiv:1707.01926", url: "https://github.com/liyaguang/DCRNN",
+         size: "207 / 325 traffic sensors at 5-minute resolution", license: unknown, scale: gpu,
+         notes: "Spatio-temporal traffic speed data from 'Diffusion convolutional recurrent neural network: data-driven traffic forecasting'."}
+      - {name: M4 data, paper: "doi:10.1016/j.ijforecast.2019.04.014", url: "https://github.com/Mcompetitions/M4-methods",
+         size: "100,000 series", license: unknown, scale: cpu,
+         notes: "Data of the M4 competition (100,000 time series): yearly to hourly series with fixed horizons; also in datasetsforecast and GluonTS."}
+      - {name: Monash archive data, paper: "arxiv:2105.06643", url: "https://forecastingdata.org",
+         size: "30+ datasets in .tsf format", license: "per-dataset", scale: cpu,
+         notes: "Loadable through GluonTS and Hugging Face datasets."}
+    baselines:
+      - {name: Seasonal naive / AutoETS / AutoARIMA / Theta, url: "https://github.com/Nixtla/statsforecast", year: 2022,
+         notes: "Classical statistical forecasters via statsforecast; required reference points on every dataset."}
+      - {name: DLinear, paper: "arxiv:2205.13504", code: "https://github.com/cure-lab/LTSF-Linear", year: 2022,
+         notes: "Are transformers effective for time series forecasting? One-layer linear models that beat earlier transformer forecasters."}
+      - {name: PatchTST, paper: "arxiv:2211.14730", code: "https://github.com/yuqinie98/PatchTST", year: 2022,
+         notes: "A time series is worth 64 words: long-term forecasting with transformers (patching + channel independence)."}
+      - {name: iTransformer, paper: "arxiv:2310.06625", code: "https://github.com/thuml/iTransformer", year: 2023,
+         notes: "iTransformer: inverted transformers are effective for time series forecasting (variates as tokens)."}
+      - {name: TimesNet, paper: "arxiv:2210.02186", code: "https://github.com/thuml/Time-Series-Library", year: 2022,
+         notes: "TimesNet: temporal 2D-variation modeling for general time series analysis."}
+      - {name: TimeMixer, paper: "arxiv:2405.14616", code: "https://github.com/kwuking/TimeMixer", year: 2024,
+         notes: "TimeMixer: decomposable multiscale mixing for time series forecasting."}
+      - {name: N-BEATS, paper: "arxiv:1905.10437", code: "https://github.com/ServiceNow/N-BEATS", year: 2019,
+         notes: "N-BEATS: neural basis expansion analysis for interpretable time series forecasting; strong on M4."}
+      - {name: N-HiTS, paper: "arxiv:2201.12886", code: "https://github.com/Nixtla/neuralforecast", year: 2022,
+         notes: "N-HiTS: neural hierarchical interpolation for time series forecasting."}
+      - {name: DeepAR, paper: "arxiv:1704.04110", code: "https://github.com/awslabs/gluonts", year: 2017,
+         notes: "DeepAR: probabilistic forecasting with autoregressive recurrent networks."}
+      - {name: Temporal Fusion Transformer, paper: "arxiv:1912.09363", code: "https://github.com/Nixtla/neuralforecast", year: 2019,
+         notes: "Temporal fusion transformers for interpretable multi-horizon time series forecasting."}
+    metrics:
+      - {name: mse, higher_is_better: false, notes: "mean squared error on z-score-normalised series (long-horizon convention)"}
+      - {name: mae, higher_is_better: false, notes: "mean absolute error on normalised series"}
+      - {name: smape, higher_is_better: false, notes: "symmetric mean absolute percentage error (M-competitions)"}
+      - {name: mase, higher_is_better: false, notes: "mean absolute scaled error relative to in-sample seasonal naive"}
+      - {name: owa, higher_is_better: false, notes: "overall weighted average of sMAPE and MASE relative to Naive2 (M4)"}
+      - {name: wrmsse, higher_is_better: false, notes: "weighted root mean squared scaled error over the M5 hierarchy"}
+      - {name: crps, higher_is_better: false, notes: "continuous ranked probability score / weighted quantile loss for probabilistic forecasts"}
+    protocol_notes:
+      - "Use the standard chronological splits (ETT 12/4/4 months, others 7:1:2) and horizons {96, 192, 336, 720}; state the look-back length and
+           whether it was tuned."
+      - "Do not select hyperparameters or look-back on the test set, and do not drop the last incomplete test batch; both flaws are documented in TFB."
+      - "Always include seasonal naive, a linear model (DLinear / ridge) and a classical statistical method; report on all standard datasets, not a
+           favourable subset."
+      - "Average over >= 3 seeds; differences in the third decimal of normalised MSE are within seed noise."
+      - "The long-horizon suite is small and saturated; add broader evaluations (Monash, GIFT-Eval, M-competitions) for general claims."
+    quick_study:
+      - name: Linear versus patch-transformer on ETTh1
+        setup: >-
+          Download ETTh1.csv (17k rows, 7 variables). With the standard 12/4/4-month split and look-back 336 compare
+          seasonal naive, ridge regression on the window, DLinear and a 2-layer patch transformer (PatchTST-style,
+          d_model 64) for horizons 96 and 336 on CPU. Report normalised MSE / MAE over 3 seeds and the effect of look-back length.
+        packages: [numpy, pandas, torch, scikit-learn]
+        minutes: 15
+      - name: Statistical versus neural on an M4 subset
+        setup: >-
+          Sample 500 monthly and 500 quarterly M4 series (datasetsforecast). Compare seasonal naive, AutoETS, Theta
+          (statsforecast) and a small global N-BEATS-style MLP trained across series; report sMAPE, MASE and OWA with the
+          official horizons.
+        packages: [statsforecast, datasetsforecast, numpy, pandas, torch]
+        minutes: 15
+      - name: Controlled synthetic series (trend, seasonality, regime shift)
+        setup: >-
+          Generate 2000 series with known components (multiple seasonalities, piecewise trend, AR(1) noise, optional
+          distribution shift at the test boundary). Compare a linear model, an MLP and a small transformer with and
+          without instance normalisation (RevIN-style); attribute error to components and to the shift.
+        packages: [numpy, torch, statsmodels]
+        minutes: 10
+
+  - id: foundation-models
+    name: Time-series foundation models and zero-shot forecasting
+    keywords: [time-series foundation model, zero-shot forecasting, pretrained forecaster, chronos, timesfm, moirai, llm for time series,
+               in-context forecasting]
+    simulators:
+      - {name: KernelSynth (Chronos synthetic data), paper: "arxiv:2403.07815", url: "https://github.com/amazon-science/chronos-forecasting",
+         license: Apache-2.0, scale: cpu,
+         notes: "Gaussian-process kernel-composition generator of synthetic series used to pretrain Chronos; script included in the repository."}
+      - {name: GluonTS, paper: "arxiv:1906.05264", url: "https://github.com/awslabs/gluonts", license: Apache-2.0, scale: cpu,
+         notes: "Evaluation harness and dataset access used by most foundation-model benchmarks."}
+    benchmarks:
+      - {name: GIFT-Eval, paper: "arxiv:2410.10393", url: "https://github.com/SalesforceAIResearch/gift-eval",
+         metrics: [mase, crps], scale: gpu,
+         notes: "GIFT-Eval: a benchmark for general time series forecasting model evaluation; 97 task configurations with a leakage-flagged leaderboard."}
+      - {name: Chronos benchmarks I and II, paper: "arxiv:2403.07815", url: "https://github.com/amazon-science/chronos-forecasting",
+         metrics: [mase, wql], scale: gpu,
+         notes: "In-domain (15 datasets) and zero-shot (27 datasets) evaluation defined in 'Chronos: learning the language of time series'."}
+      - {name: fev-bench, paper: "arxiv:2509.26468", url: "https://github.com/autogluon/fev",
+         metrics: [mase, wql], scale: gpu,
+         notes: "fev-bench: a realistic benchmark for time series forecasting, including covariates, with bootstrapped confidence intervals."}
+      - {name: BOOM, paper: "arxiv:2505.14766", url: "https://github.com/DataDog/toto",
+         metrics: [mase, crps], scale: gpu,
+         notes: "Observability-metrics benchmark released with 'This time is different: an observability perspective on time series foundation models'."}
+      - {name: Monash Forecasting Archive, paper: "arxiv:2105.06643", url: "https://forecastingdata.org",
+         metrics: [mase], scale: cpu,
+         notes: "Widely used for zero-shot comparisons; check which datasets were in each model's pre-training corpus."}
+    datasets:
+      - {name: LOTSA, paper: "arxiv:2402.02592", url: "https://huggingface.co/datasets/Salesforce/lotsa_data",
+         size: "about 27 billion observations across nine domains", license: Apache-2.0, scale: cluster,
+         notes: "Large-scale Open Time Series Archive introduced with unified training of universal time series forecasting transformers (Moirai)."}
+      - {name: Chronos training corpus, paper: "arxiv:2403.07815", url: "https://huggingface.co/datasets/autogluon/chronos_datasets",
+         size: "public datasets plus TSMixup and KernelSynth synthetic series", license: "per-dataset", scale: cluster,
+         notes: "Datasets used to pretrain and evaluate Chronos, hosted on Hugging Face."}
+      - {name: GIFT-Eval pretraining data, paper: "arxiv:2410.10393", url: "https://huggingface.co/datasets/Salesforce/GiftEvalPretrain",
+         size: "about 230 billion points, non-overlapping with the test tasks", license: Apache-2.0, scale: cluster,
+         notes: "Leak-free pre-training set matched to the GIFT-Eval benchmark."}
+      - {name: Time-300B, paper: "arxiv:2409.16040", url: "https://huggingface.co/datasets/Maple728/Time-300B",
+         size: "over 300 billion time points", license: Apache-2.0, scale: cluster,
+         notes: "Pre-training corpus released with Time-MoE: billion-scale time series foundation models with mixture of experts."}
+    baselines:
+      - {name: Chronos, paper: "arxiv:2403.07815", code: "https://github.com/amazon-science/chronos-forecasting", year: 2024,
+         notes: "Chronos: learning the language of time series (T5 over quantised values); Chronos-Bolt and later versions live in the same repository."}
+      - {name: Chronos-2, paper: "arxiv:2510.15821", code: "https://github.com/amazon-science/chronos-forecasting", year: 2025,
+         notes: "Chronos-2: from univariate to universal forecasting (multivariate and covariate-informed zero-shot forecasting)."}
+      - {name: TimesFM, paper: "arxiv:2310.10688", code: "https://github.com/google-research/timesfm", year: 2023,
+         notes: "A decoder-only foundation model for time-series forecasting."}
+      - {name: Moirai, paper: "arxiv:2402.02592", code: "https://github.com/SalesforceAIResearch/uni2ts", year: 2024,
+         notes: "Unified training of universal time series forecasting transformers (any-variate attention, mixture output)."}
+      - {name: Lag-Llama, paper: "arxiv:2310.08278", code: "https://github.com/time-series-foundation-models/lag-llama", year: 2023,
+         notes: "Lag-Llama: towards foundation models for probabilistic time series forecasting."}
+      - {name: MOMENT, paper: "arxiv:2402.03885", code: "https://github.com/moment-timeseries-foundation-model/moment", year: 2024,
+         notes: "MOMENT: a family of open time-series foundation models (forecasting, classification, anomaly detection, imputation)."}
+      - {name: Tiny Time Mixers, paper: "arxiv:2401.03955", code: "https://github.com/ibm-granite/granite-tsfm", year: 2024,
+         notes: "Tiny Time Mixers (TTMs): fast pre-trained models for enhanced zero / few-shot forecasting of multivariate time series; CPU-friendly."}
+      - {name: TabPFN-TS, paper: "arxiv:2501.02945", code: "https://github.com/PriorLabs/tabpfn-time-series", year: 2025,
+         notes: "From tables to time: extending TabPFN-v2 to time series forecasting (tabular prior model with time features)."}
+      - {name: TiRex, paper: "arxiv:2505.23719", code: "https://github.com/NX-AI/tirex", year: 2025,
+         notes: "TiRex: zero-shot forecasting across long and short horizons with enhanced in-context learning (xLSTM based)."}
+      - {name: LLM ablation baselines, paper: "arxiv:2406.16964", code: "https://github.com/BennyTMT/LLMsForTimeSeries", year: 2024,
+         notes: "Are language models actually useful for time series forecasting? Removing the LLM from LLM-based forecasters does not hurt; use as a
+           sanity check."}
+    metrics:
+      - {name: mase, higher_is_better: false, notes: "mean absolute scaled error, aggregated by geometric mean of scores relative to seasonal naive"}
+      - {name: crps, higher_is_better: false, notes: "continuous ranked probability score (approximated by mean weighted quantile loss)"}
+      - {name: wql, higher_is_better: false, notes: "weighted quantile loss over quantile levels 0.1 to 0.9"}
+      - {name: average_rank, higher_is_better: false, notes: "mean rank across datasets; report with win rates or skill scores, since rank hides
+           effect sizes"}
+    protocol_notes:
+      - "Zero-shot means the evaluation dataset (and near-duplicates) was not in pre-training; declare the training corpus and flag overlaps as
+           GIFT-Eval does."
+      - "Aggregate with geometric means of relative scores; arithmetic means of raw errors are dominated by a few datasets."
+      - "Compare against seasonal naive, AutoETS / AutoARIMA / Theta and a tuned task-specific deep model, not only other foundation models."
+      - "Report inference cost (model size, latency) and context length; ensembles and long contexts change rankings."
+      - "For LLM-based forecasters include the ablation that removes or randomises the language model."
+    quick_study:
+      - name: Zero-shot small pretrained model versus statistical baselines
+        setup: >-
+          Take 300 series from 4 Monash datasets (tourism monthly, M3 monthly, hospital, NN5 daily). Compare Chronos-Bolt
+          tiny / small (CPU inference through chronos-forecasting) with seasonal naive, AutoETS and Theta. Report MASE and
+          weighted quantile loss with geometric-mean aggregation, plus runtime.
+        packages: [chronos-forecasting, statsforecast, datasets, numpy, pandas, torch]
+        minutes: 20
+      - name: Pretraining a tiny forecaster on synthetic data only
+        setup: >-
+          Generate 50k synthetic series from Gaussian-process kernel compositions (KernelSynth-style) and sinusoid /
+          trend mixtures. Train a small patch transformer with quantile outputs for 10 minutes on CPU and evaluate
+          zero-shot on real monthly series against seasonal naive; ablate the diversity of the synthetic prior.
+        packages: [numpy, scikit-learn, torch, pandas]
+        minutes: 20
+      - name: Context length and leakage sensitivity
+        setup: >-
+          For one small pretrained model evaluate MASE as a function of context length (64 to 2048 points) on 200 series,
+          and compare datasets inside versus outside its documented pre-training corpus to estimate how much of the
+          zero-shot advantage is memorisation.
+        packages: [chronos-forecasting, datasets, numpy, torch]
+        minutes: 15
+
+  - id: anomaly-detection
+    name: Time-series anomaly detection
+    keywords: [anomaly detection, outlier, point adjustment, reconstruction error, discord, matrix profile, multivariate sensors,
+               unsupervised detection]
+    simulators:
+      - {name: GutenTAG, paper: "doi:10.14778/3538598.3538602", url: "https://github.com/TimeEval/GutenTAG", license: MIT, scale: cpu,
+         notes: "Synthetic time-series anomaly generator from the TimeEval project (base oscillations with injected, labelled anomaly types)."}
+      - {name: PyOD, paper: "arxiv:1901.01588", url: "https://github.com/yzhao062/pyod", license: BSD-2-Clause, scale: cpu,
+         notes: "PyOD: a Python toolbox for scalable outlier detection; classical detectors applied to windows."}
+      - {name: STUMPY, url: "https://github.com/stumpy-dev/stumpy", license: BSD-3-Clause, scale: cpu,
+         notes: "Matrix-profile library for discord (anomaly) and motif discovery."}
+    benchmarks:
+      - {name: TSB-AD, url: "https://github.com/TheDatumOrg/TSB-AD",
+         metrics: [vus_pr, auc_pr], scale: gpu,
+         notes: "The elephant in the room: towards a reliable time-series anomaly detection benchmark (NeurIPS 2024); curated univariate and
+           multivariate sets."}
+      - {name: TSB-UAD, paper: "doi:10.14778/3529337.3529354", url: "https://github.com/TheDatumOrg/TSB-UAD",
+         metrics: [auc_roc, auc_pr, vus_pr], scale: cpu,
+         notes: "TSB-UAD: an end-to-end benchmark suite for univariate time-series anomaly detection."}
+      - {name: UCR Anomaly Archive, paper: "arxiv:2009.13807", url: "https://www.cs.ucr.edu/~eamonn/time_series_data_2018/",
+         metrics: [ucr_accuracy], scale: cpu,
+         notes: "250 single-anomaly series released with 'Current time series anomaly detection benchmarks are flawed and are creating the illusion of
+           progress'."}
+      - {name: TimeEval, paper: "doi:10.14778/3538598.3538602", url: "https://github.com/TimeEval/TimeEval",
+         metrics: [auc_roc, auc_pr], scale: cpu,
+         notes: "Anomaly detection in time series: a comprehensive evaluation of 71 algorithms on 976 series."}
+      - {name: Numenta Anomaly Benchmark, paper: "arxiv:1510.03336", url: "https://github.com/numenta/NAB",
+         metrics: [nab_score], scale: cpu,
+         notes: "Evaluating real-time anomaly detection algorithms: the Numenta anomaly benchmark (streaming detection with early-detection reward)."}
+    datasets:
+      - {name: SMD (Server Machine Dataset), paper: "doi:10.1145/3292500.3330672", url: "https://github.com/NetManAIOps/OmniAnomaly",
+         size: "28 machines, 38 metrics, 5 weeks", license: MIT, scale: gpu,
+         notes: "Robust anomaly detection for multivariate time series through stochastic recurrent neural network (OmniAnomaly)."}
+      - {name: SMAP / MSL, paper: "arxiv:1802.04431", url: "https://github.com/khundman/telemanom",
+         size: "55 / 27 spacecraft telemetry channels", license: unknown, scale: gpu,
+         notes: "Detecting spacecraft anomalies using LSTMs and nonparametric dynamic thresholding; known labelling and triviality issues."}
+      - {name: SWaT / WADI, url: "https://itrust.sutd.edu.sg/itrust-labs_datasets/",
+         size: "water-treatment testbed sensors over days of normal and attack operation", license: unknown, scale: gpu,
+         notes: "Industrial control datasets from SUTD iTrust; access is granted on request."}
+      - {name: UCR anomaly series, paper: "arxiv:2009.13807", url: "https://www.cs.ucr.edu/~eamonn/time_series_data_2018/",
+         size: "250 univariate series", license: unknown, scale: cpu,
+         notes: "Each series has a clean training prefix and exactly one anomaly."}
+      - {name: NAB data, paper: "arxiv:1510.03336", url: "https://github.com/numenta/NAB",
+         size: "58 labelled real and artificial streams", license: unknown, scale: cpu,
+         notes: "Streams of the Numenta anomaly benchmark for real-time anomaly detection algorithms; small CSV files in the repository."}
+    baselines:
+      - {name: Isolation Forest, paper: "doi:10.1109/ICDM.2008.17", code: "https://github.com/scikit-learn/scikit-learn", year: 2008,
+         notes: "Isolation forest on sliding windows; a standard classical detector."}
+      - {name: Matrix profile discords, paper: "doi:10.1109/ICDM.2016.0179", code: "https://github.com/stumpy-dev/stumpy", year: 2016,
+         notes: "Matrix Profile I: all pairs similarity joins for time series; nearest-neighbour distance discords are very strong on univariate data."}
+      - {name: Trivial one-liners, paper: "arxiv:2009.13807", year: 2020,
+         notes: "Simple thresholds on differences / moving statistics from the flawed-benchmarks critique; solve many popular benchmark series."}
+      - {name: LSTM predictor (Telemanom), paper: "arxiv:1802.04431", code: "https://github.com/khundman/telemanom", year: 2018,
+         notes: "LSTM forecast residuals with nonparametric dynamic thresholding."}
+      - {name: OmniAnomaly, paper: "doi:10.1145/3292500.3330672", code: "https://github.com/NetManAIOps/OmniAnomaly", year: 2019,
+         notes: "Stochastic recurrent network for multivariate reconstruction-probability scoring."}
+      - {name: USAD, paper: "doi:10.1145/3394486.3403392", year: 2020,
+         notes: "USAD: unsupervised anomaly detection on multivariate time series (adversarially trained autoencoders)."}
+      - {name: Anomaly Transformer, paper: "arxiv:2110.02642", code: "https://github.com/thuml/Anomaly-Transformer", year: 2021,
+         notes: "Anomaly Transformer: time series anomaly detection with association discrepancy; headline numbers rely on point adjustment."}
+      - {name: TranAD, paper: "arxiv:2201.07284", code: "https://github.com/imperial-qore/TranAD", year: 2022,
+         notes: "TranAD: deep transformer networks for anomaly detection in multivariate time series data."}
+      - {name: Random-score baseline under point adjustment, paper: "arxiv:2109.05257", year: 2021,
+         notes: "Towards a rigorous evaluation of time-series anomaly detection: random scores beat deep models under point-adjusted F1."}
+      - {name: MOMENT (zero-shot reconstruction), paper: "arxiv:2402.03885", code: "https://github.com/moment-timeseries-foundation-model/moment", year: 2024,
+         notes: "Foundation-model reconstruction error as anomaly score; evaluated on the UCR anomaly archive."}
+    metrics:
+      - {name: vus_pr, higher_is_better: true, notes: "volume under the PR surface over tolerance buffers; robust to label lag"}
+      - {name: auc_pr, higher_is_better: true, notes: "area under the precision-recall curve of anomaly scores"}
+      - {name: auc_roc, higher_is_better: true, notes: "area under ROC of anomaly scores"}
+      - {name: ucr_accuracy, higher_is_better: true, notes: "fraction of UCR series where the top-scored location falls within the labelled region
+           (with tolerance)"}
+      - {name: nab_score, higher_is_better: true, notes: "NAB application-profile score rewarding early detection"}
+      - {name: affiliation_f1, higher_is_better: true, notes: "event-wise precision / recall based on distance to ground-truth events"}
+    protocol_notes:
+      - "Do not report point-adjusted F1 as the main metric; a random detector scores highly under it. Use threshold-free (AUC-PR, VUS-PR) or
+           event-based metrics."
+      - "Never choose the threshold with test labels; state the thresholding rule."
+      - "Popular sets (SMAP, MSL, SMD, SWaT, Yahoo) have trivial anomalies, mislabels or unrealistic density; include the UCR archive or TSB-AD."
+      - "Include classical detectors (matrix profile, isolation forest, k-NN on windows) and trivial one-liners."
+      - "Report per-dataset results and critical-difference style comparisons, not only an average."
+    quick_study:
+      - name: Metric audit with a random detector
+        setup: >-
+          Generate 50 univariate series (10k points) with injected spikes, level shifts and segment anomalies using NumPy
+          or GutenTAG. Score with random noise, a moving z-score, isolation forest on windows and a small autoencoder.
+          Compute point-wise F1, point-adjusted F1, AUC-PR and an event-based F1; show which metrics rank the random detector highly.
+        packages: [numpy, scikit-learn, torch]
+        minutes: 8
+      - name: Classical versus deep detectors on a UCR-archive subset
+        setup: >-
+          Use 40 short series from the UCR Anomaly Archive. Compare matrix-profile discords (stumpy), k-NN distance on
+          sliding windows, a dense autoencoder and an LSTM forecaster trained on the clean prefix. Report UCR accuracy
+          (top-1 location inside the labelled region with tolerance) and runtime.
+        packages: [stumpy, numpy, scikit-learn, torch]
+        minutes: 20
+      - name: Streaming detection on NAB
+        setup: >-
+          Load the NAB CSV streams from the repository. Compare a rolling-quantile detector, exponentially weighted
+          residuals from a Holt-Winters forecast and an online autoencoder; evaluate AUC-PR and detection delay with
+          a tolerance window.
+        packages: [numpy, pandas, statsmodels, torch]
+        minutes: 10
+
+  - id: classification
+    name: Time-series classification and representation learning
+    keywords: [time-series classification, ucr archive, uea archive, rocket, dtw, convolution kernels, self-supervised time series,
+               critical difference diagram]
+    simulators:
+      - {name: aeon, paper: "arxiv:2406.14231", url: "https://github.com/aeon-toolkit/aeon", license: BSD-3-Clause, scale: cpu,
+         notes: "aeon: a Python toolkit for learning from time series; archive loaders, reference classifiers and benchmarking utilities (critical
+           difference plots)."}
+      - {name: sktime, paper: "arxiv:1909.07872", url: "https://github.com/sktime/sktime", license: BSD-3-Clause, scale: cpu,
+         notes: "sktime: a unified interface for machine learning with time series."}
+      - {name: tslearn, url: "https://github.com/tslearn-team/tslearn", license: BSD-2-Clause, scale: cpu,
+         notes: "DTW, soft-DTW, shapelets and synthetic generators (random walks, cylinder-bell-funnel style data)."}
+    benchmarks:
+      - {name: UCR Time Series Classification Archive, paper: "arxiv:1810.07758", url: "https://www.cs.ucr.edu/~eamonn/time_series_data_2018/",
+         metrics: [accuracy, average_rank], scale: cpu,
+         notes: "The UCR time series archive: 128 univariate datasets with fixed train / test splits."}
+      - {name: UEA multivariate archive, paper: "arxiv:1811.00075", url: "https://www.timeseriesclassification.com",
+         metrics: [accuracy, average_rank], scale: cpu,
+         notes: "The UEA multivariate time series classification archive, 2018: 30 multivariate datasets."}
+      - {name: Bake off redux, paper: "arxiv:2304.13029", url: "https://github.com/aeon-toolkit/aeon",
+         metrics: [accuracy, balanced_accuracy, auroc, nll], scale: cluster,
+         notes: "Bake off redux: a review and experimental evaluation of recent time series classification algorithms (resampled UCR, 30 new datasets)."}
+      - {name: Great bake off, paper: "arxiv:1602.01711",
+         metrics: [accuracy, average_rank], scale: cluster,
+         notes: "The great time series classification bake off: an experimental evaluation of recently proposed algorithms; established the
+           100-resample protocol."}
+      - {name: Deep learning TSC review, paper: "arxiv:1809.04356", url: "https://github.com/hfawaz/dl-4-tsc",
+         metrics: [accuracy, average_rank], scale: gpu,
+         notes: "Deep learning for time series classification: a review; reference comparison of FCN, ResNet and other networks on UCR / UEA."}
+    datasets:
+      - {name: UCR archive data, paper: "arxiv:1810.07758", url: "https://www.timeseriesclassification.com",
+         size: "128 datasets, tens to thousands of series each", license: unknown, scale: cpu,
+         notes: "Individual datasets download in seconds through aeon / sktime loaders."}
+      - {name: UEA archive data, paper: "arxiv:1811.00075", url: "https://www.timeseriesclassification.com",
+         size: "30 multivariate datasets", license: unknown, scale: cpu,
+         notes: "Varying dimensions and lengths; some need padding / truncation."}
+      - {name: UCI HAR, url: "https://archive.ics.uci.edu/dataset/240/human+activity+recognition+using+smartphones",
+         size: "10,299 windows from 30 subjects, 6 activities", license: CC-BY-4.0, scale: cpu,
+         notes: "Smartphone inertial-sensor activity recognition; common in self-supervised representation papers."}
+    baselines:
+      - {name: 1-NN DTW, paper: "arxiv:1602.01711", code: "https://github.com/aeon-toolkit/aeon", year: 2016,
+         notes: "One-nearest-neighbour with dynamic time warping; the long-standing reference of the classification bake off."}
+      - {name: ROCKET, paper: "arxiv:1910.13051", code: "https://github.com/angus924/rocket", year: 2019,
+         notes: "ROCKET: exceptionally fast and accurate time series classification using random convolutional kernels (plus ridge classifier)."}
+      - {name: MiniRocket, paper: "arxiv:2012.08791", code: "https://github.com/angus924/minirocket", year: 2020,
+         notes: "MiniRocket: a very fast (almost) deterministic transform for time series classification."}
+      - {name: MultiRocket, paper: "arxiv:2102.00457", code: "https://github.com/ChangWeiTan/MultiRocket", year: 2021,
+         notes: "MultiRocket: multiple pooling operators and transformations for fast and effective time series classification."}
+      - {name: Hydra, paper: "arxiv:2203.13652", code: "https://github.com/angus924/hydra", year: 2022,
+         notes: "Hydra: competing convolutional kernels for fast and accurate time series classification."}
+      - {name: InceptionTime, paper: "arxiv:1909.04939", code: "https://github.com/hfawaz/InceptionTime", year: 2019,
+         notes: "InceptionTime: finding AlexNet for time series classification; ensemble of Inception networks."}
+      - {name: FCN / ResNet, paper: "arxiv:1611.06455", year: 2016,
+         notes: "Time series classification from scratch with deep neural networks: a strong baseline."}
+      - {name: HIVE-COTE 2.0, paper: "arxiv:2104.07551", code: "https://github.com/aeon-toolkit/aeon", year: 2021,
+         notes: "HIVE-COTE 2.0: a new meta ensemble for time series classification; most accurate but expensive."}
+      - {name: TS2Vec, paper: "arxiv:2106.10466", code: "https://github.com/zhihanyue/ts2vec", year: 2021,
+         notes: "TS2Vec: towards universal representation of time series (contrastive pre-training + SVM probe)."}
+      - {name: QUANT, paper: "arxiv:2308.00928", code: "https://github.com/angus924/quant", year: 2023,
+         notes: "QUANT: a minimalist interval method for time series classification (quantile features + extra trees)."}
+    metrics:
+      - {name: accuracy, higher_is_better: true, notes: "test accuracy per dataset"}
+      - {name: average_rank, higher_is_better: false, notes: "mean rank over datasets, shown in a critical difference diagram with pairwise Wilcoxon tests"}
+      - {name: balanced_accuracy, higher_is_better: true, notes: "mean per-class recall"}
+      - {name: auroc, higher_is_better: true, notes: "one-vs-rest AUROC"}
+      - {name: nll, higher_is_better: false, notes: "negative log-likelihood of predicted probabilities"}
+    protocol_notes:
+      - "Evaluate on the full archive (112+ UCR datasets) and report ranks with critical difference diagrams; cherry-picked subsets are not accepted."
+      - "Use the default splits and, for robust claims, stratified resamples (30 or 100) as in the bake offs."
+      - "Do not tune on the test split; UCR datasets have no validation set, so use cross-validation on train."
+      - "Include ROCKET-family and 1-NN DTW baselines and report training time; compute-accuracy trade-off is part of the claim."
+      - "Self-supervised / foundation-model papers must compare with supervised ROCKET and InceptionTime, not only other representation learners."
+    quick_study:
+      - name: Random-kernel classifiers versus DTW on 20 small UCR datasets
+        setup: >-
+          Load 20 small UCR datasets through aeon (e.g. GunPoint, ECG200, ItalyPowerDemand, Coffee, ArrowHead). Compare
+          1-NN Euclidean, 1-NN DTW, MiniRocket + ridge and a small 1D ResNet on the default splits; report accuracy,
+          mean rank with a critical difference diagram and total runtime.
+        packages: [aeon, numpy, scikit-learn, torch]
+        minutes: 15
+      - name: Self-supervised pretraining versus supervised from scratch at low label counts
+        setup: >-
+          On UCI HAR or FordA train a small 1D CNN encoder contrastively (augmentations: jitter, scaling, cropping), then
+          linear-probe with 1, 5, 10 and 100 percent of labels. Compare with the same CNN trained supervised from scratch
+          and MiniRocket at each label fraction.
+        packages: [aeon, numpy, scikit-learn, torch]
+        minutes: 20
+      - name: Synthetic invariance study
+        setup: >-
+          Generate cylinder-bell-funnel style classes with controlled time warping, phase shift and noise. Compare 1-NN
+          Euclidean, 1-NN DTW, MiniRocket and a CNN as warping and shift grow; report accuracy versus distortion level to
+          show which inductive bias handles which nuisance.
+        packages: [numpy, aeon, scikit-learn, torch]
+        minutes: 10

@@ -1,0 +1,499 @@
+field: computer-vision
+title: Computer vision
+summary: >
+  Computer vision studies learning from images and video: recognition and representation learning, detection and
+  segmentation, 3D reconstruction and novel view synthesis, video understanding and vision-language models. Results
+  are reported on fixed public benchmarks with standard metrics (top-1 accuracy, AP, mIoU, PSNR/SSIM/LPIPS, benchmark
+  accuracy), usually with the pre-training data, backbone size and input resolution stated so comparisons are fair.
+venues:
+  - {name: CVPR, full: IEEE/CVF Conference on Computer Vision and Pattern Recognition, template: cvpr}
+  - {name: ICCV, full: IEEE/CVF International Conference on Computer Vision, template: cvpr}
+  - {name: ECCV, full: European Conference on Computer Vision, template: cvpr}
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: TPAMI, full: IEEE Transactions on Pattern Analysis and Machine Intelligence, template: preprint}
+keywords: [computer vision, image classification, self-supervised learning, object detection, segmentation, nerf,
+           gaussian splatting, 3d reconstruction, video understanding, vision-language, clip, vit, representation learning]
+subfields:
+  - id: classification-representation
+    name: Image classification and representation learning
+    keywords: [image classification, representation learning, self-supervised, contrastive learning, masked image modeling,
+               vision transformer, linear probe, imagenet, transfer learning, backbone]
+    benchmarks:
+      - {name: ImageNet-1k (ILSVRC 2012), paper: "arxiv:1409.0575", url: "https://www.image-net.org",
+         metrics: [top1_accuracy], scale: cluster,
+         notes: "ImageNet Large Scale Visual Recognition Challenge; top-1 on the 50k validation images is the headline number."}
+      - {name: ImageNet linear probe and k-NN, paper: "arxiv:2104.14294", url: "https://github.com/facebookresearch/dino",
+         metrics: [linear_probe_accuracy, knn_accuracy], scale: gpu,
+         notes: "Frozen-backbone evaluation protocol popularised by DINO (emerging properties in self-supervised vision transformers)."}
+      - {name: CIFAR-10 / CIFAR-100, url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         metrics: [top1_accuracy], scale: gpu, notes: "Small-image classification; cheap enough for ablations and many seeds."}
+      - {name: ImageNet-V2, paper: "arxiv:1902.10811", url: "https://github.com/modestyachts/ImageNetV2",
+         metrics: [top1_accuracy], scale: gpu, notes: "Do ImageNet classifiers generalize to ImageNet? A re-collected test set."}
+      - {name: ImageNet-ReaL, paper: "arxiv:2006.07159", url: "https://github.com/google-research/reassessed-imagenet",
+         metrics: [top1_accuracy], scale: gpu, notes: "Are we done with ImageNet? Reassessed multi-label validation labels."}
+      - {name: ImageNet-C, paper: "arxiv:1903.12261", url: "https://github.com/hendrycks/robustness",
+         metrics: [mean_corruption_error], scale: gpu,
+         notes: "Benchmarking neural network robustness to common corruptions and perturbations (15 corruptions, 5 severities)."}
+      - {name: ImageNet-R, paper: "arxiv:2006.16241", url: "https://github.com/hendrycks/imagenet-r",
+         metrics: [top1_accuracy], scale: gpu,
+         notes: "The many faces of robustness: renditions (art, cartoons, sketches) of 200 ImageNet classes."}
+      - {name: VTAB, paper: "arxiv:1910.04867", url: "https://github.com/google-research/task_adaptation",
+         metrics: [transfer_accuracy], scale: gpu,
+         notes: "Visual Task Adaptation Benchmark: 19 tasks, 1,000 training examples each in the VTAB-1k setting."}
+      - {name: timm training recipes, paper: "arxiv:2110.00476", url: "https://github.com/huggingface/pytorch-image-models",
+         metrics: [top1_accuracy], scale: cluster,
+         notes: "ResNet strikes back: an improved training procedure in timm; reference recipes that baselines must be trained with."}
+    datasets:
+      - {name: ImageNet-1k, paper: "arxiv:1409.0575", url: "https://www.image-net.org",
+         size: "1.28M training and 50k validation images, 1,000 classes", license: unknown, scale: cluster,
+         notes: "Standard supervised and self-supervised pre-training set; access requires registration."}
+      - {name: ImageNet-21k, paper: "arxiv:2104.10972", url: "https://github.com/Alibaba-MIIL/ImageNet21K",
+         size: "about 14M images, 21k classes (processed winter-2021 release is smaller)", license: unknown, scale: cluster,
+         notes: "ImageNet-21K pretraining for the masses; larger-scale supervised pre-training."}
+      - {name: CIFAR-10 / CIFAR-100, url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         size: "60k 32x32 images each (50k train / 10k test)", license: unknown, scale: cpu,
+         notes: "10 and 100 classes; loadable through torchvision."}
+      - {name: Places365, paper: "doi:10.1109/TPAMI.2017.2723009", url: "http://places2.csail.mit.edu",
+         size: "1.8M training images, 365 scene classes (Places365-Standard)", license: unknown, scale: cluster,
+         notes: "Scene recognition; common transfer and linear-probe target."}
+      - {name: iNaturalist 2017, paper: "arxiv:1707.06642", url: "https://github.com/visipedia/inat_comp",
+         size: "859k images, 5,089 species", license: unknown, scale: cluster,
+         notes: "The iNaturalist species classification and detection dataset; fine-grained and long-tailed (2018 and 2021 editions follow)."}
+      - {name: Fashion-MNIST, paper: "arxiv:1708.07747", url: "https://github.com/zalandoresearch/fashion-mnist",
+         size: "70k 28x28 grayscale images, 10 classes", license: MIT, scale: cpu,
+         notes: "Drop-in MNIST replacement for CPU-scale experiments."}
+    baselines:
+      - {name: ResNet, paper: "arxiv:1512.03385", code: "https://github.com/pytorch/vision", year: 2015,
+         notes: "Deep residual learning for image recognition; ResNet-50 is the universal convolutional reference."}
+      - {name: ViT, paper: "arxiv:2010.11929", code: "https://github.com/google-research/vision_transformer", year: 2020,
+         notes: "An image is worth 16x16 words: transformers for image recognition at scale."}
+      - {name: DeiT, paper: "arxiv:2012.12877", code: "https://github.com/facebookresearch/deit", year: 2020,
+         notes: "Training data-efficient image transformers and distillation through attention (ImageNet-1k only recipe)."}
+      - {name: Swin Transformer, paper: "arxiv:2103.14030", code: "https://github.com/microsoft/Swin-Transformer", year: 2021,
+         notes: "Hierarchical vision transformer using shifted windows; common dense-prediction backbone."}
+      - {name: ConvNeXt, paper: "arxiv:2201.03545", code: "https://github.com/facebookresearch/ConvNeXt", year: 2022,
+         notes: "A ConvNet for the 2020s; modernised convolutional baseline."}
+      - {name: SimCLR, paper: "arxiv:2002.05709", code: "https://github.com/google-research/simclr", year: 2020,
+         notes: "A simple framework for contrastive learning of visual representations."}
+      - {name: MoCo v3, paper: "arxiv:2104.02057", code: "https://github.com/facebookresearch/moco-v3", year: 2021,
+         notes: "An empirical study of training self-supervised vision transformers (momentum contrast)."}
+      - {name: MAE, paper: "arxiv:2111.06377", code: "https://github.com/facebookresearch/mae", year: 2021,
+         notes: "Masked autoencoders are scalable vision learners."}
+      - {name: DINOv2, paper: "arxiv:2304.07193", code: "https://github.com/facebookresearch/dinov2", year: 2023,
+         notes: "Learning robust visual features without supervision; the default frozen feature extractor."}
+      - {name: DINOv3, paper: "arxiv:2508.10104", code: "https://github.com/facebookresearch/dinov3", year: 2025,
+         notes: "Scaled self-supervised ViT family with improved dense features; recent frozen-backbone baseline."}
+    metrics:
+      - {name: top1_accuracy, higher_is_better: true, notes: "fraction of test images whose top prediction is correct"}
+      - {name: linear_probe_accuracy, higher_is_better: true, notes: "accuracy of a linear classifier trained on frozen features"}
+      - {name: knn_accuracy, higher_is_better: true, notes: "weighted k-nearest-neighbour accuracy on frozen features (k=20 in DINO)"}
+      - {name: mean_corruption_error, higher_is_better: false, notes: "ImageNet-C error averaged over corruptions, normalised by AlexNet"}
+      - {name: transfer_accuracy, higher_is_better: true, notes: "mean accuracy over downstream tasks (VTAB) after adaptation"}
+    protocol_notes:
+      - "State pre-training data (IN-1k, IN-21k, LVD-142M, ...), epochs, resolution and model size; compare at matched FLOPs or parameters."
+      - "Train baselines with a modern recipe (timm / DeiT) rather than quoting numbers from old recipes."
+      - "Self-supervised methods: report linear probe, k-NN and fine-tuning separately and name the layer/pooling used."
+      - "Use the validation set only for reporting on ImageNet; hold out part of train for hyperparameter search, or add ImageNet-V2/ReaL."
+    quick_study:
+      - {name: "Augmentation and regularisation ablation on a CIFAR-10 subset",
+         setup: "torchvision CIFAR-10 with a 5k-image training subset and the full test set; ResNet-8-style CNN trained for 15
+           epochs on CPU with and without random crop/flip, mixup, label smoothing and weight decay, 3 seeds; measure test
+           top-1 accuracy and the train-test gap.",
+         packages: [torch, torchvision, numpy], minutes: 20}
+      - {name: "Contrastive pre-training on digits: temperature and batch size",
+         setup: "scikit-learn digits (1,797 8x8 images) or a 10k MNIST subset; SimCLR-style training of a small CNN with
+           crop/affine/noise augmentations, temperatures 0.05-1.0 and batch sizes 32-512; evaluate by linear probe and
+           k-NN on frozen features against a supervised and a random-init encoder.",
+         packages: [torch, torchvision, scikit-learn, numpy], minutes: 10}
+      - {name: "Frozen-feature transfer: linear probe versus k-NN versus few-shot",
+         setup: "extract features of 2k CIFAR-10 training and 2k test images with torchvision ImageNet-pretrained ResNet-18 on
+           CPU; compare logistic-regression probe, k-NN and nearest-centroid with 1-100 labels per class, and a random-init
+           backbone as control.",
+         packages: [torch, torchvision, scikit-learn, numpy], minutes: 10}
+  - id: detection-segmentation
+    name: Object detection and segmentation
+    keywords: [object detection, instance segmentation, semantic segmentation, panoptic segmentation, open-vocabulary detection,
+               detr, yolo, segment anything, promptable segmentation]
+    benchmarks:
+      - {name: COCO detection and instance segmentation, paper: "arxiv:1405.0312", url: "https://cocodataset.org",
+         metrics: [box_ap, mask_ap], scale: gpu,
+         notes: "Microsoft COCO: train2017 / val2017 with AP averaged over IoU 0.50:0.95; test-dev via the evaluation server."}
+      - {name: COCO panoptic, paper: "arxiv:1801.00868", url: "https://cocodataset.org",
+         metrics: [pq], scale: gpu, notes: "Panoptic segmentation task and the panoptic quality metric (things + stuff)."}
+      - {name: LVIS, paper: "arxiv:1908.03195", url: "https://www.lvisdataset.org",
+         metrics: [box_ap, mask_ap], scale: gpu,
+         notes: "Large vocabulary instance segmentation with a long tail; AP on rare categories and open-vocabulary splits."}
+      - {name: ADE20K, paper: "arxiv:1608.05442", url: "https://ade20k.csail.mit.edu",
+         metrics: [miou], scale: gpu, notes: "Semantic understanding of scenes: 150-class semantic segmentation (SceneParse150)."}
+      - {name: Cityscapes, paper: "arxiv:1604.01685", url: "https://www.cityscapes-dataset.com",
+         metrics: [miou], scale: gpu, notes: "Urban street scene understanding with 19 evaluation classes at high resolution."}
+      - {name: Pascal VOC, paper: "doi:10.1007/s11263-009-0275-4", url: "https://www.robots.ox.ac.uk/~vgg/projects/pascal/VOC/",
+         metrics: [map_50, miou], scale: gpu, notes: "Visual Object Classes challenge; small and still used for quick ablations."}
+      - {name: Roboflow 100, paper: "arxiv:2211.13523", url: "https://github.com/roboflow/roboflow-100-benchmark",
+         metrics: [box_ap, map_50], scale: gpu,
+         notes: "A rich, multi-domain object detection benchmark: 100 small datasets for transfer/fine-tuning evaluation."}
+    datasets:
+      - {name: COCO 2017, paper: "arxiv:1405.0312", url: "https://cocodataset.org",
+         size: "118k training and 5k validation images, 80 object categories",
+         license: "CC-BY-4.0 (annotations); Flickr terms of use (images)", scale: gpu,
+         notes: "Common Objects in Context: boxes, instance masks, keypoints, panoptic and caption annotations."}
+      - {name: LVIS v1, paper: "arxiv:1908.03195", url: "https://www.lvisdataset.org",
+         size: "1,203 categories, about 2M instance masks on COCO images", license: unknown, scale: gpu,
+         notes: "Large vocabulary instance segmentation; federated annotation."}
+      - {name: ADE20K, paper: "arxiv:1608.05442", url: "https://ade20k.csail.mit.edu",
+         size: "20k training and 2k validation images, 150 classes", license: unknown, scale: gpu,
+         notes: "Densely annotated scenes for semantic understanding."}
+      - {name: Cityscapes, paper: "arxiv:1604.01685", url: "https://www.cityscapes-dataset.com",
+         size: "5,000 finely annotated and 20k coarsely annotated images", license: unknown, scale: gpu,
+         notes: "Urban scene understanding from 50 cities; registration required."}
+      - {name: Objects365, paper: "doi:10.1109/ICCV.2019.00852", url: "https://www.objects365.org",
+         size: "365 categories, 600k+ images, 10M+ boxes", license: unknown, scale: cluster,
+         notes: "Large-scale detection pre-training set used by DINO-DETR and open-vocabulary detectors."}
+      - {name: SA-1B, paper: "arxiv:2304.02643", url: "https://github.com/facebookresearch/segment-anything",
+         size: "11M images, 1.1B masks", license: unknown, scale: cluster,
+         notes: "Released with Segment Anything; class-agnostic masks for promptable segmentation."}
+      - {name: Open Images, paper: "arxiv:1811.00982", url: "https://storage.googleapis.com/openimages/web/index.html",
+         size: "about 9M images with image-level labels, boxes and relationships", license: unknown, scale: cluster,
+         notes: "The Open Images Dataset V4 paper; unified classification, detection and visual relationship annotations."}
+    baselines:
+      - {name: Faster R-CNN, paper: "arxiv:1506.01497", code: "https://github.com/facebookresearch/detectron2", year: 2015,
+         notes: "Towards real-time object detection with region proposal networks; two-stage reference in Detectron2."}
+      - {name: Mask R-CNN, paper: "arxiv:1703.06870", code: "https://github.com/facebookresearch/detectron2", year: 2017,
+         notes: "Instance segmentation reference; also the standard head for backbone comparisons."}
+      - {name: DETR, paper: "arxiv:2005.12872", code: "https://github.com/facebookresearch/detr", year: 2020,
+         notes: "End-to-end object detection with transformers (set prediction, no NMS)."}
+      - {name: DINO (DETR), paper: "arxiv:2203.03605", code: "https://github.com/IDEA-Research/DINO", year: 2022,
+         notes: "DETR with improved denoising anchor boxes for end-to-end object detection."}
+      - {name: RT-DETR, paper: "arxiv:2304.08069", code: "https://github.com/lyuwenyu/RT-DETR", year: 2023,
+         notes: "DETRs beat YOLOs on real-time object detection."}
+      - {name: Ultralytics YOLO, url: "https://github.com/ultralytics/ultralytics", year: 2023,
+         notes: "YOLOv8 / YOLO11 family; the practical real-time detection baseline (no accompanying paper; AGPL-licensed code)."}
+      - {name: Mask2Former, paper: "arxiv:2112.01527", code: "https://github.com/facebookresearch/Mask2Former", year: 2021,
+         notes: "Masked-attention mask transformer for universal image segmentation (semantic, instance, panoptic)."}
+      - {name: SegFormer, paper: "arxiv:2105.15203", code: "https://github.com/NVlabs/SegFormer", year: 2021,
+         notes: "Simple and efficient design for semantic segmentation with transformers."}
+      - {name: SAM 2, paper: "arxiv:2408.00714", code: "https://github.com/facebookresearch/sam2", year: 2024,
+         notes: "Segment anything in images and videos; promptable segmentation foundation model (successor of SAM)."}
+      - {name: Grounding DINO, paper: "arxiv:2303.05499", code: "https://github.com/IDEA-Research/GroundingDINO", year: 2023,
+         notes: "Marrying DINO with grounded pre-training for open-set object detection."}
+    metrics:
+      - {name: box_ap, higher_is_better: true, notes: "COCO-style box AP averaged over IoU 0.50:0.95 (also AP50, AP75, APs/m/l)"}
+      - {name: mask_ap, higher_is_better: true, notes: "COCO-style mask AP for instance segmentation"}
+      - {name: map_50, higher_is_better: true, notes: "mean average precision at IoU 0.5 (Pascal VOC style)"}
+      - {name: miou, higher_is_better: true, notes: "mean intersection-over-union over classes"}
+      - {name: pq, higher_is_better: true, notes: "panoptic quality = segmentation quality x recognition quality"}
+      - {name: fps, higher_is_better: true, notes: "inference speed on stated hardware, batch size and precision"}
+    protocol_notes:
+      - "State backbone, pre-training data, training schedule (1x/3x or epochs), input size and whether test-time augmentation is used."
+      - "Evaluate with the official tools (pycocotools, LVIS API); report single-scale results by default."
+      - "Real-time claims need latency measured end-to-end (including NMS) on a named GPU, with the export format and precision."
+      - "Open-vocabulary results must say which categories and datasets were seen in training (e.g. zero-shot LVIS minival)."
+    quick_study:
+      - {name: "Label noise and data size in segmentation on synthetic shapes",
+         setup: "generate 64x64 images of overlapping circles, squares and triangles on textured backgrounds with numpy (2k train /
+           500 test); train a small U-Net on CPU with 100-2,000 images and with 0-30 percent boundary/label noise, 3 seeds;
+           measure mIoU per class.",
+         packages: [torch, numpy], minutes: 10}
+      - {name: "Pretrained versus random backbone when fine-tuning a detector on Penn-Fudan",
+         setup: "Penn-Fudan pedestrian dataset (170 images) with torchvision fasterrcnn_mobilenet_v3_large_320_fpn; fine-tune for
+           3 epochs on CPU from COCO weights, ImageNet backbone only, and random init; measure box AP and AP50 on a 50-image
+           hold-out with torchmetrics.",
+         packages: [torch, torchvision, torchmetrics, pycocotools], minutes: 25}
+      - {name: "How AP responds to localisation noise and score calibration",
+         setup: "numpy-generated ground-truth boxes for 500 images; synthetic detections with controlled localisation noise,
+           duplicate rate, miss rate and score miscalibration; compute AP50, AP75 and AP@[.5:.95] with pycocotools and sweep
+           the NMS threshold.",
+         packages: [numpy, pycocotools], minutes: 5}
+  - id: 3d-vision
+    name: 3D vision (NeRF, Gaussian splatting, reconstruction)
+    keywords: [nerf, gaussian splatting, novel view synthesis, 3d reconstruction, structure from motion, multi-view stereo,
+               neural rendering, radiance field, pose estimation, 3d foundation model]
+    benchmarks:
+      - {name: Mip-NeRF 360, paper: "arxiv:2111.12077", url: "https://jonbarron.info/mipnerf360/",
+         metrics: [psnr, ssim, lpips], scale: gpu,
+         notes: "Unbounded anti-aliased neural radiance fields; its 9 indoor/outdoor scenes are the main view-synthesis benchmark."}
+      - {name: NeRF Synthetic (Blender), paper: "arxiv:2003.08934", url: "https://www.matthewtancik.com/nerf",
+         metrics: [psnr, ssim, lpips], scale: gpu, notes: "Eight synthetic objects from the original NeRF paper."}
+      - {name: Tanks and Temples, paper: "doi:10.1145/3072959.3073599", url: "https://www.tanksandtemples.org",
+         metrics: [psnr, ssim, lpips, f_score], scale: gpu,
+         notes: "Large-scale scene reconstruction benchmark; Truck and Train are the scenes used by 3DGS-style papers."}
+      - {name: DTU MVS, paper: "doi:10.1007/s11263-016-0902-9", url: "https://roboimagedata.compute.dtu.dk/?page_id=36",
+         metrics: [chamfer_distance], scale: gpu,
+         notes: "Large-scale data for multiple-view stereopsis; standard for surface reconstruction (NeuS, 2DGS)."}
+      - {name: ScanNet++, paper: "arxiv:2308.11417", url: "https://scannetpp.mlsg.cit.tum.de/scannetpp/",
+         metrics: [psnr, ssim, lpips], scale: gpu,
+         notes: "High-fidelity dataset of 3D indoor scenes with held-out DSLR views and a hidden-test benchmark."}
+      - {name: RealEstate10K, paper: "arxiv:1805.09817", url: "https://google.github.io/realestate10k/",
+         metrics: [psnr, ssim, lpips], scale: gpu,
+         notes: "From 'Stereo Magnification'; the benchmark for feed-forward two-view synthesis (pixelSplat, MVSplat)."}
+      - {name: NerfBaselines, paper: "arxiv:2406.17345", url: "https://nerfbaselines.github.io",
+         metrics: [psnr, ssim, lpips], scale: gpu,
+         notes: "Consistent and reproducible evaluation of novel view synthesis methods with a unified protocol."}
+      - {name: CO3Dv2 camera pose estimation, paper: "arxiv:2109.00512", url: "https://github.com/facebookresearch/co3d",
+         metrics: [pose_auc], scale: gpu,
+         notes: "Common Objects in 3D; used for multi-view pose estimation by DUSt3R- and VGGT-style models."}
+    datasets:
+      - {name: Mip-NeRF 360 scenes, paper: "arxiv:2111.12077", url: "https://jonbarron.info/mipnerf360/",
+         size: "9 scenes (5 outdoor, 4 indoor)", license: unknown, scale: gpu, notes: "Unbounded 360-degree real captures."}
+      - {name: Tanks and Temples, paper: "doi:10.1145/3072959.3073599", url: "https://www.tanksandtemples.org",
+         size: "real indoor and outdoor scenes with laser-scan ground truth", license: unknown, scale: gpu,
+         notes: "Benchmarking large-scale scene reconstruction."}
+      - {name: ScanNet++, paper: "arxiv:2308.11417", url: "https://scannetpp.mlsg.cit.tum.de/scannetpp/",
+         size: "460 scenes in the first release", license: unknown, scale: cluster,
+         notes: "Laser scans, DSLR images and iPhone RGB-D of 3D indoor scenes; application required."}
+      - {name: RealEstate10K, paper: "arxiv:1805.09817", url: "https://google.github.io/realestate10k/",
+         size: "about 10M frames from about 10k YouTube videos", license: unknown, scale: cluster,
+         notes: "Camera trajectories for video clips (stereo magnification); videos must be downloaded separately."}
+      - {name: DL3DV-10K, paper: "arxiv:2312.16256", url: "https://dl3dv-10k.github.io/DL3DV-10K/",
+         size: "10,510 scene videos", license: unknown, scale: cluster,
+         notes: "Large-scale scene dataset for deep learning-based 3D vision; training data for generalisable NVS."}
+      - {name: Objaverse, paper: "arxiv:2212.08051", url: "https://objaverse.allenai.org",
+         size: "800k+ annotated 3D objects (Objaverse-XL: 10M+)", license: unknown, scale: cluster,
+         notes: "A universe of annotated 3D objects; training data for 3D generation and reconstruction models."}
+      - {name: CO3Dv2, paper: "arxiv:2109.00512", url: "https://github.com/facebookresearch/co3d",
+         size: "about 19k videos of 50 object categories", license: unknown, scale: cluster,
+         notes: "Common Objects in 3D: large-scale learning and evaluation of real-life 3D category reconstruction."}
+    baselines:
+      - {name: COLMAP, paper: "doi:10.1109/CVPR.2016.445", code: "https://github.com/colmap/colmap", year: 2016,
+         notes: "Structure-from-motion revisited; the default pose and sparse-point source for NeRF and 3DGS."}
+      - {name: NeRF, paper: "arxiv:2003.08934", code: "https://github.com/bmild/nerf", year: 2020,
+         notes: "Representing scenes as neural radiance fields for view synthesis."}
+      - {name: Instant-NGP, paper: "arxiv:2201.05989", code: "https://github.com/NVlabs/instant-ngp", year: 2022,
+         notes: "Instant neural graphics primitives with a multiresolution hash encoding."}
+      - {name: Zip-NeRF, paper: "arxiv:2304.06706", url: "https://jonbarron.info/zipnerf/", year: 2023,
+         notes: "Anti-aliased grid-based neural radiance fields; quality reference among NeRF methods."}
+      - {name: 3D Gaussian Splatting, paper: "arxiv:2308.04079", code: "https://github.com/graphdeco-inria/gaussian-splatting",
+         year: 2023, notes: "3D Gaussian splatting for real-time radiance field rendering; the reference every splatting paper compares to."}
+      - {name: Mip-Splatting, paper: "arxiv:2311.16493", code: "https://github.com/autonomousvision/mip-splatting", year: 2023,
+         notes: "Alias-free 3D Gaussian splatting."}
+      - {name: 2D Gaussian Splatting, paper: "arxiv:2403.17888", code: "https://github.com/hbb1/2d-gaussian-splatting", year: 2024,
+         notes: "2D Gaussian splatting for geometrically accurate radiance fields (surface reconstruction)."}
+      - {name: gsplat, paper: "arxiv:2409.06765", code: "https://github.com/nerfstudio-project/gsplat", year: 2024,
+         notes: "An open-source library for Gaussian splatting with reference implementations of densification strategies."}
+      - {name: DUSt3R, paper: "arxiv:2312.14132", code: "https://github.com/naver/dust3r", year: 2023,
+         notes: "Geometric 3D vision made easy: pointmap regression from uncalibrated image pairs."}
+      - {name: VGGT, paper: "arxiv:2503.11651", code: "https://github.com/facebookresearch/vggt", year: 2025,
+         notes: "Visual geometry grounded transformer: feed-forward cameras, depth and point maps from many views."}
+    metrics:
+      - {name: psnr, higher_is_better: true, notes: "peak signal-to-noise ratio on held-out views (dB)"}
+      - {name: ssim, higher_is_better: true, notes: "structural similarity index"}
+      - {name: lpips, higher_is_better: false, notes: "learned perceptual image patch similarity (state the backbone: VGG or AlexNet)"}
+      - {name: chamfer_distance, higher_is_better: false, notes: "surface accuracy/completeness against the reference scan (DTU)"}
+      - {name: f_score, higher_is_better: true, notes: "precision/recall of reconstructed geometry at a distance threshold"}
+      - {name: pose_auc, higher_is_better: true, notes: "area under the camera pose accuracy curve (e.g. AUC@30 degrees)"}
+      - {name: render_fps, higher_is_better: true, notes: "rendering speed at the evaluation resolution on stated hardware"}
+    protocol_notes:
+      - "Use the standard train/test view split (every 8th image for Mip-NeRF 360) and the standard downsampling factors."
+      - "Report PSNR, SSIM and LPIPS per scene, plus training time, rendering FPS and model size (number of Gaussians / memory)."
+      - "State where poses and initial points come from (COLMAP or learned) since they change results."
+      - "Numbers are only comparable under identical evaluation code; NerfBaselines or gsplat give a common protocol."
+    quick_study:
+      - {name: "Positional encoding versus plain MLP on 2D image regression",
+         setup: "fit an MLP from pixel coordinates to RGB on a 128x128 crop of a standard test image (scipy.datasets.face), training
+           on every other pixel; compare no encoding, axis-aligned positional encoding and Gaussian Fourier features at
+           scales 1-30; measure PSNR on held-out pixels after 1,000 steps.",
+         packages: [torch, numpy, scipy], minutes: 5}
+      - {name: "Densification and primitive count in 2D Gaussian image fitting",
+         setup: "fit 200-5,000 anisotropic 2D Gaussians to a 128x128 image by differentiable alpha-blended rasterisation in torch;
+           compare fixed counts with gradient-based split/clone/prune schedules and random versus edge-aware initialisation;
+           measure PSNR against the number of Gaussians and optimisation time.",
+         packages: [torch, numpy, scipy], minutes: 10}
+      - {name: "Two-view relative pose under noise and outliers",
+         setup: "numpy synthetic scenes of 200 3D points seen by two cameras; add 0-3 px noise and 0-60 percent outlier matches;
+           estimate the essential matrix with the 8-point algorithm, with and without RANSAC, and with OpenCV's 5-point
+           solver; measure rotation and translation angular errors over 500 trials.",
+         packages: [numpy, opencv-python], minutes: 3}
+  - id: video-understanding
+    name: Video understanding
+    keywords: [video, action recognition, temporal modelling, video question answering, egocentric, point tracking,
+               video object segmentation, video-language, masked video modeling]
+    benchmarks:
+      - {name: Kinetics-400, paper: "arxiv:1705.06950", url: "https://github.com/cvdfoundation/kinetics-dataset",
+         metrics: [top1_accuracy], scale: cluster, notes: "The Kinetics human action video dataset; standard action classification benchmark."}
+      - {name: Something-Something V2, paper: "arxiv:1706.04261",
+         url: "https://www.qualcomm.com/developer/software/something-something-v-2-dataset",
+         metrics: [top1_accuracy], scale: cluster,
+         notes: "The 'something something' video database; requires temporal reasoning rather than appearance."}
+      - {name: UCF101, paper: "arxiv:1212.0402", url: "https://www.crcv.ucf.edu/data/UCF101.php",
+         metrics: [top1_accuracy], scale: gpu, notes: "101 human action classes; small transfer benchmark with three official splits."}
+      - {name: EPIC-KITCHENS-100, paper: "arxiv:2006.13256", url: "https://epic-kitchens.github.io",
+         metrics: [top1_accuracy], scale: cluster, notes: "Rescaling egocentric vision: verb, noun and action recognition and anticipation."}
+      - {name: Ego4D, paper: "arxiv:2110.07058", url: "https://ego4d-data.org",
+         metrics: [benchmark_score], scale: cluster,
+         notes: "Around the world in 3,000 hours of egocentric video; episodic memory, hand-object and forecasting benchmarks."}
+      - {name: AVA, paper: "arxiv:1705.08421", url: "https://research.google.com/ava/",
+         metrics: [map], scale: cluster, notes: "A video dataset of spatio-temporally localized atomic visual actions."}
+      - {name: DAVIS 2017, paper: "arxiv:1704.00675", url: "https://davischallenge.org",
+         metrics: [j_and_f], scale: gpu, notes: "The 2017 DAVIS challenge on video object segmentation (semi-supervised VOS)."}
+      - {name: TAP-Vid, paper: "arxiv:2211.03726", url: "https://tapvid.github.io",
+         metrics: [average_jaccard], scale: gpu, notes: "A benchmark for tracking any point in a video (DAVIS, Kinetics, Kubric, RGB-Stacking)."}
+      - {name: Video-MME, paper: "arxiv:2405.21075", url: "https://video-mme.github.io",
+         metrics: [qa_accuracy], scale: gpu,
+         notes: "Comprehensive evaluation benchmark of multi-modal LLMs in video analysis across short, medium and long videos."}
+      - {name: MVBench, paper: "arxiv:2311.17005", url: "https://github.com/OpenGVLab/Ask-Anything",
+         metrics: [qa_accuracy], scale: gpu, notes: "A comprehensive multi-modal video understanding benchmark of 20 temporal tasks."}
+    datasets:
+      - {name: Kinetics-400, paper: "arxiv:1705.06950", url: "https://github.com/cvdfoundation/kinetics-dataset",
+         size: "400 action classes, at least 400 ten-second clips per class", license: unknown, scale: cluster,
+         notes: "Kinetics human action video dataset; YouTube-sourced, hosted by the CVD Foundation."}
+      - {name: Something-Something V2, paper: "arxiv:1706.04261",
+         url: "https://www.qualcomm.com/developer/software/something-something-v-2-dataset",
+         size: "220,847 videos, 174 classes", license: unknown, scale: cluster, notes: "Crowd-acted object interactions ('something something')."}
+      - {name: UCF101, paper: "arxiv:1212.0402", url: "https://www.crcv.ucf.edu/data/UCF101.php",
+         size: "13,320 clips, 101 classes", license: unknown, scale: gpu, notes: "Human actions classes from videos in the wild."}
+      - {name: HMDB51, paper: "doi:10.1109/ICCV.2011.6126543", url: "https://serre.lab.brown.edu/hmdb51.html",
+         size: "about 7k clips, 51 classes", license: unknown, scale: gpu, notes: "A large video database for human motion recognition."}
+      - {name: Ego4D, paper: "arxiv:2110.07058", url: "https://ego4d-data.org",
+         size: "3,670 hours of egocentric video", license: unknown, scale: cluster,
+         notes: "Daily-life egocentric video from many countries; a signed license agreement is required."}
+      - {name: HowTo100M, paper: "arxiv:1906.03327", url: "https://www.di.ens.fr/willow/research/howto100m/",
+         size: "136M clips from 1.22M narrated videos", license: unknown, scale: cluster,
+         notes: "Learning a text-video embedding by watching hundred million narrated video clips; video-language pre-training."}
+    baselines:
+      - {name: I3D, paper: "arxiv:1705.07750", code: "https://github.com/google-deepmind/kinetics-i3d", year: 2017,
+         notes: "Quo vadis, action recognition? Inflated 3D ConvNets and the Kinetics dataset."}
+      - {name: SlowFast, paper: "arxiv:1812.03982", code: "https://github.com/facebookresearch/SlowFast", year: 2019,
+         notes: "SlowFast networks for video recognition; PySlowFast also hosts MViT and X3D."}
+      - {name: TimeSformer, paper: "arxiv:2102.05095", code: "https://github.com/facebookresearch/TimeSformer", year: 2021,
+         notes: "Is space-time attention all you need for video understanding?"}
+      - {name: Video Swin Transformer, paper: "arxiv:2106.13230", code: "https://github.com/SwinTransformer/Video-Swin-Transformer",
+         year: 2021, notes: "Shifted-window attention extended to space-time."}
+      - {name: VideoMAE, paper: "arxiv:2203.12602", code: "https://github.com/MCG-NJU/VideoMAE", year: 2022,
+         notes: "Masked autoencoders are data-efficient learners for self-supervised video pre-training (tube masking)."}
+      - {name: VideoMAE V2, paper: "arxiv:2303.16727", code: "https://github.com/OpenGVLab/VideoMAEv2", year: 2023,
+         notes: "Scaling video masked autoencoders with dual masking."}
+      - {name: V-JEPA 2, paper: "arxiv:2506.09985", code: "https://github.com/facebookresearch/vjepa2", year: 2025,
+         notes: "Self-supervised video models enable understanding, prediction and planning (joint-embedding predictive architecture)."}
+      - {name: InternVideo2, paper: "arxiv:2403.15377", code: "https://github.com/OpenGVLab/InternVideo", year: 2024,
+         notes: "Scaling foundation models for multimodal video understanding."}
+      - {name: LLaVA-Video, paper: "arxiv:2410.02713", code: "https://github.com/LLaVA-VL/LLaVA-NeXT", year: 2024,
+         notes: "Video instruction tuning with synthetic data (LLaVA-Video-178K); open video-LLM baseline."}
+      - {name: CoTracker, paper: "arxiv:2307.07635", code: "https://github.com/facebookresearch/co-tracker", year: 2023,
+         notes: "It is better to track together: joint point tracking, the usual TAP-Vid baseline."}
+    metrics:
+      - {name: top1_accuracy, higher_is_better: true, notes: "clip- or video-level classification accuracy (state views x crops)"}
+      - {name: map, higher_is_better: true, notes: "mean average precision for detection/localisation of actions"}
+      - {name: qa_accuracy, higher_is_better: true, notes: "multiple-choice video question answering accuracy"}
+      - {name: j_and_f, higher_is_better: true, notes: "mean of region similarity J and contour accuracy F (video object segmentation)"}
+      - {name: average_jaccard, higher_is_better: true, notes: "TAP-Vid point tracking accuracy combining position and occlusion"}
+      - {name: benchmark_score, higher_is_better: true, notes: "task-specific official metric of the benchmark suite"}
+    protocol_notes:
+      - "Report the number of frames, sampling stride, spatial resolution and test views (clips x crops); these change accuracy and cost."
+      - "State pre-training data and whether video-text or image data was used; Kinetics copies differ because videos disappear."
+      - "Video-LLM results depend on frames sampled and subtitles; report both and run with the official evaluation scripts."
+      - "Include a single-frame or shuffled-frame baseline to show that temporal information is used."
+    quick_study:
+      - {name: "Do models use motion? Synthetic direction-of-motion classification",
+         setup: "generate 16-frame 32x32 clips of textured shapes moving in one of 8 directions with random appearance (numpy, 4k
+           train / 1k test); compare a per-frame CNN with mean pooling, a CNN+GRU and a small 3D CNN, and test each with
+           shuffled or reversed frames; measure accuracy.",
+         packages: [torch, numpy], minutes: 10}
+      - {name: "Static-cue shortcut in action recognition",
+         setup: "same synthetic generator with a background colour that predicts the motion class in 90 percent of training clips
+           and is random at test time; train the three architectures with and without background augmentation; measure
+           in-distribution and shifted accuracy.",
+         packages: [torch, numpy], minutes: 10}
+      - {name: "Masking ratio and tube masking in masked video pre-training",
+         setup: "Moving-MNIST-style clips generated on the fly (2 digits, 10 frames, 32x32); tiny ViT masked autoencoder with
+           random versus tube masking at ratios 0.5-0.95 for 2k steps; evaluate by linear probe on digit identity and
+           motion direction.",
+         packages: [torch, torchvision, numpy], minutes: 20}
+  - id: vision-language
+    name: Vision-language models
+    keywords: [vision-language, clip, contrastive pre-training, multimodal llm, visual question answering, image captioning,
+               retrieval, zero-shot classification, hallucination, visual instruction tuning]
+    benchmarks:
+      - {name: Zero-shot classification and retrieval (CLIP benchmark), paper: "arxiv:2103.00020",
+         url: "https://github.com/LAION-AI/CLIP_benchmark", metrics: [zero_shot_accuracy, recall_at_k], scale: gpu,
+         notes: "Zero-shot ImageNet and transfer suites from 'Learning transferable visual models from natural language supervision'."}
+      - {name: COCO Captions retrieval, paper: "arxiv:1504.00325", url: "https://cocodataset.org",
+         metrics: [recall_at_k], scale: gpu,
+         notes: "Microsoft COCO captions: image-text retrieval on the 5k Karpathy test split, alongside Flickr30k."}
+      - {name: VQAv2, paper: "arxiv:1612.00837", url: "https://visualqa.org",
+         metrics: [vqa_accuracy], scale: gpu, notes: "Making the V in VQA matter: balanced visual question answering."}
+      - {name: GQA, paper: "arxiv:1902.09506", url: "https://cs.stanford.edu/people/dorarad/gqa/",
+         metrics: [vqa_accuracy], scale: gpu, notes: "Real-world visual reasoning and compositional question answering."}
+      - {name: TextVQA, paper: "arxiv:1904.08920", url: "https://textvqa.org",
+         metrics: [vqa_accuracy], scale: gpu, notes: "Towards VQA models that can read (OCR-dependent questions)."}
+      - {name: MMBench, paper: "arxiv:2307.06281", url: "https://github.com/open-compass/MMBench",
+         metrics: [benchmark_accuracy], scale: gpu, notes: "Is your multi-modal model an all-around player? Multiple-choice with circular evaluation."}
+      - {name: MMMU, paper: "arxiv:2311.16502", url: "https://mmmu-benchmark.github.io",
+         metrics: [benchmark_accuracy], scale: gpu,
+         notes: "Massive multi-discipline multimodal understanding and reasoning benchmark (college-level questions)."}
+      - {name: POPE, paper: "arxiv:2305.10355", url: "https://github.com/RUCAIBox/POPE",
+         metrics: [hallucination_f1], scale: gpu, notes: "Evaluating object hallucination in large vision-language models by polling."}
+      - {name: Winoground, paper: "arxiv:2204.03162", url: "https://huggingface.co/datasets/facebook/winoground",
+         metrics: [group_score], scale: cpu, notes: "Probing vision and language models for visio-linguistic compositionality."}
+      - {name: lmms-eval, paper: "arxiv:2407.12772", url: "https://github.com/EvolvingLMMs-Lab/lmms-eval",
+         metrics: [benchmark_accuracy], scale: gpu,
+         notes: "Reality check on the evaluation of large multimodal models; unified harness covering the benchmarks above."}
+    datasets:
+      - {name: LAION-5B, paper: "arxiv:2210.08402", url: "https://laion.ai/blog/laion-5b/",
+         size: "5.85B image-text pairs (URLs)", license: unknown, scale: cluster,
+         notes: "Open large-scale dataset for training next generation image-text models; re-released in filtered form as Re-LAION."}
+      - {name: Conceptual Captions (CC3M), paper: "doi:10.18653/v1/P18-1238", url: "https://ai.google.com/research/ConceptualCaptions/",
+         size: "3.3M image-caption pairs", license: unknown, scale: gpu, notes: "Cleaned, hypernymed image alt-text dataset."}
+      - {name: CC12M, paper: "arxiv:2102.08981", url: "https://github.com/google-research-datasets/conceptual-12m",
+         size: "12M image-text pairs", license: unknown, scale: cluster,
+         notes: "Conceptual 12M: pushing web-scale image-text pre-training to recognize long-tail visual concepts."}
+      - {name: COCO Captions, paper: "arxiv:1504.00325", url: "https://cocodataset.org",
+         size: "1.5M captions for 330k images", license: "CC-BY-4.0 (annotations); Flickr terms of use (images)", scale: gpu,
+         notes: "Microsoft COCO captions with five human captions per image."}
+      - {name: Flickr30k, paper: "doi:10.1162/tacl_a_00166", url: "https://shannon.cs.illinois.edu/DenotationGraph/",
+         size: "31k images, 158k captions", license: unknown, scale: gpu,
+         notes: "From image descriptions to visual denotations; standard retrieval test set."}
+      - {name: Visual Genome, paper: "arxiv:1602.07332", url: "https://homes.cs.washington.edu/~ranjay/visualgenome/",
+         size: "108k images with region descriptions, objects, attributes and relationships", license: unknown, scale: gpu,
+         notes: "Connecting language and vision using crowdsourced dense image annotations."}
+      - {name: DataComp, paper: "arxiv:2304.14108", url: "https://www.datacomp.ai",
+         size: "12.8B candidate image-text pairs (CommonPool)", license: unknown, scale: cluster,
+         notes: "In search of the next generation of multimodal datasets; fixed-model benchmark for data curation."}
+    baselines:
+      - {name: CLIP, paper: "arxiv:2103.00020", code: "https://github.com/openai/CLIP", year: 2021,
+         notes: "Learning transferable visual models from natural language supervision (contrastive image-text)."}
+      - {name: OpenCLIP, paper: "arxiv:2212.07143", code: "https://github.com/mlfoundations/open_clip", year: 2022,
+         notes: "Reproducible scaling laws for contrastive language-image learning; open implementation and weights."}
+      - {name: SigLIP 2, paper: "arxiv:2502.14786", code: "https://github.com/google-research/big_vision", year: 2025,
+         notes: "Multilingual vision-language encoders with improved semantic understanding, localization and dense features."}
+      - {name: BLIP-2, paper: "arxiv:2301.12597", code: "https://github.com/salesforce/LAVIS", year: 2023,
+         notes: "Bootstrapping language-image pre-training with frozen image encoders and large language models (Q-Former)."}
+      - {name: Flamingo, paper: "arxiv:2204.14198", code: "https://github.com/mlfoundations/open_flamingo", year: 2022,
+         notes: "A visual language model for few-shot learning; OpenFlamingo is the open re-implementation."}
+      - {name: LLaVA-1.5, paper: "arxiv:2310.03744", code: "https://github.com/haotian-liu/LLaVA", year: 2023,
+         notes: "Improved baselines with visual instruction tuning; the most reproduced multimodal LLM baseline."}
+      - {name: LLaVA-OneVision, paper: "arxiv:2408.03326", code: "https://github.com/LLaVA-VL/LLaVA-NeXT", year: 2024,
+         notes: "Easy visual task transfer across single-image, multi-image and video inputs."}
+      - {name: Qwen2.5-VL, paper: "arxiv:2502.13923", code: "https://github.com/QwenLM/Qwen3-VL", year: 2025,
+         notes: "Qwen2.5-VL technical report; strong open-weight VLM family with grounding and document parsing."}
+      - {name: InternVL, paper: "arxiv:2312.14238", code: "https://github.com/OpenGVLab/InternVL", year: 2023,
+         notes: "Scaling up vision foundation models and aligning for generic visual-linguistic tasks."}
+      - {name: PaliGemma, paper: "arxiv:2407.07726", code: "https://github.com/google-research/big_vision", year: 2024,
+         notes: "A versatile 3B VLM for transfer; small fine-tunable baseline."}
+    metrics:
+      - {name: zero_shot_accuracy, higher_is_better: true, notes: "classification accuracy using class-name prompts without training"}
+      - {name: recall_at_k, higher_is_better: true, notes: "image-to-text and text-to-image retrieval recall at 1/5/10"}
+      - {name: vqa_accuracy, higher_is_better: true, notes: "soft VQA accuracy against multiple human answers, or exact match"}
+      - {name: benchmark_accuracy, higher_is_better: true, notes: "multiple-choice accuracy on MLLM benchmarks (state the answer-extraction rule)"}
+      - {name: hallucination_f1, higher_is_better: true, notes: "POPE F1 (with accuracy and yes-ratio) over random/popular/adversarial splits"}
+      - {name: group_score, higher_is_better: true, notes: "Winoground: both text and image matching correct for a quadruplet"}
+    protocol_notes:
+      - "State vision encoder, language model, image resolution/tokens and all training data; these explain most differences."
+      - "Evaluate with a shared harness (lmms-eval or VLMEvalKit) and fixed prompts; report whether an LLM is used to extract answers."
+      - "Zero-shot classification depends on prompt templates; use the standard CLIP templates and say so."
+      - "Check for benchmark leakage in instruction-tuning data (e.g. VQAv2/GQA train splits are part of LLaVA-1.5 training)."
+    quick_study:
+      - {name: "Prompt ensembling, zero-shot and linear probe with a small CLIP",
+         setup: "open_clip ViT-B/32 on CPU over 2k CIFAR-10 test images: zero-shot with a single template, with the 80-template
+           ensemble and with class-name variants, against a logistic-regression probe trained on 1-64 labelled images per
+           class; measure accuracy.",
+         packages: [open_clip_torch, torch, torchvision, scikit-learn], minutes: 15}
+      - {name: "Contrastive losses and compositional generalisation on synthetic pairs",
+         setup: "render 10k 32x32 images of one or two coloured shapes with template captions (numpy); train small image and text
+           encoders with InfoNCE and with a pairwise sigmoid loss at batch sizes 32-1,024; hold out some colour-shape
+           combinations; measure retrieval recall@1 on seen and unseen combinations.",
+         packages: [torch, numpy], minutes: 10}
+      - {name: "Measuring and closing the modality gap",
+         setup: "embed 2k CIFAR-10 images and their class prompts with open_clip ViT-B/32; measure the distance between image and
+           text centroids, then shift embeddings along the gap vector and re-evaluate zero-shot accuracy and calibration.",
+         packages: [open_clip_torch, torch, torchvision, numpy], minutes: 10}

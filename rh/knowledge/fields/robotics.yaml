@@ -1,0 +1,492 @@
+field: robotics
+title: Robotics and embodied AI
+summary: >
+  Robotics studies how machines perceive, plan and act in the physical world: manipulation, legged and humanoid
+  locomotion, navigation and SLAM, motion planning and control, and teams of robots. Results are reported as task
+  success rates or tracking/trajectory errors over many simulated episodes, on standard recorded datasets, and
+  increasingly on real hardware with a stated number of trials per task.
+venues:
+  - {name: ICRA, full: IEEE International Conference on Robotics and Automation, template: ieee-icra}
+  - {name: IROS, full: IEEE/RSJ International Conference on Intelligent Robots and Systems, template: ieee-icra}
+  - {name: RA-L, full: IEEE Robotics and Automation Letters, template: ieee-icra}
+  - {name: T-RO, full: IEEE Transactions on Robotics, template: ieee-icra}
+  - {name: RSS, full: "Robotics: Science and Systems", template: rss}
+  - {name: CoRL, full: Conference on Robot Learning, template: corl}
+keywords: [robot, robotics, manipulation, locomotion, humanoid, quadruped, navigation, slam, motion planning,
+           imitation learning, vision-language-action, sim-to-real, multi-robot, embodied]
+subfields:
+  - id: manipulation
+    name: Robot manipulation and imitation learning (including vision-language-action models)
+    keywords: [manipulation, grasping, imitation learning, behaviour cloning, visuomotor policy, diffusion policy,
+               vision-language-action, vla, teleoperation, dexterous]
+    simulators:
+      - {name: MuJoCo, paper: "doi:10.1109/IROS.2012.6386109", url: "https://mujoco.org", license: Apache-2.0, scale: cpu,
+         notes: "Physics engine behind most manipulation and locomotion benchmarks; pip install mujoco."}
+      - {name: robosuite, paper: "arxiv:2009.12293", url: "https://robosuite.ai", license: "custom (see repository)",
+         scale: cpu, notes: "Modular MuJoCo manipulation framework; substrate of robomimic, LIBERO and RoboCasa."}
+      - {name: ManiSkill3, paper: "arxiv:2410.00425", url: "https://github.com/mani-skill/ManiSkill", license: Apache-2.0,
+         scale: gpu, notes: "GPU-parallelised manipulation simulation and rendering built on SAPIEN."}
+      - {name: Isaac Lab, paper: "arxiv:2301.04195", url: "https://github.com/isaac-sim/IsaacLab", license: BSD-3-Clause,
+         scale: gpu, notes: "NVIDIA Isaac Sim based robot learning framework (successor of Orbit and IsaacGymEnvs)."}
+      - {name: Genesis, url: "https://github.com/Genesis-Embodied-AI/genesis-world", license: Apache-2.0, scale: gpu,
+         notes: "Recent (2024) GPU-accelerated multi-physics simulator used in newer robot learning papers."}
+    benchmarks:
+      - {name: LIBERO, paper: "arxiv:2306.03310", url: "https://libero-project.github.io",
+         metrics: [success_rate], scale: gpu,
+         notes: "130 language-conditioned tasks in four suites (Spatial, Object, Goal, Long); the default VLA simulation benchmark."}
+      - {name: Meta-World, paper: "arxiv:1910.10897", url: "https://meta-world.github.io",
+         metrics: [success_rate], scale: cpu, notes: "50 Sawyer tabletop tasks for multi-task and meta RL (MT10/MT50, ML10/ML45)."}
+      - {name: robomimic, paper: "arxiv:2108.03298", url: "https://robomimic.github.io",
+         metrics: [success_rate], scale: gpu,
+         notes: "Offline imitation from human demonstrations (Lift, Can, Square, Transport, Tool Hang) with a fixed protocol."}
+      - {name: RLBench, paper: "arxiv:1909.12271", url: "https://github.com/stepjam/RLBench",
+         metrics: [success_rate], scale: gpu, notes: "100 CoppeliaSim tasks with scripted demonstrations; common for 3D policies."}
+      - {name: CALVIN, paper: "arxiv:2112.03227", url: "https://github.com/mees/calvin",
+         metrics: [success_rate, avg_chain_length], scale: gpu,
+         notes: "Long-horizon language-conditioned chains of five instructions; ABC->D split tests generalisation."}
+      - {name: SimplerEnv, paper: "arxiv:2405.05941", url: "https://simpler-env.github.io",
+         metrics: [success_rate], scale: gpu,
+         notes: "Simulated replicas of Google Robot and WidowX (Bridge) setups for evaluating real-world generalist policies."}
+      - {name: RoboCasa, paper: "arxiv:2406.02523", url: "https://robocasa.ai",
+         metrics: [success_rate], scale: gpu, notes: "Large-scale kitchen simulation of everyday tasks for generalist robots."}
+      - {name: BEHAVIOR-1K, paper: "arxiv:2403.09227", url: "https://behavior.stanford.edu",
+         metrics: [success_rate, task_progress], scale: cluster,
+         notes: "1,000 everyday household activities in OmniGibson; long-horizon mobile manipulation."}
+    datasets:
+      - {name: Open X-Embodiment, paper: "arxiv:2310.08864", url: "https://robotics-transformer-x.github.io",
+         size: "1M+ real robot trajectories, 22 embodiments", license: "various", scale: cluster,
+         notes: "Pooled real-robot datasets in RLDS format; the standard VLA pre-training corpus."}
+      - {name: DROID, paper: "arxiv:2403.12945", url: "https://droid-dataset.github.io",
+         size: "76k trajectories, about 350 hours", license: unknown, scale: cluster,
+         notes: "In-the-wild Franka manipulation data collected across many buildings and scenes."}
+      - {name: BridgeData V2, paper: "arxiv:2308.12952", url: "https://rail-berkeley.github.io/bridgedata",
+         size: "60k trajectories, 24 environments", license: unknown, scale: gpu,
+         notes: "WidowX 250 tabletop data; used to train and evaluate Octo, OpenVLA and SimplerEnv policies."}
+      - {name: RH20T, paper: "arxiv:2307.00595", url: "https://rh20t.github.io",
+         size: "110k+ contact-rich sequences", license: unknown, scale: cluster,
+         notes: "Multi-modal (vision, force, audio) one-shot manipulation dataset."}
+      - {name: AgiBot World, paper: "arxiv:2503.06669", url: "https://github.com/OpenDriveLab/AgiBot-World",
+         size: "1M+ trajectories", license: unknown, scale: cluster,
+         notes: "Large-scale manipulation platform and dataset (AgiBot World Colosseo) from a fleet of dual-arm robots."}
+      - {name: LeRobot datasets, url: "https://github.com/huggingface/lerobot",
+         size: "many community datasets in one format", license: "various (library Apache-2.0)", scale: cpu,
+         notes: "LeRobotDataset format on the Hugging Face Hub, including small sets such as PushT and ALOHA sim tasks."}
+    baselines:
+      - {name: Diffusion Policy, paper: "arxiv:2303.04137", code: "https://github.com/real-stanford/diffusion_policy",
+         year: 2023, notes: "Action-sequence denoising diffusion; the reference visuomotor imitation baseline."}
+      - {name: ACT, paper: "arxiv:2304.13705", code: "https://github.com/tonyzhaozh/act", year: 2023,
+         notes: "Action Chunking with Transformers from 'Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware' (ALOHA)."}
+      - {name: RT-1, paper: "arxiv:2212.06817", code: "https://github.com/google-research/robotics_transformer", year: 2022,
+         notes: "Robotics Transformer trained on 130k real demonstrations; tokenised actions."}
+      - {name: RT-2, paper: "arxiv:2307.15818", url: "https://robotics-transformer2.github.io", year: 2023,
+         notes: "Vision-language-action model co-fine-tuned from a web-scale VLM; no official code."}
+      - {name: Octo, paper: "arxiv:2405.12213", code: "https://github.com/octo-models/octo", year: 2024,
+         notes: "Open-source generalist transformer policy with a diffusion head, trained on Open X-Embodiment."}
+      - {name: OpenVLA, paper: "arxiv:2406.09246", code: "https://github.com/openvla/openvla", year: 2024,
+         notes: "7B open-source vision-language-action model; standard open VLA baseline for fine-tuning comparisons."}
+      - {name: OpenVLA-OFT, paper: "arxiv:2502.19645", code: "https://github.com/moojink/openvla-oft", year: 2025,
+         notes: "Fine-tuning recipe (parallel decoding, action chunking, L1 regression) from 'Optimizing Speed and Success'."}
+      - {name: pi0, paper: "arxiv:2410.24164", code: "https://github.com/Physical-Intelligence/openpi", year: 2024,
+         notes: "Vision-language-action flow model for general robot control; openpi releases pi0 and pi0-FAST weights."}
+      - {name: GR00T N1, paper: "arxiv:2503.14734", code: "https://github.com/NVIDIA/Isaac-GR00T", year: 2025,
+         notes: "Open foundation model for generalist humanoid robots (dual-system VLA with a diffusion action head)."}
+      - {name: 3D Diffusion Policy, paper: "arxiv:2403.03954", code: "https://github.com/YanjieZe/3D-Diffusion-Policy",
+         year: 2024, notes: "Diffusion policy on compact point-cloud representations (DP3)."}
+    metrics:
+      - {name: success_rate, higher_is_better: true, notes: "fraction of evaluation episodes that reach the task goal"}
+      - {name: avg_chain_length, higher_is_better: true, notes: "CALVIN: mean number of consecutive instructions completed (max 5)"}
+      - {name: task_progress, higher_is_better: true, notes: "partial-credit score for long-horizon tasks (sub-goals reached)"}
+      - {name: inference_hz, higher_is_better: true, notes: "control frequency of the policy on the stated hardware"}
+    protocol_notes:
+      - "Report mean and std over >= 3 training seeds; simulation suites use a fixed number of rollouts per task (LIBERO: 50 per task)."
+      - "State the number of demonstrations per task and whether the checkpoint was chosen by validation loss or rollout success."
+      - "For VLAs, say which pre-trained weights were fine-tuned, which camera views and proprioception were used, and the action chunk size."
+      - "Real-robot claims need the number of trials per task, the initial-state distribution and a description of failure modes."
+    quick_study:
+      - {name: "BC vs DAgger covariate shift on CartPole",
+         setup: "gymnasium CartPole-v1 with a hand-coded linear state-feedback expert; collect 1, 5 and 20 expert episodes, train a
+           2-layer MLP by behaviour cloning and by DAgger (5 rounds), 5 seeds; measure mean return over 50 rollouts with and
+           without observation noise.",
+         packages: [numpy, torch, gymnasium], minutes: 5}
+      - {name: "Multimodal demonstrations: MSE BC vs diffusion head on a 2D reach task",
+         setup: "numpy point-mass that must pass an obstacle on the left or right; generate 2,000 scripted bimodal demonstrations;
+           compare an MSE-regression MLP, a Gaussian-mixture head and a small DDPM action head (50 denoising steps);
+           measure success rate and the share of rollouts per mode over 200 rollouts.",
+         packages: [numpy, torch], minutes: 10}
+      - {name: "Action chunking ablation on PushT (state observations)",
+         setup: "gym-pusht environment with the lerobot/pusht human demonstrations (state keypoints, no images); train MLP
+           policies that predict 1, 4, 8 or 16 future actions with receding-horizon execution; measure final target coverage
+           over 50 rollouts for 3 seeds.",
+         packages: [torch, gymnasium, gym-pusht, lerobot], minutes: 20}
+  - id: locomotion
+    name: Legged and humanoid locomotion
+    keywords: [legged, quadruped, humanoid, bipedal, locomotion, whole-body control, sim-to-real, motion tracking,
+               domain randomisation, parkour]
+    simulators:
+      - {name: Isaac Lab, paper: "arxiv:2301.04195", url: "https://github.com/isaac-sim/IsaacLab", license: BSD-3-Clause,
+         scale: gpu, notes: "Successor of Orbit; thousands of parallel environments on one GPU, the current default for legged RL."}
+      - {name: MuJoCo Playground, paper: "arxiv:2502.08844", url: "https://playground.mujoco.org", license: Apache-2.0,
+         scale: gpu, notes: "MJX (JAX MuJoCo) environments for quadrupeds, humanoids and manipulation with sim-to-real recipes."}
+      - {name: Isaac Gym, paper: "arxiv:2108.10470", url: "https://github.com/isaac-sim/IsaacGymEnvs",
+         license: "custom (see repository)", scale: gpu,
+         notes: "Original GPU physics for massively parallel RL; legacy but still used by legged_gym-based code bases."}
+      - {name: Brax, paper: "arxiv:2106.13281", url: "https://github.com/google/brax", license: Apache-2.0, scale: gpu,
+         notes: "JAX rigid-body engine and training library; also wraps MJX."}
+      - {name: MuJoCo Menagerie, url: "https://github.com/google-deepmind/mujoco_menagerie", license: "custom (see repository)",
+         scale: cpu, notes: "Curated MJCF models of Unitree Go1/Go2/H1/G1, ANYmal, Spot, Cassie and other robots."}
+    benchmarks:
+      - {name: HumanoidBench, paper: "arxiv:2403.10506", url: "https://humanoid-bench.github.io",
+         metrics: [episode_return, success_rate], scale: gpu,
+         notes: "Simulated humanoid (Unitree H1 with hands) whole-body locomotion and manipulation tasks in MuJoCo."}
+      - {name: MuJoCo Playground locomotion suite, paper: "arxiv:2502.08844", url: "https://github.com/google-deepmind/mujoco_playground",
+         metrics: [episode_return, velocity_tracking_error], scale: gpu,
+         notes: "Joystick and getup tasks for Go1, Spot, Berkeley Humanoid, G1 and others with shared training settings."}
+      - {name: legged_gym rough-terrain tasks, paper: "arxiv:2109.11978", url: "https://github.com/leggedrobotics/legged_gym",
+         metrics: [velocity_tracking_error, terrain_level], scale: gpu,
+         notes: "From 'Learning to Walk in Minutes': velocity tracking over a terrain curriculum (ANYmal, A1, Cassie)."}
+      - {name: DeepMind Control Suite, paper: "arxiv:1801.00690", url: "https://github.com/google-deepmind/dm_control",
+         metrics: [episode_return], scale: cpu, notes: "Walker, Cheetah, Quadruped, Humanoid and Dog continuous-control tasks."}
+      - {name: Gymnasium MuJoCo, paper: "arxiv:2407.17032", url: "https://gymnasium.farama.org/environments/mujoco/",
+         metrics: [episode_return], scale: cpu, notes: "Hopper, Walker2d, HalfCheetah, Ant, Humanoid (v5); CPU-friendly."}
+      - {name: LocoMuJoCo, paper: "arxiv:2311.02496", url: "https://github.com/robfiras/loco-mujoco",
+         metrics: [episode_return, tracking_error], scale: gpu,
+         notes: "Imitation learning benchmark for locomotion with quadrupeds, bipeds and musculoskeletal humans plus motion data."}
+    datasets:
+      - {name: AMASS, paper: "arxiv:1904.03278", url: "https://amass.is.tue.mpg.de",
+         size: "40+ hours, 300+ subjects, 11k+ motions", license: "custom (research only, registration)", scale: gpu,
+         notes: "Unified SMPL-format archive of mocap datasets; source motions for humanoid tracking controllers."}
+      - {name: LAFAN1, paper: "arxiv:2102.04942", url: "https://github.com/ubisoft/ubisoft-laforge-animation-dataset",
+         size: "about 4.6 hours of motion capture, 5 subjects", license: "custom (see repository)", scale: cpu,
+         notes: "Ubisoft La Forge animation dataset (released with 'Robust Motion In-betweening'); retargeted to Unitree robots."}
+      - {name: CMU Motion Capture Database, url: "http://mocap.cs.cmu.edu", size: "2,600+ trials", license: unknown, scale: cpu,
+         notes: "Classic human motion capture library used by DeepMimic/AMP-style imitation."}
+    baselines:
+      - {name: PPO (rsl_rl), paper: "arxiv:1707.06347", code: "https://github.com/leggedrobotics/rsl_rl", year: 2017,
+         notes: "Proximal Policy Optimization; rsl_rl is the GPU implementation used by legged_gym and Isaac Lab."}
+      - {name: Learning to Walk in Minutes, paper: "arxiv:2109.11978", code: "https://github.com/leggedrobotics/legged_gym",
+         year: 2021, notes: "Massively parallel deep RL with a terrain curriculum (Rudin et al.); standard training recipe."}
+      - {name: Teacher-student privileged learning, paper: "arxiv:2010.11251", year: 2020,
+         url: "https://leggedrobotics.github.io/rl-blindloco/",
+         notes: "Learning quadrupedal locomotion over challenging terrain (Lee et al.): privileged teacher distilled to a proprioceptive student."}
+      - {name: RMA, paper: "arxiv:2107.04034", url: "https://ashish-kmr.github.io/rma-legged-robots/", year: 2021,
+         notes: "Rapid Motor Adaptation: online estimation of an environment latent from proprioceptive history."}
+      - {name: Walk These Ways, paper: "arxiv:2212.03238", code: "https://github.com/Improbable-AI/walk-these-ways", year: 2022,
+         notes: "Multiplicity of behavior: one gait-conditioned policy tuned at deployment for generalisation."}
+      - {name: Extreme Parkour, paper: "arxiv:2309.14341", code: "https://github.com/chengxuxin/extreme-parkour", year: 2023,
+         notes: "End-to-end depth-based parkour with legged robots; common perceptive-locomotion baseline."}
+      - {name: DeepMimic, paper: "arxiv:1804.02717", code: "https://github.com/xbpeng/DeepMimic", year: 2018,
+         notes: "Example-guided deep RL of physics-based character skills; motion-tracking reward formulation."}
+      - {name: AMP, paper: "arxiv:2104.02180", url: "https://xbpeng.github.io/projects/AMP/index.html", year: 2021,
+         notes: "Adversarial Motion Priors: a discriminator-based style reward from unstructured motion clips."}
+      - {name: H2O, paper: "arxiv:2403.04436", url: "https://human2humanoid.com", year: 2024,
+         notes: "Learning Human-to-Humanoid real-time whole-body teleoperation from retargeted AMASS motions."}
+      - {name: ASAP, paper: "arxiv:2502.01143", code: "https://github.com/LeCAR-Lab/ASAP", year: 2025,
+         notes: "Aligning Simulation and Real-World Physics for agile humanoid whole-body skills via a delta action model."}
+    metrics:
+      - {name: episode_return, higher_is_better: true, notes: "undiscounted sum of rewards per evaluation episode"}
+      - {name: success_rate, higher_is_better: true, notes: "fraction of episodes without a fall that complete the course or task"}
+      - {name: velocity_tracking_error, higher_is_better: false, notes: "error between commanded and achieved base velocity"}
+      - {name: tracking_error, higher_is_better: false, notes: "joint or keypoint position error against the reference motion"}
+      - {name: terrain_level, higher_is_better: true, notes: "difficulty level reached in a terrain curriculum"}
+      - {name: cost_of_transport, higher_is_better: false, notes: "energy used per unit weight and distance"}
+    protocol_notes:
+      - "Train with several seeds and report the reward terms, domain-randomisation ranges and observation noise in a table."
+      - "Evaluate on held-out terrains, pushes and payloads rather than the training distribution only."
+      - "Sim-to-real claims need hardware trials with counts; sim-to-sim transfer (e.g. Isaac to MuJoCo) is the accepted cheaper check."
+      - "Compare at equal environment steps and state the number of parallel environments and wall-clock time."
+    quick_study:
+      - {name: "Domain randomisation vs none under dynamics shift",
+         setup: "gymnasium InvertedDoublePendulum-v5 or Hopper-v5 with stable-baselines3 PPO for 150k steps, 3 seeds; one policy
+           trained on nominal dynamics and one with body masses and friction resampled every episode; evaluate both on a grid of
+           unseen mass/friction scales and report return per scale.",
+         packages: [gymnasium, mujoco, stable-baselines3, numpy], minutes: 20}
+      - {name: "Linear policies with random search on planar locomotion",
+         setup: "Augmented Random Search with a linear policy written in numpy on gymnasium Swimmer-v5 and Hopper-v5 (8 directions
+           per step, state normalisation on/off), 3 seeds; measure return against environment steps and compare with PPO at the
+           same step budget.",
+         packages: [gymnasium, mujoco, numpy], minutes: 15}
+      - {name: "Reward-term ablation for velocity tracking",
+         setup: "gymnasium Walker2d-v5 with a wrapper that rewards tracking a commanded forward velocity; train PPO for 200k steps
+           with and without action-rate and energy penalties, 3 seeds; measure velocity tracking error, action smoothness and
+           cost of transport.",
+         packages: [gymnasium, mujoco, stable-baselines3, numpy], minutes: 25}
+  - id: navigation-slam
+    name: Navigation, state estimation and SLAM
+    keywords: [slam, visual odometry, lidar odometry, localisation, mapping, navigation, object-goal navigation,
+               vision-language navigation, pose graph, state estimation]
+    simulators:
+      - {name: Habitat, paper: "arxiv:1904.01201", url: "https://aihabitat.org", license: MIT, scale: gpu,
+         notes: "Habitat-Sim and Habitat-Lab: fast photorealistic indoor simulation for PointNav, ObjectNav and rearrangement."}
+      - {name: AI2-THOR, paper: "arxiv:1712.05474", url: "https://ai2thor.allenai.org", license: Apache-2.0, scale: gpu,
+         notes: "Interactive Unity household environments (iTHOR, RoboTHOR, ProcTHOR)."}
+      - {name: CARLA, paper: "arxiv:1711.03938", url: "https://carla.org", license: MIT, scale: gpu,
+         notes: "Open urban driving simulator with sensor suites; also used for odometry and collaborative perception data."}
+      - {name: Gazebo, url: "https://gazebosim.org", license: Apache-2.0, scale: cpu,
+         notes: "Standard ROS-integrated simulator for mobile robots and the Nav2 stack."}
+    benchmarks:
+      - {name: KITTI odometry, paper: "doi:10.1109/CVPR.2012.6248074", url: "https://www.cvlibs.net/datasets/kitti/eval_odometry.php",
+         metrics: [relative_translation_error, relative_rotation_error], scale: cpu,
+         notes: "22 stereo/LiDAR driving sequences (11 with ground truth); translation and rotation drift."}
+      - {name: TUM RGB-D, paper: "doi:10.1109/IROS.2012.6385773", url: "https://cvg.cit.tum.de/data/datasets/rgbd-dataset",
+         metrics: [ate_rmse, rpe], scale: cpu, notes: "Handheld and robot RGB-D sequences with motion-capture ground truth."}
+      - {name: EuRoC MAV, paper: "doi:10.1177/0278364915620033",
+         url: "https://ethz-asl.github.io/datasets/euroc-mav/",
+         metrics: [ate_rmse], scale: cpu, notes: "11 stereo-inertial micro aerial vehicle sequences; the visual-inertial standard."}
+      - {name: TartanAir, paper: "arxiv:2003.14338", url: "https://theairlab.org/tartanair-dataset/",
+         metrics: [ate_rmse], scale: gpu, notes: "Synthetic sequences with hard motion, weather and lighting for visual SLAM."}
+      - {name: Habitat ObjectNav, paper: "arxiv:2006.13171", url: "https://aihabitat.org/challenge/2023/",
+         metrics: [success_rate, spl], scale: gpu,
+         notes: "ObjectNav Revisited defines the task; Habitat challenge episodes on HM3D-Semantics scenes."}
+      - {name: Room-to-Room (R2R), paper: "arxiv:1711.07280", url: "https://bringmeaspoon.org",
+         metrics: [success_rate, spl], scale: gpu, notes: "Vision-and-Language Navigation in Matterport3D buildings."}
+    datasets:
+      - {name: HM3D, paper: "arxiv:2109.08238", url: "https://aihabitat.org/datasets/hm3d/",
+         size: "1,000 building-scale scans", license: "custom (academic, registration)", scale: gpu,
+         notes: "Habitat-Matterport 3D; default scene set for embodied navigation."}
+      - {name: Matterport3D, paper: "arxiv:1709.06158", url: "https://niessner.github.io/Matterport/",
+         size: "90 buildings, 10,800 panoramas", license: "custom (terms of use)", scale: gpu,
+         notes: "RGB-D building scans underlying R2R and earlier navigation benchmarks."}
+      - {name: Replica, paper: "arxiv:1906.05797", url: "https://github.com/facebookresearch/Replica-Dataset",
+         size: "18 indoor scenes", license: "custom (see repository)", scale: gpu,
+         notes: "High-quality indoor reconstructions; standard for neural and Gaussian-splatting SLAM evaluation."}
+      - {name: ScanNet, paper: "arxiv:1702.04405", url: "http://www.scan-net.org",
+         size: "1,513 scans, 2.5M RGB-D views", license: "custom (terms of use)", scale: gpu,
+         notes: "Real indoor RGB-D scans with poses and semantics."}
+      - {name: Newer College, paper: "arxiv:2003.05691", url: "https://ori-drs.github.io/newer-college-dataset/",
+         size: "handheld LiDAR-inertial-camera sequences", license: unknown, scale: cpu,
+         notes: "Handheld LiDAR, inertial and vision with millimetre-accurate ground truth; LiDAR odometry evaluation."}
+    baselines:
+      - {name: ORB-SLAM3, paper: "arxiv:2007.11898", code: "https://github.com/UZ-SLAMLab/ORB_SLAM3", year: 2020,
+         notes: "Feature-based visual, visual-inertial and multi-map SLAM; the classical baseline."}
+      - {name: VINS-Mono, paper: "arxiv:1708.03852", code: "https://github.com/HKUST-Aerial-Robotics/VINS-Mono", year: 2017,
+         notes: "Robust monocular visual-inertial state estimator with loop closure."}
+      - {name: LIO-SAM, paper: "arxiv:2007.00258", code: "https://github.com/TixiaoShan/LIO-SAM", year: 2020,
+         notes: "Tightly-coupled lidar inertial odometry via smoothing and mapping (factor graph)."}
+      - {name: FAST-LIO2, paper: "arxiv:2107.06829", code: "https://github.com/hku-mars/FAST_LIO", year: 2021,
+         notes: "Fast direct LiDAR-inertial odometry with an incremental k-d tree."}
+      - {name: KISS-ICP, paper: "arxiv:2209.15397", code: "https://github.com/PRBonn/kiss-icp", year: 2022,
+         notes: "Point-to-point ICP done right; a strong, parameter-light LiDAR odometry baseline (pip install kiss-icp)."}
+      - {name: DROID-SLAM, paper: "arxiv:2108.10869", code: "https://github.com/princeton-vl/DROID-SLAM", year: 2021,
+         notes: "Deep visual SLAM with recurrent dense bundle adjustment for monocular, stereo and RGB-D cameras."}
+      - {name: SplaTAM, paper: "arxiv:2312.02126", code: "https://github.com/spla-tam/SplaTAM", year: 2023,
+         notes: "Splat, Track and Map 3D Gaussians for dense RGB-D SLAM."}
+      - {name: MASt3R-SLAM, paper: "arxiv:2412.12392", code: "https://github.com/rmurai0610/MASt3R-SLAM", year: 2024,
+         notes: "Real-time dense SLAM built on 3D reconstruction priors from MASt3R."}
+      - {name: DD-PPO, paper: "arxiv:1911.00357", code: "https://github.com/facebookresearch/habitat-lab", year: 2019,
+         notes: "Decentralized distributed PPO; learning near-perfect PointGoal navigators, shipped in habitat-baselines."}
+      - {name: NoMaD, paper: "arxiv:2310.07896", code: "https://github.com/robodhruv/visualnav-transformer", year: 2023,
+         notes: "Goal-masked diffusion policies for navigation and exploration; repo also contains GNM and ViNT."}
+    metrics:
+      - {name: ate_rmse, higher_is_better: false, notes: "absolute trajectory error (RMSE) after trajectory alignment"}
+      - {name: rpe, higher_is_better: false, notes: "relative pose error over fixed time or distance intervals"}
+      - {name: relative_translation_error, higher_is_better: false, notes: "KITTI average translation drift in percent of distance"}
+      - {name: relative_rotation_error, higher_is_better: false, notes: "KITTI average rotation drift in degrees per metre"}
+      - {name: success_rate, higher_is_better: true, notes: "fraction of navigation episodes that stop within the goal radius"}
+      - {name: spl, higher_is_better: true, notes: "success weighted by path length relative to the shortest path"}
+    protocol_notes:
+      - "State the trajectory alignment used for ATE (SE(3), Sim(3) for monocular) and compute it with a standard tool such as evo."
+      - "Report every sequence, including failures or lost tracking, not only averages over the sequences that worked."
+      - "Navigation: use the official validation/test episode splits and report both success rate and SPL."
+      - "State sensor modalities, whether loop closure is enabled, and real-time factor on the stated hardware."
+    quick_study:
+      - {name: "2D pose-graph optimisation with robust kernels",
+         setup: "numpy simulation of a robot driving a 200-pose Manhattan-style loop with odometry noise and 30 loop closures,
+           10-30 percent of them outliers; solve with Gauss-Newton via scipy.sparse using L2, Huber and Cauchy kernels;
+           measure ATE RMSE against ground truth over 20 random worlds.",
+         packages: [numpy, scipy], minutes: 5}
+      - {name: "ICP convergence basin: point-to-point vs point-to-plane",
+         setup: "synthetic 3D point clouds (5k points sampled from boxes and planes) with Gaussian noise and partial overlap;
+           run both ICP variants from initial rotations of 5-60 degrees with a scipy cKDTree; measure the fraction of runs
+           converging within 1 degree / 1 cm and the iterations needed.",
+         packages: [numpy, scipy], minutes: 5}
+      - {name: "Learned vs classical navigation in MiniGrid",
+         setup: "minigrid MiniGrid-FourRooms-v0 with full observability; compare A* on the known grid, a frontier-exploration
+           heuristic under partial observability and a small PPO agent trained for 200k steps; measure success rate and SPL over
+           200 episodes.",
+         packages: [minigrid, gymnasium, stable-baselines3, numpy], minutes: 20}
+  - id: planning-control
+    name: Motion planning and control (MPC, trajectory optimisation)
+    keywords: [motion planning, trajectory optimisation, model predictive control, mpc, mppi, sampling-based planning,
+               ilqr, whole-body control, collision avoidance]
+    simulators:
+      - {name: MuJoCo MPC (MJPC), paper: "arxiv:2212.00541", url: "https://github.com/google-deepmind/mujoco_mpc",
+         license: Apache-2.0, scale: cpu,
+         notes: "Predictive Sampling paper; interactive real-time predictive control with iLQG, gradient descent and sampling planners."}
+      - {name: Drake, url: "https://drake.mit.edu", license: "custom (see repository)", scale: cpu,
+         notes: "Model-based design toolbox: multibody dynamics, mathematical programming and trajectory optimisation."}
+      - {name: PyBullet, url: "https://github.com/bulletphysics/bullet3", license: "custom (see repository)", scale: cpu,
+         notes: "Lightweight Bullet physics Python bindings, widely used for planning and manipulation prototypes."}
+      - {name: OMPL, paper: "doi:10.1109/MRA.2012.2205651", url: "https://ompl.kavrakilab.org", license: "custom (see repository)",
+         scale: cpu, notes: "The Open Motion Planning Library: reference implementations of sampling-based planners."}
+      - {name: Pinocchio, url: "https://github.com/stack-of-tasks/pinocchio", license: BSD-2-Clause, scale: cpu,
+         notes: "Fast rigid-body dynamics and analytical derivatives; backend of Crocoddyl and many MPC stacks."}
+    benchmarks:
+      - {name: MotionBenchMaker, paper: "arxiv:2112.06402", url: "https://github.com/KavrakiLab/motion_bench_maker",
+         metrics: [success_rate, planning_time, path_length], scale: cpu,
+         notes: "Tool to generate and benchmark manipulation motion planning datasets (Panda, Fetch, UR5, Baxter scenes)."}
+      - {name: Motion Policy Networks problems, paper: "arxiv:2210.12209", url: "https://mpinets.github.io",
+         metrics: [success_rate, planning_time], scale: gpu,
+         notes: "Held-out tabletop, cubby and dresser problems for neural motion planners against classical planners."}
+      - {name: OMPL benchmarking / Planner Arena, paper: "doi:10.1109/MRA.2015.2448276", url: "https://ompl.kavrakilab.org/plannerarena.html",
+         metrics: [success_rate, planning_time, path_length], scale: cpu,
+         notes: "Extensible infrastructure for analysing and visualising motion planner benchmark logs."}
+      - {name: safe-control-gym, paper: "arxiv:2109.06325", url: "https://github.com/learnsyslab/safe-control-gym",
+         metrics: [tracking_cost, constraint_violations], scale: cpu,
+         notes: "Cart-pole and quadrotor stabilisation/tracking with constraints for comparing MPC and learning-based control."}
+    datasets:
+      - {name: Motion Policy Networks dataset, paper: "arxiv:2210.12209", url: "https://github.com/NVlabs/motion-policy-networks",
+         size: "3M+ expert trajectories", license: "MIT (repository)", scale: gpu,
+         notes: "Franka Panda trajectories in procedurally generated scenes for training neural planners."}
+      - {name: MotionBenchMaker datasets, paper: "arxiv:2112.06402", url: "https://github.com/KavrakiLab/motion_bench_maker",
+         size: "pre-generated problem sets per robot and scene", license: BSD-3-Clause, scale: cpu,
+         notes: "Planning queries with scene variations, used by VAMP and cuRobo evaluations."}
+      - {name: D4RL Maze2D / AntMaze, paper: "arxiv:2004.07219", url: "https://github.com/Farama-Foundation/D4RL",
+         size: "about 1M transitions per task", license: "CC-BY-4.0 (data), Apache-2.0 (code)", scale: cpu,
+         notes: "Offline navigation trajectories used to evaluate diffusion-based planners (Diffuser)."}
+      - {name: MovingAI grid pathfinding benchmarks, paper: "doi:10.1109/TCIAIG.2012.2197681",
+         url: "https://movingai.com/benchmarks/grids.html", size: "game, city, maze and room grid maps with scenario files",
+         license: unknown, scale: cpu, notes: "Benchmarks for grid-based pathfinding (Sturtevant); standard 2D search test maps."}
+    baselines:
+      - {name: RRT-Connect, paper: "doi:10.1109/ROBOT.2000.844730", code: "https://github.com/ompl/ompl", year: 2000,
+         notes: "Bidirectional rapidly-exploring random trees; the default feasibility planner in OMPL and MoveIt."}
+      - {name: RRT* / PRM*, paper: "arxiv:1105.1186", code: "https://github.com/ompl/ompl", year: 2011,
+         notes: "Sampling-based algorithms for optimal motion planning (Karaman and Frazzoli); asymptotically optimal planners."}
+      - {name: BIT*, paper: "arxiv:1405.5848", code: "https://github.com/ompl/ompl", year: 2015,
+         notes: "Batch Informed Trees: informed sampling with heuristic graph search."}
+      - {name: CHOMP, paper: "doi:10.1109/ROBOT.2009.5152817", year: 2009,
+         notes: "Gradient optimization techniques for efficient motion planning (covariant Hamiltonian optimisation)."}
+      - {name: TrajOpt, paper: "doi:10.1177/0278364914528132", code: "https://github.com/joschu/trajopt", year: 2014,
+         notes: "Motion planning with sequential convex optimization and convex collision checking."}
+      - {name: MPPI, paper: "doi:10.1109/ICRA.2017.7989202", year: 2017,
+         notes: "Information theoretic MPC for model-based reinforcement learning; sampling-based model predictive path integral control."}
+      - {name: iLQG / DDP MPC, paper: "doi:10.1109/IROS.2012.6386025", year: 2012,
+         notes: "Synthesis and stabilization of complex behaviors through online trajectory optimization (Tassa et al.)."}
+      - {name: Predictive Sampling, paper: "arxiv:2212.00541", code: "https://github.com/google-deepmind/mujoco_mpc", year: 2022,
+         notes: "Simple derivative-free shooting baseline for real-time behaviour synthesis with MuJoCo."}
+      - {name: cuRobo, paper: "arxiv:2310.17274", code: "https://github.com/NVlabs/curobo", year: 2023,
+         notes: "Parallelized collision-free minimum-jerk robot motion generation on GPU."}
+      - {name: Diffuser, paper: "arxiv:2205.09991", code: "https://github.com/jannerm/diffuser", year: 2022,
+         notes: "Planning with diffusion for flexible behavior synthesis; trajectory-level generative planner."}
+    metrics:
+      - {name: success_rate, higher_is_better: true, notes: "fraction of planning problems solved collision-free within the time limit"}
+      - {name: planning_time, higher_is_better: false, notes: "wall-clock time to the first (or converged) solution on stated hardware"}
+      - {name: path_length, higher_is_better: false, notes: "joint-space or task-space length of the solution; also jerk/smoothness"}
+      - {name: tracking_cost, higher_is_better: false, notes: "closed-loop accumulated stage cost or tracking RMSE"}
+      - {name: constraint_violations, higher_is_better: false, notes: "number or magnitude of state/input constraint violations"}
+    protocol_notes:
+      - "Sampling-based planners are stochastic: run >= 50 trials per problem and report solve-rate and time distributions."
+      - "Give every planner the same collision checker, time budget and hardware; report CPU and GPU methods separately."
+      - "For MPC report control rate, horizon, model used for prediction versus simulation, and behaviour under model mismatch."
+    quick_study:
+      - {name: "RRT vs RRT* vs PRM on random 2D obstacle fields",
+         setup: "numpy implementation on 50 random maps (unit square, 20-60 circular obstacles); 50 runs per planner per map
+           with a fixed sample budget of 2,000; measure success rate, path length relative to a visibility-graph optimum and
+           time to first solution.",
+         packages: [numpy, scipy, networkx], minutes: 10}
+      - {name: "MPPI vs iLQR on cart-pole swing-up",
+         setup: "analytic cart-pole dynamics in numpy with input limits; iLQR with a 50-step horizon versus MPPI with 64-1024
+           samples and temperature sweep, each run closed loop for 200 steps from 20 initial states, with and without 20 percent
+           mass mismatch; measure accumulated cost and per-step compute time.",
+         packages: [numpy, scipy], minutes: 10}
+      - {name: "Sampling MPC on gymnasium Pendulum with the true model",
+         setup: "gymnasium Pendulum-v1 with a copy of its dynamics as the planner model; compare random shooting, CEM and
+           predictive sampling at horizons 10-40 and 16-256 samples; measure episode return over 20 seeds.",
+         packages: [numpy, gymnasium], minutes: 5}
+  - id: multi-robot
+    name: Multi-robot systems and communication
+    keywords: [multi-robot, swarm, multi-agent path finding, mapf, collaborative perception, v2x, formation control,
+               consensus, communication, collaborative slam, task allocation]
+    simulators:
+      - {name: VMAS, paper: "arxiv:2207.03530", url: "https://github.com/proroklab/VectorizedMultiAgentSimulator",
+         license: GPL-3.0, scale: cpu,
+         notes: "Vectorized Multi-Agent Simulator in PyTorch with multi-robot scenarios and inter-agent communication."}
+      - {name: gym-pybullet-drones, paper: "arxiv:2103.02142", url: "https://github.com/learnsyslab/gym-pybullet-drones",
+         license: MIT, scale: cpu, notes: "Multi-quadcopter PyBullet environments for single and multi-agent control and RL."}
+      - {name: POGEMA, paper: "arxiv:2206.10944", url: "https://github.com/Cognitive-AI-Systems/pogema", license: MIT, scale: cpu,
+         notes: "Partially observable grid environment for multiple agents (decentralised multi-agent path finding)."}
+      - {name: Crazyswarm2, url: "https://github.com/IMRCLab/crazyswarm2", license: MIT, scale: cpu,
+         notes: "ROS 2 stack and simulation for large Crazyflie nano-quadcopter swarms."}
+      - {name: Robotarium, paper: "arxiv:1604.00640", url: "https://www.robotarium.gatech.edu", license: unknown, scale: cpu,
+         notes: "Remotely accessible swarm robotics testbed with a Python/MATLAB simulator for the same API."}
+    benchmarks:
+      - {name: MAPF benchmark (MovingAI), paper: "arxiv:1906.08291", url: "https://movingai.com/benchmarks/mapf.html",
+         metrics: [success_rate, sum_of_costs, runtime], scale: cpu,
+         notes: "Multi-agent pathfinding definitions, variants and benchmarks: grid maps with standard scenario files."}
+      - {name: POGEMA benchmark, paper: "arxiv:2407.14931", url: "https://github.com/Cognitive-AI-Systems/pogema-benchmark",
+         metrics: [success_rate, sum_of_costs, throughput], scale: gpu,
+         notes: "Benchmark platform comparing learning, hybrid and search-based cooperative multi-agent pathfinding."}
+      - {name: League of Robot Runners, url: "https://www.leagueofrobotrunners.org",
+         metrics: [throughput], scale: cpu, notes: "Competition on lifelong multi-robot path planning with a common simulator."}
+      - {name: OPV2V, paper: "arxiv:2109.07644", url: "https://mobility-lab.seas.ucla.edu/opv2v/",
+         metrics: [ap_iou, comm_bytes], scale: gpu,
+         notes: "Open benchmark dataset and fusion pipeline for vehicle-to-vehicle perception (CARLA + OpenCDA)."}
+      - {name: DAIR-V2X, paper: "arxiv:2204.05575", url: "https://github.com/AIR-THU/DAIR-V2X",
+         metrics: [ap_iou, comm_bytes], scale: gpu,
+         notes: "Real-world vehicle-infrastructure cooperative 3D object detection dataset."}
+      - {name: VMAS / BenchMARL multi-robot tasks, paper: "arxiv:2312.01472", url: "https://github.com/facebookresearch/BenchMARL",
+         metrics: [episode_return], scale: cpu,
+         notes: "BenchMARL standardises multi-agent RL comparisons on VMAS navigation, transport and flocking scenarios."}
+    datasets:
+      - {name: OPV2V, paper: "arxiv:2109.07644", url: "https://mobility-lab.seas.ucla.edu/opv2v/",
+         size: "70+ simulated scenes, 11k+ frames", license: unknown, scale: gpu,
+         notes: "Multi-vehicle LiDAR and camera data with 3D boxes for cooperative perception."}
+      - {name: DAIR-V2X, paper: "arxiv:2204.05575", url: "https://github.com/AIR-THU/DAIR-V2X",
+         size: "71k LiDAR and camera frames", license: "custom (data by registration; code Apache-2.0)", scale: gpu,
+         notes: "Vehicle and roadside sensor data from real intersections."}
+      - {name: S3E, paper: "arxiv:2210.13723", url: "https://github.com/PengYu-Team/S3E",
+         size: "multi-robot LiDAR, camera, IMU and UWB sequences", license: unknown, scale: gpu,
+         notes: "Multi-robot multimodal dataset for collaborative SLAM."}
+      - {name: MovingAI MAPF maps and scenarios, paper: "arxiv:1906.08291", url: "https://movingai.com/benchmarks/mapf.html",
+         size: "grid maps with random and even scenario files", license: unknown, scale: cpu,
+         notes: "City, game, maze, room, warehouse and random maps from the multi-agent pathfinding benchmark paper."}
+    baselines:
+      - {name: CBS, paper: "doi:10.1016/j.artint.2014.11.006", year: 2015,
+         notes: "Conflict-based search for optimal multi-agent pathfinding; reference optimal solver."}
+      - {name: EECBS, paper: "arxiv:2010.01367", code: "https://github.com/Jiaoyang-Li/EECBS", year: 2021,
+         notes: "Bounded-suboptimal search for multi-agent path finding (explicit estimation CBS)."}
+      - {name: LaCAM, paper: "arxiv:2211.13432", code: "https://github.com/Kei18/lacam", year: 2023,
+         notes: "Search-based algorithm for quick multi-agent pathfinding; scales to thousands of agents."}
+      - {name: ORCA, paper: "doi:10.1007/978-3-642-19457-3_1", url: "https://gamma.cs.unc.edu/RVO2/", year: 2011,
+         notes: "Reciprocal n-body collision avoidance; decentralised velocity-obstacle baseline (RVO2 library)."}
+      - {name: PRIMAL, paper: "arxiv:1809.03531", code: "https://github.com/gsartoretti/PRIMAL", year: 2019,
+         notes: "Pathfinding via reinforcement and imitation multi-agent learning; decentralised learned MAPF."}
+      - {name: GNN decentralised path planning, paper: "arxiv:1912.06095", year: 2020,
+         code: "https://github.com/proroklab/gnn_pathplanning",
+         notes: "Graph neural networks for decentralized multi-robot path planning with learned communication."}
+      - {name: Where2comm, paper: "arxiv:2209.12836", code: "https://github.com/MediaBrain-SJTU/where2comm", year: 2022,
+         notes: "Communication-efficient collaborative perception via spatial confidence maps."}
+      - {name: V2VNet, paper: "arxiv:2008.07519", year: 2020,
+         notes: "Vehicle-to-vehicle communication for joint perception and prediction; intermediate feature fusion baseline."}
+      - {name: Swarm-SLAM, paper: "arxiv:2301.06230", code: "https://github.com/MISTLab/Swarm-SLAM", year: 2023,
+         notes: "Sparse decentralized collaborative SLAM framework for multi-robot systems."}
+      - {name: Kimera-Multi, paper: "arxiv:2106.14386", code: "https://github.com/MIT-SPARK/Kimera-Multi", year: 2021,
+         notes: "Robust, distributed, dense metric-semantic SLAM for multi-robot systems."}
+    metrics:
+      - {name: success_rate, higher_is_better: true, notes: "fraction of instances solved within the time limit (MAPF) or completed"}
+      - {name: sum_of_costs, higher_is_better: false, notes: "total path cost over agents; makespan is the companion metric"}
+      - {name: throughput, higher_is_better: true, notes: "tasks completed per time step in lifelong settings"}
+      - {name: runtime, higher_is_better: false, notes: "planning time per instance on stated hardware"}
+      - {name: ap_iou, higher_is_better: true, notes: "average precision of 3D detection at IoU 0.5 / 0.7 for collaborative perception"}
+      - {name: comm_bytes, higher_is_better: false, notes: "communication volume per frame or message, usually on a log scale"}
+      - {name: episode_return, higher_is_better: true, notes: "mean team return in multi-robot RL scenarios"}
+    protocol_notes:
+      - "Scale the number of agents and report success rate against agent count on the standard maps and scenario files."
+      - "Communication studies must report bandwidth (bytes per message or frame) and behaviour under delay, loss or pose noise."
+      - "Separate centralised planners from decentralised or learned ones and state what each agent observes."
+      - "Collaborative SLAM: report per-robot and merged-map ATE and the data exchanged between robots."
+    quick_study:
+      - {name: "CBS vs prioritised planning on random grids",
+         setup: "numpy/networkx implementation of space-time A*, prioritised planning and conflict-based search on 32x32 grids
+           with 20 percent obstacles and 4-20 agents, 25 random instances per agent count, 30 s limit; measure success rate,
+           sum of costs and runtime.",
+         packages: [numpy, networkx], minutes: 15}
+      - {name: "Consensus under packet loss and delay",
+         setup: "numpy simulation of average consensus and rendezvous for 20-100 agents on random geometric graphs (networkx),
+           with Bernoulli packet loss 0-60 percent and 0-5 step delays; measure convergence time and final disagreement for
+           fixed versus Metropolis weights.",
+         packages: [numpy, networkx], minutes: 5}
+      - {name: "Communication ablation in VMAS navigation",
+         setup: "VMAS navigation or balance scenario with 3-4 agents and 32 vectorised environments on CPU; train a shared-parameter
+           PPO policy with and without a mean-pooled message channel (torch) for about 300k frames, 3 seeds; measure mean
+           episode return and collisions.",
+         packages: [vmas, torch, numpy], minutes: 25}

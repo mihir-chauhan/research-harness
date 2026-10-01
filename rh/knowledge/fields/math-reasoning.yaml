@@ -1,0 +1,477 @@
+field: math-reasoning
+title: Mathematical and algorithmic reasoning (theorem proving, math benchmarks, algorithmic generalisation, neural solvers)
+summary: >
+  This field studies machine reasoning where correctness is checkable: formal theorem proving in proof assistants
+  (Lean, Isabelle, Coq), mathematical problem solving by language models, learning to execute algorithms and
+  synthesise programs with out-of-distribution generalisation, and neural solvers for combinatorial problems such as
+  routing and satisfiability. Evaluation is by verified success under a stated compute or sample budget (proofs
+  accepted by the kernel, exact-match answers, optimality gap to a classical solver), with close attention to
+  benchmark contamination and to size or distribution shift between training and test.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: JAR, full: Journal of Automated Reasoning, template: journal}
+  - {name: Nature, full: Nature, template: journal}
+  - {name: TMLR, full: Transactions on Machine Learning Research, template: journal}
+keywords: [theorem proving, lean, isabelle, formal verification, autoformalization, proof search, math benchmark, mathematical reasoning,
+           word problems, olympiad, algorithmic reasoning, clrs, length generalization, program synthesis, neural combinatorial
+           optimization, tsp, vehicle routing, sat]
+subfields:
+  - id: automated-theorem-proving
+    name: Neural and LLM-based formal theorem proving
+    keywords: [lean 4, mathlib, isabelle, coq, tactic prediction, proof search, whole-proof generation, autoformalization, minif2f,
+               premise selection]
+    simulators:
+      - {name: Lean 4, paper: "doi:10.1007/978-3-030-79876-5_37", url: "https://lean-lang.org", license: Apache-2.0, scale: cpu,
+         notes: "The Lean 4 theorem prover and programming language; the proof checker used by most current benchmarks."}
+      - {name: Mathlib, paper: "arxiv:1910.09336", url: "https://github.com/leanprover-community/mathlib4", license: Apache-2.0, scale: cpu,
+         notes: "The Lean mathematical library; source of training data and premises. Building it needs several GB of cached artefacts."}
+      - {name: LeanDojo, paper: "arxiv:2306.15626", url: "https://github.com/lean-dojo/LeanDojo", license: MIT, scale: cpu,
+         notes: "LeanDojo: theorem proving with retrieval-augmented language models; programmatic interaction with Lean and data extraction."}
+      - {name: Pantograph, paper: "arxiv:2410.16429", url: "https://github.com/stanford-centaur/PyPantograph", license: Apache-2.0, scale: cpu,
+         notes: "Pantograph: a machine-to-machine interaction interface for advanced theorem proving, high level reasoning, and data extraction in Lean 4."}
+      - {name: Lean REPL, url: "https://github.com/leanprover-community/repl", license: Apache-2.0, scale: cpu,
+         notes: "Simple JSON read-eval-print loop for Lean 4, used for whole-proof verification at scale."}
+      - {name: Isabelle, url: "https://isabelle.in.tum.de", license: "BSD-style (mixed open-source licences)", scale: cpu,
+         notes: "Isabelle/HOL proof assistant with Sledgehammer automation; used through PISA-style interfaces in Thor and Draft-Sketch-Prove."}
+      - {name: Rocq (Coq), url: "https://rocq-prover.org", license: LGPL-2.1, scale: cpu,
+         notes: "Rocq prover (formerly Coq); environment of CoqGym and related work."}
+    benchmarks:
+      - {name: miniF2F, paper: "arxiv:2109.00110", url: "https://github.com/openai/miniF2F",
+         metrics: [pass_rate], scale: gpu,
+         notes: "miniF2F: a cross-system benchmark for formal olympiad-level mathematics; 244 validation + 244 test statements (Lean 4 ports are
+           maintained by several groups)."}
+      - {name: ProofNet, paper: "arxiv:2302.12433", url: "https://github.com/zhangir-azerbayev/ProofNet",
+         metrics: [pass_rate, autoformalization_accuracy], scale: gpu,
+         notes: "ProofNet: autoformalizing and formally proving undergraduate-level mathematics (371 textbook problems)."}
+      - {name: PutnamBench, paper: "arxiv:2407.11214", url: "https://github.com/trishullab/PutnamBench",
+         metrics: [problems_solved], scale: cluster,
+         notes: "PutnamBench: evaluating neural theorem-provers on the Putnam mathematical competition (Lean 4, Isabelle, Coq formalisations)."}
+      - {name: LeanDojo Benchmark, paper: "arxiv:2306.15626", url: "https://github.com/lean-dojo/LeanDojo",
+         metrics: [pass_rate], scale: gpu,
+         notes: "Mathlib theorems with a 'novel premises' split that tests generalisation to unseen lemmas."}
+      - {name: miniCTX, paper: "arxiv:2408.03350", url: "https://github.com/cmu-l3/minictx-eval",
+         metrics: [pass_rate], scale: gpu,
+         notes: "miniCTX: neural theorem proving with (long-)contexts; theorems from real projects that depend on new definitions."}
+      - {name: FormalMATH, paper: "arxiv:2505.02735", url: "https://github.com/Sphere-AI-Lab/FormalMATH-Bench",
+         metrics: [pass_rate], scale: cluster,
+         notes: "FormalMATH: benchmarking formal mathematical reasoning of large language models (5,560 Lean 4 statements across domains)."}
+      - {name: CombiBench, paper: "arxiv:2505.03171", url: "https://github.com/MoonshotAI/CombiBench",
+         metrics: [pass_rate], scale: gpu,
+         notes: "CombiBench: benchmarking LLM capability for combinatorial mathematics (100 formalised combinatorics problems)."}
+      - {name: CoqGym, paper: "arxiv:1905.09381", url: "https://github.com/princeton-vl/CoqGym",
+         metrics: [pass_rate], scale: gpu,
+         notes: "Learning to prove theorems via interacting with proof assistants; 71k human-written Coq proofs from 123 projects."}
+    datasets:
+      - {name: Mathlib proofs (LeanDojo extraction), paper: "arxiv:2306.15626", url: "https://github.com/lean-dojo/LeanDojo",
+         size: "about 100k theorems with tactic states and premises", license: unknown, scale: gpu,
+         notes: "Supervised (state, tactic, premise) data extracted from the Lean mathematical library."}
+      - {name: Lean Workbook, paper: "arxiv:2406.03847", url: "https://github.com/InternLM/InternLM-Math",
+         size: "about 57k autoformalised problems", license: unknown, scale: gpu,
+         notes: "Lean Workbook: a large-scale Lean problem set formalized from natural language math problems."}
+      - {name: Isabelle Archive of Formal Proofs, url: "https://www.isa-afp.org", size: "hundreds of entries, millions of lines of proof",
+         license: unknown, scale: gpu,
+         notes: "Source corpus for PISA-style Isabelle datasets."}
+      - {name: miniF2F statements, paper: "arxiv:2109.00110", url: "https://github.com/openai/miniF2F",
+         size: "488 problems", license: unknown, scale: cpu,
+         notes: "Statements only; known mis-formalisations exist, so state which corrected version is used."}
+    baselines:
+      - {name: GPT-f, paper: "arxiv:2009.03393", year: 2020,
+         notes: "Generative language modeling for automated theorem proving; tactic generation with best-first search."}
+      - {name: HyperTree Proof Search, paper: "arxiv:2205.11491", year: 2022,
+         notes: "HyperTree proof search for neural theorem proving (AlphaZero-style search with online training)."}
+      - {name: ReProver, paper: "arxiv:2306.15626", code: "https://github.com/lean-dojo/ReProver", year: 2023,
+         notes: "Retrieval-augmented tactic generator from LeanDojo; small enough to train on one GPU."}
+      - {name: Draft-Sketch-Prove, paper: "arxiv:2210.12283", code: "https://github.com/albertqjiang/draft_sketch_prove", year: 2022,
+         notes: "Draft, sketch, and prove: guiding formal theorem provers with informal proofs (LLM sketch + Sledgehammer)."}
+      - {name: DeepSeek-Prover-V1.5, paper: "arxiv:2408.08152", code: "https://github.com/deepseek-ai/DeepSeek-Prover-V1.5", year: 2024,
+         notes: "DeepSeek-Prover-V1.5: harnessing proof assistant feedback for reinforcement learning and Monte-Carlo tree search."}
+      - {name: DeepSeek-Prover-V2, paper: "arxiv:2504.21801", code: "https://github.com/deepseek-ai/DeepSeek-Prover-V2", year: 2025,
+         notes: "DeepSeek-Prover-V2: advancing formal mathematical reasoning via reinforcement learning for subgoal decomposition; open weights."}
+      - {name: Goedel-Prover, paper: "arxiv:2502.07640", code: "https://github.com/Goedel-LM/Goedel-Prover", year: 2025,
+         notes: "Goedel-Prover: a frontier model for open-source automated theorem proving (expert iteration on autoformalised data)."}
+      - {name: Kimina-Prover, paper: "arxiv:2504.11354", code: "https://github.com/MoonshotAI/Kimina-Prover-Preview", year: 2025,
+         notes: "Kimina-Prover Preview: towards large formal reasoning models with reinforcement learning."}
+      - {name: AlphaGeometry, paper: "doi:10.1038/s41586-023-06747-5", code: "https://github.com/google-deepmind/alphageometry", year: 2024,
+         notes: "Solving olympiad geometry without human demonstrations (neuro-symbolic: language model + deduction engine)."}
+      - {name: Lean automation (Aesop), url: "https://github.com/leanprover-community/aesop", year: 2023,
+         notes: "White-box proof search tactic for Lean 4; with simp / omega / linarith it is the non-neural baseline for easy goals."}
+    metrics:
+      - {name: pass_rate, higher_is_better: true, notes: "fraction of theorems proved within a stated budget (number of whole-proof samples or search
+           expansions x time)"}
+      - {name: problems_solved, higher_is_better: true, notes: "absolute count of solved problems (PutnamBench leaderboard convention)"}
+      - {name: autoformalization_accuracy, higher_is_better: true, notes: "fraction of informal statements formalised correctly, judged by type-check
+           plus human or back-translation review"}
+      - {name: search_budget, higher_is_better: false, notes: "samples / model calls / wall-clock per theorem needed to reach the reported pass rate"}
+    protocol_notes:
+      - "Always state the budget (e.g. pass@32 versus pass@8192, or search expansions and timeout); results at different budgets are not comparable."
+      - "Fix the Lean and Mathlib versions; proofs break across versions and automation strength changes."
+      - "Verify proofs with the kernel and reject sorry / admitted goals and axioms beyond the standard ones."
+      - "miniF2F has leaked into training corpora and contains formalisation errors; add newer or held-out benchmarks (PutnamBench, miniCTX)."
+      - "Separate gains from the model, the search procedure and symbolic automation (ablate each)."
+    quick_study:
+      - name: Tactic-prediction on a synthetic arithmetic / propositional logic prover
+        setup: >-
+          Implement a tiny sequent-calculus prover for propositional logic in Python (rules as tactics) and generate 20k
+          random provable sequents with proofs. Train a small transformer or MLP policy to pick the next rule; compare
+          best-first search guided by the policy against breadth-first and a hand-written heuristic on proofs found
+          within 100 expansions, for formulas larger than those in training.
+        packages: [numpy, torch, sympy]
+        minutes: 15
+      - name: Premise selection as retrieval
+        setup: >-
+          From a dump of a few thousand Lean / Isabelle lemma statements (or SymPy-generated algebraic identities with
+          dependency structure), build (goal, used-premise) pairs. Compare TF-IDF, BM25 and a small trained bi-encoder on
+          recall@10 for held-out goals, with a split that holds out whole files.
+        packages: [numpy, scikit-learn, rank-bm25, torch]
+        minutes: 12
+      - name: Whole-proof sampling versus stepwise search under equal budget
+        setup: >-
+          In the synthetic prover, train one sequence model to emit whole proofs and one to emit single steps. Under an
+          equal budget of model calls, compare pass@k sampling of whole proofs with stepwise best-first search and report
+          pass rate versus budget curves by proof length.
+        packages: [numpy, torch]
+        minutes: 15
+
+  - id: math-llm-benchmarks
+    name: Mathematical reasoning benchmarks for language models
+    keywords: [gsm8k, math dataset, frontiermath, olympiad, word problems, chain of thought, program-aided reasoning, contamination,
+               answer verification]
+    simulators:
+      - {name: SymPy, url: "https://www.sympy.org", license: BSD-3-Clause, scale: cpu,
+         notes: "Computer algebra used to generate templated problems and to check answer equivalence."}
+      - {name: lm-evaluation-harness, url: "https://github.com/EleutherAI/lm-evaluation-harness", license: MIT, scale: gpu,
+         notes: "Standard evaluation harness with GSM8K, MATH and other task configurations."}
+    benchmarks:
+      - {name: GSM8K, paper: "arxiv:2110.14168", url: "https://github.com/openai/grade-school-math",
+         metrics: [accuracy], scale: gpu,
+         notes: "Training verifiers to solve math word problems; 8.5k grade-school problems, now saturated and contaminated."}
+      - {name: MATH, paper: "arxiv:2103.03874", url: "https://github.com/hendrycks/math",
+         metrics: [accuracy], scale: gpu,
+         notes: "Measuring mathematical problem solving with the MATH dataset; 12.5k competition problems in 7 subjects and 5 levels."}
+      - {name: GSM-Symbolic, paper: "arxiv:2410.05229", url: "https://github.com/apple-aiml-research/ml-gsm-symbolic",
+         metrics: [accuracy, robustness_gap], scale: gpu,
+         notes: "GSM-Symbolic: understanding the limitations of mathematical reasoning in large language models; templated variants and
+           irrelevant-clause perturbations."}
+      - {name: GSM1k, paper: "arxiv:2405.00332",
+         metrics: [accuracy, robustness_gap], scale: gpu,
+         notes: "A careful examination of large language model performance on grade school arithmetic; fresh human-written test set measuring
+           overfitting to GSM8K."}
+      - {name: FrontierMath, paper: "arxiv:2411.04872", url: "https://epoch.ai/frontiermath",
+         metrics: [accuracy], scale: gpu,
+         notes: "FrontierMath: a benchmark for evaluating advanced mathematical reasoning in AI; unpublished research-level problems, mostly private."}
+      - {name: MathArena, paper: "arxiv:2505.23281", url: "https://matharena.ai",
+         metrics: [accuracy], scale: gpu,
+         notes: "MathArena: evaluating LLMs on uncontaminated math competitions (newly released contests, including proof grading)."}
+      - {name: Omni-MATH, paper: "arxiv:2410.07985", url: "https://github.com/KbsdJames/Omni-MATH",
+         metrics: [accuracy], scale: gpu,
+         notes: "Omni-MATH: a universal olympiad level mathematic benchmark for large language models (4.4k problems)."}
+      - {name: MathVista, paper: "arxiv:2310.02255", url: "https://mathvista.github.io",
+         metrics: [accuracy], scale: gpu,
+         notes: "MathVista: evaluating mathematical reasoning of foundation models in visual contexts."}
+      - {name: TheoremQA, paper: "arxiv:2305.12524", url: "https://github.com/TIGER-AI-Lab/TheoremQA",
+         metrics: [accuracy], scale: gpu,
+         notes: "TheoremQA: a theorem-driven question answering dataset (800 university-level questions)."}
+      - {name: SVAMP, paper: "arxiv:2103.07191", url: "https://github.com/arkilpatel/SVAMP",
+         metrics: [accuracy], scale: cpu,
+         notes: "Are NLP models really able to solve simple math word problems? Perturbed one-unknown problems exposing shallow heuristics."}
+    datasets:
+      - {name: GSM8K data, paper: "arxiv:2110.14168", url: "https://github.com/openai/grade-school-math",
+         size: "7,473 train / 1,319 test problems", license: unknown, scale: cpu,
+         notes: "Released with 'Training verifiers to solve math word problems'; includes worked solutions with calculator annotations."}
+      - {name: MATH data, paper: "arxiv:2103.03874", url: "https://github.com/hendrycks/math",
+         size: "7,500 train / 5,000 test problems", license: MIT, scale: cpu,
+         notes: "Step-by-step LaTeX solutions; a 500-problem test subset is commonly used."}
+      - {name: AQuA-RAT, paper: "arxiv:1705.04146", url: "https://github.com/google-deepmind/AQuA",
+         size: "about 100k multiple-choice algebra problems with rationales", license: Apache-2.0, scale: cpu,
+         notes: "Program induction by rationale generation: learning to solve and explain algebraic word problems."}
+      - {name: DeepMind Mathematics dataset, paper: "arxiv:1904.01557", url: "https://github.com/google-deepmind/mathematics_dataset",
+         size: "generated on demand; 2M examples per module in the released version", license: Apache-2.0, scale: cpu,
+         notes: "Analysing mathematical reasoning abilities of neural models; synthetic generator with interpolation and extrapolation tests."}
+    baselines:
+      - {name: Chain-of-thought prompting, paper: "arxiv:2201.11903", year: 2022,
+         notes: "Chain-of-thought prompting elicits reasoning in large language models; few-shot worked examples."}
+      - {name: Zero-shot chain of thought, paper: "arxiv:2205.11916", year: 2022,
+         notes: "Large language models are zero-shot reasoners ('let's think step by step')."}
+      - {name: Self-consistency, paper: "arxiv:2203.11171", year: 2022,
+         notes: "Self-consistency improves chain of thought reasoning in language models (majority vote over samples)."}
+      - {name: Program-aided language models, paper: "arxiv:2211.10435", code: "https://github.com/reasoning-machines/pal", year: 2022,
+         notes: "PAL: program-aided language models; the model writes Python and an interpreter computes the answer."}
+      - {name: Program of Thoughts, paper: "arxiv:2211.12588", code: "https://github.com/TIGER-AI-Lab/Program-of-Thoughts", year: 2022,
+         notes: "Program of thoughts prompting: disentangling computation from reasoning for numerical reasoning tasks."}
+      - {name: Minerva, paper: "arxiv:2206.14858", year: 2022,
+         notes: "Solving quantitative reasoning problems with language models (math-pretrained model)."}
+      - {name: Llemma, paper: "arxiv:2310.10631", code: "https://github.com/EleutherAI/math-lm", year: 2023,
+         notes: "Llemma: an open language model for mathematics (Code Llama further trained on Proof-Pile-2)."}
+      - {name: ToRA, paper: "arxiv:2309.17452", code: "https://github.com/microsoft/ToRA", year: 2023,
+         notes: "ToRA: a tool-integrated reasoning agent for mathematical problem solving."}
+      - {name: Qwen2.5-Math, paper: "arxiv:2409.12122", code: "https://github.com/QwenLM/Qwen2.5-Math", year: 2024,
+         notes: "Qwen2.5-Math technical report: toward mathematical expert model via self-improvement; open math-specialised models."}
+      - {name: DeepSeek-R1, paper: "arxiv:2501.12948", code: "https://github.com/deepseek-ai/DeepSeek-R1", year: 2025,
+         notes: "DeepSeek-R1: incentivizing reasoning capability in LLMs via reinforcement learning; open-weight reasoning model used as a strong reference."}
+    metrics:
+      - {name: accuracy, higher_is_better: true, notes: "final-answer accuracy with symbolic / numeric equivalence checking, not string match"}
+      - {name: robustness_gap, higher_is_better: false, notes: "accuracy drop between the original set and perturbed or freshly written variants"}
+      - {name: consistency, higher_is_better: true, notes: "agreement across paraphrases, number changes or repeated sampling"}
+      - {name: proof_score, higher_is_better: true, notes: "rubric-graded score for written proofs (human graders or validated LLM judges)"}
+    protocol_notes:
+      - "State model version and date, prompt, few-shot examples, temperature, number of samples and any tool access (code execution changes the task)."
+      - "Check answers by mathematical equivalence (SymPy / numeric tolerance); report the checker and its failure modes."
+      - "Public benchmarks are in training data; add contamination controls (post-cutoff problems, perturbed variants such as GSM-Symbolic)."
+      - "Report confidence intervals; test sets of a few hundred problems give several points of sampling error."
+      - "Final-answer accuracy does not measure proof quality; proof-based tasks need rubric grading or formal verification."
+    quick_study:
+      - name: Templated word problems with perturbations for a small model
+        setup: >-
+          Write 30 arithmetic word-problem templates with SymPy-checked answers and generate 1000 instances varying names,
+          numbers and an irrelevant clause (GSM-Symbolic style). Evaluate flan-t5-base or another small open model on
+          CPU with direct-answer versus program-generation prompting; report accuracy and the drop under each perturbation.
+        packages: [sympy, transformers, torch, numpy]
+        minutes: 20
+      - name: Arithmetic generalisation of a tiny transformer
+        setup: >-
+          Train a 2-layer transformer from scratch on addition and multiplication of up to 5-digit numbers written as
+          character strings; test on 6 to 8 digits. Compare plain, reversed-digit and scratchpad output formats and
+          report exact-match accuracy in and out of distribution.
+        packages: [numpy, torch]
+        minutes: 15
+      - name: Symbolic verifier in the loop
+        setup: >-
+          Generate 2000 symbolic problems (derivatives, simplification, linear systems) with SymPy. Train a small
+          seq2seq model on 1500, sample k candidates per test problem and filter them with a SymPy check
+          (differentiate back, substitute). Report accuracy of top-1 versus verified-any-of-k for k = 1, 5, 20.
+        packages: [sympy, numpy, torch]
+        minutes: 15
+
+  - id: algorithmic-reasoning
+    name: Algorithmic reasoning, length generalisation and program synthesis
+    keywords: [clrs, neural algorithmic reasoning, length generalization, out-of-distribution, program synthesis, arc, grokking,
+               scratchpad, code generation, algorithm discovery]
+    simulators:
+      - {name: CLRS benchmark generators, paper: "arxiv:2205.15659", url: "https://github.com/google-deepmind/clrs", license: Apache-2.0, scale: cpu,
+         notes: "The CLRS algorithmic reasoning benchmark: samplers that produce inputs, hints (execution traces) and outputs for 30 classical
+           algorithms at any size."}
+      - {name: SALSA-CLRS, paper: "arxiv:2309.12253", url: "https://github.com/jkminder/SALSA-CLRS", license: unknown, scale: cpu,
+         notes: "SALSA-CLRS: a sparse and scalable benchmark for algorithmic reasoning (PyG-based, large sparse graphs)."}
+      - {name: ARC-AGI task format, paper: "arxiv:1911.01547", url: "https://github.com/fchollet/ARC-AGI", license: Apache-2.0, scale: cpu,
+         notes: "Abstraction and reasoning corpus from 'On the measure of intelligence'; JSON grid tasks with a simple evaluation rule."}
+    benchmarks:
+      - {name: CLRS-30, paper: "arxiv:2205.15659", url: "https://github.com/google-deepmind/clrs",
+         metrics: [ood_accuracy], scale: gpu,
+         notes: "Train on size-16 inputs, test on size 64; sorting, searching, graph, string and geometry algorithms."}
+      - {name: CLRS-Text, paper: "arxiv:2406.04229", url: "https://github.com/google-deepmind/clrs",
+         metrics: [exact_match], scale: gpu,
+         notes: "The CLRS-Text algorithmic reasoning language benchmark; textual traces for evaluating language models."}
+      - {name: ARC-AGI, paper: "arxiv:1911.01547", url: "https://arcprize.org",
+         metrics: [task_accuracy], scale: gpu,
+         notes: "Few-shot grid tasks from 'On the measure of intelligence'; ARC Prize runs the public competition with a private test set."}
+      - {name: ARC-AGI-2, paper: "arxiv:2505.11831", url: "https://github.com/arcprize/ARC-AGI-2",
+         metrics: [task_accuracy], scale: gpu,
+         notes: "ARC-AGI-2: a new challenge for frontier AI reasoning systems."}
+      - {name: Chomsky-hierarchy tasks, paper: "arxiv:2207.02098", url: "https://github.com/google-deepmind/neural_networks_chomsky_hierarchy",
+         metrics: [ood_accuracy], scale: cpu,
+         notes: "Neural networks and the Chomsky hierarchy: 15 sequence tasks graded by formal-language class, tested on longer inputs."}
+      - {name: HumanEval, paper: "arxiv:2107.03374", url: "https://github.com/openai/human-eval",
+         metrics: [pass_at_k], scale: gpu,
+         notes: "Evaluating large language models trained on code; 164 hand-written programming problems with unit tests."}
+      - {name: MBPP, paper: "arxiv:2108.07732", url: "https://github.com/google-research/google-research/tree/master/mbpp",
+         metrics: [pass_at_k], scale: gpu,
+         notes: "Program synthesis with large language models; 974 crowd-sourced basic Python problems."}
+      - {name: LiveCodeBench, paper: "arxiv:2403.07974", url: "https://livecodebench.github.io",
+         metrics: [pass_at_k], scale: gpu,
+         notes: "LiveCodeBench: holistic and contamination free evaluation of large language models for code (time-stamped contest problems)."}
+    datasets:
+      - {name: CLRS-30 trajectories, paper: "arxiv:2205.15659", url: "https://github.com/google-deepmind/clrs",
+         size: "1000 training trajectories per algorithm by default; unlimited on-the-fly sampling", license: Apache-2.0, scale: cpu,
+         notes: "Regenerate at other sizes to study size extrapolation."}
+      - {name: ARC-AGI tasks, paper: "arxiv:1911.01547", url: "https://github.com/fchollet/ARC-AGI",
+         size: "400 training + 400 public evaluation tasks", license: Apache-2.0, scale: cpu,
+         notes: "Corpus from 'On the measure of intelligence'; each task has a few demonstration pairs and one or more test inputs."}
+      - {name: APPS, paper: "arxiv:2105.09938", url: "https://github.com/hendrycks/apps",
+         size: "10,000 programming problems with tests", license: MIT, scale: gpu,
+         notes: "Measuring coding challenge competence with APPS; introductory to competition difficulty."}
+      - {name: Modular arithmetic (grokking) tables, paper: "arxiv:2201.02177",
+         size: "p^2 equations for a prime modulus p (e.g. 9,409 for p = 97)", license: "not applicable (generated)", scale: cpu,
+         notes: "Grokking: generalization beyond overfitting on small algorithmic datasets; generated in a few lines of code."}
+    baselines:
+      - {name: Triplet-GMPNN, paper: "arxiv:2209.11142", code: "https://github.com/google-deepmind/clrs", year: 2022,
+         notes: "A generalist neural algorithmic learner; the reference CLRS-30 processor with triplet reasoning and gating."}
+      - {name: Pointer Graph Networks, paper: "arxiv:2006.06380", code: "https://github.com/google-deepmind/clrs", year: 2020,
+         notes: "Pointer graph networks; a standard CLRS baseline processor."}
+      - {name: Neural execution of graph algorithms, paper: "arxiv:1910.10593", year: 2019,
+         notes: "Step-wise supervised imitation of BFS, Bellman-Ford and Prim with message passing (max aggregation aligns with dynamic programming)."}
+      - {name: Relational Transformer, paper: "arxiv:2210.05062", year: 2022,
+         notes: "Relational attention: generalizing transformers for graph-structured tasks; transformer baseline on CLRS."}
+      - {name: TransNAR, paper: "arxiv:2406.09308", year: 2024,
+         notes: "Transformers meet neural algorithmic reasoners: cross-attention from a language model to a pretrained GNN reasoner."}
+      - {name: Universal Transformer, paper: "arxiv:1807.03819", year: 2018,
+         notes: "Universal transformers: weight-shared, adaptive-depth transformer for algorithmic tasks."}
+      - {name: Abacus embeddings, paper: "arxiv:2405.17399", code: "https://github.com/mcleish7/arithmetic", year: 2024,
+         notes: "Transformers can do arithmetic with the right embeddings; positional scheme enabling length generalisation in addition."}
+      - {name: RASP-L analysis, paper: "arxiv:2310.16028", year: 2023,
+         notes: "What algorithms can transformers learn? A study in length generalization; predicts which tasks length-generalise."}
+      - {name: DreamCoder, paper: "arxiv:2006.08381", code: "https://github.com/ellisk42/ec", year: 2020,
+         notes: "DreamCoder: growing generalizable, interpretable knowledge with wake-sleep Bayesian program learning."}
+      - {name: FunSearch, paper: "doi:10.1038/s41586-023-06924-6", code: "https://github.com/google-deepmind/funsearch", year: 2023,
+         notes: "Mathematical discoveries from program search with large language models (LLM-driven evolutionary program search)."}
+    metrics:
+      - {name: ood_accuracy, higher_is_better: true, notes: "accuracy on inputs larger / longer than any seen in training (per algorithm, then averaged)"}
+      - {name: exact_match, higher_is_better: true, notes: "whole-output exact match (stricter than per-node or per-token accuracy)"}
+      - {name: task_accuracy, higher_is_better: true, notes: "fraction of tasks with all test grids exactly correct within the allowed attempts"}
+      - {name: pass_at_k, higher_is_better: true, notes: "probability that at least one of k sampled programs passes all hidden tests"}
+    protocol_notes:
+      - "The claim is generalisation: report in-distribution and out-of-distribution (larger size / longer length) results separately, over >= 5 seeds
+           (variance is high)."
+      - "On CLRS state whether hints are used and the training sizes; average over all 30 algorithms and also report per-algorithm wins."
+      - "For length generalisation state the positional encoding, data format (reversal, scratchpad, index hints) and maximum training length."
+      - "Code and ARC results depend on sampling budget and test-time compute; report cost per task."
+      - "Guard against contamination for program-synthesis benchmarks by using time-stamped problems."
+    quick_study:
+      - name: Size extrapolation of a GNN executing graph algorithms
+        setup: >-
+          Generate Erdos-Renyi graphs with 16 nodes for training and 32 / 64 for test (NumPy or the clrs samplers).
+          Supervise BFS reachability and Bellman-Ford shortest-path predecessors step by step with a message-passing
+          network using max versus mean versus sum aggregation; report node-level accuracy at each test size over 5 seeds.
+        packages: [numpy, torch, networkx]
+        minutes: 15
+      - name: Length generalisation on addition and parity
+        setup: >-
+          Train small transformers (2-4 layers) on addition and parity for lengths up to 10 and test up to 30. Compare
+          absolute, relative and randomised positional encodings and reversed-output / scratchpad formats; report
+          exact-match accuracy versus test length.
+        packages: [numpy, torch]
+        minutes: 20
+      - name: Grokking on modular addition
+        setup: >-
+          Modular addition mod 97 with 30 to 50 percent of the table as training data. Train a 1-layer transformer or MLP
+          with and without weight decay and track train / test accuracy for 5-10k steps; measure the delay between fitting
+          and generalising and how it depends on weight decay and data fraction.
+        packages: [numpy, torch]
+        minutes: 10
+      - name: Enumerative versus neural-guided program synthesis in a tiny DSL
+        setup: >-
+          Define a list-manipulation DSL with about 15 primitives (map, filter, sort, reverse, take, ...). Sample 5k
+          programs with input-output examples. Compare breadth-first enumeration with enumeration ordered by a small
+          network predicting primitive usage from examples (DeepCoder style); report tasks solved within a 1-second budget.
+        packages: [numpy, torch]
+        minutes: 15
+
+  - id: neural-combinatorial-solvers
+    name: Neural combinatorial optimisation (routing, scheduling, SAT, MILP)
+    keywords: [tsp, vehicle routing, cvrp, attention model, pomo, neural solver, sat, job shop scheduling, learning to branch,
+               optimality gap, llm heuristic design]
+    simulators:
+      - {name: Concorde, url: "https://www.math.uwaterloo.ca/tsp/concorde.html", license: "academic research use only", scale: cpu,
+         notes: "Exact TSP solver; provides optimal tours for computing optimality gaps."}
+      - {name: LKH-3, url: "http://webhotel4.ruc.dk/~keld/research/LKH-3/", license: "academic and non-commercial use", scale: cpu,
+         notes: "Lin-Kernighan-Helsgaun heuristic for TSP and constrained routing variants; near-optimal reference."}
+      - {name: HGS-CVRP, paper: "arxiv:2012.10384", url: "https://github.com/vidalt/HGS-CVRP", license: MIT, scale: cpu,
+         notes: "Hybrid genetic search for the CVRP: open-source implementation and SWAP* neighborhood; the classical CVRP reference."}
+      - {name: PyVRP, paper: "arxiv:2403.13795", url: "https://github.com/PyVRP/PyVRP", license: MIT, scale: cpu,
+         notes: "PyVRP: a high-performance VRP solver package (pip-installable hybrid genetic search)."}
+      - {name: OR-Tools, url: "https://github.com/google/or-tools", license: Apache-2.0, scale: cpu,
+         notes: "Routing library and CP-SAT solver; easy pip-installable baseline for routing and scheduling."}
+      - {name: RL4CO, paper: "arxiv:2306.17100", url: "https://github.com/ai4co/rl4co", license: MIT, scale: gpu,
+         notes: "RL4CO: an extensive reinforcement learning for combinatorial optimization benchmark; environments and reference neural solvers."}
+      - {name: PySAT, url: "https://github.com/pysathq/pysat", license: MIT, scale: cpu,
+         notes: "Python interface to CDCL SAT solvers (MiniSat, Glucose, CaDiCaL) with instance generators."}
+    benchmarks:
+      - {name: "Uniform random TSP / CVRP (20, 50, 100 nodes)", paper: "arxiv:1803.08475", url: "https://github.com/wouterkool/attention-learn-to-route",
+         metrics: [optimality_gap, runtime], scale: gpu,
+         notes: "Evaluation setting fixed by 'Attention, learn to solve routing problems!': 10k random instances per size against Concorde / LKH."}
+      - {name: TSPLIB, url: "https://comopt.ifi.uni-heidelberg.de/software/TSPLIB95/",
+         metrics: [optimality_gap], scale: cpu,
+         notes: "Classic library of structured TSP instances with known optima; out-of-distribution test for learned solvers."}
+      - {name: CVRPLIB, url: "https://galgos.inf.puc-rio.br/cvrplib/index.php/en/instances",
+         metrics: [optimality_gap], scale: cpu,
+         notes: "Capacitated vehicle routing instance sets (including the X set of Uchoa et al.) with best-known solutions."}
+      - {name: RL4CO benchmark, paper: "arxiv:2306.17100", url: "https://github.com/ai4co/rl4co",
+         metrics: [optimality_gap, runtime], scale: gpu,
+         notes: "Unified implementations and evaluation of constructive and improvement neural solvers over routing, scheduling and EDA problems."}
+      - {name: G4SATBench, paper: "arxiv:2309.16941", url: "https://github.com/zhaoyu-li/G4SATBench",
+         metrics: [solved_fraction, accuracy], scale: gpu,
+         notes: "G4SATBench: benchmarking and advancing SAT solving with graph neural networks."}
+      - {name: Taillard job-shop instances, paper: "doi:10.1016/0377-2217(93)90182-M", url: "https://github.com/tamy0612/JSPLIB",
+         metrics: [optimality_gap], scale: cpu,
+         notes: "Benchmarks for basic scheduling problems (Taillard); instances with best-known makespans, mirrored in the community JSPLIB repository."}
+      - {name: Learn-to-branch MILP instances, paper: "arxiv:1906.01629", url: "https://github.com/ds4dm/learn2branch",
+         metrics: [runtime, nodes], scale: gpu,
+         notes: "Set covering, combinatorial auction, facility location and independent set generators from exact combinatorial optimization with
+           graph convolutional neural networks."}
+    datasets:
+      - {name: TSPLIB instances, url: "https://comopt.ifi.uni-heidelberg.de/software/TSPLIB95/", size: "over 100 symmetric TSP instances",
+         license: unknown, scale: cpu,
+         notes: "Readable with the tsplib95 Python package."}
+      - {name: CVRPLIB instances, url: "https://galgos.inf.puc-rio.br/cvrplib/index.php/en/instances",
+         size: "several sets; the X set has 100 instances with 100-1000 customers",
+         license: unknown, scale: cpu,
+         notes: "Readable with the vrplib Python package."}
+      - {name: SATLIB uniform random 3-SAT, url: "https://www.cs.ubc.ca/~hoos/SATLIB/benchm.html", size: "thousands of instances with 20-250 variables",
+         license: unknown, scale: cpu,
+         notes: "Phase-transition random instances; small ones solve instantly with CDCL solvers."}
+      - {name: Random instance generators (Kool et al.), paper: "arxiv:1803.08475", url: "https://github.com/wouterkool/attention-learn-to-route",
+         size: "generated on demand", license: MIT, scale: cpu,
+         notes: "Generators from 'Attention, learn to solve routing problems!': uniform TSP / VRP / orienteering and fixed-seed 10k test sets."}
+    baselines:
+      - {name: Pointer Networks, paper: "arxiv:1506.03134", year: 2015,
+         notes: "Pointer networks; first neural constructive model for TSP (supervised)."}
+      - {name: Neural combinatorial optimization with RL, paper: "arxiv:1611.09940", year: 2016,
+         notes: "Neural combinatorial optimization with reinforcement learning (Bello et al.)."}
+      - {name: Attention Model, paper: "arxiv:1803.08475", code: "https://github.com/wouterkool/attention-learn-to-route", year: 2018,
+         notes: "Attention, learn to solve routing problems!; transformer encoder-decoder trained with REINFORCE and a greedy rollout baseline."}
+      - {name: POMO, paper: "arxiv:2010.16011", code: "https://github.com/yd-kwon/POMO", year: 2020,
+         notes: "POMO: policy optimization with multiple optima for reinforcement learning; the standard strong constructive baseline."}
+      - {name: GCN + beam search, paper: "arxiv:1906.01227", code: "https://github.com/chaitjo/graph-convnet-tsp", year: 2019,
+         notes: "An efficient graph convolutional network technique for the travelling salesman problem (supervised edge heatmaps)."}
+      - {name: DIFUSCO, paper: "arxiv:2302.08224", code: "https://github.com/Edward-Sun/DIFUSCO", year: 2023,
+         notes: "DIFUSCO: graph-based diffusion solvers for combinatorial optimization."}
+      - {name: EAS, paper: "arxiv:2106.05126", code: "https://github.com/ahottung/EAS", year: 2021,
+         notes: "Efficient active search for combinatorial optimization problems (test-time adaptation of a subset of parameters)."}
+      - {name: NeuroSAT, paper: "arxiv:1802.03685", code: "https://github.com/dselsam/neurosat", year: 2018,
+         notes: "Learning a SAT solver from single-bit supervision."}
+      - {name: L2D for job-shop scheduling, paper: "arxiv:2010.12367", code: "https://github.com/zcaicaros/L2D", year: 2020,
+         notes: "Learning to dispatch for job shop scheduling via deep reinforcement learning."}
+      - {name: ReEvo, paper: "arxiv:2402.01145", code: "https://github.com/ai4co/reevo", year: 2024,
+         notes: "ReEvo: large language models as hyper-heuristics with reflective evolution; LLM-designed heuristics for routing and other problems."}
+    metrics:
+      - {name: optimality_gap, higher_is_better: false, notes: "relative excess cost over the optimal / best-known solution (Concorde, HGS, Gurobi)"}
+      - {name: runtime, higher_is_better: false, notes: "total wall-clock for the test set, with hardware and batch / parallelism stated"}
+      - {name: solved_fraction, higher_is_better: true, notes: "fraction of satisfiable instances for which a satisfying assignment is found"}
+      - {name: accuracy, higher_is_better: true, notes: "SAT / UNSAT classification accuracy"}
+      - {name: nodes, higher_is_better: false, notes: "branch-and-bound nodes explored (learning to branch)"}
+    protocol_notes:
+      - "Report gap and time together and compare with classical solvers (LKH-3, HGS, OR-Tools) given the same wall-clock on stated hardware; GPU
+           batch time versus single-thread CPU time must be made explicit."
+      - "State the decoding strategy (greedy, sampling N, augmentation x8, beam, active search); it changes both gap and cost."
+      - "Evaluate generalisation to larger sizes and to structured instances (TSPLIB, CVRPLIB), not only the training distribution."
+      - "Use the fixed public test instances of prior work so that gaps are comparable."
+      - "For LLM-designed heuristics report the number of LLM calls / evaluations and compare with a tuned hand-written heuristic."
+    quick_study:
+      - name: Small attention model on TSP-20 against classical heuristics
+        setup: >-
+          Train a compact attention encoder-decoder (3 layers, d = 64) with REINFORCE and a rollout baseline on random
+          TSP-20 for about 15 minutes on CPU. Compare greedy and sampled decoding with nearest neighbour, 2-opt local
+          search and OR-Tools routing on 1000 test instances; report optimality gap against the OR-Tools / exact DP tour and time.
+        packages: [numpy, torch, ortools]
+        minutes: 25
+      - name: Learned 2-opt move selection
+        setup: >-
+          For TSP-50 start from nearest-neighbour tours and train a small network to score 2-opt moves (imitation of
+          best-improvement). Compare with first-improvement and best-improvement 2-opt and random restarts at an equal
+          number of move evaluations; report gap versus evaluations.
+        packages: [numpy, torch]
+        minutes: 15
+      - name: GNN satisfiability prediction on random 3-SAT
+        setup: >-
+          Generate random 3-SAT instances with 10 to 40 variables near the phase transition and label them with PySAT.
+          Train a literal-clause message-passing network (NeuroSAT style, 16 rounds) on 10-20 variables and test on 40;
+          compare with a clause-to-variable-ratio logistic baseline and WalkSAT with a flip budget.
+        packages: [python-sat, numpy, torch]
+        minutes: 20
+      - name: Size and distribution shift of a constructive solver
+        setup: >-
+          Take the TSP-20 model and evaluate on uniform TSP-50 / 100, clustered instances and 10 small TSPLIB instances
+          (via tsplib95). Report the gap relative to OR-Tools as the distribution moves away from training.
+        packages: [numpy, torch, ortools, tsplib95]
+        minutes: 10

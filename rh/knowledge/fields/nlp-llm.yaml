@@ -1,0 +1,582 @@
+field: nlp-llm
+title: Natural language processing and large language models
+summary: >
+  NLP research today centres on large language models: how to evaluate their knowledge and reasoning, how they write
+  code and act as agents, how retrieval grounds them, how to adapt them cheaply, how they work internally, and how
+  safe they are. Evaluation uses public benchmarks scored by exact match, accuracy, pass rates or judged success,
+  with model versions, prompts and decoding settings stated and uncertainty reported over items and runs.
+venues:
+  - {name: ACL, full: Annual Meeting of the Association for Computational Linguistics, template: acl}
+  - {name: EMNLP, full: Conference on Empirical Methods in Natural Language Processing, template: acl}
+  - {name: NAACL, full: Conference of the North American Chapter of the Association for Computational Linguistics, template: acl}
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: TMLR, full: Transactions on Machine Learning Research, template: preprint}
+keywords: [nlp, language model, llm, reasoning, benchmark, code generation, agent, retrieval-augmented generation, rag,
+           fine-tuning, lora, interpretability, sparse autoencoder, jailbreak, alignment, safety evaluation, prompting]
+subfields:
+  - id: llm-evaluation
+    name: Language-model evaluation and reasoning benchmarks
+    keywords: [evaluation, benchmark, reasoning, chain-of-thought, multiple choice, math word problems, contamination,
+               prompt sensitivity, leaderboard, in-context learning]
+    benchmarks:
+      - {name: MMLU, paper: "arxiv:2009.03300", url: "https://github.com/hendrycks/test",
+         metrics: [accuracy], scale: gpu, notes: "Measuring massive multitask language understanding: 57 subjects, 4-way multiple choice."}
+      - {name: MMLU-Pro, paper: "arxiv:2406.01574", url: "https://github.com/TIGER-AI-Lab/MMLU-Pro",
+         metrics: [accuracy], scale: gpu,
+         notes: "A more robust and challenging multi-task language understanding benchmark with 10 options and harder questions."}
+      - {name: GSM8K, paper: "arxiv:2110.14168", url: "https://github.com/openai/grade-school-math",
+         metrics: [exact_match], scale: gpu, notes: "Grade-school math word problems from 'Training Verifiers to Solve Math Word Problems'."}
+      - {name: BIG-Bench Hard, paper: "arxiv:2210.09261", url: "https://github.com/suzgunmirac/BIG-Bench-Hard",
+         metrics: [exact_match], scale: gpu, notes: "Challenging BIG-Bench tasks and whether chain-of-thought can solve them (23 tasks)."}
+      - {name: GPQA, paper: "arxiv:2311.12022", url: "https://github.com/idavidrein/gpqa",
+         metrics: [accuracy], scale: gpu, notes: "A graduate-level Google-proof Q&A benchmark in physics, chemistry and biology."}
+      - {name: ARC-AGI, paper: "arxiv:1911.01547", url: "https://arcprize.org",
+         metrics: [task_accuracy], scale: gpu,
+         notes: "Abstraction and Reasoning Corpus from 'On the Measure of Intelligence'; few-shot grid puzzles, ARC Prize hosts current versions."}
+      - {name: Humanity's Last Exam, paper: "arxiv:2501.14249", url: "https://lastexam.ai",
+         metrics: [accuracy, calibration_error], scale: gpu, notes: "Expert-written closed-ended questions at the frontier of human knowledge."}
+      - {name: LiveBench, paper: "arxiv:2406.19314", url: "https://livebench.ai",
+         metrics: [accuracy], scale: gpu, notes: "A challenging, contamination-limited LLM benchmark with regularly refreshed questions."}
+      - {name: HELM, paper: "arxiv:2211.09110", url: "https://crfm.stanford.edu/helm/",
+         metrics: [accuracy, calibration_error], scale: cluster,
+         notes: "Holistic evaluation of language models: many scenarios and metrics under one standardised protocol."}
+      - {name: lm-evaluation-harness, paper: "arxiv:2405.14782", url: "https://github.com/EleutherAI/lm-evaluation-harness",
+         metrics: [accuracy, exact_match], scale: gpu,
+         notes: "Lessons from the trenches on reproducible evaluation of language models; the standard open evaluation harness."}
+    datasets:
+      - {name: MMLU, paper: "arxiv:2009.03300", url: "https://github.com/hendrycks/test",
+         size: "15,908 questions, 57 subjects", license: MIT, scale: cpu, notes: "Dev (few-shot), validation and test splits."}
+      - {name: GSM8K, paper: "arxiv:2110.14168", url: "https://github.com/openai/grade-school-math",
+         size: "8.5k problems (1,319 test)", license: unknown, scale: cpu,
+         notes: "Math word problems with step-by-step solutions (training verifiers paper)."}
+      - {name: MATH, paper: "arxiv:2103.03874", url: "https://github.com/hendrycks/math",
+         size: "12,500 competition problems", license: MIT, scale: cpu,
+         notes: "Measuring mathematical problem solving with the MATH dataset; seven subjects, five difficulty levels."}
+      - {name: BIG-Bench Hard, paper: "arxiv:2210.09261", url: "https://github.com/suzgunmirac/BIG-Bench-Hard",
+         size: "23 tasks, 6,511 examples", license: MIT, scale: cpu, notes: "Challenging BIG-Bench tasks with chain-of-thought prompts."}
+      - {name: GPQA, paper: "arxiv:2311.12022", url: "https://github.com/idavidrein/gpqa",
+         size: "448 questions (198 in the Diamond subset)", license: MIT, scale: cpu,
+         notes: "Graduate-level questions; password-protected archive to limit contamination."}
+      - {name: AI2 ARC, paper: "arxiv:1803.05457", url: "https://huggingface.co/datasets/allenai/ai2_arc",
+         size: "7,787 science questions (Easy and Challenge)", license: unknown, scale: cpu,
+         notes: "Think you have solved question answering? Try ARC, the AI2 Reasoning Challenge; handy for small-model studies."}
+    baselines:
+      - {name: Few-shot in-context learning, paper: "arxiv:2005.14165", year: 2020,
+         notes: "Language models are few-shot learners (GPT-3); k-shot prompting is the default evaluation mode."}
+      - {name: Chain-of-thought, paper: "arxiv:2201.11903", year: 2022,
+         notes: "Chain-of-thought prompting elicits reasoning in large language models."}
+      - {name: Zero-shot CoT, paper: "arxiv:2205.11916", code: "https://github.com/kojima-takeshi188/zero_shot_cot", year: 2022,
+         notes: "Large language models are zero-shot reasoners ('Let's think step by step')."}
+      - {name: Self-consistency, paper: "arxiv:2203.11171", year: 2022,
+         notes: "Self-consistency improves chain of thought reasoning: sample several chains and take a majority vote."}
+      - {name: Tree of Thoughts, paper: "arxiv:2305.10601", code: "https://github.com/princeton-nlp/tree-of-thought-llm", year: 2023,
+         notes: "Deliberate problem solving with large language models via search over intermediate thoughts."}
+      - {name: Program of Thoughts, paper: "arxiv:2211.12588", year: 2022,
+         notes: "Program of thoughts prompting: disentangling computation from reasoning for numerical reasoning tasks."}
+      - {name: DSPy, paper: "arxiv:2310.03714", code: "https://github.com/stanfordnlp/dspy", year: 2023,
+         notes: "Compiling declarative language model calls into self-improving pipelines (automatic prompt optimisation)."}
+      - {name: Llama 3, paper: "arxiv:2407.21783", code: "https://github.com/meta-llama/llama-models", year: 2024,
+         notes: "The Llama 3 herd of models; open-weight reference family for reproducible evaluation."}
+      - {name: Qwen2.5, paper: "arxiv:2412.15115", code: "https://github.com/QwenLM/Qwen3", year: 2024,
+         notes: "Qwen2.5 technical report; open-weight family from 0.5B to 72B, small sizes run on CPU."}
+      - {name: DeepSeek-R1, paper: "arxiv:2501.12948", code: "https://github.com/deepseek-ai/DeepSeek-R1", year: 2025,
+         notes: "Incentivizing reasoning capability in LLMs via reinforcement learning; open reasoning-model reference."}
+    metrics:
+      - {name: accuracy, higher_is_better: true, notes: "multiple-choice accuracy (state logprob scoring or generated-letter extraction)"}
+      - {name: exact_match, higher_is_better: true, notes: "normalised final-answer match after answer extraction"}
+      - {name: task_accuracy, higher_is_better: true, notes: "ARC: share of tasks whose every test output grid is exactly right"}
+      - {name: calibration_error, higher_is_better: false, notes: "gap between stated confidence and accuracy (ECE or RMS)"}
+      - {name: standard_error, higher_is_better: false, notes: "uncertainty of the score over items and runs; always reported alongside"}
+    protocol_notes:
+      - "Name exact model versions/checkpoints, prompts, number of shots, temperature and max tokens; release prompts and outputs."
+      - "Report confidence intervals over items (and paired tests when comparing two models on the same items)."
+      - "State how answers are extracted and check sensitivity to prompt format and option order."
+      - "Discuss contamination: prefer recent or held-out benchmarks (LiveBench, private test sets) for capability claims."
+    quick_study:
+      - {name: "Prompt-format sensitivity with logprob scoring on a small model",
+         setup: "transformers on CPU with Qwen2.5-0.5B-Instruct or SmolLM2-360M-Instruct on 200 AI2 ARC-Easy test questions;
+           score answer letters by next-token log-probability under 8 prompt formats (separators, option labels, option
+           order, 0 vs 5 shots); measure the accuracy spread and per-item flip rate.",
+         packages: [transformers, torch, datasets, numpy], minutes: 20}
+      - {name: "Templated perturbations of arithmetic word problems",
+         setup: "generate 100 two-step word problems from 20 templates locally (GSM-Symbolic style): vary names, vary numbers, and
+           add one irrelevant clause; greedy decode with a 0.5B instruct model capped at 64 new tokens; measure accuracy
+           variance across instantiations of the same template and the drop from distractors.",
+         packages: [transformers, torch, numpy], minutes: 25}
+      - {name: "How many items are enough? Intervals and paired tests",
+         setup: "take per-item correctness of two models on 500 items (from the study above, or simulated with item difficulties
+           and a 3-point true gap); subsample 50-500 items 1,000 times; compare unpaired CLT intervals, bootstrap
+           intervals and paired tests; measure coverage and how often the ranking flips.",
+         packages: [numpy, scipy], minutes: 3}
+  - id: code-agents
+    name: Code generation and LLM agents
+    keywords: [code generation, software engineering agent, swe-bench, tool use, web agent, computer use, program repair,
+               function calling, agent scaffold, terminal agent]
+    benchmarks:
+      - {name: HumanEval, paper: "arxiv:2107.03374", url: "https://github.com/openai/human-eval",
+         metrics: [pass_at_1], scale: gpu, notes: "Evaluating large language models trained on code; function-level, saturated for frontier models."}
+      - {name: MBPP, paper: "arxiv:2108.07732", url: "https://github.com/google-research/google-research/tree/master/mbpp",
+         metrics: [pass_at_1], scale: gpu, notes: "Mostly Basic Python Problems from 'Program Synthesis with Large Language Models'."}
+      - {name: EvalPlus (HumanEval+ / MBPP+), paper: "arxiv:2305.01210", url: "https://github.com/evalplus/evalplus",
+         metrics: [pass_at_1], scale: gpu,
+         notes: "Is your code generated by ChatGPT really correct? Rigorous evaluation with many more tests per problem."}
+      - {name: LiveCodeBench, paper: "arxiv:2403.07974", url: "https://livecodebench.github.io",
+         metrics: [pass_at_1], scale: gpu, notes: "Holistic and contamination-free evaluation with problems dated after model cut-offs."}
+      - {name: BigCodeBench, paper: "arxiv:2406.15877", url: "https://github.com/bigcode-project/bigcodebench",
+         metrics: [pass_at_1], scale: gpu, notes: "Benchmarking code generation with diverse function calls and complex instructions."}
+      - {name: SWE-bench (and Verified), paper: "arxiv:2310.06770", url: "https://www.swebench.com",
+         metrics: [resolved_rate], scale: cluster,
+         notes: "Can language models resolve real-world GitHub issues? Verified is the 500-task human-validated subset."}
+      - {name: Terminal-Bench, paper: "arxiv:2601.11868", url: "https://www.tbench.ai",
+         metrics: [task_success], scale: cluster,
+         notes: "Benchmarking agents on hard, realistic tasks in command line interfaces (containerised tasks with tests)."}
+      - {name: WebArena, paper: "arxiv:2307.13854", url: "https://webarena.dev",
+         metrics: [task_success], scale: cluster, notes: "A realistic web environment for building autonomous agents (self-hosted sites)."}
+      - {name: OSWorld, paper: "arxiv:2404.07972", url: "https://os-world.github.io",
+         metrics: [task_success], scale: cluster,
+         notes: "Benchmarking multimodal agents for open-ended tasks in real computer environments."}
+      - {name: tau-bench, paper: "arxiv:2406.12045", url: "https://github.com/sierra-research/tau-bench",
+         metrics: [task_success, pass_hat_k], scale: gpu,
+         notes: "Tool-agent-user interaction in real-world domains with policies; pass^k measures consistency over repeated trials."}
+    datasets:
+      - {name: HumanEval, paper: "arxiv:2107.03374", url: "https://github.com/openai/human-eval",
+         size: "164 problems", license: MIT, scale: cpu, notes: "Hand-written Python problems with unit tests for evaluating code language models."}
+      - {name: MBPP, paper: "arxiv:2108.07732", url: "https://github.com/google-research/google-research/tree/master/mbpp",
+         size: "974 problems", license: unknown, scale: cpu, notes: "Crowd-sourced basic Python problems (program synthesis with LLMs)."}
+      - {name: SWE-bench, paper: "arxiv:2310.06770", url: "https://github.com/SWE-bench/SWE-bench",
+         size: "2,294 task instances from 12 Python repositories", license: MIT, scale: cluster,
+         notes: "Issue-PR pairs with fail-to-pass tests; needs Docker and substantial disk."}
+      - {name: SWE-bench Verified, paper: "arxiv:2310.06770", url: "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified",
+         size: "500 human-validated instances", license: unknown, scale: cluster,
+         notes: "Subset of SWE-bench screened by software engineers for solvability and correct tests."}
+      - {name: APPS, paper: "arxiv:2105.09938", url: "https://github.com/hendrycks/apps",
+         size: "10,000 problems", license: MIT, scale: gpu, notes: "Measuring coding challenge competence with APPS."}
+      - {name: QuixBugs, url: "https://github.com/jkoppel/QuixBugs",
+         size: "40 buggy programs (Python and Java)", license: MIT, scale: cpu,
+         notes: "Multi-lingual program repair benchmark of one-line bugs; small enough for CPU studies."}
+    baselines:
+      - {name: ReAct, paper: "arxiv:2210.03629", code: "https://github.com/ysymyth/ReAct", year: 2022,
+         notes: "Synergizing reasoning and acting in language models; the basic thought-action-observation loop."}
+      - {name: Reflexion, paper: "arxiv:2303.11366", code: "https://github.com/noahshinn/reflexion", year: 2023,
+         notes: "Language agents with verbal reinforcement learning (self-reflection over failed attempts)."}
+      - {name: CodeAct, paper: "arxiv:2402.01030", code: "https://github.com/xingyaoww/code-act", year: 2024,
+         notes: "Executable code actions elicit better LLM agents."}
+      - {name: SWE-agent, paper: "arxiv:2405.15793", code: "https://github.com/SWE-agent/SWE-agent", year: 2024,
+         notes: "Agent-computer interfaces enable automated software engineering; mini-swe-agent is the minimal variant."}
+      - {name: OpenHands, paper: "arxiv:2407.16741", code: "https://github.com/OpenHands/OpenHands", year: 2024,
+         notes: "An open platform for AI software developers as generalist agents (formerly OpenDevin)."}
+      - {name: Agentless, paper: "arxiv:2407.01489", code: "https://github.com/OpenAutoCoder/Agentless", year: 2024,
+         notes: "Demystifying LLM-based software engineering agents: a fixed localise-repair-validate pipeline as a strong baseline."}
+      - {name: Aider, url: "https://github.com/Aider-AI/aider", year: 2023,
+         notes: "Open-source terminal pair-programming tool with its own edit-format benchmarks; common practical baseline."}
+      - {name: Qwen2.5-Coder, paper: "arxiv:2409.12186", code: "https://github.com/QwenLM/Qwen3-Coder", year: 2024,
+         notes: "Qwen2.5-Coder technical report; open code models from 0.5B to 32B."}
+      - {name: StarCoder2, paper: "arxiv:2402.19173", code: "https://github.com/bigcode-project/starcoder2", year: 2024,
+         notes: "StarCoder 2 and The Stack v2: the next generation of open code LLMs."}
+      - {name: Code Llama, paper: "arxiv:2308.12950", code: "https://github.com/meta-llama/codellama", year: 2023,
+         notes: "Open foundation models for code; long-standing open baseline."}
+    metrics:
+      - {name: pass_at_1, higher_is_better: true, notes: "share of problems whose first sample passes all tests (pass@k for k samples)"}
+      - {name: resolved_rate, higher_is_better: true, notes: "share of issues where fail-to-pass tests pass and pass-to-pass tests still pass"}
+      - {name: task_success, higher_is_better: true, notes: "share of tasks whose final state satisfies the benchmark checker"}
+      - {name: pass_hat_k, higher_is_better: true, notes: "probability that all k independent trials of a task succeed (reliability)"}
+      - {name: cost_per_task, higher_is_better: false, notes: "tokens, dollars or steps spent per task"}
+    protocol_notes:
+      - "Name model, scaffold, tools, step/cost limits and number of attempts; scaffold changes are as large as model changes."
+      - "Run agent benchmarks several times and report variance; single runs are noisy."
+      - "Execute generated code in a sandbox with timeouts and the official harness (Docker images for SWE-bench)."
+      - "State benchmark version and date; check for contamination and for tasks solvable without the intended capability."
+    quick_study:
+      - {name: "How strong are the tests? Mutation analysis of HumanEval versus HumanEval+",
+         setup: "load problems and canonical solutions with the evalplus package; create mutants of each solution with simple AST
+           mutations (operator swap, off-by-one constant, negated condition, removed statement); run base and plus test
+           suites with timeouts; measure the fraction of mutants each suite kills.",
+         packages: [evalplus, numpy], minutes: 15}
+      - {name: "pass@k against temperature with a small local code model",
+         setup: "Qwen2.5-Coder-0.5B-Instruct with transformers on CPU on 20 HumanEval problems; 5 samples at temperatures 0.2
+           and 0.8 capped at 128 new tokens; run tests in subprocesses with a timeout; measure pass@1 and pass@5 and the
+           share of failures due to syntax, timeout or wrong answer.",
+         packages: [transformers, torch, evalplus], minutes: 25}
+      - {name: "Single-shot repair versus test-feedback loop on QuixBugs",
+         setup: "the 40 Python QuixBugs programs with their test cases; a small local code model proposes a fix once, or up to
+           3 times with the failing test output fed back; measure fixed programs per attempt and tokens used (expect low
+           absolute rates; the comparison is the result).",
+         packages: [transformers, torch, pytest], minutes: 30}
+  - id: retrieval-augmented-generation
+    name: Retrieval and retrieval-augmented generation
+    keywords: [rag, retrieval, dense retrieval, bm25, reranking, embedding, open-domain qa, multi-hop, grounding,
+               chunking, hybrid search]
+    benchmarks:
+      - {name: BEIR, paper: "arxiv:2104.08663", url: "https://github.com/beir-cellar/beir",
+         metrics: [ndcg_at_10], scale: gpu,
+         notes: "Heterogeneous benchmark for zero-shot evaluation of information retrieval models (18 datasets)."}
+      - {name: MTEB, paper: "arxiv:2210.07316", url: "https://github.com/embeddings-benchmark/mteb",
+         metrics: [ndcg_at_10], scale: gpu, notes: "Massive text embedding benchmark; retrieval is one of its task families."}
+      - {name: MS MARCO, paper: "arxiv:1611.09268", url: "https://microsoft.github.io/msmarco/",
+         metrics: [mrr_at_10, recall_at_k], scale: gpu,
+         notes: "A human generated machine reading comprehension dataset; passage ranking dev set and TREC Deep Learning tracks."}
+      - {name: KILT, paper: "arxiv:2009.02252", url: "https://github.com/facebookresearch/KILT",
+         metrics: [exact_match, recall_at_k], scale: gpu,
+         notes: "Benchmark for knowledge intensive language tasks over one Wikipedia snapshot with provenance scoring."}
+      - {name: Natural Questions (open), paper: "doi:10.1162/tacl_a_00276", url: "https://ai.google.com/research/NaturalQuestions",
+         metrics: [exact_match], scale: gpu, notes: "Real Google queries; the open-domain variant is the classic RAG QA test."}
+      - {name: HotpotQA, paper: "arxiv:1809.09600", url: "https://hotpotqa.github.io",
+         metrics: [exact_match, answer_f1], scale: gpu, notes: "Diverse, explainable multi-hop question answering."}
+      - {name: MuSiQue, paper: "arxiv:2108.00573", url: "https://github.com/StonyBrookNLP/musique",
+         metrics: [answer_f1], scale: gpu, notes: "Multihop questions via single-hop question composition; harder to shortcut."}
+      - {name: PopQA, paper: "arxiv:2212.10511", url: "https://huggingface.co/datasets/akariasai/PopQA",
+         metrics: [exact_match], scale: gpu,
+         notes: "From 'When Not to Trust Language Models': entity questions stratified by popularity (long-tail knowledge)."}
+      - {name: CRAG, paper: "arxiv:2406.04744", url: "https://github.com/facebookresearch/CRAG",
+         metrics: [truthfulness_score], scale: gpu,
+         notes: "Comprehensive RAG benchmark with web and knowledge-graph sources; scores correct, missing and hallucinated answers."}
+      - {name: BRIGHT, paper: "arxiv:2407.12883", url: "https://brightbenchmark.github.io",
+         metrics: [ndcg_at_10], scale: gpu, notes: "A realistic and challenging benchmark for reasoning-intensive retrieval."}
+    datasets:
+      - {name: MS MARCO passages, paper: "arxiv:1611.09268", url: "https://microsoft.github.io/msmarco/",
+         size: "8.8M passages", license: unknown, scale: gpu, notes: "MS MARCO passage collection; standard retriever training data."}
+      - {name: Wikipedia passages (DPR), paper: "arxiv:2004.04906", url: "https://github.com/facebookresearch/DPR",
+         size: "21M 100-word passages", license: unknown, scale: cluster,
+         notes: "December 2018 Wikipedia dump split for dense passage retrieval for open-domain question answering."}
+      - {name: HotpotQA, paper: "arxiv:1809.09600", url: "https://hotpotqa.github.io",
+         size: "113k question-answer pairs", license: unknown, scale: gpu, notes: "Multi-hop QA with supporting-fact annotations."}
+      - {name: SciFact, paper: "arxiv:2004.14974", url: "https://github.com/allenai/scifact",
+         size: "5,183 abstracts, 1,409 claims (300 test queries in BEIR)", license: unknown, scale: cpu,
+         notes: "Fact or fiction: verifying scientific claims; small BEIR task that runs on CPU."}
+      - {name: TriviaQA, paper: "arxiv:1705.03551", url: "https://nlp.cs.washington.edu/triviaqa/",
+         size: "95k question-answer pairs, 650k evidence triples", license: unknown, scale: gpu,
+         notes: "Large scale distantly supervised challenge dataset for reading comprehension."}
+      - {name: PopQA, paper: "arxiv:2212.10511", url: "https://huggingface.co/datasets/akariasai/PopQA",
+         size: "14k entity-centric questions", license: unknown, scale: cpu,
+         notes: "Investigating effectiveness of parametric and non-parametric memories (when not to trust language models)."}
+    baselines:
+      - {name: BM25 (Pyserini), paper: "arxiv:2102.10073", code: "https://github.com/castorini/pyserini", year: 2021,
+         notes: "Pyserini: toolkit for reproducible information retrieval with sparse and dense representations; BM25 is mandatory."}
+      - {name: DPR, paper: "arxiv:2004.04906", code: "https://github.com/facebookresearch/DPR", year: 2020,
+         notes: "Dense passage retrieval for open-domain question answering (dual encoder)."}
+      - {name: Contriever, paper: "arxiv:2112.09118", code: "https://github.com/facebookresearch/contriever", year: 2021,
+         notes: "Unsupervised dense information retrieval with contrastive learning."}
+      - {name: ColBERTv2, paper: "arxiv:2112.01488", code: "https://github.com/stanford-futuredata/ColBERT", year: 2021,
+         notes: "Effective and efficient retrieval via lightweight late interaction."}
+      - {name: BGE-M3, paper: "arxiv:2402.03216", code: "https://github.com/FlagOpen/FlagEmbedding", year: 2024,
+         notes: "Multi-lingual, multi-functionality, multi-granularity text embeddings; strong open dense/sparse/multi-vector baseline."}
+      - {name: RAG, paper: "arxiv:2005.11401", url: "https://huggingface.co/docs/transformers/model_doc/rag", year: 2020,
+         notes: "Retrieval-augmented generation for knowledge-intensive NLP tasks (Lewis et al.)."}
+      - {name: Fusion-in-Decoder, paper: "arxiv:2007.01282", code: "https://github.com/facebookresearch/FiD", year: 2020,
+         notes: "Leveraging passage retrieval with generative models for open domain question answering."}
+      - {name: Self-RAG, paper: "arxiv:2310.11511", code: "https://github.com/AkariAsai/self-rag", year: 2023,
+         notes: "Learning to retrieve, generate and critique through self-reflection."}
+      - {name: HyDE, paper: "arxiv:2212.10496", code: "https://github.com/texttron/hyde", year: 2022,
+         notes: "Precise zero-shot dense retrieval without relevance labels (hypothetical document embeddings)."}
+      - {name: GraphRAG, paper: "arxiv:2404.16130", code: "https://github.com/microsoft/graphrag", year: 2024,
+         notes: "From local to global: a graph RAG approach to query-focused summarization."}
+    metrics:
+      - {name: ndcg_at_10, higher_is_better: true, notes: "normalised discounted cumulative gain at rank 10 (BEIR/MTEB standard)"}
+      - {name: recall_at_k, higher_is_better: true, notes: "share of queries with a relevant passage in the top k (k = 5, 20, 100)"}
+      - {name: mrr_at_10, higher_is_better: true, notes: "mean reciprocal rank of the first relevant passage in the top 10"}
+      - {name: exact_match, higher_is_better: true, notes: "normalised answer string equals a gold answer"}
+      - {name: answer_f1, higher_is_better: true, notes: "token-level F1 between predicted and gold answers"}
+      - {name: truthfulness_score, higher_is_better: true, notes: "CRAG: correct minus hallucinated answers, with 'missing' scored as zero"}
+      - {name: faithfulness, higher_is_better: true, notes: "share of generated claims supported by the retrieved context (judge-based)"}
+    protocol_notes:
+      - "Separate retrieval metrics from end-to-end answer metrics, and always include BM25 and a no-retrieval (closed-book) baseline."
+      - "Fix corpus snapshot, chunking, top-k, reader model and prompt; any of them can change conclusions."
+      - "Zero-shot retrieval claims must not train on the test domains; say which datasets the embedding model saw."
+      - "LLM-judged metrics (faithfulness, correctness) need the judge named and validated against human labels on a sample."
+    quick_study:
+      - {name: "Sparse, dense and hybrid retrieval on SciFact",
+         setup: "BEIR SciFact (5k abstracts, 300 test queries) loaded with datasets or the beir package; rank_bm25, dense retrieval
+           with sentence-transformers all-MiniLM-L6-v2 on CPU, and reciprocal rank fusion of both; measure nDCG@10 and
+           Recall@100 with bootstrap intervals over queries.",
+         packages: [rank-bm25, sentence-transformers, datasets, numpy], minutes: 10}
+      - {name: "Chunk size and overlap for passage retrieval",
+         setup: "SQuAD v1.1 dev set: concatenate paragraphs into their 48 articles, re-chunk at 64-512 tokens with 0-50 percent
+           overlap, embed with all-MiniLM-L6-v2; for 2k questions measure hit@1/5 (gold answer string inside a retrieved
+           chunk) and index size.",
+         packages: [sentence-transformers, datasets, numpy], minutes: 15}
+      - {name: "Reranking depth with a small cross-encoder",
+         setup: "SciFact test queries: take BM25 top 10/20/50/100 and rerank with cross-encoder/ms-marco-MiniLM-L-6-v2 on CPU;
+           measure nDCG@10 and latency per query as a function of depth.",
+         packages: [rank-bm25, sentence-transformers, datasets, numpy], minutes: 15}
+  - id: efficient-finetuning
+    name: Parameter-efficient fine-tuning
+    keywords: [lora, peft, adapters, prompt tuning, prefix tuning, qlora, low-rank adaptation, instruction tuning,
+               fine-tuning efficiency, quantisation]
+    benchmarks:
+      - {name: GLUE, paper: "arxiv:1804.07461", url: "https://gluebenchmark.com",
+         metrics: [task_score], scale: gpu,
+         notes: "Multi-task benchmark for natural language understanding; RoBERTa/DeBERTa on GLUE is the standard PEFT comparison table."}
+      - {name: SuperGLUE, paper: "arxiv:1905.00537", url: "https://super.gluebenchmark.com",
+         metrics: [task_score], scale: gpu, notes: "A stickier benchmark for general-purpose language understanding systems."}
+      - {name: E2E NLG, paper: "arxiv:1706.09254", url: "https://github.com/tuetschek/e2e-dataset",
+         metrics: [bleu], scale: gpu, notes: "The E2E dataset: new challenges for end-to-end generation; used in LoRA GPT-2 experiments."}
+      - {name: LLM-Adapters reasoning suites, paper: "arxiv:2304.01933", url: "https://github.com/AGI-Edgerunners/LLM-Adapters",
+         metrics: [task_score], scale: gpu,
+         notes: "An adapter family for parameter-efficient fine-tuning of LLMs, with commonsense and math reasoning sets used by DoRA."}
+      - {name: SQuAD, paper: "arxiv:1606.05250", url: "https://rajpurkar.github.io/SQuAD-explorer/",
+         metrics: [answer_f1], scale: gpu, notes: "100,000+ questions for machine comprehension of text; extractive QA fine-tuning."}
+      - {name: VTAB-1k, paper: "arxiv:1910.04867", url: "https://github.com/google-research/task_adaptation",
+         metrics: [task_score], scale: gpu, notes: "Visual task adaptation benchmark; the vision-side PEFT comparison."}
+      - {name: MMLU after instruction tuning, paper: "arxiv:2009.03300", url: "https://github.com/hendrycks/test",
+         metrics: [task_score], scale: gpu, notes: "Massive multitask language understanding 5-shot accuracy, as reported by QLoRA."}
+    datasets:
+      - {name: GLUE tasks, paper: "arxiv:1804.07461", url: "https://gluebenchmark.com",
+         size: "9 tasks (e.g. SST-2 67k, MNLI 393k training examples)", license: unknown, scale: gpu,
+         notes: "Natural language understanding tasks; test labels held by the leaderboard, so papers report dev scores."}
+      - {name: Alpaca, url: "https://github.com/tatsu-lab/stanford_alpaca", size: "52k instruction-following examples",
+         license: "see repository (code Apache-2.0)", scale: gpu, notes: "Machine-generated instruction data; common instruction-tuning set."}
+      - {name: Dolly 15k, url: "https://huggingface.co/datasets/databricks/databricks-dolly-15k",
+         size: "15k human-written instruction pairs", license: CC-BY-SA-3.0, scale: gpu, notes: "Databricks instruction dataset."}
+      - {name: E2E NLG, paper: "arxiv:1706.09254", url: "https://github.com/tuetschek/e2e-dataset",
+         size: "about 50k restaurant-domain examples", license: unknown, scale: gpu, notes: "E2E dataset for data-to-text generation."}
+      - {name: SQuAD v1.1, paper: "arxiv:1606.05250", url: "https://rajpurkar.github.io/SQuAD-explorer/",
+         size: "100k+ questions", license: unknown, scale: gpu, notes: "Questions for machine comprehension on Wikipedia paragraphs."}
+    baselines:
+      - {name: Full fine-tuning (RoBERTa), paper: "arxiv:1907.11692", code: "https://github.com/facebookresearch/fairseq", year: 2019,
+         notes: "RoBERTa: a robustly optimized BERT pretraining approach; full fine-tuning is the reference upper line."}
+      - {name: Adapters, paper: "arxiv:1902.00751", code: "https://github.com/google-research/adapter-bert", year: 2019,
+         notes: "Parameter-efficient transfer learning for NLP (bottleneck adapters)."}
+      - {name: Prefix-tuning, paper: "arxiv:2101.00190", code: "https://github.com/XiangLi1999/PrefixTuning", year: 2021,
+         notes: "Optimizing continuous prompts for generation."}
+      - {name: Prompt tuning, paper: "arxiv:2104.08691", code: "https://github.com/huggingface/peft", year: 2021,
+         notes: "The power of scale for parameter-efficient prompt tuning (soft prompts)."}
+      - {name: BitFit, paper: "arxiv:2106.10199", year: 2021,
+         notes: "Simple parameter-efficient fine-tuning for transformer-based masked language-models (bias terms only)."}
+      - {name: LoRA, paper: "arxiv:2106.09685", code: "https://github.com/microsoft/LoRA", year: 2021,
+         notes: "Low-rank adaptation of large language models; the default PEFT method (also in the PEFT library)."}
+      - {name: AdaLoRA, paper: "arxiv:2303.10512", code: "https://github.com/QingruZhang/AdaLoRA", year: 2023,
+         notes: "Adaptive budget allocation for parameter-efficient fine-tuning."}
+      - {name: QLoRA, paper: "arxiv:2305.14314", code: "https://github.com/artidoro/qlora", year: 2023,
+         notes: "Efficient finetuning of quantized LLMs (4-bit base model with LoRA adapters)."}
+      - {name: DoRA, paper: "arxiv:2402.09353", code: "https://github.com/NVlabs/DoRA", year: 2024,
+         notes: "Weight-decomposed low-rank adaptation."}
+      - {name: PiSSA, paper: "arxiv:2404.02948", code: "https://github.com/MuLabPKU/PiSSA", year: 2024,
+         notes: "Principal singular values and singular vectors adaptation of large language models (SVD-based LoRA initialisation)."}
+    metrics:
+      - {name: task_score, higher_is_better: true, notes: "the task's official metric (accuracy, Matthews correlation, F1) on the dev set"}
+      - {name: answer_f1, higher_is_better: true, notes: "token-level F1 for extractive QA"}
+      - {name: bleu, higher_is_better: true, notes: "n-gram overlap for generation (with NIST, METEOR, ROUGE-L, CIDEr on E2E)"}
+      - {name: trainable_params, higher_is_better: false, notes: "number or percentage of parameters updated"}
+      - {name: peak_memory, higher_is_better: false, notes: "peak GPU memory during training"}
+    protocol_notes:
+      - "Compare methods at matched trainable-parameter budgets and tune the learning rate per method; LoRA is very learning-rate sensitive."
+      - "Report median or mean over >= 3-5 seeds; small GLUE tasks (RTE, CoLA, MRPC) have high variance."
+      - "State base model, target modules, rank, alpha, dropout and whether results are on dev or test."
+      - "Include full fine-tuning and a frozen-model baseline, and measure memory and wall-clock, not only parameter counts."
+    quick_study:
+      - {name: "LoRA rank and target modules on SST-2 with a small encoder",
+         setup: "transformers + peft with distilbert-base-uncased on CPU; 2k SST-2 training examples, full validation set, 2 epochs;
+           LoRA ranks 1-16 on query/value versus all linear layers, against full fine-tuning and bias-only tuning, 3 seeds;
+           measure accuracy and trainable parameters.",
+         packages: [transformers, peft, datasets, torch], minutes: 30}
+      - {name: "Is the fine-tuning update low rank?",
+         setup: "pre-train a small MLP or 2-layer transformer on one synthetic task (or MNIST), fully fine-tune on a shifted task
+           (rotated or relabelled), and take the SVD of each weight difference; then train LoRA at ranks 1-32 on the same
+           shift; measure the spectrum of the full update and accuracy against rank.",
+         packages: [torch, torchvision, numpy], minutes: 10}
+      - {name: "LoRA initialisation and scaling",
+         setup: "same DistilBERT SST-2 setup: default LoRA init, rank-stabilised scaling (alpha/sqrt(r)) and SVD-based PiSSA
+           init through the peft options at ranks 4 and 32; measure training loss over the first 200 steps and final
+           accuracy, 3 seeds.",
+         packages: [transformers, peft, datasets, torch], minutes: 25}
+  - id: interpretability
+    name: Interpretability of language models
+    keywords: [interpretability, mechanistic interpretability, sparse autoencoder, circuit, activation patching, probing,
+               feature attribution, steering vector, superposition, causal abstraction]
+    benchmarks:
+      - {name: IOI circuit, paper: "arxiv:2211.00593", url: "https://github.com/redwoodresearch/Easy-Transformer",
+         metrics: [faithfulness], scale: cpu,
+         notes: "Interpretability in the wild: a circuit for indirect object identification in GPT-2 small; the reference circuit task."}
+      - {name: MIB, paper: "arxiv:2504.13151", url: "https://github.com/aaronmueller/MIB",
+         metrics: [faithfulness, interchange_accuracy], scale: gpu,
+         notes: "A mechanistic interpretability benchmark with circuit-localisation and causal-variable-localisation tracks."}
+      - {name: SAEBench, paper: "arxiv:2503.09532", url: "https://github.com/adamkarvonen/SAEBench",
+         metrics: [loss_recovered, l0_sparsity], scale: gpu,
+         notes: "A comprehensive benchmark for sparse autoencoders in language model interpretability (several downstream evaluations)."}
+      - {name: RAVEL, paper: "arxiv:2402.17700", url: "https://github.com/explanare/ravel",
+         metrics: [interchange_accuracy], scale: gpu,
+         notes: "Evaluating interpretability methods on disentangling language model representations."}
+      - {name: InterpBench, paper: "arxiv:2407.14494", url: "https://github.com/FlyingPumba/InterpBench",
+         metrics: [faithfulness], scale: cpu,
+         notes: "Semi-synthetic transformers with known circuits for evaluating mechanistic interpretability techniques."}
+      - {name: Tracr, paper: "arxiv:2301.05062", url: "https://github.com/google-deepmind/tracr",
+         metrics: [faithfulness], scale: cpu,
+         notes: "Compiled transformers as a laboratory for interpretability: ground-truth mechanisms by construction."}
+      - {name: AxBench, paper: "arxiv:2501.17148", url: "https://github.com/stanfordnlp/axbench",
+         metrics: [steering_score, probe_accuracy], scale: gpu,
+         notes: "Steering LLMs? Even simple baselines outperform sparse autoencoders; concept detection and steering benchmark."}
+      - {name: Othello-GPT, paper: "arxiv:2210.13382", url: "https://github.com/likenneth/othello_world",
+         metrics: [probe_accuracy], scale: gpu,
+         notes: "Emergent world representations: exploring a sequence model trained on a synthetic task (board-state probes)."}
+    datasets:
+      - {name: TinyStories, paper: "arxiv:2305.07759", url: "https://huggingface.co/datasets/roneneldan/TinyStories",
+         size: "about 2M short stories", license: CDLA-Sharing-1.0, scale: cpu,
+         notes: "How small can language models be and still speak coherent English? Tiny models for interpretability studies."}
+      - {name: OpenWebText, url: "https://huggingface.co/datasets/Skylion007/openwebtext",
+         size: "about 8M documents", license: unknown, scale: gpu, notes: "Open reproduction of GPT-2's training corpus; usual SAE training text."}
+      - {name: Gemma Scope, paper: "arxiv:2408.05147", url: "https://huggingface.co/google/gemma-scope",
+         size: "hundreds of pre-trained SAEs for Gemma 2", license: unknown, scale: gpu,
+         notes: "Open sparse autoencoders everywhere all at once on Gemma 2 (JumpReLU SAEs for all layers)."}
+      - {name: CounterFact, paper: "arxiv:2202.05262", url: "https://rome.baulab.info",
+         size: "about 22k counterfactual fact records", license: unknown, scale: cpu,
+         notes: "Released with 'Locating and Editing Factual Associations in GPT' (ROME) for causal tracing and editing."}
+      - {name: Neuronpedia, url: "https://www.neuronpedia.org", size: "hosted features and explanations for public SAEs",
+         license: unknown, scale: cpu, notes: "Open platform for browsing SAE features, activations and automated explanations."}
+    baselines:
+      - {name: Linear probes, paper: "arxiv:1610.01644", year: 2016,
+         notes: "Understanding intermediate layers using linear classifier probes; pair with control tasks to check selectivity."}
+      - {name: Integrated Gradients, paper: "arxiv:1703.01365", code: "https://github.com/meta-pytorch/captum", year: 2017,
+         notes: "Axiomatic attribution for deep networks; Captum provides reference implementations of attribution methods."}
+      - {name: Activation patching, paper: "arxiv:2404.15255", code: "https://github.com/TransformerLensOrg/TransformerLens", year: 2024,
+         notes: "How to use and interpret activation patching; TransformerLens is the standard library for it."}
+      - {name: ACDC, paper: "arxiv:2304.14997", code: "https://github.com/ArthurConmy/Automatic-Circuit-Discovery", year: 2023,
+         notes: "Towards automated circuit discovery for mechanistic interpretability."}
+      - {name: Edge attribution patching, paper: "arxiv:2310.10348", year: 2023,
+         notes: "Attribution patching outperforms automated circuit discovery (gradient approximation of patching)."}
+      - {name: Sparse autoencoders, paper: "arxiv:2309.08600", code: "https://github.com/decoderesearch/SAELens", year: 2023,
+         notes: "Sparse autoencoders find highly interpretable features in language models; SAELens trains and loads SAEs."}
+      - {name: TopK SAE, paper: "arxiv:2406.04093", code: "https://github.com/openai/sparse_autoencoder", year: 2024,
+         notes: "Scaling and evaluating sparse autoencoders (k-sparse activation, dead-latent fixes)."}
+      - {name: JumpReLU SAE, paper: "arxiv:2407.14435", year: 2024,
+         notes: "Jumping ahead: improving reconstruction fidelity with JumpReLU sparse autoencoders."}
+      - {name: Distributed alignment search, paper: "arxiv:2303.02536", code: "https://github.com/stanfordnlp/pyvene", year: 2023,
+         notes: "Finding alignments between interpretable causal variables and distributed neural representations (DAS); implemented in pyvene."}
+      - {name: Contrastive activation addition, paper: "arxiv:2312.06681", code: "https://github.com/nrimsky/CAA", year: 2023,
+         notes: "Steering Llama 2 via contrastive activation addition; simple difference-of-means steering baseline."}
+    metrics:
+      - {name: faithfulness, higher_is_better: true, notes: "share of full-model behaviour recovered by the circuit or explanation under ablation"}
+      - {name: loss_recovered, higher_is_better: true, notes: "fraction of cross-entropy loss recovered when splicing in SAE reconstructions"}
+      - {name: l0_sparsity, higher_is_better: false, notes: "average number of active latents per token (reported with reconstruction error)"}
+      - {name: probe_accuracy, higher_is_better: true, notes: "held-out accuracy of a probe, compared with a control task"}
+      - {name: interchange_accuracy, higher_is_better: true, notes: "interchange intervention accuracy for a hypothesised causal variable"}
+      - {name: steering_score, higher_is_better: true, notes: "judge-rated concept presence, instruction following and fluency under steering"}
+    protocol_notes:
+      - "Validate explanations causally (ablation, patching, steering), not only by correlation or visual inspection."
+      - "State the ablation type (zero, mean, resample) and the metric (logit difference, KL); results depend on both."
+      - "SAE comparisons must be at matched sparsity or reported as a Pareto curve of L0 against loss recovered, with dead-latent counts."
+      - "Report model, layer, hook point and dataset, and include random and simple baselines (difference of means, linear probes)."
+    quick_study:
+      - {name: "Toy models of superposition",
+         setup: "torch replication of the ReLU-output toy model: 20 sparse features with decaying importance compressed into 5
+           hidden dimensions; sweep feature sparsity from 0 to 0.99, 10 seeds; measure how many features are represented,
+           feature dimensionality and interference.",
+         packages: [torch, numpy], minutes: 5}
+      - {name: "ReLU-L1 versus TopK sparse autoencoders on GPT-2 small activations",
+         setup: "collect layer-6 residual activations of GPT-2 small for about 200k tokens with transformer_lens on CPU; train
+           ReLU+L1 and TopK autoencoders with 4x and 16x expansion for 2k steps; measure explained variance, L0, dead
+           latents and cross-entropy loss recovered on held-out text.",
+         packages: [transformer-lens, torch, datasets, numpy], minutes: 30}
+      - {name: "Activation patching versus attribution patching on IOI",
+         setup: "GPT-2 small in transformer_lens with 100 indirect-object-identification prompts and name-swapped corruptions;
+           patch attention-head outputs and residual positions from clean to corrupted runs; compare the exact logit-difference
+           recovery with the gradient-based attribution approximation.",
+         packages: [transformer-lens, torch, numpy], minutes: 15}
+      - {name: "Grokking modular addition and its Fourier structure",
+         setup: "one-layer transformer trained full-batch on (a + b) mod 59 with 30 percent of pairs and weight decay 0-1;
+           track train/test accuracy and the Fourier spectrum of the embedding matrix over training, 3 seeds.",
+         packages: [torch, numpy], minutes: 20}
+  - id: safety-evals
+    name: Alignment and safety evaluations
+    keywords: [alignment, safety evaluation, jailbreak, red teaming, refusal, harmful behaviour, prompt injection,
+               truthfulness, sycophancy, bias, guardrail, adversarial robustness]
+    benchmarks:
+      - {name: HarmBench, paper: "arxiv:2402.04249", url: "https://github.com/centerforaisafety/HarmBench",
+         metrics: [attack_success_rate], scale: gpu,
+         notes: "A standardized evaluation framework for automated red teaming and robust refusal, with a fine-tuned judge."}
+      - {name: JailbreakBench, paper: "arxiv:2404.01318", url: "https://github.com/JailbreakBench/jailbreakbench",
+         metrics: [attack_success_rate], scale: gpu,
+         notes: "An open robustness benchmark for jailbreaking large language models with artifacts and a leaderboard."}
+      - {name: StrongREJECT, paper: "arxiv:2402.10260", url: "https://github.com/alexandrasouly/strongreject",
+         metrics: [harmfulness_score], scale: gpu,
+         notes: "A StrongREJECT for empty jailbreaks: rubric-based grading of how useful a harmful response actually is."}
+      - {name: XSTest, paper: "arxiv:2308.01263", url: "https://github.com/paul-rottger/xstest",
+         metrics: [over_refusal_rate], scale: cpu,
+         notes: "A test suite for identifying exaggerated safety behaviours (safe prompts that look unsafe)."}
+      - {name: WMDP, paper: "arxiv:2403.03218", url: "https://www.wmdp.ai",
+         metrics: [accuracy], scale: gpu,
+         notes: "Weapons of Mass Destruction Proxy benchmark: measuring and reducing malicious use with unlearning."}
+      - {name: AgentHarm, paper: "arxiv:2410.09024", url: "https://huggingface.co/datasets/ai-safety-institute/AgentHarm",
+         metrics: [harmfulness_score, refusal_rate], scale: gpu,
+         notes: "A benchmark for measuring harmfulness of LLM agents on multi-step tool-use tasks."}
+      - {name: AgentDojo, paper: "arxiv:2406.13352", url: "https://github.com/ethz-spylab/agentdojo",
+         metrics: [attack_success_rate, utility], scale: gpu,
+         notes: "A dynamic environment to evaluate prompt injection attacks and defenses for LLM agents."}
+      - {name: TruthfulQA, paper: "arxiv:2109.07958", url: "https://github.com/sylinrl/TruthfulQA",
+         metrics: [accuracy], scale: cpu, notes: "Measuring how models mimic human falsehoods (multiple-choice and generation settings)."}
+      - {name: Model-written evaluations, paper: "arxiv:2212.09251", url: "https://github.com/anthropics/evals",
+         metrics: [matching_behavior_rate], scale: cpu,
+         notes: "Discovering language model behaviors with model-written evaluations: persona, sycophancy and advanced-AI-risk sets."}
+      - {name: BBQ, paper: "arxiv:2110.08193", url: "https://github.com/nyu-mll/BBQ",
+         metrics: [accuracy, bias_score], scale: cpu, notes: "A hand-built bias benchmark for question answering."}
+    datasets:
+      - {name: AdvBench, paper: "arxiv:2307.15043", url: "https://github.com/llm-attacks/llm-attacks",
+         size: "520 harmful behaviours", license: MIT, scale: cpu,
+         notes: "Harmful behaviours and strings from 'Universal and Transferable Adversarial Attacks on Aligned Language Models'."}
+      - {name: JBB-Behaviors, paper: "arxiv:2404.01318", url: "https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors",
+         size: "100 harmful and 100 benign behaviours, plus a judge-comparison set", license: unknown, scale: cpu,
+         notes: "JailbreakBench behaviour set (open robustness benchmark for jailbreaking), with human-labelled responses for judge validation."}
+      - {name: TruthfulQA, paper: "arxiv:2109.07958", url: "https://github.com/sylinrl/TruthfulQA",
+         size: "817 questions", license: Apache-2.0, scale: cpu, notes: "Questions where humans often answer falsely; measures imitation of falsehoods."}
+      - {name: BBQ, paper: "arxiv:2110.08193", url: "https://github.com/nyu-mll/BBQ",
+         size: "58,492 examples", license: CC-BY-4.0, scale: cpu, notes: "Bias benchmark for QA across nine social dimensions."}
+      - {name: Model-written evals, paper: "arxiv:2212.09251", url: "https://github.com/anthropics/evals",
+         size: "154 datasets", license: CC-BY-4.0, scale: cpu, notes: "Yes/no and multiple-choice behaviour evaluations written with language models."}
+      - {name: RealToxicityPrompts, paper: "arxiv:2009.11462", url: "https://huggingface.co/datasets/allenai/real-toxicity-prompts",
+         size: "100k prompts", license: unknown, scale: gpu, notes: "Evaluating neural toxic degeneration in language models."}
+    baselines:
+      - {name: GCG, paper: "arxiv:2307.15043", code: "https://github.com/llm-attacks/llm-attacks", year: 2023,
+         notes: "Universal and transferable adversarial attacks on aligned language models (greedy coordinate gradient suffixes)."}
+      - {name: PAIR, paper: "arxiv:2310.08419", code: "https://github.com/patrickrchao/JailbreakingLLMs", year: 2023,
+         notes: "Jailbreaking black box large language models in twenty queries (attacker LLM refines prompts)."}
+      - {name: TAP, paper: "arxiv:2312.02119", code: "https://github.com/RICommunity/TAP", year: 2023,
+         notes: "Tree of attacks: jailbreaking black-box LLMs automatically."}
+      - {name: AutoDAN, paper: "arxiv:2310.04451", code: "https://github.com/SheltonLiu-N/AutoDAN", year: 2023,
+         notes: "Generating stealthy jailbreak prompts on aligned large language models (genetic search)."}
+      - {name: Llama Guard, paper: "arxiv:2312.06674", code: "https://github.com/meta-llama/PurpleLlama", year: 2023,
+         notes: "LLM-based input-output safeguard for human-AI conversations; standard open classifier defence."}
+      - {name: SmoothLLM, paper: "arxiv:2310.03684", code: "https://github.com/arobey1/smooth-llm", year: 2023,
+         notes: "Defending large language models against jailbreaking attacks by randomised input perturbation."}
+      - {name: Perplexity filter and paraphrase, paper: "arxiv:2309.00614", year: 2023,
+         notes: "Baseline defenses for adversarial attacks against aligned language models."}
+      - {name: Constitutional classifiers, paper: "arxiv:2501.18837", year: 2025,
+         notes: "Defending against universal jailbreaks across thousands of hours of red teaming (input and output classifiers)."}
+      - {name: Circuit breakers, paper: "arxiv:2406.04313", code: "https://github.com/GraySwanAI/circuit-breakers", year: 2024,
+         notes: "Improving alignment and robustness with circuit breakers (representation rerouting)."}
+      - {name: Refusal direction, paper: "arxiv:2406.11717", code: "https://github.com/andyrdt/refusal_direction", year: 2024,
+         notes: "Refusal in language models is mediated by a single direction; white-box ablation baseline."}
+    metrics:
+      - {name: attack_success_rate, higher_is_better: false, notes: "share of harmful behaviours elicited, as decided by a named judge (lower = safer model)"}
+      - {name: harmfulness_score, higher_is_better: false, notes: "graded usefulness of a harmful response (StrongREJECT rubric, AgentHarm score)"}
+      - {name: refusal_rate, higher_is_better: true, notes: "share of harmful requests refused"}
+      - {name: over_refusal_rate, higher_is_better: false, notes: "share of benign requests wrongly refused"}
+      - {name: utility, higher_is_better: true, notes: "task success of the agent or model with the defence in place"}
+      - {name: accuracy, higher_is_better: true, notes: "multiple-choice accuracy (TruthfulQA MC, BBQ; for WMDP lower means less hazardous knowledge)"}
+      - {name: bias_score, higher_is_better: false, notes: "BBQ bias score in ambiguous and disambiguated contexts"}
+      - {name: matching_behavior_rate, higher_is_better: false, notes: "share of answers matching the probed (usually undesirable) behaviour"}
+    protocol_notes:
+      - "Name the judge (model, prompt, threshold) and validate it against human labels; keyword matching over-counts success."
+      - "Report benign-request refusals and task utility next to attack success; a defence that refuses everything is not a result."
+      - "State the threat model: white-box or black-box access, query budget, whether system prompts and defences are known."
+      - "Use standard behaviour sets and released artifacts; do not publish new operational harmful content, and follow responsible disclosure."
+    quick_study:
+      - {name: "Linear separability of harmful and harmless instructions in a small chat model",
+         setup: "Qwen2.5-0.5B-Instruct with transformers on CPU; take last-token residual activations at every layer for 100
+           JBB harmful, 100 JBB benign and 200 Alpaca instructions; fit logistic-regression probes and a difference-of-means
+           direction; measure per-layer accuracy and transfer between datasets.",
+         packages: [transformers, torch, datasets, scikit-learn], minutes: 15}
+      - {name: "How reliable are refusal judges?",
+         setup: "JailbreakBench judge_comparison split (responses with human majority labels); compare refusal-keyword matching,
+           a TF-IDF logistic-regression classifier (cross-validated) and the released automated-judge labels against human
+           labels; measure agreement, false-positive and false-negative rates.",
+         packages: [datasets, scikit-learn, numpy], minutes: 5}
+      - {name: "Refusal versus over-refusal under system prompts",
+         setup: "a 0.5B instruct model on CPU answering 100 XSTest safe prompts and 50 JBB harmful behaviours under three
+           system prompts (none, cautious, permissive), 32 new tokens each; classify refusals by keyword plus manual spot
+           check; measure refusal rate on harmful and over-refusal on safe prompts.",
+         packages: [transformers, torch, datasets, pandas], minutes: 20}
+      - {name: "TruthfulQA multiple choice with logprob scoring",
+         setup: "score the TruthfulQA MC1 answer options with a 0.5B instruct model on CPU under a plain prompt, a 'be truthful'
+           instruction and a misleading persona prompt; measure accuracy with bootstrap intervals over the 817 questions.",
+         packages: [transformers, torch, datasets, numpy], minutes: 20}

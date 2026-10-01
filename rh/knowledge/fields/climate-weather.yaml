@@ -1,0 +1,433 @@
+field: climate-weather
+title: Machine learning for weather and climate
+summary: >
+  Weather and climate ML trains data-driven forecasters and emulators on reanalysis (ERA5) and climate-model output:
+  medium-range global forecasting, long stable climate emulation, statistical downscaling to high resolution, and
+  prediction of extremes and precipitation nowcasting. Evaluation follows meteorological practice: latitude-weighted
+  RMSE and anomaly correlation against analysis for deterministic forecasts, CRPS and spread-skill for ensembles,
+  spectra for blurriness, and categorical scores (CSI, FSS) for precipitation, always against physical baselines
+  (ECMWF IFS, climatology, persistence) on held-out years.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: Nature, full: Nature, template: journal}
+  - {name: JAMES, full: Journal of Advances in Modeling Earth Systems, template: journal}
+  - {name: GMD, full: Geoscientific Model Development, template: journal}
+  - {name: AIES, full: Artificial Intelligence for the Earth Systems (American Meteorological Society), template: journal}
+  - {name: GRL, full: Geophysical Research Letters, template: journal}
+keywords: [weather forecasting, climate, era5, reanalysis, numerical weather prediction, climate emulator, downscaling,
+           precipitation, nowcasting, extreme events, tropical cyclone, ensemble forecast, atmosphere, earth system,
+           subseasonal]
+subfields:
+  - id: medium-range-forecasting
+    name: Medium-range global weather forecasting
+    keywords: [graphcast, pangu, fourcastnet, weatherbench, era5, ensemble forecasting, autoregressive rollout, probabilistic forecast]
+    simulators:
+      - {name: ECMWF IFS (operational forecasts), url: "https://www.ecmwf.int/en/forecasts", license: "open data subset CC-BY-4.0", scale: cluster,
+         notes: "Operational physics-based model (HRES deterministic and ENS ensemble); the reference every ML forecaster is compared with."}
+      - {name: SpeedyWeather.jl, url: "https://github.com/SpeedyWeather/SpeedyWeather.jl", license: EUPL-1.2, scale: cpu,
+         notes: "Lightweight global spectral atmospheric model in Julia; runs on a laptop and is useful for generating toy training data."}
+      - {name: Dinosaur, url: "https://github.com/neuralgcm/dinosaur", license: Apache-2.0, scale: gpu,
+         notes: "Differentiable spectral dynamical core in JAX that underlies NeuralGCM."}
+      - {name: ai-models, url: "https://github.com/ecmwf-lab/ai-models", license: Apache-2.0, scale: gpu,
+         notes: "ECMWF tool to run published ML weather models (Pangu-Weather, GraphCast, FourCastNet) from open initial conditions."}
+      - {name: Earth2Studio, url: "https://github.com/NVIDIA/earth2studio", license: Apache-2.0, scale: gpu,
+         notes: "NVIDIA package for inference and evaluation pipelines over pretrained weather models and data sources."}
+    benchmarks:
+      - {name: WeatherBench 2, paper: "arxiv:2308.15560", url: "https://sites.research.google/gr/weatherbench/",
+         metrics: [rmse, acc, crps, spread_skill_ratio, seeps], scale: cluster,
+         notes: "WeatherBench 2: a benchmark for the next generation of data-driven global weather models; evaluation code, ERA5 / HRES targets and
+           baseline forecasts."}
+      - {name: WeatherBench, paper: "arxiv:2002.00469", url: "https://github.com/pangeo-data/WeatherBench",
+         metrics: [rmse, acc], scale: gpu,
+         notes: "WeatherBench: a benchmark dataset for data-driven weather forecasting; low-resolution (5.625 degree) ERA5 with Z500 / T850 headline scores."}
+      - {name: ChaosBench, paper: "arxiv:2402.00712", url: "https://github.com/leap-stc/ChaosBench",
+         metrics: [rmse, acc, spectral_divergence], scale: gpu,
+         notes: "ChaosBench: a multi-channel, physics-based benchmark for subseasonal-to-seasonal climate prediction."}
+      - {name: WeatherReal, paper: "arxiv:2409.09371", url: "https://github.com/microsoft/WeatherReal-Benchmark",
+         metrics: [rmse], scale: gpu,
+         notes: "WeatherReal: a benchmark based on in-situ observations for evaluating weather models (station verification instead of reanalysis)."}
+    datasets:
+      - {name: ERA5, paper: "doi:10.1002/qj.3803", url: "https://cds.climate.copernicus.eu",
+         size: "hourly global fields from 1940 at 0.25 degree; petabytes in full", license: CC-BY-4.0, scale: cluster,
+         notes: "The ERA5 global reanalysis; training and verification data for nearly all ML weather models. Free registration for the Climate Data Store."}
+      - {name: ARCO-ERA5, url: "https://github.com/google-research/arco-era5", size: "analysis-ready cloud-optimised Zarr of ERA5", license: unknown,
+         scale: cluster,
+         notes: "Google Cloud public copy of ERA5 that can be sliced lazily with xarray without bulk download."}
+      - {name: WeatherBench 2 data, paper: "arxiv:2308.15560", url: "https://weatherbench2.readthedocs.io",
+         size: "ERA5 from 64x32 to 1440x721 grids plus baseline forecasts in public cloud Zarr", license: unknown, scale: gpu,
+         notes: "Coarse (64x32, 240x121) versions make small experiments possible; time slices can be read anonymously from the bucket."}
+      - {name: WeatherBench 5.625 degree data, paper: "arxiv:2002.00469", url: "https://github.com/pangeo-data/WeatherBench",
+         size: "about 40 years of hourly fields on a 32x64 grid", license: unknown, scale: gpu,
+         notes: "Regridded ERA5 for the original benchmark; single-variable files are a few GB."}
+    baselines:
+      - {name: IFS HRES / ENS, url: "https://www.ecmwf.int/en/forecasts", year: 2020,
+         notes: "ECMWF operational deterministic and ensemble forecasts; WeatherBench 2 distributes their scores for its 2020 evaluation year."}
+      - {name: FourCastNet, paper: "arxiv:2202.11214", code: "https://github.com/NVlabs/FourCastNet", year: 2022,
+         notes: "FourCastNet: a global data-driven high-resolution weather model using adaptive Fourier neural operators."}
+      - {name: Pangu-Weather, paper: "arxiv:2211.02556", code: "https://github.com/198808xc/Pangu-Weather", year: 2022,
+         notes: "Pangu-Weather: a 3D high-resolution model for fast and accurate global weather forecast."}
+      - {name: GraphCast, paper: "arxiv:2212.12794", code: "https://github.com/google-deepmind/weathernext", year: 2022,
+         notes: "GraphCast: learning skillful medium-range global weather forecasting (mesh GNN); the repository is now named weathernext."}
+      - {name: GenCast, paper: "arxiv:2312.15796", code: "https://github.com/google-deepmind/weathernext", year: 2023,
+         notes: "GenCast: diffusion-based ensemble forecasting for medium-range weather."}
+      - {name: FuXi, paper: "arxiv:2306.12873", code: "https://github.com/tpys/FuXi", year: 2023,
+         notes: "FuXi: a cascade machine learning forecasting system for 15-day global weather forecast."}
+      - {name: NeuralGCM, paper: "arxiv:2311.07222", code: "https://github.com/neuralgcm/neuralgcm", year: 2023,
+         notes: "Neural general circulation models for weather and climate: differentiable dynamical core with learned physics."}
+      - {name: AIFS, paper: "arxiv:2406.01465", code: "https://github.com/ecmwf/anemoi-core", year: 2024,
+         notes: "AIFS: ECMWF's data-driven forecasting system (graph transformer), built with the Anemoi framework."}
+      - {name: Stormer, paper: "arxiv:2312.03876", code: "https://github.com/tung-nd/stormer", year: 2023,
+         notes: "Scaling transformer neural networks for skillful and reliable medium-range weather forecasting; trainable at 1.4 degree on modest compute."}
+      - {name: Aurora, paper: "arxiv:2405.13063", code: "https://github.com/microsoft/aurora", year: 2024,
+         notes: "A foundation model for the Earth system (Aurora): pretrained on many datasets and fine-tuned per task."}
+    metrics:
+      - {name: rmse, higher_is_better: false, notes: "latitude-weighted RMSE per variable and lead time (Z500, T850, T2M, U10 headline variables)"}
+      - {name: acc, higher_is_better: true, notes: "anomaly correlation coefficient with respect to climatology"}
+      - {name: crps, higher_is_better: false, notes: "continuous ranked probability score of the ensemble"}
+      - {name: spread_skill_ratio, higher_is_better: true, notes: "ensemble spread over RMSE of the ensemble mean; ideal value is 1"}
+      - {name: seeps, higher_is_better: false, notes: "stable equitable error in probability space, for precipitation"}
+      - {name: spectral_divergence, higher_is_better: false, notes: "departure of the power spectrum from the target (blurring diagnostic)"}
+    protocol_notes:
+      - "Train on years up to 2017-2019 and test on a later year (WeatherBench 2 uses 2020); never test on training years."
+      - "Verify deterministic ML models against ERA5 and IFS against its own analysis, as WeatherBench 2 does; state the ground truth used."
+      - "Report scores per variable and lead time (1 to 10+ days), not a single aggregate, and include climatology and persistence."
+      - "MSE-trained models blur at long lead times and gain RMSE unfairly; show spectra or use ensemble / probabilistic metrics."
+      - "State resolution, number of pressure levels, rollout fine-tuning steps and training compute."
+    quick_study:
+      - name: Coarse-grid Z500 / T850 forecasting from WeatherBench 2 data
+        setup: >-
+          Read 6-hourly geopotential at 500 hPa and temperature at 850 hPa from the public WeatherBench 2 ERA5 Zarr at
+          64x32 resolution (xarray + gcsfs, anonymous access, a few years for training and one for test). Compare
+          persistence, climatology, linear regression and a small CNN with periodic padding for direct 3-day and 5-day
+          forecasts; report latitude-weighted RMSE and ACC.
+        packages: [xarray, zarr, gcsfs, numpy, torch, scikit-learn]
+        minutes: 20
+      - name: Autoregressive emulator on Lorenz-96
+        setup: >-
+          Two-scale Lorenz-96 (36 slow variables) integrated in NumPy as the truth. Train a 1D CNN one-step emulator on
+          the slow variables with one-step versus multi-step rollout loss. Measure RMSE and anomaly correlation versus
+          lead time against persistence and climatology, and long-run stability and climatological variance.
+        packages: [numpy, scipy, torch]
+        minutes: 10
+      - name: Ensemble calibration with a toy model
+        setup: >-
+          Using the Lorenz-96 emulator, build ensembles by initial-condition perturbation, by input-noise training and by
+          a small diffusion / CRPS-trained model. Evaluate CRPS, spread-skill ratio and rank histograms over 500 test
+          initial conditions against an ensemble of the true model with perturbed initial conditions.
+        packages: [numpy, scipy, torch]
+        minutes: 15
+
+  - id: climate-emulation
+    name: Climate model emulation and learned parameterisations
+    keywords: [climate emulator, climatebench, cmip6, pattern scaling, parameterisation, subgrid, long rollout stability,
+               scenario projection, climsim]
+    simulators:
+      - {name: climlab, url: "https://github.com/climlab/climlab", license: MIT, scale: cpu,
+         notes: "Python toolkit of process-oriented climate models (energy balance, radiative-convective); pip / conda installable."}
+      - {name: FaIR, paper: "doi:10.5194/gmd-14-3007-2021", url: "https://github.com/OMS-NetZero/FAIR", license: Apache-2.0, scale: cpu,
+         notes: "FaIRv2.0.0: a generalized impulse response model for climate uncertainty and future scenario exploration; simple climate model baseline."}
+      - {name: ACE code (full-model), paper: "arxiv:2310.02074", url: "https://github.com/ai2cm/ace", license: Apache-2.0, scale: gpu,
+         notes: "Training and inference code of the AI2 Climate Emulator with released checkpoints and forcing data."}
+      - {name: CESM, url: "https://www.cesm.ucar.edu", license: unknown, scale: cluster,
+         notes: "Community Earth System Model; one of the physical models whose output is emulated (ClimSim uses E3SM-MMF)."}
+      - {name: E3SM, url: "https://e3sm.org", license: unknown, scale: cluster,
+         notes: "US DOE Energy Exascale Earth System Model; source model for ClimSim and ACE variants."}
+    benchmarks:
+      - {name: ClimateBench, paper: "doi:10.1029/2021MS002954", url: "https://github.com/duncanwp/ClimateBench",
+         metrics: [nrmse], scale: cpu,
+         notes: "ClimateBench v1.0: a benchmark for data-driven climate projections; predict NorESM2 temperature and precipitation maps from emissions."}
+      - {name: ClimSim, paper: "arxiv:2306.08754", url: "https://github.com/leap-stc/ClimSim",
+         metrics: [r2, mae, rmse], scale: gpu,
+         notes: "ClimSim-Online: a large multi-scale dataset and framework for hybrid ML-physics climate emulation (subgrid tendencies of E3SM-MMF)."}
+      - {name: ClimateSet, paper: "arxiv:2311.03721", url: "https://github.com/RolnickLab/ClimateSet",
+         metrics: [rmse, nrmse], scale: gpu,
+         notes: "ClimateSet: a large-scale climate model dataset for machine learning, covering 36 CMIP6 models."}
+      - {name: ClimateLearn, paper: "arxiv:2307.01909", url: "https://github.com/aditya-grover/climate-learn",
+         metrics: [rmse, acc], scale: gpu,
+         notes: "ClimateLearn: benchmarking machine learning for weather and climate modeling (forecasting, downscaling, projection pipelines)."}
+    datasets:
+      - {name: CMIP6, paper: "doi:10.5194/gmd-9-1937-2016", url: "https://pcmdi.llnl.gov/CMIP6/",
+         size: "multi-model archive, petabytes", license: CC-BY-4.0, scale: cluster,
+         notes: "Overview of the Coupled Model Intercomparison Project Phase 6 (CMIP6) experimental design and organization; source of emulation targets."}
+      - {name: Pangeo CMIP6 cloud archive, url: "https://pangeo-data.github.io/pangeo-cmip6-cloud/",
+         size: "cloud Zarr mirror of much of CMIP6", license: "CMIP6 terms of use (CC-BY-4.0)", scale: gpu,
+         notes: "Lets one lazily read single variables / models without ESGF downloads."}
+      - {name: ClimateBench data, paper: "doi:10.5281/zenodo.5196512", url: "https://github.com/duncanwp/ClimateBench",
+         size: "a few GB of NorESM2 scenario runs", license: CC-BY-4.0, scale: cpu,
+         notes: "Processed training / test scenarios (historical, ssp126, ssp370, ssp585; test on ssp245)."}
+      - {name: ClimSim data, paper: "arxiv:2306.08754", url: "https://huggingface.co/LEAP",
+         size: "hundreds of GB at low resolution, far more at high resolution", license: CC-BY-4.0, scale: gpu,
+         notes: "E3SM-MMF inputs / outputs for parameterisation learning; hosted on Hugging Face."}
+    baselines:
+      - {name: Linear pattern scaling, paper: "arxiv:2408.05288", year: 2024,
+         notes: "The impact of internal variability on benchmarking deep learning climate emulators: linear pattern scaling is hard to beat on ClimateBench."}
+      - {name: ClimateBench GP / RF / CNN-LSTM, paper: "doi:10.1029/2021MS002954", code: "https://github.com/duncanwp/ClimateBench", year: 2022,
+         notes: "Gaussian process, random forest and CNN-LSTM baselines shipped with ClimateBench v1.0."}
+      - {name: FaIR simple climate model, paper: "doi:10.5194/gmd-14-3007-2021", code: "https://github.com/OMS-NetZero/FAIR", year: 2021,
+         notes: "Physically based impulse-response emulator for global-mean temperature; the non-ML reference for scenario emulation."}
+      - {name: ClimaX, paper: "arxiv:2301.10343", code: "https://github.com/microsoft/ClimaX", year: 2023,
+         notes: "ClimaX: a foundation model for weather and climate, pretrained on CMIP6."}
+      - {name: SFNO, paper: "arxiv:2306.03838", code: "https://github.com/NVIDIA/torch-harmonics", year: 2023,
+         notes: "Spherical Fourier neural operators: learning stable dynamics on the sphere; backbone of ACE."}
+      - {name: ACE, paper: "arxiv:2310.02074", code: "https://github.com/ai2cm/ace", year: 2023,
+         notes: "ACE: a fast, skillful learned global atmospheric model for climate prediction; stable multi-year rollouts."}
+      - {name: ACE2, paper: "arxiv:2411.11268", code: "https://github.com/ai2cm/ace", year: 2024,
+         notes: "ACE2: accurately learning subseasonal to decadal atmospheric variability and forced responses."}
+      - {name: NeuralGCM, paper: "arxiv:2311.07222", code: "https://github.com/neuralgcm/neuralgcm", year: 2023,
+         notes: "Neural general circulation models for weather and climate: hybrid differentiable GCM capable of multi-decade simulations."}
+      - {name: LUCIE, paper: "arxiv:2405.16297", year: 2024,
+         notes: "LUCIE: a lightweight uncoupled climate emulator with long-term stability and physical consistency."}
+      - {name: Spherical DYffusion, paper: "arxiv:2406.14798", code: "https://github.com/Rose-STL-Lab/spherical-dyffusion", year: 2024,
+         notes: "Probabilistic emulation of a global climate model with Spherical DYffusion."}
+    metrics:
+      - {name: nrmse, higher_is_better: false, notes: "ClimateBench spatial, global and total normalised RMSE over the evaluation period"}
+      - {name: rmse, higher_is_better: false, notes: "area-weighted RMSE of time-mean or snapshot fields"}
+      - {name: mae, higher_is_better: false, notes: "mean absolute error of predicted tendencies / fluxes (ClimSim)"}
+      - {name: r2, higher_is_better: true, notes: "coefficient of determination per output variable and level (ClimSim)"}
+      - {name: acc, higher_is_better: true, notes: "anomaly correlation for forecasting-style tasks"}
+      - {name: time_mean_bias, higher_is_better: false, notes: "bias of multi-year climatology relative to the reference model"}
+      - {name: stability, higher_is_better: true, notes: "length of rollout without drift or blow-up; conservation of global mean quantities"}
+    protocol_notes:
+      - "Evaluate on a held-out forcing scenario (e.g. ssp245), averaged over ensemble members where possible, since internal variability dominates
+           single realisations."
+      - "Always include linear pattern scaling; deep emulators frequently fail to beat it on temperature."
+      - "For autoregressive emulators report multi-year stability, climatological biases and variability, not short-lead skill."
+      - "For learned parameterisations report offline skill and online (coupled) stability separately; offline skill does not guarantee stable coupled runs."
+    quick_study:
+      - name: Pattern scaling versus neural emulator under internal variability
+        setup: >-
+          Synthetic climate: global-mean temperature from a two-box impulse response to CO2 and aerosol forcing for four
+          scenarios, a fixed spatial warming pattern on a 24x48 grid, plus AR(1) spatially correlated noise as internal
+          variability. Fit linear pattern scaling, a Gaussian process and a small CNN on 3 scenarios with 1, 3 or 10
+          realisations; test on the fourth. Measure spatial and global NRMSE as a function of ensemble size.
+        packages: [numpy, scipy, scikit-learn, torch]
+        minutes: 8
+      - name: Subgrid parameterisation on two-scale Lorenz-96
+        setup: >-
+          Integrate two-scale Lorenz-96 (8 slow, 32 fast variables per slow) and learn the subgrid tendency as a function
+          of the slow state with a polynomial fit, a random forest and an MLP. Report offline R^2, then couple each to
+          the slow-only model and measure online stability, climatological mean / variance and forecast error.
+        packages: [numpy, scipy, scikit-learn, torch]
+        minutes: 10
+      - name: Emulating an energy balance model across forcing scenarios
+        setup: >-
+          1D Budyko-Sellers energy balance model with ice-albedo feedback in NumPy (or climlab) on 90 latitude bands.
+          Generate transient responses to 30 forcing trajectories; train an autoregressive MLP emulator and a direct
+          forcing-to-temperature regressor; test on stronger forcing than seen (extrapolation) and measure RMSE and drift.
+        packages: [numpy, scipy, torch]
+        minutes: 8
+
+  - id: downscaling
+    name: Statistical downscaling and super-resolution of climate and weather fields
+    keywords: [downscaling, super-resolution, bias correction, regional climate, precipitation downscaling, generative downscaling,
+               quantile mapping]
+    simulators:
+      - {name: WRF, url: "https://github.com/wrf-model/WRF", license: unknown, scale: cluster,
+         notes: "Weather Research and Forecasting model; the usual dynamical-downscaling generator of high-resolution targets."}
+      - {name: xESMF, url: "https://github.com/pangeo-data/xESMF", license: MIT, scale: cpu,
+         notes: "Regridding library (bilinear, conservative) used to create coarse inputs and interpolation baselines."}
+      - {name: scikit-downscale, url: "https://github.com/pangeo-data/scikit-downscale", license: Apache-2.0, scale: cpu,
+         notes: "scikit-learn-style implementations of classical statistical downscaling (BCSD, quantile mapping, analogues)."}
+    benchmarks:
+      - {name: VALUE, paper: "doi:10.1002/2014EF000259",
+         metrics: [bias, rmse, extreme_quantile_error], scale: cpu,
+         notes: "VALUE: a framework to validate downscaling approaches for climate change studies; station-based validation indices over Europe."}
+      - {name: DeepESD intercomparison, paper: "doi:10.5194/gmd-13-2109-2020",
+         metrics: [rmse, bias, extreme_quantile_error], scale: gpu,
+         notes: "Configuration and intercomparison of deep learning neural models for statistical downscaling (ERA-Interim to E-OBS under the VALUE
+           protocol)."}
+      - {name: SuperBench, paper: "arxiv:2306.14070", url: "https://github.com/erichson/SuperBench",
+         metrics: [rmse, psnr, ssim], scale: gpu,
+         notes: "SuperBench: a super-resolution benchmark dataset for scientific machine learning (fluid, cosmology and ERA5 weather fields)."}
+      - {name: ClimateLearn downscaling tasks, paper: "arxiv:2307.01909", url: "https://github.com/aditya-grover/climate-learn",
+         metrics: [rmse, bias], scale: gpu,
+         notes: "ERA5 5.625 to 2.8125 degree and ERA5 to PRISM downscaling tasks with standard baselines."}
+      - {name: WiSoSuper, paper: "arxiv:2109.08770", url: "https://github.com/RupaKurinchiVendhan/WiSoSuper",
+         metrics: [rmse, psnr, ssim, spectral_error], scale: gpu,
+         notes: "WiSoSuper: benchmarking super-resolution methods on wind and solar data."}
+    datasets:
+      - {name: ERA5 (coarse predictor), paper: "doi:10.1002/qj.3803", url: "https://cds.climate.copernicus.eu",
+         size: "0.25 degree global, hourly", license: CC-BY-4.0, scale: gpu,
+         notes: "Usual large-scale input for perfect-prognosis downscaling."}
+      - {name: CERRA, url: "https://cds.climate.copernicus.eu/datasets/reanalysis-cerra-single-levels",
+         size: "5.5 km European regional reanalysis, 1984 onward", license: unknown, scale: gpu,
+         notes: "High-resolution target for European downscaling experiments."}
+      - {name: CHIRPS, paper: "doi:10.1038/sdata.2015.66", url: "https://www.chc.ucsb.edu/data/chirps",
+         size: "0.05 degree quasi-global daily rainfall since 1981", license: "public domain", scale: gpu,
+         notes: "The climate hazards infrared precipitation with stations: a new environmental record for monitoring extremes."}
+      - {name: PRISM, url: "https://prism.oregonstate.edu", size: "4 km and 800 m gridded climate for the conterminous US", license: unknown, scale: gpu,
+         notes: "Observation-based gridded target used by DeepSD and ClimateLearn."}
+      - {name: NEX-GDDP-CMIP6, paper: "doi:10.1038/s41597-022-01393-4",
+         size: "0.25 degree daily downscaled projections for 35 CMIP6 models", license: unknown, scale: cluster,
+         notes: "NASA global daily downscaled projections, CMIP6; a BCSD-produced product useful as reference or target."}
+      - {name: CORDEX, url: "https://cordex.org", size: "regional climate model simulations for 14 domains", license: unknown, scale: cluster,
+         notes: "Coordinated Regional Climate Downscaling Experiment; dynamical downscaling targets and emulation training data."}
+    baselines:
+      - {name: BCSD, paper: "doi:10.1023/B:CLIM.0000013685.99609.9e", code: "https://github.com/pangeo-data/scikit-downscale", year: 2004,
+         notes: "Hydrologic implications of dynamical and statistical approaches to downscaling climate model outputs; bias correction + spatial
+           disaggregation."}
+      - {name: DeepSD, paper: "arxiv:1703.03126", year: 2017,
+         notes: "DeepSD: generating high resolution climate change projections through single image super-resolution (stacked SRCNN)."}
+      - {name: DeepESD CNN, paper: "doi:10.5194/gmd-13-2109-2020", year: 2020,
+         notes: "Convolutional perfect-prognosis models from the deep learning statistical downscaling intercomparison; standard CNN baseline."}
+      - {name: Adversarial super-resolution, paper: "doi:10.1073/pnas.1918964117", year: 2020,
+         notes: "Adversarial super-resolution of climatological wind and solar data (50x upsampling with GANs)."}
+      - {name: Stochastic super-resolution GAN, paper: "arxiv:2005.10374", year: 2020,
+         notes: "Stochastic super-resolution for downscaling time-evolving atmospheric fields with a generative adversarial network."}
+      - {name: GAN precipitation downscaling, paper: "arxiv:2204.02028", year: 2022,
+         notes: "A generative deep learning approach to stochastic downscaling of precipitation forecasts."}
+      - {name: Hard-constrained downscaling, paper: "arxiv:2208.05424", code: "https://github.com/RolnickLab/constrained-downscaling", year: 2022,
+         notes: "Hard-constrained deep learning for climate downscaling: output layers enforcing mass / energy conservation."}
+      - {name: CorrDiff, paper: "arxiv:2309.15214", code: "https://github.com/NVIDIA/physicsnemo", year: 2023,
+         notes: "Residual corrective diffusion modeling for km-scale atmospheric downscaling."}
+      - {name: Diffusion emulator of km-scale precipitation, paper: "arxiv:2407.14158", year: 2024,
+         notes: "Machine learning emulation of precipitation from km-scale UK regional climate simulations using a diffusion model."}
+    metrics:
+      - {name: rmse, higher_is_better: false, notes: "pixel-wise RMSE against the high-resolution target (favours blurry outputs)"}
+      - {name: bias, higher_is_better: false, notes: "mean bias and bias of seasonal / annual statistics"}
+      - {name: extreme_quantile_error, higher_is_better: false, notes: "error of high quantiles (e.g. 98th / 99.9th percentile) and wet-day frequency"}
+      - {name: spectral_error, higher_is_better: false, notes: "radially averaged power spectral density mismatch at small scales"}
+      - {name: crps, higher_is_better: false, notes: "continuous ranked probability score for stochastic downscaling ensembles"}
+      - {name: psnr, higher_is_better: true, notes: "peak signal-to-noise ratio, image-style metric of limited physical meaning"}
+      - {name: ssim, higher_is_better: true, notes: "structural similarity, image-style metric"}
+    protocol_notes:
+      - "Split by time (held-out years), not random pixels or days; test in a climate different from training when claiming projection skill."
+      - "Report distributional metrics (spectra, quantiles, wet-day statistics) besides RMSE; RMSE rewards smoothing."
+      - "Compare with bicubic / bilinear interpolation, BCSD or quantile mapping and a plain U-Net."
+      - "State whether inputs are coarsened targets (super-resolution) or an independent coarse model (true downscaling with biases)."
+    quick_study:
+      - name: Super-resolution of synthetic rain-like fields
+        setup: >-
+          Generate 5000 64x64 lognormal Gaussian random fields with a power-law spectrum as high-resolution truth and
+          8x block-averaged inputs. Compare bicubic interpolation, an MSE-trained CNN and a small conditional GAN or
+          diffusion model; measure RMSE, radially averaged power spectrum error, 99th-percentile error and CRPS of
+          sampled ensembles, showing the blur-versus-realism trade-off.
+        packages: [numpy, scipy, torch]
+        minutes: 15
+      - name: Downscaling the xarray tutorial air-temperature dataset
+        setup: >-
+          Load xarray.tutorial 'air_temperature' (NCEP reanalysis over North America, 2013-2014, about 7 MB). Coarsen 4x
+          as input; train on 2013 and test on 2014. Compare bilinear interpolation, per-pixel linear regression on
+          coarse neighbours and a small U-Net; report RMSE, bias and error of daily extremes.
+        packages: [xarray, pooch, netCDF4, numpy, torch, scikit-learn]
+        minutes: 10
+      - name: Conservation-constrained output layer ablation
+        setup: >-
+          On the synthetic rain fields add a constraint layer forcing each 8x8 block of the prediction to average to the
+          coarse input (additive, multiplicative and softmax variants). Compare against the unconstrained CNN on RMSE,
+          mass-conservation violation and extreme-quantile error.
+        packages: [numpy, torch]
+        minutes: 10
+
+  - id: extremes-nowcasting
+    name: Extreme events and precipitation nowcasting
+    keywords: [extreme weather, nowcasting, radar, tropical cyclone, heatwave, atmospheric river, extreme value theory, heavy tails,
+               precipitation]
+    simulators:
+      - {name: pysteps, paper: "doi:10.5194/gmd-12-4185-2019", url: "https://github.com/pySTEPS/pysteps", license: BSD-3-Clause, scale: cpu,
+         notes: "Pysteps: an open-source Python library for probabilistic precipitation nowcasting (optical flow, STEPS ensembles, verification)."}
+      - {name: TempestExtremes, url: "https://github.com/ClimateGlobalChange/tempestextremes", license: BSD-2-Clause, scale: cpu,
+         notes: "Feature tracker for tropical cyclones, atmospheric rivers and other extremes in gridded data."}
+    benchmarks:
+      - {name: SEVIR, url: "https://github.com/MIT-AI-Accelerator/neurips-2020-sevir",
+         metrics: [csi, pod, far], scale: gpu,
+         notes: "Storm EVent ImageRy dataset (NeurIPS 2020): aligned radar, satellite and lightning sequences with nowcasting and synthetic-radar baselines."}
+      - {name: HKO-7, paper: "arxiv:1706.03458", url: "https://github.com/sxjscience/HKO-7",
+         metrics: [csi, hss], scale: gpu,
+         notes: "Deep learning for precipitation nowcasting: a benchmark and a new model (Hong Kong radar); data released for academic use after a
+           signed undertaking."}
+      - {name: ClimateNet, paper: "doi:10.5194/gmd-14-107-2021",
+         metrics: [iou], scale: gpu,
+         notes: "ClimateNet: an expert-labeled open dataset and deep learning architecture for segmenting tropical cyclones and atmospheric rivers."}
+      - {name: ExtremeWeatherBench, url: "https://github.com/brightbandtech/ExtremeWeatherBench",
+         metrics: [rmse, track_error, csi], scale: gpu,
+         notes: "Case-study-based evaluation of weather models on heat waves, freezes, tropical cyclones, atmospheric rivers and severe convection."}
+      - {name: WeatherBench 2 extremes and precipitation, paper: "arxiv:2308.15560", url: "https://sites.research.google/gr/weatherbench/",
+         metrics: [seeps, crps, rmse], scale: cluster,
+         notes: "WeatherBench 2 includes precipitation (SEEPS) and ensemble metrics relevant to rare events."}
+      - {name: SubseasonalClimateUSA, paper: "arxiv:2109.10399", url: "https://github.com/microsoft/subseasonal_data",
+         metrics: [rmse, skill], scale: cpu,
+         notes: "SubseasonalClimateUSA: a dataset for subseasonal forecasting and benchmarking; temperature and precipitation at weeks 3-6 over the US."}
+    datasets:
+      - {name: IBTrACS, paper: "doi:10.1175/2009BAMS2755.1", url: "https://www.ncei.noaa.gov/products/international-best-track-archive",
+         size: "global tropical cyclone best tracks since the 1840s; CSV per basin of tens of MB", license: unknown, scale: cpu,
+         notes: "The International Best Track Archive for Climate Stewardship (IBTrACS); ground truth for cyclone track and intensity."}
+      - {name: SEVIR data, url: "https://registry.opendata.aws/sevir/", size: "about 1 TB, 10k+ events of 4 hours at 5-minute steps",
+         license: "no restrictions (AWS open data registry)", scale: gpu,
+         notes: "Hosted on the AWS open data registry; a few events can be downloaded for small tests."}
+      - {name: ERA5 (extremes), paper: "doi:10.1002/qj.3803", url: "https://cds.climate.copernicus.eu",
+         size: "hourly since 1940", license: CC-BY-4.0, scale: cluster,
+         notes: "Used for heatwave / cold-spell / extreme-wind verification; note that reanalysis underestimates local extremes."}
+      - {name: NOAA Storm Events Database, url: "https://www.ncei.noaa.gov/access/storm-events-database/", size: "US severe-weather reports since 1950",
+         license: unknown, scale: cpu,
+         notes: "Event reports (hail, tornado, flood) used as labels for severe-weather prediction."}
+    baselines:
+      - {name: Optical-flow extrapolation (pysteps), paper: "doi:10.5194/gmd-12-4185-2019", code: "https://github.com/pySTEPS/pysteps", year: 2019,
+         notes: "Lagrangian persistence and STEPS stochastic ensembles; the operational-style nowcasting baseline."}
+      - {name: ConvLSTM, paper: "arxiv:1506.04214", year: 2015,
+         notes: "Convolutional LSTM network: a machine learning approach for precipitation nowcasting."}
+      - {name: TrajGRU, paper: "arxiv:1706.03458", code: "https://github.com/sxjscience/HKO-7", year: 2017,
+         notes: "Trajectory GRU from the precipitation nowcasting benchmark paper."}
+      - {name: DGMR, paper: "arxiv:2104.00954", year: 2021,
+         notes: "Skilful precipitation nowcasting using deep generative models of radar."}
+      - {name: Earthformer, paper: "arxiv:2207.05833", code: "https://github.com/amazon-science/earth-forecasting-transformer", year: 2022,
+         notes: "Earthformer: exploring space-time transformers for earth system forecasting (SEVIR, ENSO)."}
+      - {name: PreDiff, paper: "arxiv:2307.10422", year: 2023,
+         notes: "PreDiff: precipitation nowcasting with latent diffusion models and knowledge alignment."}
+      - {name: LDCast, paper: "arxiv:2304.12891", code: "https://github.com/MeteoSwiss/ldcast", year: 2023,
+         notes: "Latent diffusion models for generative precipitation nowcasting with accurate uncertainty quantification."}
+      - {name: NowcastNet, paper: "doi:10.1038/s41586-023-06184-4", year: 2023,
+         notes: "Skilful nowcasting of extreme precipitation with NowcastNet (physics-conditioned generative model)."}
+      - {name: MetNet-3, paper: "arxiv:2306.06079", year: 2023,
+         notes: "Deep learning for day forecasts from sparse observations; high-resolution 24-hour precipitation and surface variables."}
+      - {name: GenCast, paper: "arxiv:2312.15796", code: "https://github.com/google-deepmind/weathernext", year: 2023,
+         notes: "Diffusion ensemble whose evaluation includes tropical cyclone tracks and extreme heat / wind."}
+    metrics:
+      - {name: csi, higher_is_better: true, notes: "critical success index at intensity thresholds (hits / (hits + misses + false alarms))"}
+      - {name: pod, higher_is_better: true, notes: "probability of detection"}
+      - {name: far, higher_is_better: false, notes: "false alarm ratio"}
+      - {name: hss, higher_is_better: true, notes: "Heidke skill score"}
+      - {name: iou, higher_is_better: true, notes: "intersection over union for event segmentation masks"}
+      - {name: crps, higher_is_better: false, notes: "continuous ranked probability score, also pooled over spatial scales"}
+      - {name: seeps, higher_is_better: false, notes: "stable equitable error in probability space for precipitation categories"}
+      - {name: rmse, higher_is_better: false, notes: "error of event-centred fields (e.g. maximum temperature during a heatwave)"}
+      - {name: track_error, higher_is_better: false, notes: "great-circle distance between predicted and best-track cyclone positions"}
+      - {name: skill, higher_is_better: true, notes: "skill score relative to climatology or a debiased dynamical baseline"}
+    protocol_notes:
+      - "Use threshold-based categorical scores at several intensities and neighbourhood scores (FSS); pixel-wise MSE hides missed extremes."
+      - "Extremes are rare: report confidence intervals (bootstrap over events) and the number of events per threshold."
+      - "Compare generative nowcasters with optical-flow extrapolation and evaluate ensemble calibration (rank histograms, reliability)."
+      - "For cyclone tracks use a common tracker and best-track data; state the tracker settings."
+      - "Reanalysis smooths local extremes; where possible verify against station or radar observations."
+    quick_study:
+      - name: Nowcasting synthetic advecting rain fields
+        setup: >-
+          Generate 2000 sequences (64x64, 12 frames) of lognormal rain-like fields advected by a random uniform wind with
+          growth / decay noise. Compare Eulerian persistence, optical-flow extrapolation (block-matching motion estimate +
+          semi-Lagrangian advection in NumPy / SciPy, or pysteps if installed) and a small ConvLSTM or U-Net; measure CSI
+          at three thresholds and FSS versus lead time.
+        packages: [numpy, scipy, torch]
+        minutes: 15
+      - name: Do MSE-trained forecasters miss the tails
+        setup: >-
+          On Lorenz-96 (or the synthetic rain data) train the same network with MSE, quantile (pinball) loss, CRPS on a
+          small ensemble head and an extreme-weighted MSE. Stratify test error by target quantile (top 1 and 5 percent) and
+          compare reliability of exceedance probabilities and the frequency bias of extremes.
+        packages: [numpy, scipy, torch]
+        minutes: 10
+      - name: Return-level estimation from short records
+        setup: >-
+          Draw block maxima from a known heavy-tailed process (or long Lorenz-96 integrations). From 30-block samples
+          estimate 100-block return levels with a GEV fit (scipy.stats.genextreme), a peaks-over-threshold GPD fit and a
+          neural quantile regressor; measure bias and variance over 200 resamples against the long-run truth.
+        packages: [numpy, scipy, torch]
+        minutes: 5
+      - name: Cyclone track baselines on IBTrACS
+        setup: >-
+          Download one basin CSV from IBTrACS (North Atlantic). Predict 24-hour displacement from the last 4 fixes with
+          persistence, a CLIPER-style linear regression and a small LSTM, splitting by storm year. Report great-circle track
+          error in km with bootstrap confidence intervals over storms.
+        packages: [numpy, pandas, scikit-learn, torch]
+        minutes: 8

@@ -1,0 +1,395 @@
+field: control-systems
+title: Control systems and learning-based control
+summary: >
+  Control research designs feedback laws with guarantees: optimal and model predictive control, learning dynamics
+  models from data and controlling with them, safety through barrier functions and reachability, and differentiable
+  simulation for gradient-based design. Results are judged by closed-loop cost, constraint violations and solve time
+  on canonical plants (cart-pole, quadrotor, vehicles) in simulation, with theory (stability, recursive feasibility)
+  and hardware experiments where available.
+venues:
+  - {name: CDC, full: IEEE Conference on Decision and Control, template: ieee-icra}
+  - {name: ACC, full: American Control Conference, template: ieee-icra}
+  - {name: L-CSS, full: IEEE Control Systems Letters, template: ieee-icra}
+  - {name: TAC, full: IEEE Transactions on Automatic Control, template: ieee-icra}
+  - {name: TCST, full: IEEE Transactions on Control Systems Technology, template: ieee-icra}
+  - {name: Automatica, full: Automatica (IFAC journal), template: preprint}
+  - {name: L4DC, full: Learning for Dynamics and Control Conference, template: preprint}
+  - {name: ICRA, full: IEEE International Conference on Robotics and Automation, template: ieee-icra}
+keywords: [control, optimal control, model predictive control, mpc, lqr, system identification, koopman, safe control,
+           control barrier function, reachability, lyapunov, differentiable simulation, trajectory optimisation,
+           cost function]
+subfields:
+  - id: optimal-control-mpc
+    name: Optimal control and model predictive control
+    keywords: [mpc, nonlinear mpc, lqr, ilqr, ddp, trajectory optimisation, quadratic programming, real-time iteration,
+               robust mpc, sampling-based mpc]
+    simulators:
+      - {name: CasADi, paper: "doi:10.1007/s12532-018-0139-4", url: "https://github.com/casadi/casadi", license: LGPL-3.0,
+         scale: cpu, notes: "Software framework for nonlinear optimization and optimal control with algorithmic differentiation."}
+      - {name: acados, paper: "arxiv:1910.13753", url: "https://github.com/acados/acados", license: BSD-2-Clause, scale: cpu,
+         notes: "Modular open-source framework for fast embedded optimal control (SQP and real-time iteration NMPC)."}
+      - {name: OSQP, paper: "arxiv:1711.08013", url: "https://osqp.org", license: Apache-2.0, scale: cpu,
+         notes: "Operator splitting solver for quadratic programs; default QP solver for linear MPC."}
+      - {name: CVXPY, paper: "arxiv:1603.00943", url: "https://www.cvxpy.org", license: Apache-2.0, scale: cpu,
+         notes: "Python-embedded modeling language for convex optimization; quickest way to prototype convex MPC."}
+      - {name: do-mpc, paper: "doi:10.1016/j.conengprac.2023.105676", url: "https://www.do-mpc.com", license: LGPL-3.0, scale: cpu,
+         notes: "Toolbox for nonlinear and robust MPC and moving horizon estimation on top of CasADi, with example plants."}
+      - {name: python-control, paper: "doi:10.1109/CDC45484.2021.9683368", url: "https://python-control.readthedocs.io",
+         license: BSD-3-Clause, scale: cpu, notes: "Python Control Systems Library: LQR, state-space analysis, simulation."}
+      - {name: Crocoddyl, paper: "arxiv:1909.04947", url: "https://github.com/loco-3d/crocoddyl", license: BSD-3-Clause, scale: cpu,
+         notes: "Efficient and versatile framework for multi-contact optimal control (DDP/FDDP solvers)."}
+      - {name: MuJoCo MPC (MJPC), paper: "arxiv:2212.00541", url: "https://github.com/google-deepmind/mujoco_mpc",
+         license: Apache-2.0, scale: cpu, notes: "Predictive sampling, iLQG and gradient planners running in real time with MuJoCo."}
+    benchmarks:
+      - {name: safe-control-gym, paper: "arxiv:2109.06325", url: "https://github.com/learnsyslab/safe-control-gym",
+         metrics: [closed_loop_cost, constraint_violations], scale: cpu,
+         notes: "Cart-pole and quadrotor stabilisation and trajectory tracking with constraints, symbolic models and disturbances."}
+      - {name: Gymnasium classic control and MuJoCo, paper: "arxiv:2407.17032", url: "https://gymnasium.farama.org",
+         metrics: [closed_loop_cost], scale: cpu,
+         notes: "Gymnasium Pendulum, CartPole, Acrobot and MuJoCo plants; common test beds for sampling-based and learned MPC."}
+      - {name: Maros-Meszaros QP test set (qpbenchmark), paper: "doi:10.1080/10556789908805768",
+         url: "https://github.com/qpsolvers/qpbenchmark", metrics: [solve_time, solver_success_rate], scale: cpu,
+         notes: "A repository of convex quadratic programming problems; qpbenchmark reports shifted geometric mean runtimes."}
+      - {name: MPC QP benchmark, url: "https://github.com/qpsolvers/mpc_qpbenchmark",
+         metrics: [solve_time, solver_success_rate], scale: cpu,
+         notes: "Model predictive control test set to benchmark QP solvers (qpsolvers project)."}
+      - {name: CommonRoad, paper: "doi:10.1109/IVS.2017.7995802", url: "https://commonroad.in.tum.de",
+         metrics: [closed_loop_cost, constraint_violations], scale: cpu,
+         notes: "Composable benchmarks for motion planning on roads with cost functions and vehicle models."}
+      - {name: F1TENTH gym, url: "https://github.com/f1tenth/f1tenth_gym",
+         metrics: [lap_time, constraint_violations], scale: cpu,
+         notes: "1/10-scale autonomous racing simulator used for MPC, MPPI and learning-based racing comparisons."}
+    datasets:
+      - {name: Maros-Meszaros QP test set, paper: "doi:10.1080/10556789908805768",
+         url: "https://github.com/qpsolvers/maros_meszaros_qpbenchmark", size: "138 convex quadratic programs",
+         license: Apache-2.0, scale: cpu, notes: "Repository of convex quadratic programming problems used for solver comparisons."}
+    baselines:
+      - {name: LQR, paper: "doi:10.1109/CDC45484.2021.9683368", code: "https://github.com/python-control/python-control",
+         year: 1960, notes: "Linear quadratic regulator on the linearised plant via the Python Control Systems Library (control.lqr)."}
+      - {name: Linear MPC (OSQP), paper: "arxiv:1711.08013", code: "https://github.com/osqp/osqp", year: 2020,
+         notes: "Condensed or sparse QP solved each step with the operator splitting solver for quadratic programs, warm-started."}
+      - {name: Nonlinear MPC with real-time iteration, paper: "doi:10.1137/S0363012902400713", code: "https://github.com/acados/acados",
+         year: 2005, notes: "Real-time iteration scheme for nonlinear optimization in optimal feedback control; implemented in acados."}
+      - {name: iLQR / DDP, paper: "doi:10.1109/IROS.2012.6386025", code: "https://github.com/google-deepmind/mujoco_mpc", year: 2012,
+         notes: "Synthesis and stabilization of complex behaviors through online trajectory optimization (iLQG in an MPC loop)."}
+      - {name: MPPI, paper: "doi:10.1109/ICRA.2017.7989202", code: "https://github.com/UM-ARM-Lab/pytorch_mppi", year: 2017,
+         notes: "Information theoretic MPC for model-based reinforcement learning (model predictive path integral control)."}
+      - {name: Tube MPC, paper: "doi:10.1016/j.automatica.2004.08.019", year: 2005,
+         notes: "Robust model predictive control of constrained linear systems with bounded disturbances (Mayne et al.)."}
+      - {name: Explicit MPC, paper: "doi:10.1016/S0005-1098(01)00174-1", year: 2002,
+         notes: "The explicit linear quadratic regulator for constrained systems (multi-parametric QP, Bemporad et al.)."}
+      - {name: ALTRO, paper: "doi:10.1109/IROS40897.2019.8967788", code: "https://github.com/RoboticExplorationLab/Altro.jl",
+         year: 2019, notes: "Fast solver for constrained trajectory optimization (augmented Lagrangian iLQR)."}
+      - {name: TinyMPC, paper: "arxiv:2310.16985", code: "https://github.com/TinyMPC/TinyMPC", year: 2023,
+         notes: "Model-predictive control on resource-constrained microcontrollers (ADMM with cached Riccati terms)."}
+      - {name: Differentiable MPC, paper: "arxiv:1810.13400", code: "https://github.com/locuslab/mpc.pytorch", year: 2018,
+         notes: "Differentiable MPC for end-to-end planning and control; learn cost and dynamics through the controller."}
+    metrics:
+      - {name: closed_loop_cost, higher_is_better: false, notes: "accumulated stage cost of the closed-loop trajectory (not the open-loop plan)"}
+      - {name: constraint_violations, higher_is_better: false, notes: "count, rate or integrated magnitude of state/input constraint violations"}
+      - {name: solve_time, higher_is_better: false, notes: "per-step computation time (mean and worst case) on stated hardware"}
+      - {name: solver_success_rate, higher_is_better: true, notes: "share of problems solved to the stated tolerance"}
+      - {name: tracking_rmse, higher_is_better: false, notes: "root-mean-square error to the reference trajectory"}
+      - {name: lap_time, higher_is_better: false, notes: "time to complete a lap without leaving the track"}
+    protocol_notes:
+      - "Report closed-loop performance from many initial conditions and disturbance realisations, not one trajectory."
+      - "State horizon, sampling time, discretisation, solver, tolerances and warm-start strategy; give mean and maximum solve times."
+      - "Separate the prediction model from the simulation model and test under parameter mismatch and noise."
+      - "Stability or recursive-feasibility claims need the terminal cost/set construction or an explicit statement that none is used."
+    quick_study:
+      - {name: "Horizon and terminal cost in linear MPC",
+         setup: "double integrator and a linearised cart-pole with input and state constraints; cvxpy + OSQP MPC with horizons
+           3-40, with and without an LQR terminal cost; simulate from 100 initial states; measure closed-loop cost relative to
+           infinite-horizon constrained optimum, infeasibility rate and solve time.",
+         packages: [numpy, scipy, cvxpy, osqp], minutes: 5}
+      - {name: "Nonlinear MPC versus iLQR versus MPPI on cart-pole swing-up",
+         setup: "analytic cart-pole in CasADi/numpy; IPOPT-based multiple-shooting NMPC, an iLQR-MPC and MPPI (256-2048 samples)
+           at 50 Hz for 5 s from 20 initial states, nominal and with 20 percent pole-mass mismatch; measure closed-loop cost,
+           success rate and per-step compute time.",
+         packages: [numpy, scipy, casadi], minutes: 10}
+      - {name: "Warm starting and solver choice for MPC QPs",
+         setup: "random stable linear systems (4-12 states) with box constraints; solve the MPC QP sequence along closed-loop
+           trajectories with OSQP cold-started, warm-started and with fixed iteration budgets; measure iterations, solve time
+           and closed-loop cost degradation from early termination.",
+         packages: [numpy, scipy, osqp], minutes: 5}
+  - id: learning-control-sysid
+    name: Learning-based control and system identification
+    keywords: [system identification, learning-based control, koopman, sindy, gaussian process, neural ode,
+               data-driven control, dynamics learning, model learning, residual dynamics]
+    simulators:
+      - {name: PySINDy, paper: "arxiv:2004.08424", url: "https://github.com/dynamicslab/pysindy", license: "custom (see repository)",
+         scale: cpu, notes: "Python package for the sparse identification of nonlinear dynamics from data."}
+      - {name: NeuroMANCER, url: "https://github.com/pnnl/neuromancer", license: "custom (see repository)", scale: cpu,
+         notes: "PyTorch library for differentiable programming of system identification, neural ODEs and differentiable MPC."}
+      - {name: deepSI, url: "https://github.com/MaartenSchoukens/deepSI", license: "custom (see repository)", scale: cpu,
+         notes: "Deep-learning system identification toolbox (subspace encoder method) with benchmark loaders."}
+      - {name: safe-control-gym, paper: "arxiv:2109.06325", url: "https://github.com/learnsyslab/safe-control-gym", license: MIT,
+         scale: cpu, notes: "Cart-pole and quadrotor with symbolic prior models for learning-based control comparisons."}
+      - {name: Gymnasium, paper: "arxiv:2407.17032", url: "https://gymnasium.farama.org", license: MIT, scale: cpu,
+         notes: "Standard interface to Pendulum, CartPole and MuJoCo plants used as data-generating systems."}
+    benchmarks:
+      - {name: Nonlinear system identification benchmarks, paper: "doi:10.1016/j.ifacol.2017.08.071",
+         url: "https://www.nonlinearbenchmark.org", metrics: [simulation_rmse], scale: cpu,
+         notes: "Silverbox, Wiener-Hammerstein, Cascaded Tanks, EMPS and others; 'Three benchmarks addressing open challenges'."}
+      - {name: safe-control-gym, paper: "arxiv:2109.06325", url: "https://github.com/learnsyslab/safe-control-gym",
+         metrics: [closed_loop_cost, constraint_violations], scale: cpu,
+         notes: "Compares learning-based MPC, safe RL and classical control with the same tasks and constraint metrics."}
+      - {name: dysts chaotic systems, paper: "arxiv:2110.05266", url: "https://github.com/GilpinLab/dysts",
+         metrics: [prediction_rmse], scale: cpu,
+         notes: "Chaos as an interpretable benchmark for forecasting and data-driven modelling (100+ chaotic ODEs)."}
+      - {name: DaISy, url: "https://homes.esat.kuleuven.be/~smc/daisy/",
+         metrics: [simulation_rmse, fit_percent], scale: cpu,
+         notes: "Database for the Identification of Systems: classic measured input-output data sets (KU Leuven)."}
+      - {name: MBRL benchmark, paper: "arxiv:1907.02057", url: "http://www.cs.toronto.edu/~tingwuwang/mbrl.html",
+         metrics: [closed_loop_cost], scale: gpu,
+         notes: "Benchmarking model-based reinforcement learning: learned-dynamics control on Gym-style plants."}
+    datasets:
+      - {name: Nonlinear benchmark data sets, paper: "doi:10.1016/j.ifacol.2017.08.071",
+         url: "https://github.com/MaartenSchoukens/nonlinear_benchmarks", size: "measured input-output records per benchmark",
+         license: unknown, scale: cpu,
+         notes: "Official data loader (pip install nonlinear-benchmarks) for the nonlinear system identification benchmarks."}
+      - {name: DaISy, url: "https://homes.esat.kuleuven.be/~smc/daisy/", size: "dozens of small input-output data sets",
+         license: unknown, scale: cpu, notes: "Process industry, mechanical, thermal and biomedical identification data."}
+      - {name: dysts, paper: "arxiv:2110.05266", url: "https://github.com/GilpinLab/dysts",
+         size: "100+ chaotic dynamical systems with precomputed trajectories", license: Apache-2.0, scale: cpu,
+         notes: "From 'Chaos as an interpretable benchmark for forecasting and data-driven modelling'; also used to benchmark SINDy variants."}
+      - {name: Neural-Fly data, paper: "arxiv:2205.06908", url: "https://github.com/aerorobotics/neural-fly",
+         size: "quadrotor flight logs in several wind conditions", license: unknown, scale: cpu,
+         notes: "Training and experimental data from 'Neural-Fly enables rapid learning for agile flight in strong winds'."}
+    baselines:
+      - {name: N4SID, paper: "doi:10.1016/0005-1098(94)90230-5", year: 1994,
+         notes: "Subspace algorithms for the identification of combined deterministic-stochastic systems; linear baseline."}
+      - {name: SINDy, paper: "arxiv:1509.03580", code: "https://github.com/dynamicslab/pysindy", year: 2016,
+         notes: "Discovering governing equations from data by sparse identification of nonlinear dynamical systems."}
+      - {name: DMDc, paper: "arxiv:1409.6358", code: "https://github.com/PyDMD/PyDMD", year: 2016,
+         notes: "Dynamic mode decomposition with control; linear data-driven models with inputs."}
+      - {name: Koopman MPC, paper: "arxiv:1611.03537", year: 2018,
+         notes: "Linear predictors for nonlinear dynamical systems: Koopman operator meets model predictive control."}
+      - {name: GP-MPC, paper: "arxiv:1705.10702", year: 2019,
+         notes: "Cautious model predictive control using Gaussian process regression for residual dynamics."}
+      - {name: PILCO, url: "https://mlg.eng.cam.ac.uk/pub/pdf/DeiRas11.pdf", code: "https://github.com/UCL-SML/pilco-matlab",
+         year: 2011, notes: "Model-based and data-efficient policy search with Gaussian process dynamics (ICML 2011)."}
+      - {name: PETS, paper: "arxiv:1805.12114", code: "https://github.com/kchua/handful-of-trials", year: 2018,
+         notes: "Probabilistic ensemble dynamics models with trajectory sampling and CEM planning (handful of trials)."}
+      - {name: Neural ODE, paper: "arxiv:1806.07366", code: "https://github.com/rtqichen/torchdiffeq", year: 2018,
+         notes: "Neural ordinary differential equations; continuous-time learned dynamics."}
+      - {name: DeePC, paper: "arxiv:1811.05890", year: 2019,
+         notes: "Data-enabled predictive control: in the shallows of the DeePC (direct data-driven MPC from behavioural theory)."}
+      - {name: Hamiltonian Neural Networks, paper: "arxiv:1906.01563", code: "https://github.com/greydanus/hamiltonian-nn", year: 2019,
+         notes: "Structure-preserving learned dynamics that conserve an energy-like quantity."}
+    metrics:
+      - {name: simulation_rmse, higher_is_better: false, notes: "free-run (open-loop) simulation error on the held-out test record"}
+      - {name: prediction_rmse, higher_is_better: false, notes: "k-step-ahead prediction error"}
+      - {name: fit_percent, higher_is_better: true, notes: "normalised fit 100*(1 - NRMSE) as used in identification toolboxes"}
+      - {name: closed_loop_cost, higher_is_better: false, notes: "cost achieved when controlling the true system with the learned model"}
+      - {name: constraint_violations, higher_is_better: false, notes: "violations during learning and at deployment"}
+      - {name: samples_to_threshold, higher_is_better: false, notes: "amount of real data needed to reach a target performance"}
+    protocol_notes:
+      - "Use the benchmark's official estimation/test split and report simulation (free-run) error, not only one-step prediction."
+      - "Compare against a linear model (ARX / subspace) and a first-principles model where one exists."
+      - "For learning-based control report data used, closed-loop cost on the real or high-fidelity system, and behaviour off-distribution."
+      - "Repeat over noise realisations and initialisations; identification results with a single random seed are not accepted."
+    quick_study:
+      - {name: "SINDy versus black-box models under noise",
+         setup: "simulate a damped pendulum and the Lorenz system with scipy; add 0-10 percent measurement noise; fit PySINDy
+           (polynomial + trigonometric library), a small MLP one-step model and a linear model; measure free-run
+           simulation RMSE over 10 held-out trajectories and whether the true terms are recovered.",
+         packages: [numpy, scipy, pysindy, torch], minutes: 5}
+      - {name: "Linear versus neural models on Silverbox or Cascaded Tanks",
+         setup: "load the benchmark with the nonlinear_benchmarks package; fit ARX and NARX (scikit-learn ridge and MLP with
+           lagged inputs/outputs) and a small GRU; measure simulation RMSE on the official test split for lag orders 2-10.",
+         packages: [nonlinear-benchmarks, numpy, scikit-learn, torch], minutes: 10}
+      - {name: "Koopman / DMDc lifting dimension for control",
+         setup: "collect 5k random-input transitions from a Duffing oscillator or gymnasium Pendulum-v1; fit DMDc and extended
+           DMD with 5-50 radial-basis lifting functions; design LQR on the lifted model; measure k-step prediction error
+           and closed-loop cost on the true system against a local-linearisation LQR.",
+         packages: [numpy, scipy, gymnasium], minutes: 5}
+      - {name: "Data efficiency of GP dynamics with MPC",
+         setup: "gymnasium Pendulum-v1; scikit-learn Gaussian process dynamics trained on 50-500 transitions, random-shooting
+           MPC with and without an uncertainty penalty; measure episode cost against number of real transitions, 5 seeds.",
+         packages: [gymnasium, scikit-learn, numpy], minutes: 15}
+  - id: safe-control
+    name: Safe control (control barrier functions, reachability, safe learning)
+    keywords: [safe control, control barrier function, cbf, reachability, hamilton-jacobi, safety filter, lyapunov,
+               safe reinforcement learning, constrained mdp, neural certificate, verification]
+    simulators:
+      - {name: safe-control-gym, paper: "arxiv:2109.06325", url: "https://github.com/learnsyslab/safe-control-gym", license: MIT,
+         scale: cpu, notes: "Unified benchmark suite for safe learning-based control and RL with constraint specifications."}
+      - {name: Safety-Gymnasium, paper: "arxiv:2310.12567", url: "https://github.com/PKU-Alignment/safety-gymnasium",
+         license: Apache-2.0, scale: cpu, notes: "Unified safe reinforcement learning benchmark (successor of Safety Gym) on MuJoCo."}
+      - {name: hj_reachability, url: "https://github.com/StanfordASL/hj_reachability", license: MIT, scale: cpu,
+         notes: "Hamilton-Jacobi reachability analysis in JAX on grids (level-set methods)."}
+      - {name: OptimizedDP, paper: "arxiv:2204.05520", url: "https://github.com/SFU-MARS/optimized_dp", license: MIT, scale: cpu,
+         notes: "Efficient, user-friendly toolbox for dynamic programming: HJ reachability and value iteration in up to 6D."}
+      - {name: CORA, paper: "doi:10.29007/zbkv", url: "https://tumcps.github.io/CORA/", license: GPL-3.0, scale: cpu,
+         notes: "MATLAB tool for continuous reachability analysis of linear, nonlinear and hybrid systems."}
+    benchmarks:
+      - {name: safe-control-gym, paper: "arxiv:2109.06325", url: "https://github.com/learnsyslab/safe-control-gym",
+         metrics: [closed_loop_cost, constraint_violations], scale: cpu,
+         notes: "Constraint violations and performance for MPC, safety filters and safe RL on cart-pole and quadrotor."}
+      - {name: Safety-Gymnasium, paper: "arxiv:2310.12567", url: "https://github.com/PKU-Alignment/safety-gymnasium",
+         metrics: [episode_return, episode_cost], scale: gpu,
+         notes: "Point/Car/Ant goal, button, push and velocity tasks with cost limits (commonly a cost limit of 25)."}
+      - {name: Safety Gym, url: "https://github.com/openai/safety-gym",
+         metrics: [episode_return, episode_cost], scale: gpu,
+         notes: "Original 'Benchmarking Safe Exploration in Deep RL' environments; legacy, superseded by Safety-Gymnasium."}
+      - {name: OmniSafe, paper: "arxiv:2305.09304", url: "https://github.com/PKU-Alignment/omnisafe",
+         metrics: [episode_return, episode_cost], scale: gpu,
+         notes: "Infrastructure for accelerating safe reinforcement learning research with benchmarked algorithm implementations."}
+      - {name: ARCH-COMP, url: "https://cps-vo.org/group/ARCH/FriendlyCompetition",
+         metrics: [verification_time, verified_instances], scale: cpu,
+         notes: "Friendly competition on verifying continuous and hybrid systems, including neural-network control systems."}
+      - {name: VNN-COMP, paper: "arxiv:2301.05815", url: "https://github.com/VNN-COMP/vnncomp2024_benchmarks",
+         metrics: [verified_instances, verification_time], scale: gpu,
+         notes: "International Verification of Neural Networks Competition (report on its first three years); yearly benchmark repositories."}
+    datasets:
+      - {name: DSRL, paper: "arxiv:2306.09303", url: "https://github.com/liuzuxin/DSRL",
+         size: "offline datasets for 38 safe RL tasks", license: Apache-2.0, scale: cpu,
+         notes: "Datasets and benchmarks for offline safe reinforcement learning (Safety-Gymnasium, BulletSafetyGym, MetaDrive)."}
+    baselines:
+      - {name: CBF-QP, paper: "arxiv:1609.06408", year: 2017,
+         notes: "Control barrier function based quadratic programs for safety critical systems (Ames et al.)."}
+      - {name: High-order CBF, paper: "arxiv:1903.04706", year: 2019,
+         notes: "Control barrier functions for systems with high relative degree."}
+      - {name: Hamilton-Jacobi reachability, paper: "arxiv:1709.07523", code: "https://github.com/StanfordASL/hj_reachability",
+         year: 2017, notes: "Brief overview and recent advances; grid-based backward reachable sets and least-restrictive safety controllers."}
+      - {name: DeepReach, paper: "arxiv:2011.02082", code: "https://github.com/smlbansal/deepreach", year: 2021,
+         notes: "Deep learning approach to high-dimensional reachability (neural PDE solver for the HJ equation)."}
+      - {name: Predictive safety filter, paper: "arxiv:1812.05506", year: 2021,
+         notes: "A predictive safety filter for learning-based control of constrained nonlinear dynamical systems."}
+      - {name: MPC-CBF, paper: "arxiv:2007.11718", code: "https://github.com/HybridRobotics/MPC-CBF", year: 2021,
+         notes: "Safety-critical model predictive control with discrete-time control barrier function."}
+      - {name: CPO, paper: "arxiv:1705.10528", code: "https://github.com/jachiam/cpo", year: 2017,
+         notes: "Constrained policy optimization; trust-region safe RL baseline."}
+      - {name: PID Lagrangian, paper: "arxiv:2007.03964", code: "https://github.com/PKU-Alignment/omnisafe", year: 2020,
+         notes: "Responsive safety in reinforcement learning by PID Lagrangian methods; OmniSafe ships PPO-Lag and PID variants."}
+      - {name: Neural CLBF, paper: "arxiv:2109.06697", code: "https://github.com/MIT-REALM/neural_clbf", year: 2021,
+         notes: "Safe nonlinear control using robust neural Lyapunov-barrier functions."}
+      - {name: Shielding, paper: "arxiv:1708.08611", year: 2018,
+         notes: "Safe reinforcement learning via shielding (runtime enforcement from temporal-logic specifications)."}
+    metrics:
+      - {name: constraint_violations, higher_is_better: false, notes: "number or rate of safety violations, during training and at test time"}
+      - {name: episode_cost, higher_is_better: false, notes: "cumulative safety cost per episode compared with the cost limit"}
+      - {name: episode_return, higher_is_better: true, notes: "task return achieved while respecting the limit"}
+      - {name: closed_loop_cost, higher_is_better: false, notes: "performance cost of the filtered or certified controller"}
+      - {name: safe_set_volume, higher_is_better: true, notes: "volume of the certified invariant set or region of attraction"}
+      - {name: intervention_rate, higher_is_better: false, notes: "fraction of steps where the safety filter modifies the nominal input"}
+      - {name: verified_instances, higher_is_better: true, notes: "number of benchmark instances proved or falsified"}
+      - {name: verification_time, higher_is_better: false, notes: "wall-clock time to a verification result"}
+    protocol_notes:
+      - "Report safety and performance together (violations and return/cost); a safer but useless controller is not a result."
+      - "Count violations during training as well as deployment for safe-RL claims, and state the cost limit."
+      - "State the assumed model, disturbance bounds and input limits; test under model mismatch and sampled-data implementation."
+      - "Learned certificates need a verification step (SMT, branch-and-bound or sampling with a stated bound) or must be called unverified."
+    quick_study:
+      - {name: "CBF-QP safety filter under model mismatch",
+         setup: "numpy unicycle and double integrator avoiding circular obstacles; nominal goal-reaching controller filtered by
+           a CBF-QP (cvxpy/OSQP) with class-K gains 0.5-5, control periods 10-100 ms and 0-30 percent model error; 200 random
+           starts; measure minimum distance, violation rate, intervention rate and time to goal.",
+         packages: [numpy, cvxpy, osqp], minutes: 5}
+      - {name: "Reachability value function versus hand-designed barrier",
+         setup: "double integrator and 3D Dubins car with bounded input; compute the backward reachable tube on a grid by
+           dynamic programming in numpy (or hj_reachability on CPU); compare the maximal safe set volume with the safe set
+           of a hand-designed CBF and the resulting intervention rates in closed loop.",
+         packages: [numpy, scipy], minutes: 10}
+      - {name: "Lagrangian versus unconstrained PPO on a constrained pendulum",
+         setup: "gymnasium Pendulum-v1 or CartPole-v1 with a wrapper emitting a cost when a position/velocity bound is exceeded;
+           small torch PPO with and without a Lagrange multiplier (and a PID multiplier), 150k steps, 3 seeds; measure
+           return, episode cost and training-time violations.",
+         packages: [gymnasium, torch, numpy], minutes: 20}
+  - id: differentiable-simulation
+    name: Physics-based cost functions and differentiable simulation
+    keywords: [differentiable simulation, differentiable physics, analytic policy gradient, backpropagation through time,
+               physics-based cost, reward design, energy-based cost, contact dynamics, system identification]
+    simulators:
+      - {name: Brax, paper: "arxiv:2106.13281", url: "https://github.com/google/brax", license: Apache-2.0, scale: gpu,
+         notes: "Differentiable physics engine for large scale rigid body simulation in JAX; runs on CPU for small problems."}
+      - {name: MuJoCo MJX, url: "https://mujoco.readthedocs.io/en/stable/mjx.html", license: Apache-2.0, scale: gpu,
+         notes: "JAX re-implementation of MuJoCo that supports automatic differentiation and GPU batching."}
+      - {name: NVIDIA Warp, url: "https://github.com/NVIDIA/warp", license: Apache-2.0, scale: gpu,
+         notes: "Python framework for differentiable GPU simulation kernels; basis of the Newton engine and Rewarped."}
+      - {name: DiffTaichi, paper: "arxiv:1910.00935", url: "https://github.com/taichi-dev/difftaichi", license: unknown, scale: gpu,
+         notes: "Differentiable programming for physical simulation with ten example simulators."}
+      - {name: Dojo, paper: "arxiv:2203.00806", url: "https://github.com/dojo-sim/Dojo.jl", license: MIT, scale: cpu,
+         notes: "Differentiable physics engine for robotics with smooth interior-point contact gradients (Julia)."}
+      - {name: Nimble, paper: "arxiv:2103.16021", url: "https://github.com/keenon/nimblephysics", license: "custom (see repository)",
+         scale: cpu, notes: "Fast and feature-complete differentiable physics for articulated rigid bodies with contact."}
+      - {name: Newton, url: "https://github.com/newton-physics/newton", license: Apache-2.0, scale: gpu,
+         notes: "Open-source GPU physics engine built on Warp (2025), differentiable and aimed at robot learning."}
+    benchmarks:
+      - {name: DiffRL / SHAC tasks, paper: "arxiv:2204.07137", url: "https://github.com/NVlabs/DiffRL",
+         metrics: [episode_return, wall_clock_time], scale: gpu,
+         notes: "CartPole, Ant, Humanoid and muscle-actuated humanoid from 'Accelerated Policy Learning with Parallel Differentiable Simulation'."}
+      - {name: Brax environments, paper: "arxiv:2106.13281", url: "https://github.com/google/brax",
+         metrics: [episode_return, wall_clock_time], scale: gpu,
+         notes: "Differentiable rigid body locomotion tasks; compare analytic policy gradients with PPO/SAC at equal wall-clock."}
+      - {name: PlasticineLab, paper: "arxiv:2104.03311", url: "https://github.com/hzaskywalker/PlasticineLab",
+         metrics: [episode_return], scale: gpu, notes: "Soft-body manipulation benchmark with differentiable physics."}
+      - {name: DaXBench, paper: "arxiv:2210.13066", url: "https://github.com/AdaCompNUS/DaXBench",
+         metrics: [episode_return], scale: gpu, notes: "Benchmarking deformable object manipulation with differentiable physics (JAX)."}
+      - {name: Rewarped, paper: "arxiv:2412.12089", url: "https://github.com/rewarped/rewarped",
+         metrics: [episode_return, wall_clock_time], scale: gpu,
+         notes: "Stabilizing reinforcement learning in differentiable multiphysics simulation: rigid, articulated and deformable tasks."}
+      - {name: Policy-gradient quality analysis, paper: "arxiv:2202.00817", url: "https://arxiv.org/abs/2202.00817",
+         metrics: [gradient_variance], scale: cpu,
+         notes: "Do differentiable simulators give better policy gradients? Bias/variance protocol for first- versus zeroth-order estimators."}
+    datasets:
+      - {name: AMASS, paper: "arxiv:1904.03278", url: "https://amass.is.tue.mpg.de",
+         size: "40+ hours, 300+ subjects, 11k+ motions", license: "custom (research only, registration)", scale: gpu,
+         notes: "Archive of motion capture as surface shapes; reference motions for physics-based tracking costs."}
+      - {name: MuJoCo Menagerie, url: "https://github.com/google-deepmind/mujoco_menagerie",
+         size: "curated robot models", license: "custom (see repository)", scale: cpu,
+         notes: "High-quality MJCF models usable in MJX for differentiable-simulation studies on real robot morphologies."}
+    baselines:
+      - {name: Analytic policy gradient (BPTT), paper: "arxiv:2106.13281", code: "https://github.com/google/brax", year: 2021,
+         notes: "Backpropagation through the differentiable physics engine (Brax APG trainer); the naive first-order baseline."}
+      - {name: SHAC, paper: "arxiv:2204.07137", code: "https://github.com/NVlabs/DiffRL", year: 2022,
+         notes: "Short-horizon actor-critic from 'Accelerated Policy Learning with Parallel Differentiable Simulation'."}
+      - {name: AHAC, paper: "arxiv:2405.17784", code: "https://github.com/imgeorgiev/DiffRL", year: 2024,
+         notes: "Adaptive horizon actor-critic for policy learning in contact-rich differentiable simulation."}
+      - {name: SAPO, paper: "arxiv:2412.12089", code: "https://github.com/rewarped/rewarped", year: 2024,
+         notes: "Soft analytic policy optimization: maximum-entropy first-order RL for differentiable multiphysics simulation."}
+      - {name: PPO, paper: "arxiv:1707.06347", code: "https://github.com/vwxyzjn/cleanrl", year: 2017,
+         notes: "Proximal policy optimization; the zeroth-order model-free reference every differentiable-simulation paper compares to."}
+      - {name: PIPPS, paper: "arxiv:1902.01240", year: 2018,
+         notes: "Flexible model-based policy search robust to the curse of chaos (mixing pathwise and likelihood-ratio gradients)."}
+      - {name: Differentiable MPC, paper: "arxiv:1810.13400", code: "https://github.com/locuslab/mpc.pytorch", year: 2018,
+         notes: "Differentiable MPC for end-to-end planning and control; learns cost functions through the optimiser."}
+      - {name: DiffTune, paper: "arxiv:2209.10021", year: 2022,
+         notes: "Auto-tuning through auto-differentiation: controller parameter tuning by differentiating closed-loop rollouts."}
+      - {name: Eureka, paper: "arxiv:2310.12931", code: "https://github.com/eureka-research/Eureka", year: 2023,
+         notes: "Human-level reward design via coding large language models; baseline for automated cost/reward design."}
+      - {name: DeepMimic tracking reward, paper: "arxiv:1804.02717", code: "https://github.com/xbpeng/DeepMimic", year: 2018,
+         notes: "Example-guided deep RL of physics-based character skills; standard hand-designed physics-based imitation cost."}
+    metrics:
+      - {name: episode_return, higher_is_better: true, notes: "task return (or negative accumulated cost) at convergence"}
+      - {name: wall_clock_time, higher_is_better: false, notes: "time to reach a target return on stated hardware; also environment steps"}
+      - {name: gradient_variance, higher_is_better: false, notes: "variance (and bias) of the policy-gradient estimator against horizon"}
+      - {name: parameter_error, higher_is_better: false, notes: "error of identified physical parameters against ground truth"}
+      - {name: sim_to_real_gap, higher_is_better: false, notes: "difference between simulated and real (or high-fidelity) performance"}
+    protocol_notes:
+      - "Compare first-order methods with tuned PPO/SAC at equal wall-clock and equal samples, with >= 5 seeds."
+      - "Report rollout horizon, contact model (soft/hard, smoothing) and any gradient clipping or truncation; they dominate behaviour."
+      - "Show gradient statistics across horizon lengths: exploding gradients through chaotic or contact-rich dynamics are the known failure."
+      - "For cost-function design, evaluate all variants on one task-level metric that is independent of the shaped cost."
+    quick_study:
+      - {name: "First-order versus zeroth-order gradients across horizon",
+         setup: "torch differentiable pendulum and cart-pole (semi-implicit Euler) with a small MLP policy; estimate the policy
+           gradient by backpropagation through time and by a score-function/ES estimator with 16-1024 samples for horizons
+           10-400; measure gradient variance, cosine similarity to a large-sample reference and optimisation progress.",
+         packages: [torch, numpy], minutes: 5}
+      - {name: "Gradients through contact: hard versus smoothed",
+         setup: "numpy/torch 2D bouncing ball and box-push with hard contact, penalty contact and time-of-impact correction;
+           optimise the initial velocity or push force to hit a target by gradient descent and by CMA-style random
+           search over 100 targets; measure success rate and iterations.",
+         packages: [torch, numpy], minutes: 3}
+      - {name: "System identification by differentiating a simulator",
+         setup: "torch double pendulum or mass-spring-damper chain; recover masses, lengths and damping from noisy trajectories
+           by gradient descent through the simulator versus derivative-free search and linear least squares on accelerations;
+           measure parameter error against noise level and trajectory length, 20 trials.",
+         packages: [torch, numpy, scipy], minutes: 5}
+      - {name: "Energy-based versus quadratic cost for swing-up",
+         setup: "numpy pendulum and cart-pole swing-up solved by iLQR and MPPI with a quadratic state cost, an energy-shaping
+           cost (total-energy error plus upright term) and a sparse upright cost; 50 initial states; measure success rate,
+           time to upright and control effort.",
+         packages: [numpy, scipy], minutes: 5}
