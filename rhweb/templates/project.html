@@ -11,7 +11,9 @@
       <p class="seed-text">{{ p.seed }}</p>
     </section>
     <div id="dyn" aria-live="polite"><section><p class="working">Loading</p></section></div>
+    <section id="logsec" hidden></section>
+    <div id="dyn-late"></div>
   </div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/project.js"></script>{% endblock %}
+{% block scripts %}<script src="/static/project.js?v={{ v }}"></script>{% endblock %}

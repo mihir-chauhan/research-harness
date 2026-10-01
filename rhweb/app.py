@@ -122,7 +122,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
         u = current_user(request)
-        ctx.update(brand=s.brand, tagline=s.tagline, user=u, base=base_url(request),
+        ver = int(max(f.stat().st_mtime for f in (HERE / "static").glob("*.*")))   # cache-buster for css/js
+        ctx.update(brand=s.brand, tagline=s.tagline, user=u, base=base_url(request), v=ver,
                    balance=ledger.balance(u["id"]) if u else None, can_run=can_run(u))
         return tpl.TemplateResponse(request, name, ctx, status_code=status)
 
@@ -175,7 +176,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/registry", response_class=HTMLResponse)
     def registry_page(request: Request):
-        return page(request, "registry.html", fields=knowledge.load_all())
+        return page(request, "registry.html", fields=knowledge.load_all(), one=None)
+
+    @app.get("/registry/{field}", response_class=HTMLResponse)
+    def registry_field_page(request: Request, field: str):
+        reg = knowledge.load_all()
+        if field not in reg:
+            raise HTTPException(404, "No such field in the registry.")
+        return page(request, "registry.html", fields=reg, one=field)
 
     # ------------------------------------------------------------------ sign-in
     @app.get("/login", response_class=HTMLResponse)

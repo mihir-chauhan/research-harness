@@ -3,6 +3,8 @@
   const thread = document.getElementById('thread');
   const pid = thread.dataset.pid;
   const dyn = document.getElementById('dyn');
+  const dynLate = document.getElementById('dyn-late');
+  const logSec = document.getElementById('logsec');
   const rail = document.getElementById('rail');
   let lastEvent = 0, signature = '', logBox = null, timer = null;
   const ACTIVE = ['clarifying', 'briefing', 'queued', 'running'];
@@ -67,6 +69,15 @@
       s.questions.understanding ? h('p', {}, s.questions.understanding) : null, form);
   }
 
+  function briefFolded(s) {
+    const inner = brief(s, false);
+    inner.querySelector('h2').remove();
+    inner.querySelector('h1').remove();
+    const d = h('details', {}, h('summary', {}, 'Research brief: ' + s.brief.title));
+    d.append(...inner.childNodes);
+    return h('section', {}, d);
+  }
+
   function brief(s, withStart) {
     const b = s.brief;
     const row = (t, v) => (v && v.length) ? [h('dt', {}, t), h('dd', {}, Array.isArray(v) ? list(v) : v)] : [];
@@ -129,15 +140,15 @@
   }
 
   function render(s) {
-    const kids = [];
+    const kids = [], late = [];
     const st = s.status;
+    const started = ['queued', 'running', 'done'].includes(st) || !!s.paper_id;
     if (st === 'clarifying') kids.push(h('section', {}, h('p', {class: 'working'}, 'Reading your seed and preparing a few questions')));
     if (st === 'awaiting_answers') kids.push(questions(s));
     if (st === 'briefing') kids.push(h('section', {}, h('p', {class: 'working'}, 'Writing the research brief')));
-    if (s.brief && st !== 'awaiting_answers') kids.push(brief(s, ['awaiting_approval', 'failed', 'cancelled'].includes(st) && !s.paper_id));
     if (st === 'queued' || st === 'running') {
       kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : 'The agent is working'),
-        h('p', {class: 'working'}, st === 'queued' ? 'Waiting for a free machine' : 'You can close this page; the study keeps running and everything is committed to the repository'),
+        h('p', {class: 'working'}, st === 'queued' ? 'Waiting for a free machine' : 'You can close this page. The study keeps running and every step is committed to the repository'),
         h('div', {class: 'actions'},
           s.repo_url ? h('a', {class: 'btn ghost', href: s.repo_url, target: '_blank', rel: 'noopener'}, 'Open the repository') : null,
           h('button', {class: 'btn ghost', type: 'button', onclick: async () => { if (confirm('Stop this study?')) { await post('/cancel'); signature = ''; tick(); } }}, 'Stop the study'))));
@@ -145,25 +156,25 @@
     if (s.error && (st === 'failed' || st === 'cancelled')) kids.push(h('section', {}, h('h2', {}, st === 'cancelled' ? 'Stopped' : 'The study did not finish'), h('p', {class: 'alert', role: 'alert'}, s.error)));
     if (s.checks) kids.push(results(s));
     if (st === 'done' || s.paper_id) kids.push(publish(s));
+    // the brief is the main thing until the run starts; after that it folds away below the activity log
+    if (s.brief && st !== 'awaiting_answers') (started ? late : kids).push(started ? briefFolded(s) : brief(s, ['awaiting_approval', 'failed', 'cancelled'].includes(st) && !s.paper_id));
     dyn.replaceChildren(...kids);
-    if (s.events_seen || ['queued', 'running', 'done', 'failed', 'cancelled'].includes(st)) {
-      if (!logBox) {
-        logBox = h('div', {class: 'log', role: 'log', 'aria-label': 'Activity log', tabindex: '0'});
-        thread.append(h('section', {id: 'logsec'}, h('h2', {}, 'Activity'), logBox));
-      }
-    }
+    dynLate.replaceChildren(...late);
   }
 
   function appendEvents(events) {
     if (!events.length) return;
     if (!logBox) {
       logBox = h('div', {class: 'log', role: 'log', 'aria-label': 'Activity log', tabindex: '0'});
-      thread.append(h('section', {id: 'logsec'}, h('h2', {}, 'Activity'), logBox));
+      logSec.append(h('h2', {}, 'Activity'), logBox);
+      logSec.hidden = false;
     }
     const stick = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 30;
     for (const e of events) {
       lastEvent = Math.max(lastEvent, e.id);
-      logBox.append(h('div', {class: e.kind}, h('span', {class: 'ts'}, e.ts.slice(11, 16)), e.message));
+      const t = new Date(e.ts);
+      const hhmm = isNaN(t) ? e.ts.slice(11, 16) : t.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hour12: false});
+      logBox.append(h('div', {class: 'ev'}, h('span', {class: 'ts'}, hhmm), h('span', {class: e.kind}, e.message)));
     }
     if (stick) logBox.scrollTop = logBox.scrollHeight;
   }
@@ -179,7 +190,10 @@
     for (const li of rail.children) {
       const stn = (s.stations || []).find(x => x.id === li.dataset.station);
       li.className = stn ? stn.state : '';
-      if (stn && stn.state === 'active') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+      if (stn && stn.state === 'active') {
+        li.setAttribute('aria-current', 'step');
+        if (rail.scrollWidth > rail.clientWidth) rail.scrollLeft = Math.max(0, li.offsetLeft - rail.clientWidth / 2 + li.clientWidth / 2);
+      } else li.removeAttribute('aria-current');
     }
     const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, !!s.brief, !!s.checks, s.balance].join('|');
     if (sig !== signature) { signature = sig; render(s); }

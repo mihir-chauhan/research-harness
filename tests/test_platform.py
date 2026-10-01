@@ -30,11 +30,13 @@ def test_public_pages_and_empty_library(client):
     assert home.status_code == 200 and "Research has" in home.text and 'name="seed"' in home.text and 'href="/library"' in home.text
     lib = client.get("/library")
     assert lib.status_code == 200 and "No papers have been published yet" in lib.text
-    for path in ("/about", "/registry", "/login", "/healthz", "/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt", "/feed.json",
+    for path in ("/about", "/registry", "/registry/robotics", "/login", "/healthz", "/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt", "/feed.json",
                  "/feed.atom", "/api/v1/papers", "/api/v1/fields", "/api/v1/registry", "/openapi.json"):
         assert client.get(path).status_code == 200, path
     assert client.get("/api/v1/papers").json() == {"total": 0, "limit": 25, "offset": 0, "results": []}
     assert client.get("/papers/2610.00001").status_code == 404
+    assert client.get("/registry/no-such-field").status_code == 404
+    assert "/registry/robotics" in client.get("/registry").text and "/registry/robotics</loc>" in client.get("/sitemap.xml").text
     assert client.get("/papers/../../etc/passwd").status_code == 404
 
 
@@ -93,7 +95,7 @@ def test_projects_are_private_to_their_owner(make_client):
 def test_credits_hold_paywall_and_test_checkout(make_client):
     c = make_client(signup_credits=50)
     sign_in(c)
-    assert "50 credits" in c.get("/").text
+    assert "50 compute credits" in c.get("/").text
     pid = start_project(c)
     s = to_approval(c, pid)
     assert s["est_credits"] > 50 and s["estimate"]["total"] == s["est_credits"]

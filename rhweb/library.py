@@ -16,6 +16,8 @@ import tarfile
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
+from rh import knowledge
+
 from .db import DB, now
 from .pipeline import head_sha, results_summary, verify_workspace
 
@@ -255,6 +257,7 @@ def llms_full(db: DB, settings, base: str) -> str:
 def sitemap(db: DB, settings, base: str) -> str:
     rows, _ = list_papers(db, settings, limit=5000)
     urls = [(f"{base}/", None), (f"{base}/library", None), (f"{base}/registry", None), (f"{base}/about", None)]
+    urls += [(f"{base}/registry/{fid}", None) for fid in knowledge.load_all()]
     urls += [(f"{base}/papers/{p['id']}", p["updated_at"]) for p in rows]
     body = "".join(f"<url><loc>{xml_escape(u)}</loc>{f'<lastmod>{m[:10]}</lastmod>' if m else ''}</url>" for u, m in urls)
     return f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>'

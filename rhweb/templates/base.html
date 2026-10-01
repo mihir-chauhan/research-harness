@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ brand }}: {{ tagline }}{% endblock %}</title>
 <meta name="description" content="{% block description %}Type a research seed. An AI agent asks a few questions, runs the experiments, writes the paper, and you publish it to an open library.{% endblock %}">
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v={{ v }}">
 <link rel="alternate" type="application/feed+json" title="{{ brand }} library" href="/feed.json">
 <link rel="alternate" type="application/atom+xml" title="{{ brand }} library" href="/feed.atom">
 <link rel="help" type="text/markdown" href="/llms.txt">
@@ -17,8 +17,8 @@
   <nav aria-label="Main">
     <a href="/library">Library</a>
     {% if user %}
-      <a href="/projects">My studies</a>
-      <a href="/credits" class="credits-pill" title="Compute credits">{{ balance }} credits</a>
+      <a href="/projects">Studies</a>
+      <a href="/credits" class="credits-pill" title="Compute credits: {{ balance }}" aria-label="{{ balance }} compute credits">{{ balance }} cr</a>
       <a href="/logout">Sign out</a>
     {% else %}
       <a href="/login">Sign in</a>
