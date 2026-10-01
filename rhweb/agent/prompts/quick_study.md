@@ -32,6 +32,30 @@ together under about {max_total_minutes} minutes of wall-clock. Design the study
 models, small synthetic or standard small datasets, at least 3 seeds (5 if cheap). Run runs one or
 two at a time, not all in parallel.
 
+## `rh` in one screen (you do not need to read the harness source)
+```
+rh status | rh phase <name> in_progress|done [--note "..."] | rh decide <phase> "<why>"
+rh know route "<seed>" | rh know show <field> [<subfield>]
+rh lit search "<query>" --since 2021 --limit 15      # candidates -> literature/candidates.jsonl (title, abstract, ids)
+rh lit cite <arXiv id | DOI> [...]                   # appends verified BibTeX to paper/refs.bib, prints the cite keys
+rh lit verify                                        # paper/citations.json; must end with CITATIONS VERIFIED
+rh run --kind method|baseline|ablation|sanity --name "<system>" --group <group> --task <task> --seed <s> \
+       [--config '{{"param": value}}'] --metrics-file <path.json> -- <command that writes that JSON>
+rh runs [--group G] [--all] | rh agg [--group G] | rh compare --metric <m> [--group G] [--task T]
+rh table --group <G> [--metrics a,b] [--prec 3]      # results/tables/<G>.md and <G>.tex  -> \input{{generated/<G>.tex}}
+rh fig bars --group <G> --metric <m>                 # bars_<G>_<m>.pdf
+rh fig ablation --group <G> --metric <m> --task <T>  # ablation_<G>_<m>.pdf  (compares against the method's rows in that group)
+rh fig sweep --group <G> --metric <m> --param <p> --name <N>      # <N>.pdf; rows need --config '{{"<p>": value}}'
+rh fig curves --glob 'results/raw/curve_*.csv' --name <N>         # <N>.pdf; CSV columns: step,value,seed,name
+rh paper build                                       # copies tables (.tex) and figures (.pdf) to paper/generated/, compiles paper/main.pdf
+rh verdict | rh check | rh git commit -m "<phase>: <summary>"
+```
+Metric directions come from `research.yaml` (`metrics: {{name: {{higher_is_better: false}}}}`); the method's display name is
+`method.name` there and must equal the `--name` used for its runs. Your own matplotlib figures are fine: save a PDF
+into `results/figures/` and `\includegraphics{{<file>.pdf}}`; plot only values read from `results/runs.jsonl` or
+from files your runs wrote under `results/raw/`. Tables in the paper: wrap the generated tabular, for example
+`\begin{{table}}[t]\centering\caption{{...}}\label{{tab:main}}\resizebox{{\columnwidth}}{{!}}{{\input{{generated/main.tex}}}}\end{{table}}`.
+
 ## Phases (mark each: `rh phase <name> in_progress`, then `rh phase <name> done --note "..."`)
 1. **novelty**. `rh know route "<seed>"` then `rh know show <field> <subfield>`: the registry of
    standard benchmarks, baselines, metrics and CPU-feasible quick-study setups for the field. Run
