@@ -44,7 +44,8 @@ every cited reference is verified; publishing re-runs those checks. Papers are l
 AI-generated and not peer reviewed everywhere they appear. Numbers typed into the text that match
 no table or run are listed on the paper's public record.
 
-Compute is not sandboxed yet: a study runs model-written code on the host. Keep
+Compute is not fully sandboxed yet: a study runs model-written code on the host. Signals are
+confined (a study cannot stop any process outside itself), files and network are not. Keep
 `RH_ALLOWED_USERS` limited to trusted accounts until runs are containerised (docs/DEPLOY.md).
 
 ## The harness

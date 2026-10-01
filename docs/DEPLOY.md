@@ -57,6 +57,15 @@ the `repo` scope because it creates a repository per study and pushes to it.
 - The agent process gets no GitHub token and no platform secrets; the platform does the pushing.
   The agent runs Claude Code in `--safe-mode` (none of the host user's CLAUDE.md, skills, hooks or
   MCP servers) with a fixed tool allow-list.
+- Process guard. `--safe-mode` also means no host hooks check the agent's shell commands, so the
+  platform supplies its own boundary for signals: every study agent is started inside
+  `sandbox-exec` with `(deny signal)(allow signal (target same-sandbox))`. The kernel then refuses a
+  signal from the agent, or from anything it starts, to any process outside that study (other
+  studies included). `pkill` and `killall` on the agent's PATH are stand-ins that refuse and explain.
+  This exists because a study once ran `pkill -f "cat"` and stopped every program of the user whose
+  command line contained "cat". On a host without `sandbox-exec` (Linux) the Claude backend refuses
+  to start a study unless `RH_ALLOW_UNGUARDED=1` is set; set it only inside a container or VM that
+  is itself the boundary. The guard covers signals only: files and network are not confined (#2).
 
 ## Before opening compute to the public
 

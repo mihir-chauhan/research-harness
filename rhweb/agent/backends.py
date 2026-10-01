@@ -125,14 +125,46 @@ def harness_env(extra: dict | None = None) -> dict:
     return env
 
 
+# ---- process guard
+# The study agent runs model-written shell commands on this machine. On 2026-10-01 one ran `pkill -f "cat"`
+# to stop its own `cat`, and SIGTERM went to every process of the user whose command line contained "cat"
+# ("/System/Applications/...", other agents). So the agent is started inside a sandbox in which a signal can
+# only reach a process of the same sandbox: enforced by the kernel for the agent and everything it starts.
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+SIGNAL_SANDBOX = "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))"
+KILL_SHIM = ("#!/bin/sh\n"
+             'echo "$(basename "$0") is not available here: other programs run on this machine. Stop only a process you started," >&2\n'
+             'echo "by the PID you saved (cmd & pid=\\$!; ...; kill \\$pid). Signals outside this job are blocked." >&2\n'
+             "exit 1\n")
+
+
+def signal_guard() -> list[str]:
+    """Command prefix that confines signals to the agent's own processes; empty where there is none."""
+    if sys.platform == "darwin" and os.access(SANDBOX_EXEC, os.X_OK):
+        return [SANDBOX_EXEC, "-p", SIGNAL_SANDBOX]
+    return []
+
+
+def guarded(cmd: list[str]) -> list[str]:
+    """`cmd` behind the signal guard. Without a guard the run is refused unless the operator opted in
+    (RH_ALLOW_UNGUARDED=1, e.g. inside a container that is itself the boundary)."""
+    guard = signal_guard()
+    if not guard and os.environ.get("RH_ALLOW_UNGUARDED") != "1":
+        raise AgentError("this host has no process guard for model-written commands (macOS sandbox-exec); "
+                         "run inside a container and set RH_ALLOW_UNGUARDED=1")
+    return guard + cmd
+
+
 def ensure_rh_shim(bin_dir: Path, python: str) -> Path:
-    """`rh` on PATH for the agent, bound to the experiment interpreter and this harness checkout."""
+    """`rh` on PATH for the agent, bound to the experiment interpreter and this harness checkout; plus
+    `pkill` / `killall` stand-ins that refuse with an explanation (the kernel guard is the enforcement)."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     shim = bin_dir / "rh"
     body = f'#!/bin/sh\nPYTHONPATH="{HARNESS_ROOT}${{PYTHONPATH:+:$PYTHONPATH}}" exec "{python}" -m rh.cli "$@"\n'
-    if not shim.exists() or shim.read_text() != body:
-        shim.write_text(body)
-        shim.chmod(0o755)
+    for path, text in ((shim, body), (bin_dir / "pkill", KILL_SHIM), (bin_dir / "killall", KILL_SHIM)):
+        if not path.exists() or path.read_text() != text:
+            path.write_text(text)
+            path.chmod(0o755)
     return shim
 
 
@@ -430,14 +462,18 @@ class ClaudeBackend:
         return normalize_brief(self._ask(prompt, timeout=300), seed)
 
     # ---- the research run
+    def run_command(self, prompt: str) -> list[str]:
+        """The agent process, always behind the signal guard (see `guarded`)."""
+        return guarded([self.bin, "-p", prompt, "--model", self.model_name, "--output-format", "stream-json", "--verbose", "--safe-mode",
+                        "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--allowedTools", self.RUN_TOOLS,
+                        "--disallowedTools", "Agent", "--no-session-persistence"])
+
     def run(self, ctx: RunContext) -> dict:
         prompt = (PROMPTS / "quick_study.md").read_text().format(brand=ctx.brand, python=ctx.python, max_run_minutes=10, max_total_minutes=45)
         if ctx.resume:
             prompt += ("\n\nThis run was interrupted earlier. Read `rh status`, `git log --oneline | head -20` and the files already "
                        "here, then continue from the first unfinished phase. Do not redo finished work.")
-        cmd = [self.bin, "-p", prompt, "--model", self.model_name, "--output-format", "stream-json", "--verbose", "--safe-mode",
-               "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--allowedTools", self.RUN_TOOLS,
-               "--disallowedTools", "Agent", "--no-session-persistence"]
+        cmd = self.run_command(prompt)
         shim_dir = ctx.workspace.parent.parent.parent / "bin"
         ensure_rh_shim(shim_dir, ctx.python)
         env = _claude_env(harness_env({**ctx.env, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
@@ -491,7 +527,7 @@ class ClaudeBackend:
                 elif block.get("type") == "tool_use":
                     inp = block.get("input") or {}
                     if block.get("name") == "Bash":
-                        ctx.emit("cmd", str(inp.get("command", ""))[:400], None)
+                        ctx.emit("cmd", _tidy_command(str(inp.get("command", "")), ctx), None)
                     elif block.get("name") in ("Write", "Edit"):
                         p = str(inp.get("file_path", ""))
                         ctx.emit("file", p.replace(str(ctx.workspace) + "/", ""), None)
@@ -500,6 +536,15 @@ class ClaudeBackend:
             if ev.get("is_error"):
                 ctx.emit("error", str(ev.get("result"))[:500], None)
         return final_text
+
+
+def _tidy_command(cmd: str, ctx: RunContext) -> str:
+    """One readable line for the activity log: workspace-relative paths, no heredoc bodies."""
+    cmd = cmd.replace(str(ctx.workspace) + "/", "").replace(str(ctx.workspace), ".").replace(ctx.python, "python")
+    cmd = re.sub(r"/(?:private/)?tmp/claude-\S+", "<log>", cmd)
+    first = cmd.strip().splitlines()[0] if cmd.strip() else ""
+    more = " ..." if len(cmd.strip().splitlines()) > 1 else ""
+    return (first[:240] + ("..." if len(first) > 240 else "") + more).strip()
 
 
 def _claude_env(extra: dict | None = None) -> dict:

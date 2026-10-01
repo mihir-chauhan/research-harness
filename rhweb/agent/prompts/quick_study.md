@@ -24,6 +24,9 @@ sympy are installed).
 5. Do not edit `paper/sections/author.tex` or remove the AI-generated disclosure.
 6. Stay inside this directory. No sudo, no global installs, no GPU, no network calls other than
    literature search and small public dataset downloads (under 200 MB).
+7. Never use `pkill`, `killall`, or `kill` with a pattern or a process group. Other programs run on this
+   machine and a pattern matches more than you expect. Stop only a process you started yourself, by the PID
+   you saved (`cmd & pid=$!; ...; kill $pid`). Signals to anything outside this job are blocked.
 
 ## Compute budget
 CPU only, this machine is shared. Export `OMP_NUM_THREADS=2 MKL_NUM_THREADS=2` and call
