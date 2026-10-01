@@ -48,8 +48,14 @@
   <aside>
     <h2>How it was made</h2>
     <ul>
+      {% if p.ai.origin == 'seed-corpus' %}
+      <li>Part of the library's seed corpus: the topic was chosen to cover the field, and no person reviewed this paper before it was published.</li>
+      <li>The agent chose the question, searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
+      <li>An independent AI auditor re-checked the numbers against the run registry and the references against the claims.</li>
+      {% else %}
       <li>{{ p.authors[0].name }} gave the research seed, answered the agent's questions and approved the brief.</li>
       <li>The agent searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
+      {% endif %}
       <li>The platform checked the build, the run registry and every reference before publishing.</li>
     </ul>
     <h2>Provenance</h2>

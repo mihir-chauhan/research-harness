@@ -68,7 +68,7 @@ def _source_tarball(ws: Path, dest: Path) -> None:
 
 def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict | None = None, repo_url: str | None = None,
                       field: str = "", subfield: str = "", backend_name: str = "", model: str = "", resolver=None,
-                      seed: str = "", extra_ai: dict | None = None) -> dict:
+                      seed: str = "", extra_ai: dict | None = None, origin: str = "user", commit_sha: str | None = None) -> dict:
     """Verify a finished workspace and add it to the library. Raises PublishError with the reason
     when the paper is not publishable (missing PDF, unverified citations, failing readiness check)."""
     ws = Path(ws)
@@ -86,9 +86,15 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
     (dest / "paper.txt").write_text(text)
     _source_tarball(ws, dest / "source.tar.gz")
     name = user.get("name") or user["login"]
-    authors = [{"name": name, "github": user["login"], "role": "Directed the study: research seed, clarifications, approval of the brief"},
-               {"name": f"{settings.brand} research agent", "role": "AI agent: literature search, code, experiments, analysis and text",
-                "ai": True, "model": model}]
+    agent = {"name": f"{settings.brand} research agent", "role": "AI agent: literature search, code, experiments, analysis and text",
+             "ai": True, "model": model}
+    if origin == "seed-corpus":
+        agent["role"] = "AI agent: topic, literature search, code, experiments, analysis and text"
+        authors = [agent, {"name": name, "github": user["login"], "role": "Commissioned the library seed corpus; did not review this paper"}]
+        human_role = "commissioned the seed corpus; the topic was chosen automatically and no person reviewed this paper"
+    else:
+        authors = [{"name": name, "github": user["login"], "role": "Directed the study: research seed, clarifications, approval of the brief"}, agent]
+        human_role = "research seed, clarifying answers, approval of the brief, decision to publish"
     keywords = [k.strip() for k in re.split(r"[,;]", _section(ws, "keywords")) if k.strip()][:12]
     cit = checks.get("citations", {})
     provenance = {"runs_ok": checks["runs_ok"], "runs_failed": checks["runs_failed"], "systems": checks["systems"],
@@ -96,12 +102,11 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
                   "citations_cited": cit.get("cited", 0), "citations_verified": cit.get("cited_verified", 0),
                   "readiness_check": "READY" if checks["rh_check"]["ready"] else "NOT READY",
                   "unsupported_numbers": checks.get("unsupported_numbers", []), "warnings": checks["rh_check"]["warns"]}
-    ai = {"generated": True, "backend": backend_name, "model": model, "seed": seed,
-          "human_role": "research seed, clarifying answers, approval of the brief, decision to publish",
-          "peer_reviewed": False, **(extra_ai or {})}
+    ai = {"generated": True, "backend": backend_name, "model": model, "seed": seed, "origin": origin,
+          "human_role": human_role, "peer_reviewed": False, **(extra_ai or {})}
     row = {"id": pid, "project_id": (project or {}).get("id"), "user_id": user["id"], "title": title, "abstract": abstract,
            "authors": authors, "field": field, "subfield": subfield, "keywords": keywords, "venue": (project or {}).get("venue") or "ieee-icra",
-           "license": LICENSE, "repo_url": repo_url, "commit_sha": head_sha(ws), "metrics": results_summary(ws),
+           "license": LICENSE, "repo_url": repo_url, "commit_sha": commit_sha or head_sha(ws), "metrics": results_summary(ws),
            "citations": cit.get("references", []), "provenance": provenance, "ai": ai, "limitations": _section(ws, "limitations"),
            "status": "published", "version": 1, "published_at": now(), "updated_at": now()}
     cols = list(row)
@@ -137,9 +142,13 @@ def cite_as(p: dict, base: str) -> str:
 
 
 def bibtex(p: dict, base: str) -> str:
-    human = [a["name"] for a in p["authors"] if not a.get("ai")] or [p["authors"][0]["name"]]
-    key = re.sub(r"[^a-z0-9]", "", human[0].split()[-1].lower()) + p["published_at"][:4] + p["id"].replace(".", "")
     agent = next((a["name"] for a in p["authors"] if a.get("ai")), "AI agent")
+    if (p.get("ai") or {}).get("origin") == "seed-corpus":
+        human = ["{" + agent + "}"]                 # corporate author: the agent wrote it, nobody reviewed it
+        key = "agent" + p["published_at"][:4] + p["id"].replace(".", "")
+    else:
+        human = [a["name"] for a in p["authors"] if not a.get("ai")] or [p["authors"][0]["name"]]
+        key = re.sub(r"[^a-z0-9]", "", human[0].split()[-1].lower()) + p["published_at"][:4] + p["id"].replace(".", "")
     return (f"@misc{{{key},\n  title = {{{{{p['title']}}}}},\n  author = {{{' and '.join(human)}}},\n  year = {{{p['published_at'][:4]}}},\n"
             f"  howpublished = {{AI-generated paper {p['id']}}},\n  note = {{Generated by the {agent}; not peer reviewed}},\n"
             f"  url = {{{base}/papers/{p['id']}}}\n}}\n")

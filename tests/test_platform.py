@@ -200,6 +200,19 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     assert anon.get("/feed.json").json()["items"][0]["url"].endswith(paper_id)
     assert anon.get(f"/p/{pid}/paper.pdf", follow_redirects=False).status_code == 303      # the workspace stays private
 
+    # ---- the same workspace imported as a seed-corpus paper: the agent is the author, nobody is said to have reviewed it
+    from rhweb import library
+    db = client.app_ref.state.db
+    user = db.one("SELECT * FROM users WHERE login='tester'")
+    seeded = library.publish_workspace(db, settings, ws, user=user, repo_url="https://github.com/tester/papers/tree/main/x", field="physics",
+                                       backend_name="claude", model="test", resolver=FakeResolver(), origin="seed-corpus", commit_sha="a" * 40)
+    assert seeded["id"] != paper_id and seeded["authors"][0]["ai"] is True and "did not review" in seeded["authors"][1]["role"]
+    assert seeded["commit_sha"] == "a" * 40 and seeded["ai"]["origin"] == "seed-corpus"
+    page = anon.get(f"/papers/{seeded['id']}").text
+    assert "seed corpus" in page and "gave the research seed" not in page
+    assert "author = {{Ansatz research agent}}" in anon.get(f"/papers/{seeded['id']}.bib").text
+    assert anon.get("/api/v1/fields").json()["fields"]
+
 
 @needs_tex
 def test_unverifiable_citations_block_the_study_and_publishing(make_client, settings):
@@ -220,3 +233,41 @@ def test_unverifiable_citations_block_the_study_and_publishing(make_client, sett
     assert c.post(f"/api/projects/{pid}/publish", json={}).status_code == 409
     assert c.get("/api/v1/papers").json()["total"] == 0
     assert s["charged_credits"] > 0                                # usage is still charged, the rest of the hold returned
+
+
+# --------------------------------------------------------------------------- restarts
+def test_restart_resumes_or_fails_interrupted_work(client):
+    from rhweb.agent.backends import AgentError
+    sign_in(client)
+    runner, db, ledger = client.app_ref.state.runner, client.app_ref.state.db, client.app_ref.state.ledger
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+
+    class Stub:                                    # a backend whose run fails at once: enough to see the run was resumed
+        name, model = "mock", "stub"
+        ran = []
+
+        def run(self, ctx):
+            Stub.ran.append((ctx.project_id, ctx.resume))
+            raise AgentError("stub backend stops here")
+
+    pids = [start_project(client) for _ in range(3)]
+    for pid in pids:
+        to_approval(client, pid)
+    runner.wait_idle()
+    resumable, exhausted, intake = pids
+    for pid in (resumable, exhausted):
+        ledger.hold(uid, pid, 100)
+    db.update_project(resumable, status="running", attempts=1)
+    db.update_project(exhausted, status="running", attempts=2)
+    db.update_project(intake, status="briefing")
+    before = ledger.balance(uid)
+    runner.backend = Stub()
+    assert runner.resume_interrupted() == 1
+    assert runner.wait_idle(60)
+    r, e, i = (client.get(f"/api/projects/{p}").json() for p in pids)
+    assert Stub.ran and Stub.ran[0][0] == resumable
+    assert r["status"] == "failed" and "stub backend" in r["error"]
+    assert e["status"] == "failed" and "interrupted twice" in e["error"]
+    assert i["status"] == "failed" and "Start again" in i["error"]
+    # both holds were released; only the resumed run was charged for the seconds it used
+    assert ledger.balance(uid) == before + 200 - r["charged_credits"] and e["charged_credits"] == 0

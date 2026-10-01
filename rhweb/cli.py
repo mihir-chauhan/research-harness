@@ -3,6 +3,7 @@
   rhweb serve [--host 127.0.0.1] [--port 8787]       run the web platform
   rhweb code                                          print the owner's access code
   rhweb grant <login> <credits>                       add credits to an account
+  rhweb scaffold <workspace> --seed S --title T ...   create a study workspace (same layout the site creates)
   rhweb import-paper <workspace> --login L [...]      verify a finished harness project and publish it
   rhweb papers                                        list published papers
 """
@@ -25,6 +26,12 @@ def main(argv=None) -> None:
     s.add_argument("--name"); s.add_argument("--field", default=""); s.add_argument("--subfield", default="")
     s.add_argument("--repo-url"); s.add_argument("--model", default=""); s.add_argument("--backend", default="claude")
     s.add_argument("--seed", default=""); s.add_argument("--note", default="")
+    s.add_argument("--origin", choices=["user", "seed-corpus"], default="user"); s.add_argument("--commit")
+    s = sp.add_parser("scaffold", help="create a standalone study workspace exactly as the platform does")
+    s.add_argument("workspace"); s.add_argument("--seed", required=True); s.add_argument("--title", required=True)
+    s.add_argument("--slug", required=True); s.add_argument("--field", default=""); s.add_argument("--subfield", default="")
+    s.add_argument("--login", required=True); s.add_argument("--name"); s.add_argument("--repo-url")
+    s.add_argument("--origin", choices=["user", "seed-corpus"], default="user"); s.add_argument("--venue", default="ieee-icra")
     sp.add_parser("papers")
     a = ap.parse_args(argv)
 
@@ -62,11 +69,20 @@ def main(argv=None) -> None:
         try:
             p = library.publish_workspace(db, settings, Path(a.workspace).resolve(), user=u, repo_url=a.repo_url, field=a.field,
                                           subfield=a.subfield, backend_name=a.backend, model=a.model, seed=a.seed,
-                                          extra_ai={"note": a.note} if a.note else None)
+                                          extra_ai={"note": a.note} if a.note else None, origin=a.origin, commit_sha=a.commit)
         except library.PublishError as e:
             print(f"NOT PUBLISHED: {e}", file=sys.stderr)
             sys.exit(1)
         print(json.dumps({"id": p["id"], "title": p["title"]}))
+    elif a.cmd == "scaffold":
+        from .agent.backends import default_python, ensure_rh_shim
+        from .pipeline import commit_all, scaffold_workspace
+        ws = Path(a.workspace).resolve()
+        brief = {"title": a.title, "slug": a.slug, "field": a.field, "subfield": a.subfield, "question": a.seed, "hardware": "cpu", "est_minutes": 30}
+        scaffold_workspace(ws, python=default_python(settings), brand=settings.brand, seed=a.seed, brief=brief, answers=None, questions=None,
+                           user={"login": a.login, "name": a.name or a.login}, venue=a.venue, repo_url=a.repo_url, origin=a.origin)
+        commit_all(ws, "scaffold: project, brief and paper template")
+        print(json.dumps({"workspace": str(ws), "rh": str(ensure_rh_shim(settings.data_dir / "bin", default_python(settings)))}))
     elif a.cmd == "papers":
         for p in db.all("SELECT id, field, title, status FROM papers ORDER BY id"):
             print(f"{p['id']}  {p['status']:<10} {p['field']:<24} {p['title'][:80]}")

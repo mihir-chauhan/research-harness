@@ -99,7 +99,7 @@ def normalize_questions(d: dict) -> dict:
 def normalize_brief(d: dict, seed: str) -> dict:
     def lst(k, n=8):
         v = d.get(k) or []
-        return [str(x).strip()[:300] for x in (v if isinstance(v, list) else [v]) if str(x).strip()][:n]
+        return [str(x).strip()[:700] for x in (v if isinstance(v, list) else [v]) if str(x).strip()][:n]
 
     title = str(d.get("title") or seed).strip()[:160]
     try:
