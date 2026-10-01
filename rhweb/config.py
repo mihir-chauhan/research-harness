@@ -1,0 +1,120 @@
+"""Settings for the web platform. Everything comes from the environment (RH_*), with secrets that
+must survive restarts (session key, token-encryption key, dev access code) generated once into
+<data dir>/secrets.json (mode 0600)."""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HARNESS_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _split(s: str | None) -> set[str]:
+    return {x.strip().lower() for x in (s or "").split(",") if x.strip()}
+
+
+@dataclass
+class Settings:
+    brand: str = "Ansatz"
+    tagline: str = "Research has changed."
+    data_dir: Path = HARNESS_ROOT / "data"
+    agent_backend: str = "mock"            # mock | claude
+    claude_bin: str = "claude"
+    claude_model: str = "opus"             # the research run
+    claude_fast_model: str = "sonnet"      # clarifying questions and the brief
+    job_timeout_s: int = 5400
+    max_concurrent_jobs: int = 1
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    allowed_users: set[str] = field(default_factory=set)   # GitHub logins allowed to start compute
+    dev_login: bool = True                 # access-code sign-in that acts as this machine's `gh` account
+    public_url: str = ""                   # canonical base URL; empty = derive from each request
+    signup_credits: int = 500
+    show_demo_papers: bool = False         # list papers produced by the mock backend in the library
+    python_bin: str = ""                   # interpreter with the scientific stack for experiments
+    session_secret: str = ""
+    token_key: str = ""
+    dev_code: str = ""
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "platform.db"
+
+    @property
+    def workspaces_dir(self) -> Path:
+        return self.data_dir / "workspaces"
+
+    @property
+    def library_dir(self) -> Path:
+        return self.data_dir / "library"
+
+    @property
+    def github_enabled(self) -> bool:
+        return bool(self.github_client_id)
+
+    @property
+    def github_web_flow(self) -> bool:
+        return bool(self.github_client_id and self.github_client_secret)
+
+
+def _load_secrets(data_dir: Path) -> dict:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    p = data_dir / "secrets.json"
+    cur = {}
+    if p.exists():
+        try:
+            cur = json.loads(p.read_text())
+        except ValueError:
+            cur = {}
+    changed = False
+    if not cur.get("session_secret"):
+        cur["session_secret"] = secrets.token_urlsafe(48)
+        changed = True
+    if not cur.get("token_key"):
+        from cryptography.fernet import Fernet
+        cur["token_key"] = Fernet.generate_key().decode()
+        changed = True
+    if not cur.get("dev_code"):
+        # 60 bits, unambiguous alphabet; shown once to the owner, rate-limited at the door
+        alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+        cur["dev_code"] = "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(3))
+        changed = True
+    if changed:
+        p.write_text(json.dumps(cur, indent=2) + "\n")
+        os.chmod(p, 0o600)
+    return cur
+
+
+def load_settings(env: dict | None = None) -> Settings:
+    e = os.environ if env is None else env
+    data_dir = Path(e.get("RH_DATA_DIR") or (HARNESS_ROOT / "data")).expanduser().resolve()
+    sec = _load_secrets(data_dir)
+    s = Settings(
+        brand=e.get("RH_BRAND", "Ansatz"),
+        tagline=e.get("RH_TAGLINE", "Research has changed."),
+        data_dir=data_dir,
+        agent_backend=e.get("RH_AGENT", "mock"),
+        claude_bin=e.get("RH_CLAUDE_BIN") or shutil.which("claude") or "claude",
+        claude_model=e.get("RH_CLAUDE_MODEL", "opus"),
+        claude_fast_model=e.get("RH_CLAUDE_FAST_MODEL", "sonnet"),
+        job_timeout_s=int(e.get("RH_JOB_TIMEOUT", "5400")),
+        max_concurrent_jobs=int(e.get("RH_MAX_JOBS", "1")),
+        github_client_id=e.get("RH_GITHUB_CLIENT_ID", ""),
+        github_client_secret=e.get("RH_GITHUB_CLIENT_SECRET", ""),
+        allowed_users=_split(e.get("RH_ALLOWED_USERS")),
+        dev_login=e.get("RH_DEV_LOGIN", "1") not in ("0", "false", "no"),
+        public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),
+        signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
+        show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
+        python_bin=e.get("RH_PYTHON") or "",
+        session_secret=e.get("RH_SESSION_SECRET") or sec["session_secret"],
+        token_key=sec["token_key"],
+        dev_code=e.get("RH_DEV_CODE") or sec["dev_code"],
+    )
+    for d in (s.workspaces_dir, s.library_dir):
+        d.mkdir(parents=True, exist_ok=True)
+    return s

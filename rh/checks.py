@@ -8,10 +8,16 @@ Hard checks (fail):
   - paper .tex files contain no TODO / XXX / FIXME / \\placeholder / lorem / "??"
   - every \\input{generated/X} and \\includegraphics{generated/X} exists
   - every \\cite key exists in refs.bib
+  - every cited reference is verified as a real paper (paper/citations.json from `rh lit verify`)
 Soft checks (warn):
+  - decimal numbers in the paper's prose that appear in no results table or registry row
   - baselines older than 2 years with no newer baseline present
   - any system with fewer seeds than the method
   - figures referenced in text but not in paper/generated
+
+Profiles: `full` (default) is the complete programme. `quick` is a small-scale first study:
+baselines may be reimplemented in the project (rows with kind=baseline) instead of living in
+baselines/<name>/ with a pinned third-party repo, and the two-year recency rule is a warning.
 """
 from __future__ import annotations
 
@@ -20,7 +26,7 @@ from pathlib import Path
 
 import yaml
 
-from . import registry
+from . import citations, registry
 from .paths import ProjectPaths
 
 
@@ -28,9 +34,50 @@ def _load_yaml(p: Path) -> dict:
     return yaml.safe_load(p.read_text()) or {} if p.exists() else {}
 
 
-def run(pp: ProjectPaths, min_seeds: int = 3) -> tuple[list[str], list[str]]:
+def _numbers(text: str) -> set[str]:
+    """Decimal numbers as written (e.g. 0.873, 12.5), ignoring integers, years and LaTeX lengths."""
+    text = re.sub(r"\\(?:cite|ref|label|input|includegraphics|eqref)[tp]?\*?(?:\[[^\]]*\])?\{[^}]*\}", " ", text)
+    text = re.sub(r"\d+(?:\.\d+)?\s*(?:pt|em|ex|cm|mm|in|\\columnwidth|\\linewidth|\\textwidth)", " ", text)
+    return set(re.findall(r"(?<![\w.])\d+\.\d+(?![\w.]*\d)", text))
+
+
+def _known_numbers(pp: ProjectPaths, df) -> set[str]:
+    """Every decimal string that a table or a registry row can justify, at 1-4 decimals."""
+    known: set[str] = set()
+    for t in list(pp.tables.glob("*.md")) + list(pp.tables.glob("*.tex")) + list(pp.tables.glob("*.csv")):
+        known |= _numbers(t.read_text(errors="ignore"))
+    vals: list[float] = []
+    if not df.empty:
+        for m in df.get("metrics", []):
+            vals += [float(v) for v in (m or {}).values() if isinstance(v, (int, float))]
+        for c in df.get("config", []):
+            if isinstance(c, dict):
+                vals += [float(v) for v in c.values() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    for v in vals:
+        for scale in (1.0, 100.0):
+            for prec in (1, 2, 3, 4):
+                known.add(f"{v * scale:.{prec}f}")
+    return known
+
+
+def prose_numbers(pp: ProjectPaths, df=None) -> list[str]:
+    """Decimal numbers typed into paper/sections/*.tex that no table or run can justify."""
+    if df is None:
+        df = registry.read(pp.runs, ok_only=False)
+    known = _known_numbers(pp, df)
+    out = []
+    for t in sorted((pp.paper / "sections").glob("*.tex")) if (pp.paper / "sections").exists() else []:
+        body = citations.strip_comments(t.read_text(errors="ignore"))
+        loose = sorted(_numbers(body) - known)
+        if loose:
+            out.append(f"{t.name}: {', '.join(loose[:12])}{' ...' if len(loose) > 12 else ''}")
+    return out
+
+
+def run(pp: ProjectPaths, min_seeds: int = 3, profile: str | None = None) -> tuple[list[str], list[str]]:
     fails, warns = [], []
     ry = _load_yaml(pp.research_yaml)
+    profile = profile or ry.get("profile") or "full"
     method_name = (ry.get("method") or {}).get("name", "Ours")
     df = registry.read(pp.runs, ok_only=False)
     if df.empty:
@@ -55,7 +102,17 @@ def run(pp: ProjectPaths, min_seeds: int = 3) -> tuple[list[str], list[str]]:
 
     # baselines
     bls = sorted(pp.baselines.glob("*/baseline.yaml"))
-    if not bls:
+    if not bls and profile == "quick":
+        # quick study: baselines are reimplemented in the project and logged with kind=baseline
+        names = sorted(set(ok[(ok.kind == "baseline") & (ok.group == "main")].name)) if not ok.empty else []
+        if not names:
+            fails.append("no baseline runs (kind=baseline) in group 'main'")
+        for nm in names:
+            if n_seeds(nm, "main") < min_seeds:
+                fails.append(f"baseline {nm!r}: {n_seeds(nm, 'main')} seeds < {min_seeds}")
+        if not ok.empty and ok[(ok.kind == "method") & (ok.group == "main")].empty:
+            fails.append("no method runs (kind=method) in group 'main'")
+    elif not bls:
         fails.append("no baselines/*/baseline.yaml found")
     tasks = sorted(set(ok.task)) if not ok.empty else []
     newest_year = 0
@@ -75,7 +132,8 @@ def run(pp: ProjectPaths, min_seeds: int = 3) -> tuple[list[str], list[str]]:
                 warns.append(f"baseline {nm}: baseline.yaml missing '{k}'")
     import datetime as _dt
     if bls and newest_year and newest_year < _dt.date.today().year - 2:
-        fails.append(f"newest baseline is from {newest_year}; need at least one from the last 2 years")
+        (warns if profile == "quick" else fails).append(
+            f"newest baseline is from {newest_year}; need at least one from the last 2 years")
     # method
     for t in tasks:
         n = n_seeds(method_name, "main", t)
@@ -97,8 +155,7 @@ def run(pp: ProjectPaths, min_seeds: int = 3) -> tuple[list[str], list[str]]:
     for t in texs:
         if "generated" in t.parts:
             continue
-        txt = t.read_text(errors="ignore")
-        body = "\n".join(l for l in txt.splitlines() if not l.lstrip().startswith("%"))
+        body = citations.strip_comments(t.read_text(errors="ignore"))
         for pat in (r"\bTODO\b", r"\bXXX\b", r"\bFIXME\b", r"\\placeholder", r"lorem ipsum", r"\?\?"):
             if re.search(pat, body, re.IGNORECASE):
                 fails.append(f"{t.relative_to(pp.root)}: contains {pat}")
@@ -114,6 +171,16 @@ def run(pp: ProjectPaths, min_seeds: int = 3) -> tuple[list[str], list[str]]:
                 k = k.strip()
                 if k and k not in keys:
                     fails.append(f"{t.relative_to(pp.root)}: \\cite{{{k}}} not in refs.bib")
+    # citations: every cited reference must be verified as a real publication
+    cited = citations.cited_keys(pp.paper) if pp.paper.exists() else set()
+    if cited:
+        current, why = citations.report_is_current(pp.paper, citations.load_report(pp.paper))
+        if not current:
+            fails.append(f"citations not verified: {why}")
+    elif texs and profile == "quick":
+        fails.append("the paper cites nothing; related work must cite verified references")
+    for line in prose_numbers(pp, df):
+        warns.append(f"numbers in prose not found in any table or run: {line}")
     try:
         from . import verdict as _v
         res = _v.compute(pp)

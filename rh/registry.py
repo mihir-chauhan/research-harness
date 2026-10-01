@@ -28,8 +28,10 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pandas as pd
+if TYPE_CHECKING:  # pandas is imported inside the functions that need it: `rh phase`, `rh run`,
+    import pandas as pd  # `rh lit` and friends start in a fraction of a second without it
 
 KINDS = ("method", "baseline", "ablation", "sanity")
 
@@ -68,6 +70,7 @@ def load_metrics_file(path: Path) -> dict[str, float]:
     if not path.exists():
         raise SystemExit(f"metrics file not found: {path}")
     if path.suffix == ".csv":
+        import pandas as pd
         df = pd.read_csv(path)
         if len(df) != 1:
             raise SystemExit(f"{path}: expected exactly one row, got {len(df)}")
@@ -128,6 +131,7 @@ def _apply_controls(rows: list[dict]) -> list[dict]:
 
 
 def read(runs_path: Path, ok_only: bool = True) -> pd.DataFrame:
+    import pandas as pd
     if not runs_path.exists():
         return pd.DataFrame()
     rows = [json.loads(l) for l in runs_path.read_text().splitlines() if l.strip()]
@@ -177,6 +181,7 @@ def _parse_started(first_line: str, lp: Path) -> float:
 
 def long_metrics(df: pd.DataFrame) -> pd.DataFrame:
     """Explode metrics dict into long form: one row per (run, metric)."""
+    import pandas as pd
     if df.empty:
         return df
     recs = []

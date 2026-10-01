@@ -19,3 +19,9 @@ __pycache__/
 *.db
 .beads-credential-key
 .beads/proxieddb/
+
+# web platform runtime data
+data/
+.beads.gate.lock
+.pytest_cache/
+.ruff_cache/

@@ -95,6 +95,8 @@ for ph in experiments ablations results improve; do rh phase $ph done >/dev/null
 echo "=== git guard"; rh git guard "results: tables" >/dev/null && echo "plain message: ok"; rh git guard "Co-Authored-By: X" >/dev/null 2>&1 && exit 1 || echo "co-author message: rejected"
 rh paper build | tail -3
 rh check --min-seeds 3 || true
+# the self-test paper cites a reference that was never verified: the citation gate must say so
+rh check --min-seeds 3 | grep -q "citations not verified" && echo "citation gate blocks unverified references: ok"
 rh status | head -14
 echo; echo "SELFTEST OK"
 if [ "${KEEP:-0}" != 1 ]; then rm -rf projects/selftest; fi

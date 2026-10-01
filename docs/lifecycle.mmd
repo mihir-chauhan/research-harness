@@ -1,0 +1,55 @@
+%% Date: 2026-10-01
+%% Purpose: Lifecycle of a research "project" on the web platform (seed, clarify, brief, approve, queue, run, done, publish; plus failed / cancelled / run again).
+%% Logic table location: docs/ARCHITECTURE.md in the research-harness repo, table "Project lifecycle (state x event)" (23 rows).
+%% How to read: every node is a state; every edge label is "event / guard (row number)". The row number maps 1:1 to the table.
+%% Dashed edges are loop-backs: the project stays in its state or returns to an earlier one (rows 2, 3, 11, 18, 20, 22, 23).
+%% Rows with two source states are drawn as two edges carrying the same row number (6, 18, 19, 20).
+%% Rows that share source and target share one edge; each row ends at its "(n)" (2+3, 5+6, 9+6, 15+16+19).
+%% Layout: the init line keeps the style-guide palette verbatim and appends ELK options (declaration order kept, nodes aligned
+%% under their predecessor) so the happy path is one straight spine on the left and failed / cancelled sit to its right.
+%% Declaration order below is load-bearing: spine first, then cancelled edges, then failed edges, then self-loops.
+%% Edge labels wrap at about 200px, so every label line is kept under about 28 characters with explicit line breaks.
+%% To edit: change the table in docs/ARCHITECTURE.md first, re-verify it, then change the matching edge here.
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#eef4fb','primaryTextColor':'#1c2c4c','primaryBorderColor':'#5b7ea8','lineColor':'#4a5568','fontSize':'14px'},'layout':'elk','elk':{'nodePlacementStrategy':'BRANDES_KOEPF','nodePlacementAlignment':'RIGHTDOWN','cycleBreakingStrategy':'DEPTH_FIRST','considerModelOrder':'NODES_AND_EDGES','forceNodeModelOrder':true}}}%%
+flowchart TD
+    %% Happy-path spine (rows 1, 4, 7, 8, 10, 12, 14, 21)
+    NP(["no project"]) -->|"seed submitted /<br/>signed in, allowed to run,<br/>seed #gt;= 12 chars (1)"| CL("clarifying")
+    CL -->|"questions returned (4)"| AA("awaiting_answers")
+    AA -->|"answers sent (7)"| BR("briefing")
+    BR -->|"brief returned (8)"| AP("awaiting_approval")
+    AP -->|"approve /<br/>balance #gt;= estimate (10)"| Q("queued")
+    Q -->|"worker slot free /<br/>not cancelled (12)"| R("running")
+    R -->|"agent finished /<br/>platform checks pass (14)"| D("done")
+    D -->|"publish /<br/>re-verification passes (21)"| P(["published"])
+
+    %% Restart while running, attempts left (row 18, running side)
+    R -.->|"server restart /<br/>attempts #lt; 2 (18)"| Q
+
+    %% Stop exits and their retry (rows 13, 17, 20)
+    Q -->|"stop (13)"| C("cancelled")
+    C -.->|"run again / has a brief,<br/>balance #gt;= estimate (20)"| Q
+    R -->|"stop (17)"| C
+
+    %% Failure exits and their retry (rows 5, 6, 9, 15, 16, 19, 20)
+    Q -->|"server restart /<br/>attempts #gt;= 2 (19)"| F("failed")
+    F -.->|"run again / has a brief,<br/>balance #gt;= estimate (20)"| Q
+    R -->|"agent finished /<br/>platform checks fail (15)<br/>agent error, timeout,<br/>or GitHub error (16)<br/>server restart /<br/>attempts #gt;= 2 (19)"| F
+    BR -->|"model error (9)<br/>server restart (6)"| F
+    CL -->|"model error (5)<br/>server restart (6)"| F
+
+    %% Stay-in-state loops (rows 2, 3, 11, 18, 22, 23)
+    NP -.->|"seed submitted /<br/>not signed in (2)<br/>seed submitted / signed in,<br/>not on the allow-list (3)"| NP
+    AP -.->|"approve /<br/>balance #lt; estimate (11)"| AP
+    Q -.->|"server restart /<br/>attempts #lt; 2 (18)"| Q
+    D -.->|"publish /<br/>re-verification fails (22)"| D
+    P -.->|"publish (23)"| P
+
+    class NP,P terminal
+    class CL,AA,BR,AP,Q,R,D action
+    class F,C error
+    classDef terminal fill:#1c2c4c,stroke:#1c2c4c,color:#ffffff
+    classDef action fill:#eef4fb,stroke:#5b7ea8,color:#1c2c4c
+    classDef decision fill:#fdf3e3,stroke:#c98a42,color:#5a3d1a
+    classDef external fill:#f3eefb,stroke:#8a6db1,color:#3d2a5a
+    classDef subproc fill:#eef7f0,stroke:#5b9a6e,color:#1e4028
+    classDef error fill:#fbeeee,stroke:#b15858,color:#5a1c1c

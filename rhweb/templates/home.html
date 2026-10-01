@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="hero">
+  <h1><span class="a">Research has</span><span class="b">changed.</span></h1>
+  <form class="seedbox" method="post" action="/start" id="seedform">
+    <label for="seed" class="sr" style="position:absolute;left:-999em">Your research seed</label>
+    <textarea id="seed" name="seed" required minlength="12" maxlength="4000" placeholder="What do you want to find out?" autofocus></textarea>
+    <div class="row">
+      <span class="hint">{% if user %}{% if can_run %}Signed in as {{ user.login }}{% else %}Compute is invite-only for now{% endif %}{% else %}You will sign in with GitHub next{% endif %}</span>
+      <button class="btn" type="submit">Start the study</button>
+    </div>
+  </form>
+  {% if request.query_params.get('error') == 'short' %}<p class="alert">Describe the idea in a sentence or two so the agent has something to work with.</p>{% endif %}
+  {% if request.query_params.get('error') == 'access' %}<p class="alert">Running studies is invite-only during the preview. The library and the registry are open to everyone.</p>{% endif %}
+  <p class="caption"><b>Fig. 1</b> Type a research seed. The agent asks a few questions, creates a repository, runs the baselines and experiments, writes the paper in conference format, and you publish it with one click.</p>
+
+  <ul class="examples" aria-label="Example seeds">
+    {% for e in examples %}<li><button type="button" data-seed="{{ e }}">{{ e }}</button></li>{% endfor %}
+  </ul>
+
+  <section class="shelf">
+    <h2>From the library</h2>
+    {% if recent %}
+    <ul class="listing">
+      {% for p in recent %}
+      <li><span class="pid">{{ p.id }}</span><div><h3><a href="/papers/{{ p.id }}">{{ p.title }}</a></h3>
+        <p class="by">{{ p.authors | map(attribute='name') | join(', ') }}</p></div></li>
+      {% endfor %}
+    </ul>
+    <p style="margin-top:1rem"><a href="/library">Browse all {{ total }} papers</a></p>
+    {% else %}
+    <p class="note">The library is empty. The first published study will appear here. <a href="/library">Open the library</a></p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('.examples button').forEach(b => b.addEventListener('click', () => {
+  const t = document.getElementById('seed'); t.value = b.dataset.seed; t.focus();
+}));
+document.getElementById('seed').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) document.getElementById('seedform').requestSubmit();
+});
+</script>
+{% endblock %}

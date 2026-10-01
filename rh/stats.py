@@ -6,7 +6,11 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from scipy import stats as sps
+
+
+def _sps():
+    from scipy import stats  # imported on first use: scipy.stats alone takes seconds to load
+    return stats
 
 
 def bootstrap_ci(x: np.ndarray, n_boot: int = 10000, alpha: float = 0.05, rng_seed: int = 0):
@@ -59,10 +63,10 @@ def compare(long: pd.DataFrame, ref_name: str, group: str, metric: str, task: st
                    "ref_mean": av.mean(), "mean": bv.mean(), "delta": av.mean() - bv.mean(),
                    "n_ref": len(av), "n": len(bv), "welch_p": np.nan, "paired_p": np.nan, "cohen_d": np.nan}
             if len(av) > 1 and len(bv) > 1:
-                rec["welch_p"] = float(sps.ttest_ind(av, bv, equal_var=False).pvalue)
+                rec["welch_p"] = float(_sps().ttest_ind(av, bv, equal_var=False).pvalue)
                 pooled = np.sqrt((av.var(ddof=1) + bv.var(ddof=1)) / 2)
                 rec["cohen_d"] = float((av.mean() - bv.mean()) / pooled) if pooled > 0 else np.nan
                 if list(a["seed"]) == list(b["seed"]):
-                    rec["paired_p"] = float(sps.ttest_rel(av, bv).pvalue)
+                    rec["paired_p"] = float(_sps().ttest_rel(av, bv).pvalue)
             recs.append(rec)
     return pd.DataFrame(recs)

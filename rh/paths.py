@@ -8,11 +8,25 @@ PROJECTS = HARNESS_ROOT / "projects"
 TEMPLATES = HARNESS_ROOT / "templates"
 
 
+def is_standalone(root: Path) -> bool:
+    """A standalone project is its own repository (state.json at the repo root) instead of a
+    directory under <harness>/projects/. The web platform creates one per user project."""
+    try:
+        return Path(root).resolve().parent != PROJECTS.resolve()
+    except OSError:
+        return True
+
+
+def git_root(root: Path) -> Path:
+    """Where `rh git` operates for a project: the project itself when standalone, else the harness."""
+    return Path(root) if is_standalone(root) else HARNESS_ROOT
+
+
 def find_project(explicit: str | None = None) -> Path:
     """Resolve the active project directory.
 
-    Order: --project flag, $RH_PROJECT, a projects/<slug> ancestor of cwd, the single project
-    if only one exists.
+    Order: --project flag, $RH_PROJECT, a projects/<slug> ancestor of cwd, a standalone project
+    ancestor of cwd (state.json + research.yaml), the single project if only one exists.
     """
     if explicit:
         p = Path(explicit)
@@ -27,6 +41,9 @@ def find_project(explicit: str | None = None) -> Path:
     cwd = Path.cwd().resolve()
     for anc in [cwd, *cwd.parents]:
         if (anc / "state.json").exists() and anc.parent == PROJECTS:
+            return anc
+    for anc in [cwd, *cwd.parents]:
+        if (anc / "state.json").exists() and (anc / "research.yaml").exists():
             return anc
     if PROJECTS.exists():
         cands = [d for d in PROJECTS.iterdir() if (d / "state.json").exists()]

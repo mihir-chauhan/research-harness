@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Sign in to {{ brand }}{% endblock %}
+{% block main %}
+<div class="page">
+  <h1>Sign in</h1>
+  {% if pending_seed %}<p class="note">Your seed is saved and the study starts right after you sign in.</p>{% endif %}
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+  <h2>GitHub</h2>
+  <p>The agent creates a repository in your account for each study and commits the code, the results and the paper there.</p>
+  {% if web_flow %}
+    <p><a class="btn" href="/auth/github">Continue with GitHub</a></p>
+  {% elif github_enabled %}
+    <p><button class="btn" id="device-start" type="button">Continue with GitHub</button></p>
+    <div id="device" hidden>
+      <p>Open <a id="device-link" href="https://github.com/login/device" target="_blank" rel="noopener">github.com/login/device</a> and enter this code:</p>
+      <p class="mono" id="device-code" style="font-size:2rem;font-weight:700;letter-spacing:0.08em"></p>
+      <p class="working" id="device-status">Waiting for you to approve on GitHub</p>
+    </div>
+  {% else %}
+    <p class="note">GitHub sign-in is not set up on this server yet (it needs a GitHub OAuth app; see the README). Use the access code below.</p>
+  {% endif %}
+
+  {% if dev_login %}
+  <h2>Access code</h2>
+  <p class="note">For the owner of this server. It signs you in as the GitHub account that is logged in on the machine running {{ brand }}.</p>
+  <form method="post" action="/auth/dev" style="display:flex;gap:0.5rem;max-width:26rem">
+    <label for="code" style="position:absolute;left:-999em">Access code</label>
+    <input id="code" name="code" type="password" autocomplete="off" autocapitalize="off" placeholder="xxxx-xxxx-xxxx" required>
+    <button class="btn" type="submit">Sign in</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const start = document.getElementById('device-start');
+if (start) start.addEventListener('click', async () => {
+  start.disabled = true;
+  const post = (u) => fetch(u, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}).then(r => r.json());
+  const d = await post('/auth/device/start');
+  if (d.error) { start.disabled = false; alert(d.error); return; }
+  document.getElementById('device').hidden = false;
+  document.getElementById('device-code').textContent = d.user_code;
+  document.getElementById('device-link').href = d.verification_uri;
+  let wait = (d.interval || 5) * 1000;
+  const tick = async () => {
+    const r = await post('/auth/device/poll');
+    if (r.status === 'ok') { location.href = r.next; return; }
+    if (r.status === 'pending') { if (r.slow_down) wait += 5000; setTimeout(tick, wait); return; }
+    const s = document.getElementById('device-status'); s.className = 'alert'; s.textContent = 'Sign-in failed: ' + (r.error || 'try again'); start.disabled = false;
+  };
+  setTimeout(tick, wait);
+});
+</script>
+{% endblock %}

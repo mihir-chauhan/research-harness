@@ -20,7 +20,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import yaml
-from scipy import stats as sps
 
 from . import registry
 from .paths import ProjectPaths
@@ -50,7 +49,9 @@ def _pvalue(a: np.ndarray, b: np.ndarray, sa: list, sb: list) -> float:
     if len(a) < 2 or len(b) < 2:
         return float("nan")
     if sorted(sa) == sorted(sb):
+        from scipy import stats as sps
         return float(sps.ttest_rel(a, b).pvalue)
+    from scipy import stats as sps
     return float(sps.ttest_ind(a, b, equal_var=False).pvalue)
 
 

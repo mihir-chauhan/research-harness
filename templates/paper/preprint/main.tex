@@ -1,0 +1,63 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{url}
+\graphicspath{{generated/}}
+% IEEEtran-only commands used by the shared section files, defined here so the same sections build.
+\providecommand{\IEEEauthorblockN}[1]{#1\\}
+\providecommand{\IEEEauthorblockA}[1]{{\small #1}}
+\providecommand{\columnwidth}{\linewidth}
+
+% Numbers in this paper are generated from results/runs.jsonl via `rh table` / `rh fig`.
+% Do not type experimental numbers by hand; \input the generated tables.
+
+\begin{document}
+
+\title{\input{sections/title}}
+\author{\input{sections/author}}
+\date{}
+\maketitle
+
+\begin{abstract}
+\input{sections/abstract}
+\end{abstract}
+
+\noindent\textbf{Keywords:} \input{sections/keywords}
+
+\section{Introduction}\label{sec:intro}
+\input{sections/introduction}
+
+\section{Related Work}\label{sec:related}
+\input{sections/related}
+
+\section{Method}\label{sec:method}
+\input{sections/method}
+
+\section{Experimental Setup}\label{sec:setup}
+\input{sections/setup}
+
+\section{Results}\label{sec:results}
+\input{sections/results}
+
+\section{Ablations and Analysis}\label{sec:ablations}
+\input{sections/ablations}
+
+\section{Limitations}\label{sec:limitations}
+\input{sections/limitations}
+
+\section{Conclusion}\label{sec:conclusion}
+\input{sections/conclusion}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

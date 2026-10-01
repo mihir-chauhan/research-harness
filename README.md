@@ -1,9 +1,53 @@
 # research-harness
 
-A Claude Code harness that turns a one-line research direction into a finished study:
-sharpened novel contribution, implemented method, locally reproduced SOTA + recent baselines,
-main experiments, ablations, results tables and figures, a long-form thesis, and an
-IEEE-formatted paper.
+Turns a one-line research seed into a finished study: sharpened question, implemented method,
+baselines, experiments over several seeds, ablations, tables and figures generated from a run
+registry, and a paper in IEEE conference format. Two ways to use it:
+
+- **The platform** (`rhweb/`): a website with a single prompt box. The agent asks clarifying
+  questions, writes a brief, creates a GitHub repository for the user, runs the study in the
+  background, builds `paper/main.pdf`, and one click publishes the paper to a public,
+  machine-readable library of AI-written papers. See [The platform](#the-platform).
+- **The harness** (`rh` CLI + Claude Code skills): run `/research <direction>` in a terminal for
+  the full, self-looping programme described below.
+
+## The platform
+
+```
+uv sync --extra web --extra dev                 # once
+RH_AGENT=mock .venv/bin/rhweb serve             # http://127.0.0.1:8787, no model needed (demo pipeline)
+scripts/serve.sh start                          # server + free public URL (Cloudflare quick tunnel)
+.venv/bin/rhweb code                            # the owner's access code for sign-in
+.venv/bin/python -m pytest                      # tests (offline: mock agent, fake GitHub, fake citation index)
+```
+
+What a user does: type a seed, answer 3-5 questions, approve the brief and its cost estimate, watch
+the eight stations (clarify, brief, repository, literature, experiments, results, paper, publish),
+read the PDF, publish.
+
+| Piece | Where | Notes |
+|---|---|---|
+| Web app, routes, pages | `rhweb/app.py`, `rhweb/templates/`, `rhweb/static/` | FastAPI + Jinja + vanilla JS, SQLite, no build step |
+| Job pipeline | `rhweb/pipeline.py` | state machine in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (with flowchart) |
+| Agent backends | `rhweb/agent/backends.py`, `rhweb/agent/prompts/` | `claude` = headless Claude Code; `mock` = fixed numpy experiment, no model |
+| Sign-in and repositories | `rhweb/github.py` | GitHub OAuth (web + device flow) or the owner's access code; one private repo per study |
+| Credits (paywall stub) | `rhweb/billing.py`, [docs/BILLING.md](docs/BILLING.md) | hold on approval, settle on finish; payments are test mode only |
+| Library | `rhweb/library.py`, [docs/LIBRARY_API.md](docs/LIBRARY_API.md) | JSON API, JSON-LD, BibTeX, llms.txt, sitemap, feeds, source snapshots |
+| Knowledge registry | `rh/knowledge/fields/*.yaml`, `rh know` | standard benchmarks, datasets, simulators, baselines per field, each with a checked reference |
+| Citation gate | `rh/citations.py`, `rh lit verify` | every cited reference must resolve on arXiv or Crossref with a matching title |
+| Venue templates | `rh/venues.py`, `templates/paper/` | `ieee-icra` (default), `preprint`; ICLR / ICML / NeurIPS / CoRL are slots |
+| Deployment and GitHub OAuth setup | [docs/DEPLOY.md](docs/DEPLOY.md), `scripts/serve.sh` | settings, tunnel, who may start compute |
+
+Honesty rules the platform enforces rather than trusts: a study only reaches "done" when the PDF
+builds, the method and at least one baseline have three or more seeds in the run registry, and
+every cited reference is verified; publishing re-runs those checks. Papers are labelled
+AI-generated and not peer reviewed everywhere they appear. Numbers typed into the text that match
+no table or run are listed on the paper's public record.
+
+Compute is not sandboxed yet: a study runs model-written code on the host. Keep
+`RH_ALLOWED_USERS` limited to trusted accounts until runs are containerised (docs/DEPLOY.md).
+
+## The harness
 
 ```
 git clone https://github.com/mihir-chauhan/research-harness.git && cd research-harness
@@ -83,8 +127,10 @@ rh init <slug> --direction "..." [--auto]      rh status | next | phase <p> <sta
 rh run --kind method|baseline|ablation|sanity --name N --group G --task T --seed S --metrics-file F -- <cmd>
 rh log ... --metric acc=0.9                     rh runs | agg | compare --metric M [--ref N]
 rh table --group G [--metrics a,b]              rh fig bars|ablation|curves|sweep ...
-rh lit search|citations|repos|cite              rh baseline "<Name>" --repo URL --paper ID --year Y
-rh paper init|sync|build                        rh thesis
+rh lit search|citations|repos|cite|verify       rh baseline "<Name>" --repo URL --paper ID --year Y
+rh paper init|sync|build|venues                 rh thesis
+rh know list|show <field>|route "<seed>"        # registry of standard benchmarks and baselines
+rh init <slug> --path DIR --profile quick       # standalone project in its own repository
 rh verdict | budget | jobs | tick | reopen <phase>   # loop machinery
 rh iter new "<hypothesis>" --prediction "..." --move <type> | iter close <n> --outcome ... | iter list
 rh supersede --group G --name N                  # retire the old champion's rows (append-only)
@@ -100,7 +146,9 @@ to the path in `$RH_METRICS_FILE`, and metric names match `research.yaml`.
 ```
 .claude/skills/      research, rh-novelty, rh-setup, rh-baselines, rh-experiments, rh-ablations, rh-results, rh-improve, rh-paper, rh-status
 .claude/agents/      lit-scout, repo-engineer, experiment-runner, reviewer, paper-writer, strategist
-rh/                  CLI + library (state, registry, stats, tables, figures, lit, paper, checks)
-templates/           project scaffold, IEEEtran paper, thesis outline
+rh/                  CLI + library (state, registry, stats, tables, figures, lit, citations, paper, checks, knowledge)
+rhweb/               the web platform (app, pipeline, agent backends, billing, library)
+templates/           project scaffold, paper templates (ieee, preprint), thesis outline
+docs/                architecture + lifecycle flowchart, deployment, billing design, library API
 projects/<slug>/     one directory per research project
 ```
