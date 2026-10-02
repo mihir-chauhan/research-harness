@@ -1,18 +1,73 @@
 {% extends "base.html" %}
 {% block title %}{{ p.title or 'New study' }}: {{ brand }}{% endblock %}
+{% block body_class %}workspace{% endblock %}
 {% block main %}
+{# The study workspace. project.js fills it: the conversation (seed, questions, brief, approval, progress,
+   chat) and one panel each for the results, the paper, the setup, the reviews and publishing. #}
 <div class="study">
-  <ol class="rail" id="rail" aria-label="Progress">
-    {% for k, label in stations %}<li data-station="{{ k }}">{{ label }}</li>{% endfor %}
-  </ol>
   <div class="thread" id="thread" data-pid="{{ p.id }}">
-    <section>
-      <h2>Your seed</h2>
-      <p class="seed-text">{{ p.seed }}</p>
+    <header class="ws-head">
+      <div class="ws-title">
+        <h1 id="ws-title">{{ p.title or 'New study' }}</h1>
+        <span class="badge" id="ws-status" role="status">{{ p.status.replace('_', ' ') | capitalize }}</span>
+      </div>
+      <ol class="rail" id="rail" aria-label="Progress">
+        {% for k, label in stations %}<li data-station="{{ k }}">{{ label }}</li>{% endfor %}
+      </ol>
+    </header>
+    <div class="tabs" role="tablist" aria-label="Parts of this study">
+      {% for id, label in [('conversation', 'Conversation'), ('results', 'Results'), ('paper', 'Paper'), ('setup', 'Setup'), ('reviews', 'Reviews'), ('publish', 'Publish')] %}
+      <button type="button" role="tab" id="tab-{{ id }}" data-tab="{{ id }}" aria-controls="panel-{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    <noscript><p class="alert">This page needs JavaScript: it follows the study as it runs.</p></noscript>
+
+    <section class="panel conv" id="panel-conversation" role="tabpanel" aria-labelledby="tab-conversation">
+      <div class="flow">
+        <div class="msg you"><p class="seed-text">{{ p.seed }}</p></div>
+        <div id="dyn" aria-live="polite"><section><p class="working">Loading</p></section></div>
+        <section id="logsec" hidden></section>
+        <div id="dyn-late"></div>
+        <div class="chat" id="chat" role="log" aria-label="Your questions about this study and the assistant's answers" hidden></div>
+      </div>
+      <form class="composer" id="chatform">
+        <div class="box">
+          <label for="chatbox" class="sr">Ask about this study</label>
+          <textarea id="chatbox" name="message" rows="1" maxlength="2000" data-grow placeholder="Ask about this study"{% if not can_run %} disabled{% endif %}></textarea>
+          <button class="send" type="submit" aria-label="Send the question" title="Send the question"{% if not can_run %} disabled{% endif %}>
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 15.5v-11M5.5 9 10 4.5 14.5 9"/></svg>
+          </button>
+        </div>
+        <p class="hint" id="chatnote" role="status">{% if can_run %}The assistant reads this study and answers questions about it. It cannot change the study.{% else %}The assistant is available to accounts that can run studies.{% endif %}</p>
+      </form>
     </section>
-    <div id="dyn" aria-live="polite"><section><p class="working">Loading</p></section></div>
-    <section id="logsec" hidden></section>
-    <div id="dyn-late"></div>
+
+    <section class="panel" id="panel-results" role="tabpanel" aria-labelledby="tab-results" tabindex="0" hidden>
+      <div id="results-body"><p class="empty">No results yet. They appear here when the experiments have run.</p></div>
+    </section>
+
+    <section class="panel" id="panel-paper" role="tabpanel" aria-labelledby="tab-paper" tabindex="0" hidden>
+      <div id="paper-body"><p class="empty">The paper is written after the experiments. It appears here once it has been built.</p></div>
+    </section>
+
+    <section class="panel" id="panel-setup" role="tabpanel" aria-labelledby="tab-setup" tabindex="0" hidden>
+      <div id="setup-body"><p class="empty">The brief is written after you answer the agent's questions.</p></div>
+      <form class="revise" id="reviseform" hidden>
+        <label for="revise-note">Change the setup</label>
+        <p class="note" id="revise-help">Say what should be different: the question, the baselines, the tasks, the number of seeds. The brief is rewritten with your change, and nothing runs until you approve it.</p>
+        <textarea class="plain" id="revise-note" name="note" rows="3" minlength="5" maxlength="1500" required aria-describedby="revise-help" placeholder="Use five seeds instead of three"></textarea>
+        <div class="actions"><button class="btn" type="submit">Rewrite the brief</button></div>
+      </form>
+    </section>
+
+    <section class="panel" id="panel-reviews" role="tabpanel" aria-labelledby="tab-reviews" tabindex="0" hidden>
+      {# The review panel (reviews, decision, your direction to the author) goes in this box. #}
+      <div id="reviews-body"><p class="empty">No reviews yet.</p></div>
+    </section>
+
+    <section class="panel" id="panel-publish" role="tabpanel" aria-labelledby="tab-publish" tabindex="0" hidden>
+      <div id="publish-body"><p class="empty">A study can be published once it has finished and passed its checks.</p></div>
+    </section>
   </div>
 </div>
 {% endblock %}

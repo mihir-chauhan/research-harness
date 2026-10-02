@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{% if one %}{{ fields[one].title }}: what the agent knows{% else %}What the agent knows{% endif %}: {{ brand }}{% endblock %}
 {% block main %}
-<div class="page wide">
+<div class="page{% if not one %} wide{% endif %}">
   <h1>{% if one %}{{ fields[one].title }}{% else %}What the agent knows{% endif %}</h1>
   {% if not one %}
-  <p style="max-width:44rem">Before proposing a study the agent consults this registry of what researchers in each field use: the standard benchmarks, datasets, simulators, baselines and metrics, plus small setups that keep the question intact on a laptop CPU. Every entry carries a reference. Also as <a href="/api/v1/registry">JSON</a>.</p>
+  <p class="lede-text">Before proposing a study the agent consults this registry of what researchers in each field use: the standard benchmarks, datasets, simulators, baselines and metrics, plus small setups that keep the question intact on a laptop CPU. Every entry carries a reference. Also as <a href="/api/v1/registry">JSON</a>.</p>
   {% if not fields %}<p class="empty">The registry is empty on this server.</p>{% endif %}
   <ul class="reg-index">
     {% for id, f in fields.items() %}
@@ -12,23 +12,23 @@
       <a href="/registry/{{ id }}"><strong>{{ f.title }}</strong></a>
       <span class="n">{{ (f.subfields or []) | length }} area{{ '' if (f.subfields or []) | length == 1 else 's' }}</span>
       <p>{{ f.summary }}</p>
-      <p class="note">{{ (f.subfields or []) | map(attribute='name') | join(' · ') }}</p>
+      <p class="note">{{ (f.subfields or []) | map(attribute='name') | join(', ') }}</p>
     </li>
     {% endfor %}
   </ul>
   {% else %}
   {% set f = fields[one] %}
-  <p class="note"><a href="/registry">All fields</a> · <a href="/api/v1/registry/{{ one }}">JSON</a> · <a href="/library?field={{ one | urlencode }}">Papers in this field</a></p>
-  <p style="max-width:44rem">{{ f.summary }}</p>
+  <p class="note links"><a href="/registry">All fields</a> <a href="/api/v1/registry/{{ one }}">JSON</a> <a href="/library?field={{ one | urlencode }}">Papers in this field</a></p>
+  <p class="lede-text">{{ f.summary }}</p>
   {% if f.venues %}<p class="note">Venues: {{ f.venues | map(attribute='name') | join(', ') }}</p>{% endif %}
   {% for sf in f.subfields or [] %}
   <details id="{{ sf.id }}">
     <summary>{{ sf.name }}</summary>
-    <div style="padding:0.3rem 0 1rem">
+    <div class="reg-body">
     {% for lst in ['benchmarks', 'datasets', 'simulators', 'baselines'] %}
       {% if sf.get(lst) %}
-      <p style="margin:0.6rem 0 0.2rem"><strong>{{ lst | capitalize }}</strong></p>
-      <ul style="margin:0">
+      <p class="reg-kind"><strong>{{ lst | capitalize }}</strong></p>
+      <ul>
         {% for it in sf.get(lst) %}
         <li>{% set link = it.url or it.code or ('https://arxiv.org/abs/' ~ it.paper[6:] if it.paper and it.paper.startswith('arxiv:') else ('https://doi.org/' ~ it.paper[4:] if it.paper and it.paper.startswith('doi:') else '')) %}
           {% if link %}<a href="{{ link }}" rel="noopener">{{ it.name }}</a>{% else %}{{ it.name }}{% endif %}{% if it.year %} ({{ it.year }}){% endif %}{% if it.scale %} <span class="mono note">{{ it.scale }}</span>{% endif %}{% if it.notes %}. {{ it.notes }}{% endif %}</li>
@@ -37,16 +37,16 @@
       {% endif %}
     {% endfor %}
     {% if sf.metrics %}
-      <p style="margin:0.6rem 0 0.2rem"><strong>Metrics</strong></p>
-      <ul style="margin:0">{% for m in sf.metrics %}<li><span class="mono">{{ m.name }}</span>{% if m.notes %}. {{ m.notes }}{% endif %}</li>{% endfor %}</ul>
+      <p class="reg-kind"><strong>Metrics</strong></p>
+      <ul>{% for m in sf.metrics %}<li><span class="mono">{{ m.name }}</span>{% if m.notes %}. {{ m.notes }}{% endif %}</li>{% endfor %}</ul>
     {% endif %}
     {% if sf.protocol_notes %}
-      <p style="margin:0.6rem 0 0.2rem"><strong>How results are reported</strong></p>
-      <ul style="margin:0">{% for n in sf.protocol_notes %}<li>{{ n }}</li>{% endfor %}</ul>
+      <p class="reg-kind"><strong>How results are reported</strong></p>
+      <ul>{% for n in sf.protocol_notes %}<li>{{ n }}</li>{% endfor %}</ul>
     {% endif %}
     {% if sf.quick_study %}
-      <p style="margin:0.6rem 0 0.2rem"><strong>Quick studies that run on a CPU</strong></p>
-      <ul style="margin:0">{% for q in sf.quick_study %}<li>{{ q.name }}. {{ q.setup }}</li>{% endfor %}</ul>
+      <p class="reg-kind"><strong>Quick studies that run on a CPU</strong></p>
+      <ul>{% for q in sf.quick_study %}<li>{{ q.name }}. {{ q.setup }}</li>{% endfor %}</ul>
     {% endif %}
     </div>
   </details>

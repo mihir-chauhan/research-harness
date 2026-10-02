@@ -1,21 +1,20 @@
 {% extends "base.html" %}
 {% block title %}Credits: {{ brand }}{% endblock %}
 {% block main %}
-<div class="page wide">
+<div class="page">
   <h1>Credits</h1>
   <p>You have <strong class="mono" id="bal">{{ balance }}</strong> credits. One credit is one US cent. You pay for the compute a study uses: a fee for the agent's model usage plus machine time at the rate of the hardware.</p>
   <p class="alert"><span class="stamp">Test mode</span> Payments are not connected. Adding credits here charges nothing and no card is asked for.</p>
 
   <h2>Add credits</h2>
-  <div class="scroll-x"><table>
-    <thead><tr><th>Pack</th><th>Price</th><th>Credits</th><th></th><th></th></tr></thead>
-    <tbody>
+  <ul class="packs">
     {% for p in packs %}
-      <tr><td>{{ p.id | capitalize }}</td><td>${{ p.usd }}</td><td class="mono">{{ p.credits }}</td><td class="note">{{ p.note }}</td>
-      <td><button class="btn ghost" data-pack="{{ p.id }}" type="button">Add {{ p.credits }} credits</button></td></tr>
+    <li>
+      <p><strong>{{ p.id | capitalize }}</strong>: <span class="mono">{{ p.credits }}</span> credits for ${{ p.usd }}{% if p.note %} <span class="note">({{ p.note }})</span>{% endif %}</p>
+      <button class="btn ghost small" data-pack="{{ p.id }}" type="button">Add {{ p.credits }} credits</button>
+    </li>
     {% endfor %}
-    </tbody>
-  </table></div>
+  </ul>
   <p class="note" id="msg" role="status"></p>
 
   <h2>What a study costs</h2>

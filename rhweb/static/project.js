@@ -1,13 +1,22 @@
-// Study page: polls the project state and renders the current step of the thread.
+// Study workspace: polls the study's state and lays it out as a conversation (seed, questions, brief,
+// approval, progress, chat) with a panel each for the results, the paper, the setup, the reviews and
+// publishing. Everything that comes from the server is inserted as text nodes, never as markup.
 (function () {
   const thread = document.getElementById('thread');
   const pid = thread.dataset.pid;
-  const dyn = document.getElementById('dyn');
-  const dynLate = document.getElementById('dyn-late');
-  const logSec = document.getElementById('logsec');
-  const rail = document.getElementById('rail');
-  let lastEvent = 0, signature = '', logBox = null, timer = null;
+  const $ = id => document.getElementById(id);
+  const dyn = $('dyn');
+  const dynLate = $('dyn-late');
+  const logSec = $('logsec');
+  const rail = $('rail');
+  let lastEvent = 0, signature = '', logBox = null, logFold = null, logFor = '', timer = null, paperKey = '', publishNote = '';
   const ACTIVE = ['clarifying', 'briefing', 'queued', 'running'];
+  const STATUS = {                                   // what the badge says, and who the study is waiting on
+    clarifying: ['Preparing questions', 'working'], awaiting_answers: ['Waiting for your answers', 'you'],
+    briefing: ['Writing the brief', 'working'], awaiting_approval: ['Waiting for your approval', 'you'],
+    queued: ['Queued', 'working'], running: ['Running', 'working'], done: ['Finished', 'done'],
+    failed: ['Did not finish', 'failed'], cancelled: ['Stopped', 'failed'],
+  };
 
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
@@ -28,7 +37,49 @@
   }).then(async r => ({ok: r.ok, status: r.status, body: await r.json().catch(() => ({}))}));
 
   function list(items) { return h('ul', {}, (items || []).map(x => h('li', {}, x))); }
+  const working = text => h('section', {}, h('p', {class: 'working'}, text));
+  const empty = text => h('p', {class: 'empty'}, text);
 
+  function problem(control, message) {              // says what went wrong, next to the control that was used
+    const row = control.closest('.actions') || control;
+    let p = row.nextElementSibling;
+    if (!p || !p.classList.contains('said')) { p = h('p', {class: 'alert said', role: 'alert'}); row.after(p); }
+    p.textContent = message;
+  }
+
+  // ------------------------------------------------------------------ tabs
+  const tabs = Array.from(thread.querySelectorAll('[role="tab"]'));
+  function show(name, opts) {
+    const tab = tabs.find(t => t.dataset.tab === name) || tabs[0];
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      $('panel-' + t.dataset.tab).hidden = !on;
+    }
+    thread.dataset.tab = tab.dataset.tab;
+    if (!opts || opts.address !== false) history.replaceState(null, '', tab.dataset.tab === 'conversation' ? location.pathname + location.search : '#' + tab.dataset.tab);
+    if (opts && opts.focus) tab.focus();
+    // the new panel starts under the tabs: if the page was scrolled past that point, come back to it
+    const bar = tab.parentNode, panel = $('panel-' + tab.dataset.tab);
+    const start = panel.getBoundingClientRect().top + window.scrollY - bar.offsetHeight - (parseFloat(getComputedStyle(bar).top) || 0);
+    if (window.scrollY > start) window.scrollTo(0, Math.max(0, start));
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t.dataset.tab));
+    t.addEventListener('keydown', e => {
+      const to = {ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1}[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      show(tabs[(to + tabs.length) % tabs.length].dataset.tab, {focus: true});
+    });
+  });
+  const fromAddress = () => show(location.hash.slice(1) || 'conversation', {address: false});
+  window.addEventListener('hashchange', fromAddress);
+  fromAddress();
+  const go = (name, label, cls) => h('button', {class: cls || 'btn ghost', type: 'button', onclick: () => show(name)}, label);
+
+  // ------------------------------------------------------------------ pieces of the study
   function mdTable(md) {
     const rows = md.split('\n').filter(l => l.trim().startsWith('|'));
     if (rows.length < 2) return h('pre', {class: 'block'}, md);
@@ -58,9 +109,10 @@
       }
       const notes = form.querySelector('[name="notes"]').value.trim();
       if (notes) answers.notes = notes;
-      form.querySelector('button').disabled = true;
+      const btn = form.querySelector('button');
+      btn.disabled = true;
       const r = await post('/answers', {answers});
-      if (!r.ok) { alert(r.body.error || 'Could not send the answers.'); form.querySelector('button').disabled = false; return; }
+      if (!r.ok) { problem(btn, r.body.error || 'Could not send the answers.'); btn.disabled = false; return; }
       signature = ''; tick();
     }});
     for (const q of s.questions.questions) {
@@ -72,16 +124,41 @@
     }
     form.append(h('div', {class: 'q'}, h('label', {for: 'notes'}, 'Anything else the agent should know?'),
       h('textarea', {class: 'plain', id: 'notes', name: 'notes', rows: 3, placeholder: 'Constraints, prior results, a paper to compare against (optional)'})));
-    form.append(h('button', {class: 'btn', type: 'submit'}, 'Send answers'));
-    return h('section', {}, h('h2', {}, 'A few questions before the agent starts'),
+    form.append(h('div', {class: 'actions'}, h('button', {class: 'btn', type: 'submit'}, 'Send answers')));
+    return h('section', {class: 'card'}, h('h2', {}, 'A few questions before the agent starts'),
       s.questions.understanding ? h('p', {}, s.questions.understanding) : null, form);
+  }
+
+  function answered(s) {                            // what the person answered: a list of question and answer
+    const qs = (s.questions && s.questions.questions) || [], a = s.answers || {};
+    const rows = qs.filter(q => a[q.id]).map(q => h('div', {}, h('dt', {}, q.question), h('dd', {}, a[q.id])));
+    if (a.notes) rows.push(h('div', {}, h('dt', {}, 'Notes'), h('dd', {}, a.notes)));
+    return rows.length ? h('dl', {class: 'answers'}, rows) : null;
+  }
+
+  function approval(s) {                            // the cost, and the button that starts (or restarts) the run
+    const b = s.brief;
+    const e = s.estimate || {total: s.est_credits, usd: s.est_credits / 100, agent_fee: 0, compute: 0, minutes: b.est_minutes};
+    const enough = s.balance >= e.total;
+    const btn = h('button', {class: 'btn', type: 'button', disabled: !enough, onclick: async () => {
+      btn.disabled = true;
+      const r = await post('/start');
+      if (!r.ok) { problem(btn, r.body.error || 'Could not start the study.'); btn.disabled = false; return; }
+      signature = ''; tick();
+    }}, s.status === 'awaiting_approval' ? 'Approve and start the study' : 'Run the study again');
+    return [
+      h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.agent_fee} for the agent and ${e.compute} for about ${e.minutes} minutes of CPU. You have ${s.balance} credits. You are charged for what the run uses.`),
+      h('div', {class: 'actions'}, btn,
+        s.status === 'awaiting_approval' ? h('button', {class: 'btn ghost', type: 'button', onclick: () => { show('setup'); $('revise-note').focus(); }}, 'Change the setup') : null,
+        enough ? null : h('a', {href: '/credits'}, 'Add credits to start')),
+    ];
   }
 
   function briefFolded(s) {
     const inner = brief(s, false);
     inner.querySelector('h2').remove();
-    inner.querySelector('h1').remove();
-    const d = h('details', {}, h('summary', {}, 'Research brief: ' + s.brief.title));
+    inner.querySelector('h3').remove();
+    const d = h('details', {class: 'fold'}, h('summary', {}, 'Research brief: ' + s.brief.title));
     d.append(...inner.childNodes);
     return h('section', {}, d);
   }
@@ -89,22 +166,11 @@
   function brief(s, withStart) {
     const b = s.brief;
     const row = (t, v) => (v && v.length) ? [h('dt', {}, t), h('dd', {}, Array.isArray(v) ? list(v) : v)] : [];
-    const sec = h('section', {}, h('h2', {}, 'Research brief'), h('h1', {}, b.title),
+    const sec = h('section', {class: 'card'}, h('h2', {}, 'Research brief'), h('h3', {class: 'brief-title'}, b.title),
       h('dl', {class: 'brief'}, row('Question', b.question), row('Hypotheses', b.hypotheses), row('Method', b.method),
         row('Baselines', b.baselines), row('Tasks', b.tasks), row('Metrics', b.metrics), row('Ablations', b.ablations),
         row('Plan', b.plan), row('Out of scope', b.out_of_scope)));
-    if (withStart) {
-      const e = s.estimate || {total: s.est_credits, usd: s.est_credits / 100, agent_fee: 0, compute: 0, minutes: b.est_minutes};
-      const enough = s.balance >= e.total;
-      sec.append(h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.agent_fee} for the agent and ${e.compute} for about ${e.minutes} minutes of CPU. You have ${s.balance} credits. You are charged for what the run uses.`));
-      const btn = h('button', {class: 'btn', type: 'button', disabled: !enough, onclick: async () => {
-        btn.disabled = true;
-        const r = await post('/start');
-        if (!r.ok) { alert(r.body.error || 'Could not start the study.'); btn.disabled = false; return; }
-        signature = ''; tick();
-      }}, s.status === 'awaiting_approval' ? 'Approve and start the study' : 'Run the study again');
-      sec.append(h('div', {class: 'actions'}, btn, enough ? null : h('a', {href: '/credits'}, 'Add credits to start')));
-    }
+    if (withStart) sec.append(...approval(s));
     return sec;
   }
 
@@ -115,7 +181,7 @@
     if (c.agent_summary) sec.append(h('p', {}, c.agent_summary));
     if (s.table_md) sec.append(mdTable(s.table_md));
     if (s.figures && s.figures.length) sec.append(h('div', {class: 'figs'}, s.figures.map(f => h('img', {src: `/p/${pid}/figure/${encodeURIComponent(f)}`, alt: 'Result figure ' + f.replace(/[_.]/g, ' '), loading: 'lazy'}))));
-    sec.append(h('h2', {style: 'margin-top:1.4rem'}, 'Checks'), h('ul', {class: 'checks'},
+    sec.append(h('h2', {class: 'gap'}, 'Checks'), h('ul', {class: 'checks'},
       h('li', {class: c.pdf ? '' : 'bad'}, c.pdf ? `Paper built${c.pages ? ` (${c.pages} pages)` : ''}` : 'Paper did not build'),
       h('li', {class: (c.systems || []).length >= 2 ? '' : 'bad'}, `${c.runs_ok || 0} runs logged across ${(c.systems || []).length} systems, ${c.seeds || 0} seeds each or more`),
       h('li', {class: cit.ok ? '' : 'bad'}, `${cit.cited_verified || 0} of ${cit.cited || 0} cited references verified against arXiv, Crossref, DataCite or OpenAlex`),
@@ -129,36 +195,71 @@
     return sec;
   }
 
+  function outcome(s) {                             // the short version in the conversation; the Results panel has all of it
+    const c = s.checks || {};
+    return h('section', {}, h('h2', {}, c.passed ? 'The study finished and passed its checks' : 'The study finished without passing its checks'),
+      c.agent_summary ? h('p', {}, c.agent_summary) : null,
+      h('div', {class: 'actions'}, go('results', 'See the results', 'btn'), s.has_pdf ? go('paper', 'Read the paper') : null,
+        (s.status === 'done' && !s.paper_id) ? go('publish', 'Publish') : null));
+  }
+
   function publish(s) {
+    const said = publishNote ? h('p', {class: 'note'}, publishNote) : null;
     if (s.paper_id && s.paper_listed === false) {
       return h('section', {}, h('h2', {}, 'Published (not listed)'), h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id),
-        '. Papers from the demo agent are kept out of the public library on this server.'));
+        '. Papers from the demo agent are kept out of the public library on this server.'), said);
     }
     if (s.paper_id) {
-      return h('section', {}, h('h2', {}, 'Published'), h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.'),
+      return h('section', {}, h('h2', {}, 'Published'), h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.'), said,
         h('div', {class: 'actions'}, h('a', {class: 'btn', href: `/papers/${s.paper_id}`}, 'Open the library page')));
     }
     const box = h('input', {type: 'checkbox', id: 'pubrepo', checked: !!s.repo_url});
     const btn = h('button', {class: 'btn', type: 'button', onclick: async () => {
       btn.disabled = true;
       const r = await post('/publish', {make_repo_public: box.checked});
-      if (r && r.body && r.body.repo_note) alert(r.body.repo_note);
-      if (!r.ok) { alert(r.body.error || 'Could not publish.'); btn.disabled = false; return; }
+      if (r && r.body && r.body.repo_note) publishNote = r.body.repo_note;
+      if (!r.ok) { problem(btn, r.body.error || 'Could not publish.'); btn.disabled = false; return; }
       signature = ''; tick();
     }}, 'Publish to the library');
     return h('section', {}, h('h2', {}, 'Publish'),
       h('p', {}, 'Publishing adds the paper to the public library under your name, with its results, references and a snapshot of the code. Other people and other AI agents can read and build on it.'),
-      s.repo_url ? h('label', {style: 'font-weight:400;display:flex;gap:0.6rem;align-items:flex-start'}, box, h('span', {}, 'Also make the GitHub repository public, so the code link in the library works for everyone')) : null,
+      s.repo_url ? h('label', {class: 'check'}, box, h('span', {}, 'Also make the GitHub repository public, so the code link in the library works for everyone')) : null,
       h('div', {class: 'actions'}, btn));
+  }
+
+  function paper(s) {                               // built once per state, so the embedded PDF is not reloaded by every poll
+    const key = [s.has_pdf, s.paper_id, s.paper_listed].join('|');
+    if (key === paperKey) return;
+    paperKey = key;
+    if (!s.has_pdf) { $('paper-body').replaceChildren(empty('The paper is written after the experiments. It appears here once it has been built.')); return; }
+    const pdf = `/p/${pid}/paper.pdf`;
+    $('paper-body').replaceChildren(h('section', {}, h('h2', {}, 'Paper'),
+      h('div', {class: 'actions'}, h('a', {class: 'btn', href: pdf, target: '_blank', rel: 'noopener'}, 'Open the PDF in a new tab'),
+        (s.paper_id && s.paper_listed !== false) ? h('a', {class: 'btn ghost', href: `/papers/${s.paper_id}`}, 'Open the library page') : null),
+      h('iframe', {class: 'pdf', src: pdf, title: 'The paper (PDF)', loading: 'lazy'})));
+  }
+
+  function setup(s) {                               // the seed, the answers and the brief; the brief can be changed until it is approved
+    const kids = [h('section', {}, h('h2', {}, 'Seed'), h('p', {class: 'seed-text'}, s.seed))];
+    const a = answered(s);
+    if (a && s.status !== 'awaiting_answers') kids.push(h('section', {}, h('h2', {}, 'Your answers'), a));
+    if (s.status === 'briefing') kids.push(working('Writing the research brief'));
+    else if (s.brief) kids.push(brief(s, false));
+    else kids.push(empty('The brief is written after you answer the agent’s questions.'));
+    $('setup-body').replaceChildren(...kids);
+    $('reviseform').hidden = s.status !== 'awaiting_approval';
   }
 
   function render(s) {
     const kids = [], late = [];
     const st = s.status;
-    const started = ['queued', 'running', 'done'].includes(st) || !!s.paper_id;
-    if (st === 'clarifying') kids.push(h('section', {}, h('p', {class: 'working'}, 'Reading your seed and preparing a few questions')));
+    const waiting = st === 'awaiting_approval' && !s.paper_id;
+    if (st === 'clarifying') kids.push(working('Reading your seed and preparing a few questions'));
     if (st === 'awaiting_answers') kids.push(questions(s));
-    if (st === 'briefing') kids.push(h('section', {}, h('p', {class: 'working'}, 'Writing the research brief')));
+    else if (answered(s)) kids.push(h('div', {class: 'msg you'}, answered(s)));
+    if (st === 'briefing') kids.push(working(s.brief ? 'Rewriting the research brief with your change' : 'Writing the research brief'));
+    // the brief is the main thing until the run starts; after that it folds away above the activity log
+    if (s.brief && st !== 'awaiting_answers' && st !== 'briefing') kids.push(waiting ? brief(s, true) : briefFolded(s));
     if (st === 'queued' || st === 'running') {
       kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : 'The agent is working'),
         h('p', {class: 'working'}, st === 'queued' ? 'Waiting for a free machine' : 'You can close this page. The study keeps running and every step is committed to the repository'),
@@ -166,21 +267,53 @@
           s.repo_url ? h('a', {class: 'btn ghost', href: s.repo_url, target: '_blank', rel: 'noopener'}, 'Open the repository') : null,
           h('button', {class: 'btn ghost', type: 'button', onclick: async () => { if (confirm('Stop this study?')) { await post('/cancel'); signature = ''; tick(); } }}, 'Stop the study'))));
     }
-    if (s.error && (st === 'failed' || st === 'cancelled')) kids.push(h('section', {}, h('h2', {}, st === 'cancelled' ? 'Stopped' : 'The study did not finish'), h('p', {class: 'alert', role: 'alert'}, s.error)));
-    if (s.checks) kids.push(results(s));
-    if (st === 'done' || s.paper_id) kids.push(publish(s));
-    // the brief is the main thing until the run starts; after that it folds away below the activity log
-    if (s.brief && st !== 'awaiting_answers') (started ? late : kids).push(started ? briefFolded(s) : brief(s, ['awaiting_approval', 'failed', 'cancelled'].includes(st) && !s.paper_id));
+    // below the activity log: how the run ended
+    if (s.error && (st === 'failed' || st === 'cancelled')) late.push(h('section', {}, h('h2', {}, st === 'cancelled' ? 'Stopped' : 'The study did not finish'), h('p', {class: 'alert', role: 'alert'}, s.error)));
+    if (s.checks) late.push(outcome(s));
+    if (s.brief && (st === 'failed' || st === 'cancelled') && !s.paper_id) late.push(h('section', {}, approval(s)));
+    if (s.paper_id) late.push(h('section', {}, h('p', {}, s.paper_listed === false ? 'Published, and kept out of the public library on this server: ' : 'Published to the library as ',
+      s.paper_listed === false ? h('span', {class: 'mono'}, s.paper_id) : h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.')));
     dyn.replaceChildren(...kids);
     dynLate.replaceChildren(...late);
+    // the panels beside the conversation
+    $('results-body').replaceChildren(s.checks ? results(s) : empty('No results yet. They appear here when the experiments have run.'));
+    $('publish-body').replaceChildren((st === 'done' || s.paper_id) ? publish(s) : empty('A study can be published once it has finished and passed its checks.'));
+    paper(s);
+    setup(s);
   }
 
-  function appendEvents(events) {
-    if (!events.length) return;
-    if (!logBox) {
+  function head(s) {                                // the title, the status badge and this study's line in the sidebar
+    const [label, kind] = s.paper_id ? ['Published', 'done'] : (STATUS[s.status] || [s.status, '']);
+    const badge = $('ws-status');
+    if (badge.textContent !== label) badge.textContent = label;
+    badge.dataset.kind = kind;
+    if (s.title) {
+      document.title = s.title;
+      $('ws-title').textContent = s.title;
+    }
+    const mine = document.querySelector('.side-list a[aria-current="page"]');
+    if (mine) {                                     // the sidebar was drawn when the page loaded: keep this study's line current
+      if (s.title) { mine.querySelector('.t').textContent = s.title; mine.title = s.title; }
+      const dot = mine.querySelector('.dot'), want = {working: 'busy', you: 'waiting'}[kind] || '';
+      if (dot && !dot.classList.contains(want || 'none')) dot.remove();
+      if (want && !mine.querySelector('.dot')) {
+        mine.append(h('span', {class: 'dot ' + want, title: want === 'busy' ? 'The agent is working' : 'Waiting for you'},
+          h('span', {class: 'sr'}, want === 'busy' ? ', the agent is working' : ', waiting for you')));
+      }
+    }
+  }
+
+  function appendEvents(events, status) {
+    if (events.length && !logBox) {
       logBox = h('div', {class: 'log', role: 'log', 'aria-label': 'Activity log', tabindex: '0'});
-      logSec.append(h('h2', {}, 'Activity'), logBox);
+      logFold = h('details', {class: 'fold', ontoggle: () => { if (logFold.open) logBox.scrollTop = logBox.scrollHeight; }}, h('summary', {}, 'Activity'), logBox);
+      logSec.append(logFold);
       logSec.hidden = false;
+    }
+    if (!logBox) return;
+    if (status && status !== logFor) {              // open while the run is on or has stopped short; folded before it starts and once it is done
+      logFor = status;
+      logFold.open = ['queued', 'running', 'failed', 'cancelled'].includes(status);
     }
     const stick = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 30;
     for (const e of events) {
@@ -198,6 +331,7 @@
     try {
       const r = await fetch(`/api/projects/${pid}?after=${lastEvent}`, {headers: {Accept: 'application/json'}});
       if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       s = await r.json();
     } catch (e) { timer = setTimeout(tick, 5000); return; }
     for (const li of rail.children) {
@@ -205,14 +339,106 @@
       li.className = stn ? stn.state : '';
       if (stn && stn.state === 'active') {
         li.setAttribute('aria-current', 'step');
-        if (rail.scrollWidth > rail.clientWidth) rail.scrollLeft = Math.max(0, li.offsetLeft - rail.clientWidth / 2 + li.clientWidth / 2);
+        if (rail.scrollWidth > rail.clientWidth) rail.scrollLeft = Math.max(0, li.offsetLeft - rail.offsetLeft - rail.clientWidth / 2 + li.clientWidth / 2);
       } else li.removeAttribute('aria-current');
     }
-    const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, !!s.brief, !!s.checks, s.balance].join('|');
+    head(s);
+    const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, JSON.stringify(s.brief || '').length,
+      JSON.stringify(s.answers || '').length, !!s.checks, s.balance].join('|');
     if (sig !== signature) { signature = sig; render(s); }
-    appendEvents(s.events || []);
-    if (s.title) document.title = s.title;
+    appendEvents(s.events || [], s.status);
     timer = setTimeout(tick, ACTIVE.includes(s.status) ? 2500 : 15000);
   }
+
+  // ------------------------------------------------------------------ changing the setup before approval
+  const revise = $('reviseform');
+  revise.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const note = $('revise-note'), btn = revise.querySelector('button');
+    const text = note.value.trim();
+    if (text.length < 5) { problem(btn, 'Say what should change.'); return; }
+    btn.disabled = true;
+    const r = await post('/brief/revise', {note: text}).catch(() => ({ok: false, body: {}}));
+    btn.disabled = false;
+    if (!r.ok) { problem(btn, r.body.error || 'The change could not be sent. Try again.'); return; }
+    const said = revise.querySelector('.said');
+    if (said) said.remove();
+    note.value = '';
+    signature = ''; tick();                         // the brief is rewritten; polling picks it up
+  });
+
+  // ------------------------------------------------------------------ chat about the study
+  const chatBox = $('chat'), chatForm = $('chatform'), chatInput = $('chatbox'), chatNote = $('chatnote');
+  const chatSend = chatForm.querySelector('button');
+  const chatHint = chatNote.textContent;
+  let chatMessages = [], chatBusy = false;
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const toEnd = () => window.scrollTo({top: document.documentElement.scrollHeight, behavior: calm ? 'auto' : 'smooth'});
+  const fit = () => chatInput.dispatchEvent(new Event('input'));
+  const tell = (text, bad) => { chatNote.textContent = text || chatHint; chatNote.classList.toggle('bad', !!bad); };
+
+  function drawChat(pending) {                      // message text goes in as text nodes and stays selectable
+    chatBox.replaceChildren(...chatMessages.map(m => h('div', {class: 'm ' + (m.role === 'user' ? 'user' : 'assistant'), role: 'group',
+      'aria-label': m.role === 'user' ? 'You' : 'Assistant'}, m.text)));
+    if (pending) chatBox.append(h('div', {class: 'm assistant working', role: 'status'}, 'Reading the study'));
+    chatBox.hidden = !chatBox.children.length;
+  }
+
+  async function loadChat() {
+    const r = await fetch(`/api/projects/${pid}/chat`, {headers: {Accept: 'application/json'}});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return (await r.json()).messages || [];
+  }
+
+  async function awaitAnswer(known) {               // someone already asked (another tab, a reload): wait for that answer
+    for (let i = 0; i < 100; i++) {
+      await new Promise(done => setTimeout(done, 3000));
+      let msgs;
+      try { msgs = await loadChat(); } catch (e) { continue; }
+      if (msgs.length > known && msgs[msgs.length - 1].role === 'assistant') { chatMessages = msgs; return true; }
+    }
+    return false;
+  }
+
+  async function ask(text) {
+    if (chatBusy || !text) return;
+    chatBusy = true; chatSend.disabled = true;
+    tell('');
+    const before = chatMessages;
+    chatMessages = before.concat([{role: 'user', text}]);
+    chatInput.value = ''; fit();
+    drawChat(true); toEnd();
+    let r;
+    try { r = await post('/chat', {message: text}); } catch (e) { r = {ok: false, status: 0, body: {}}; }
+    if (r.ok) {
+      chatMessages = r.body.messages || chatMessages;
+    } else if (r.status === 401) {
+      location.href = '/login'; return;
+    } else if (r.status === 409) {                  // the earlier question is still being answered; this one was not taken
+      chatMessages = before;
+      chatInput.value = text; fit();
+      tell('The assistant is still answering your last question. Send this one when the answer arrives.');
+      drawChat(true);
+      await awaitAnswer(before.length);
+      tell('');
+    } else {
+      chatMessages = before;
+      chatInput.value = text; fit();
+      tell(r.body.error || 'The question could not be sent. Try again.', true);
+      if (r.status === 403) chatInput.disabled = true;
+    }
+    drawChat(false);
+    chatBusy = false; chatSend.disabled = chatInput.disabled;
+    if (r.ok) toEnd();
+  }
+
+  chatForm.addEventListener('submit', e => { e.preventDefault(); ask(chatInput.value.trim()); });
+  chatInput.addEventListener('keydown', e => {      // Enter sends, Shift+Enter makes a new line; on a touch keyboard the button sends
+    if (e.key !== 'Enter' || e.isComposing) return;
+    if (e.metaKey || e.ctrlKey || (!e.shiftKey && !touch)) { e.preventDefault(); chatForm.requestSubmit(); }
+  });
+  loadChat().then(msgs => { chatMessages = msgs; drawChat(false); }).catch(() => {});
+
   tick();
 })();

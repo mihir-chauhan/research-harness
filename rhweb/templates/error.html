@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ code }}: {{ brand }}{% endblock %}
 {% block main %}
-<div class="page">
+<div class="page centred">
   <h1>{% if code == 404 %}Nothing here{% elif code == 403 %}Not allowed{% else %}That did not work{% endif %}</h1>
   <p>{{ message }}</p>
   <p><a href="/">Go to the start</a> or <a href="/library">open the library</a>.</p>
