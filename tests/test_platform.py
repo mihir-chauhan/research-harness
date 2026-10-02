@@ -145,7 +145,7 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
                 "paper/citations.json", "results/platform_check.json", "method/run.py"):
         assert (ws / rel).exists(), rel
     author = (ws / "paper" / "sections" / "author.tex").read_text()
-    assert "Test Researcher" in author and "AI-generated paper" in author
+    assert "Test Researcher" in author and "autonomous AI research pipeline" in author and "peer" not in author.lower()
     import subprocess
     log = subprocess.run(["git", "log", "--format=%an|%s"], cwd=ws, capture_output=True, text=True).stdout
     assert "Test Researcher|scaffold" in log and "checks: final verification report" in log
@@ -168,11 +168,12 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     anon = client.__class__(client.app_ref, base_url="http://testserver")      # a reader who never signed in
     page = anon.get(f"/papers/{paper_id}")
     assert page.status_code == 200
-    for needle in ("AI-generated, not peer reviewed", "citation_title", "application/ld+json", "Test Researcher", "3/3 verified"):
+    assert "not peer reviewed" not in page.text.lower() and "ai-generated" not in page.text.lower()
+    for needle in ("research pipeline", "citation_title", "application/ld+json", "Test Researcher", "3/3 verified"):
         assert needle in page.text, needle
     rec = anon.get(f"/papers/{paper_id}.json").json()
-    assert rec["id"] == paper_id and rec["ai_generated"] is True and rec["peer_reviewed"] is False
-    assert rec["authors"][0]["name"] == "Test Researcher" and rec["authors"][1]["ai"] is True
+    assert rec["id"] == paper_id and rec["ai_generated"] is True and "peer_reviewed" not in rec
+    assert [a["name"] for a in rec["authors"]] == ["Test Researcher"] and "research pipeline" in rec["authors"][0]["role"]
     assert rec["repository"]["url"] == s["repo_url"] and len(rec["repository"]["commit"]) == 40
     assert len(rec["references"]) == 3 and all(x["status"] == "verified" and x["url"] for x in rec["references"])
     assert rec["provenance"]["runs_ok"] == 30 and rec["provenance"]["readiness_check"] == "READY"
@@ -203,17 +204,20 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     assert anon.get("/feed.json").json()["items"][0]["url"].endswith(paper_id)
     assert anon.get(f"/p/{pid}/paper.pdf", follow_redirects=False).status_code == 303      # the workspace stays private
 
-    # ---- the same workspace imported as a seed-corpus paper: the agent is the author, nobody is said to have reviewed it
+    # ---- the same workspace imported as a seed-corpus paper: the byline is the study's codename, never a person
     from rhweb import library
     db = client.app_ref.state.db
     user = db.one("SELECT * FROM users WHERE login='tester'")
     seeded = library.publish_workspace(db, settings, ws, user=user, repo_url="https://github.com/tester/papers/tree/main/x", field="physics",
                                        backend_name="claude", model="test", resolver=FakeResolver(), origin="seed-corpus", commit_sha="a" * 40)
-    assert seeded["id"] != paper_id and seeded["authors"][0]["ai"] is True and "did not review" in seeded["authors"][1]["role"]
+    assert seeded["id"] != paper_id and len(seeded["authors"]) == 1 and seeded["authors"][0]["codename"] is True
+    code = seeded["authors"][0]["name"]
+    assert library.CODENAME.fullmatch(code) and "not a person" in seeded["authors"][0]["role"] and "Test Researcher" not in json.dumps(seeded["authors"])
     assert seeded["commit_sha"] == "a" * 40 and seeded["ai"]["origin"] == "seed-corpus"
     page = anon.get(f"/papers/{seeded['id']}").text
     assert "seed corpus" in page and "gave the research seed" not in page
-    assert "author = {{Ansatz research agent}}" in anon.get(f"/papers/{seeded['id']}.bib").text
+    bib = anon.get(f"/papers/{seeded['id']}.bib").text
+    assert "author = {{" + code + "}}" in bib and "STEM library" in bib and "autonomous AI research pipeline" in bib
     assert anon.get("/api/v1/fields").json()["fields"]
 
 
@@ -284,3 +288,27 @@ def test_phone_layout_rules_keep_wide_tables_inside_the_page(client):
     assert ".scroll-x { overflow-x: auto; }" in css
     js = client.get("/static/project.js").text
     assert "h('div', {class: 'scroll-x'}, h('table'" in js and "h('strong', {}, m[1])" in js and "h('u', {}, m[1])" in js
+
+
+def test_byline_is_the_person_or_a_codename_and_the_provenance_note_stays():
+    from rhweb import pipeline
+    a, b = pipeline.codename("study-one"), pipeline.codename("study-two")
+    assert a == pipeline.codename("study-one") and a != b                    # stable per study, different between studies
+    from rhweb.library import CODENAME
+    assert CODENAME.fullmatch(a) and CODENAME.fullmatch(b)
+    seed = pipeline.author_tex("STEM", "Mihir Chauhan", "mihir-chauhan", "https://github.com/x/y", "seed-corpus", key="study-one")
+    assert a in seed and "Mihir" not in seed and "not a person" in seed and pipeline.PROVENANCE_PHRASE in seed
+    user = pipeline.author_tex("STEM", "Test Researcher", "tester", None)
+    assert "Test Researcher" in user and pipeline.PROVENANCE_PHRASE in user
+    for block in (seed, user):
+        assert "research agent" not in block.lower() and "peer reviewed" not in block.lower() and "ai-generated" not in block.lower()
+
+
+def test_minimum_length_is_four_pages_with_no_maximum():
+    from rhweb import pipeline
+    short = pipeline.require_pages({"passed": True, "pdf": True, "pages": 3, "reasons": []}, 4)
+    assert short["passed"] is False and "minimum is 4" in short["reasons"][0]
+    for pages in (4, 9, 40):
+        assert pipeline.require_pages({"passed": True, "pdf": True, "pages": pages, "reasons": []}, 4)["passed"] is True
+    from rhweb.config import load_settings
+    assert load_settings({"RH_DATA_DIR": "/tmp/rh-min-pages-test"}).min_pages == 4 and load_settings({"RH_DATA_DIR": "/tmp/rh-min-pages-test"}).brand == "STEM"

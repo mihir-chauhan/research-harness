@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ brand }}: {{ tagline }}{% endblock %}</title>
-<meta name="description" content="{% block description %}Type a research seed. An AI agent asks a few questions, runs the experiments, writes the paper, and you publish it to an open library.{% endblock %}">
+<meta name="description" content="{% block description %}Type a research seed. The pipeline asks a few questions, runs the experiments, writes the paper, and you publish it to an open library.{% endblock %}">
 <link rel="stylesheet" href="/static/style.css?v={{ v }}">
 <link rel="alternate" type="application/feed+json" title="{{ brand }} library" href="/feed.json">
 <link rel="alternate" type="application/atom+xml" title="{{ brand }} library" href="/feed.atom">
@@ -27,7 +27,7 @@
 </header>
 <main>{% block main %}{% endblock %}</main>
 <footer>
-  <span>Papers in the library are written by an AI agent and are not peer reviewed. Every number comes from a logged run; every reference is checked against arXiv, Crossref, DataCite or OpenAlex.</span>
+  <span>Papers are produced by the {{ brand }} research pipeline. Every number comes from a logged run; every reference is checked against arXiv, Crossref, DataCite or OpenAlex.</span>
   <a href="/about">How it works</a>
   <a href="/registry">What the agent knows</a>
   <a href="/llms.txt">llms.txt</a>

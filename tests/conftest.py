@@ -87,7 +87,8 @@ def fake_github():
 def settings(tmp_path):
     from rhweb.config import load_settings
     return load_settings({"RH_DATA_DIR": str(tmp_path / "data"), "RH_AGENT": "mock", "RH_DEV_CODE": "test-code-1234",
-                          "RH_SHOW_DEMO": "1", "RH_SIGNUP_CREDITS": "500"})
+                          "RH_SHOW_DEMO": "1", "RH_SIGNUP_CREDITS": "500",
+                          "RH_MIN_PAGES": "1"})         # the demo study's paper is two pages; the real minimum (4) has its own test
 
 
 @pytest.fixture

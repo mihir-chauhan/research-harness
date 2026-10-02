@@ -311,7 +311,7 @@ def cmd_lit(a):
             cit = f"{it['citations']:>5}" if it.get("citations") is not None else "    ?"
             # the id column holds what `rh lit cite` accepts: an arXiv id. A library paper has none (its id is shown in the venue column).
             ax = it.get("arxiv") or (it["id"] if it["source"] == "arxiv" else "")
-            venue = f"library {it['id']}, AI-generated" if it["source"] == "library" else (it.get("venue") or "")[:25]
+            venue = f"library {it['id']}" if it["source"] == "library" else (it.get("venue") or "")[:25]
             print(f"{it.get('year')}  {cit}  {ax:<12} {(it.get('title') or '')[:90]}  [{venue}]")
         print(f"\n{n} candidates appended to {pp.literature / 'candidates.jsonl'}")
     elif a.lit_cmd == "citations":

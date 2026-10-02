@@ -22,11 +22,12 @@ from rh import knowledge
 
 from .db import DB, now
 from .github import git
-from .pipeline import TRANSCRIPT, commit_all, head_sha, results_summary, verify_workspace
+from .pipeline import PROVENANCE_PHRASE, TRANSCRIPT, byline, codename, commit_all, head_sha, require_pages, results_summary, verify_workspace
 
 LICENSE = "CC-BY-4.0"
 PUBLIC_FILES = {"paper.pdf", "paper.txt", "source.tar.gz", "metadata.json"}
 PAPER_ID = re.compile(r"lib-\d{4}-\d{5}")
+CODENAME = re.compile(r"[A-Z][a-z]+-\d{2}[A-Z]")
 
 
 class PublishError(Exception):
@@ -92,7 +93,7 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
     """Verify a finished workspace and add it to the library. Raises PublishError with the reason
     when the paper is not publishable (missing PDF, unverified citations, failing readiness check)."""
     ws = Path(ws)
-    checks = verify_workspace(ws, resolver)
+    checks = require_pages(verify_workspace(ws, resolver), settings.min_pages)
     if not checks["passed"]:
         raise PublishError("This paper cannot be published yet: " + "; ".join(checks["reasons"][:5]))
     title, abstract = _section(ws, "title"), _section(ws, "abstract")
@@ -112,15 +113,17 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
     (dest / "paper.txt").write_text(text)
     _source_tarball(ws, dest / "source.tar.gz")
     name = user.get("name") or user["login"]
-    agent = {"name": f"{settings.brand} research agent", "role": "AI agent: literature search, code, experiments, analysis and text",
-             "ai": True, "model": model}
+    pipeline_note = f"{settings.brand} {PROVENANCE_PHRASE}"
     if origin == "seed-corpus":
-        agent["role"] = "AI agent: topic, literature search, code, experiments, analysis and text"
-        authors = [agent, {"name": name, "github": user["login"], "role": "Commissioned the library seed corpus; did not review this paper"}]
-        human_role = "commissioned the seed corpus; the topic was chosen automatically and no person reviewed this paper"
+        # an autonomous study: the byline is the study's codename (what the PDF shows), never a person
+        shown = byline(ws)                    # the codename the platform wrote into author.tex when it set the study up
+        authors = [{"name": shown if CODENAME.fullmatch(shown) else codename(ws.name), "codename": True,
+                    "role": f"Codename of an autonomous study of the seed corpus, produced by the {pipeline_note}; not a person"}]
+        human_role = "none: the topic was chosen to cover the field and the study ran autonomously"
     else:
-        authors = [{"name": name, "github": user["login"], "role": "Directed the study: research seed, clarifications, approval of the brief"}, agent]
-        human_role = "research seed, clarifying answers, approval of the brief, decision to publish"
+        authors = [{"name": name, "github": user["login"],
+                    "role": f"Gave the research seed and directed the study; experiments, analysis and text by the {pipeline_note}"}]
+        human_role = "research seed, clarifying answers, approval of the brief, rebuttal direction, decision to submit"
     keywords = [k.strip() for k in re.split(r"[,;]", _section(ws, "keywords")) if k.strip()][:12]
     cit = checks.get("citations", {})
     provenance = {"runs_ok": checks["runs_ok"], "runs_failed": checks["runs_failed"], "systems": checks["systems"],
@@ -129,7 +132,7 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
                   "readiness_check": "READY" if checks["rh_check"]["ready"] else "NOT READY",
                   "unsupported_numbers": checks.get("unsupported_numbers", []), "warnings": checks["rh_check"]["warns"]}
     ai = {"generated": True, "backend": backend_name, "model": model, "seed": seed, "origin": origin,
-          "human_role": human_role, "peer_reviewed": False, **(extra_ai or {})}
+          "human_role": human_role, **(extra_ai or {})}
     row = {"id": pid, "project_id": (project or {}).get("id"), "user_id": user["id"], "title": title, "abstract": abstract,
            "authors": authors, "field": field, "subfield": subfield, "keywords": keywords, "venue": (project or {}).get("venue") or "ieee-icra",
            "license": LICENSE, "repo_url": repo_url, "commit_sha": commit_sha or head_sha(ws), "metrics": results_summary(ws),
@@ -153,7 +156,7 @@ def public_record(p: dict, base: str) -> dict:
         "field": p["field"], "subfield": p["subfield"], "keywords": p["keywords"] or [],
         "published_at": p["published_at"], "updated_at": p["updated_at"], "version": p["version"], "status": p["status"],
         "license": p["license"], "venue_template": p["venue"],
-        "ai_generated": True, "peer_reviewed": False, "ai": p["ai"],
+        "ai_generated": True, "ai": p["ai"],
         "links": {"html": u, "pdf": f"{u}/pdf", "text": f"{u}.txt", "json": f"{u}.json", "bibtex": f"{u}.bib",
                   "source": f"{u}/source.tar.gz"},
         "repository": {"url": p["repo_url"], "commit": p["commit_sha"]},
@@ -165,19 +168,19 @@ def public_record(p: dict, base: str) -> dict:
 
 def cite_as(p: dict, base: str) -> str:
     names = ", ".join(a["name"] for a in p["authors"])
-    return f"{names}. \"{p['title']}.\" AI-generated paper {p['id']}, {p['published_at'][:4]}. {base}/papers/{p['id']}"
+    return f"{names}. \"{p['title']}.\" {p['id']}, {p['published_at'][:4]}. {base}/papers/{p['id']}"
 
 
-def bibtex(p: dict, base: str) -> str:
-    agent = next((a["name"] for a in p["authors"] if a.get("ai")), "AI agent")
-    if (p.get("ai") or {}).get("origin") == "seed-corpus":
-        human = ["{" + agent + "}"]                 # corporate author: the agent wrote it, nobody reviewed it
-        key = "agent" + p["published_at"][:4] + p["id"].replace(".", "")
+def bibtex(p: dict, base: str, brand: str = "STEM") -> str:
+    first = p["authors"][0]
+    if first.get("codename") or first.get("ai"):
+        authors = ["{" + first["name"] + "}"]        # a codename is one unit, not "Surname, Given"
+        key = re.sub(r"[^a-z0-9]", "", first["name"].lower()) + p["published_at"][:4] + re.sub(r"[^a-z0-9]", "", p["id"])
     else:
-        human = [a["name"] for a in p["authors"] if not a.get("ai")] or [p["authors"][0]["name"]]
-        key = re.sub(r"[^a-z0-9]", "", human[0].split()[-1].lower()) + p["published_at"][:4] + p["id"].replace(".", "")
-    return (f"@misc{{{key},\n  title = {{{{{p['title']}}}}},\n  author = {{{' and '.join(human)}}},\n  year = {{{p['published_at'][:4]}}},\n"
-            f"  howpublished = {{AI-generated paper {p['id']}}},\n  note = {{Generated by the {agent}; not peer reviewed}},\n"
+        authors = [a["name"] for a in p["authors"] if not a.get("ai")] or [first["name"]]
+        key = re.sub(r"[^a-z0-9]", "", authors[0].split()[-1].lower()) + p["published_at"][:4] + re.sub(r"[^a-z0-9]", "", p["id"])
+    return (f"@misc{{{key},\n  title = {{{{{p['title']}}}}},\n  author = {{{' and '.join(authors)}}},\n  year = {{{p['published_at'][:4]}}},\n"
+            f"  howpublished = {{{brand} library, {p['id']}}},\n  note = {{Produced by the {brand} {PROVENANCE_PHRASE}}},\n"
             f"  url = {{{base}/papers/{p['id']}}}\n}}\n")
 
 
@@ -187,12 +190,12 @@ def jsonld(p: dict, base: str) -> dict:
             "headline": p["title"], "name": p["title"], "abstract": p["abstract"], "datePublished": p["published_at"],
             "dateModified": p["updated_at"], "inLanguage": "en", "license": "https://creativecommons.org/licenses/by/4.0/",
             "keywords": ", ".join(p["keywords"] or []), "isAccessibleForFree": True,
-            "author": [{"@type": "SoftwareApplication" if a.get("ai") else "Person", "name": a["name"],
+            "author": [{"@type": "SoftwareApplication" if (a.get("ai") or a.get("codename")) else "Person", "name": a["name"],
                         **({"url": f"https://github.com/{a['github']}"} if a.get("github") else {})} for a in p["authors"]],
             "encoding": [{"@type": "MediaObject", "encodingFormat": "application/pdf", "contentUrl": f"{u}/pdf"},
                          {"@type": "MediaObject", "encodingFormat": "application/json", "contentUrl": f"{u}.json"}],
             **({"codeRepository": p["repo_url"]} if p.get("repo_url") else {}),
-            "creativeWorkStatus": "AI-generated, not peer reviewed",
+            "creativeWorkStatus": "Published",
             "citation": [{"@type": "ScholarlyArticle", "name": r.get("title"), "url": r.get("url")} for r in (p["citations"] or []) if r.get("url")]}
 
 
@@ -268,10 +271,11 @@ def fields_with_counts(db: DB, settings) -> list[dict]:
 def llms_txt(db: DB, settings, base: str) -> str:
     rows, total = list_papers(db, settings, limit=1000)
     out = [f"# {settings.brand}", "",
-           f"> {settings.brand} is a public library of AI-generated research papers. Each paper was produced end to end by an AI "
-           f"research agent from a research seed (given by a person, or chosen for the seed corpus; each record says which in `ai.origin`): literature search, code, experiments, analysis and text. Every paper "
-           f"links its code repository and run registry, every reported number comes from an executed run, and every reference "
-           f"was verified against arXiv, Crossref, DataCite or OpenAlex. The papers are not peer reviewed. Text is CC BY 4.0, code is MIT.", "",
+           f"> {settings.brand} is a public research library. Each paper was produced end to end by the {settings.brand} "
+           f"{PROVENANCE_PHRASE} from a research seed (given by a person, or chosen for the seed corpus; each record says which in "
+           f"`ai.origin`): literature search, code, experiments, analysis and text. Every paper links its code repository and run "
+           f"registry, every reported number comes from an executed run, and every reference was verified against arXiv, Crossref, "
+           f"DataCite or OpenAlex. Text is CC BY 4.0, code is MIT.", "",
            "Machines are welcome: fetch, index and build on this work. Cite papers by their id and URL.", "",
            "## API", "",
            f"- [List and search papers]({base}/api/v1/papers): JSON; query parameters q, field, limit, offset",
@@ -290,7 +294,7 @@ def llms_txt(db: DB, settings, base: str) -> str:
 
 def llms_full(db: DB, settings, base: str) -> str:
     rows, _ = list_papers(db, settings, limit=1000)
-    out = [f"# {settings.brand}: all papers", "", "AI-generated, not peer reviewed. One section per paper.", ""]
+    out = [f"# {settings.brand}: all papers", "", f"Produced by the {settings.brand} {PROVENANCE_PHRASE}. One section per paper.", ""]
     for p in rows:
         out += [f"## {p['title']}", "", f"- id: {p['id']}", f"- url: {base}/papers/{p['id']}", f"- field: {p['field']} {p['subfield'] or ''}".rstrip(),
                 f"- published: {p['published_at']}", f"- repository: {p['repo_url'] or 'see source snapshot'} @ {p['commit_sha'] or ''}",
@@ -318,7 +322,7 @@ def sitemap(db: DB, settings, base: str) -> str:
 def json_feed(db: DB, settings, base: str) -> dict:
     rows, _ = list_papers(db, settings, limit=100)
     return {"version": "https://jsonfeed.org/version/1.1", "title": f"{settings.brand} library", "home_page_url": f"{base}/library",
-            "feed_url": f"{base}/feed.json", "description": "AI-generated research papers, not peer reviewed.",
+            "feed_url": f"{base}/feed.json", "description": f"Research papers produced by the {settings.brand} {PROVENANCE_PHRASE}.",
             "items": [{"id": f"{base}/papers/{p['id']}", "url": f"{base}/papers/{p['id']}", "title": p["title"], "content_text": p["abstract"],
                        "date_published": p["published_at"], "authors": [{"name": a["name"]} for a in p["authors"]],
                        "tags": [p["field"]] + (p["keywords"] or []),

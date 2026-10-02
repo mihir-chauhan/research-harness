@@ -69,7 +69,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
 
     app = FastAPI(title=f"{s.brand} API", version="0.2.0", docs_url="/api/docs", redoc_url=None, lifespan=lifespan,
-                  description="Public, read-only API of the library of AI-generated research papers, plus the knowledge registry.")
+                  description="Public, read-only API of the research library, plus the knowledge registry.")
     app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
                        https_only=s.cookie_secure, max_age=60 * 60 * 24 * 30)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -518,7 +518,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/papers/{pid}.bib")
     def paper_bib(request: Request, pid: str):
-        return PlainTextResponse(library.bibtex(paper_or_404(pid), base_url(request)), media_type="application/x-bibtex")
+        return PlainTextResponse(library.bibtex(paper_or_404(pid), base_url(request), s.brand), media_type="application/x-bibtex")
 
     @app.get("/papers/{pid}.txt")
     def paper_txt(pid: str):
@@ -549,7 +549,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         p = paper_or_404(pid)
         b = base_url(request)
         return page(request, "paper.html", p=p, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
-                    bibtex=library.bibtex(p, b), field_title=(knowledge.load_all().get(p["field"]) or {}).get("title", p["field"]))
+                    bibtex=library.bibtex(p, b, s.brand), field_title=(knowledge.load_all().get(p["field"]) or {}).get("title", p["field"]))
 
     # ------------------------------------------------------------------ public API (read-only, CORS open)
     cors = {"Access-Control-Allow-Origin": "*"}
