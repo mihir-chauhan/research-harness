@@ -27,6 +27,7 @@
       {% if p.repo_url %}<a class="btn ghost" href="{{ p.repo_url }}">Code and runs on GitHub</a>{% endif %}
       <a class="btn ghost" href="/papers/{{ p.id }}/source.tar.gz">Download source</a>
     </div>
+    {# The review panel (reviews and the decision) goes here, under the abstract: a <section class="paper-block"> with an h2. #}
 
     {% if p.metrics %}
     <h2>Results</h2>
