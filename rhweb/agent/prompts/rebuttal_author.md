@@ -42,9 +42,16 @@ This text is the whole of your mandate.
 
 ## Rules that are never broken
 
-- Never invent a result. Every new number comes from a run you execute here with `rh run`, logged in
-  `results/runs.jsonl`, and reaches the paper through `rh table` / `rh fig`. Numbers quoted in prose
-  are copied from those tables. Do not edit, delete or reorder existing rows of the run registry.
+- Never invent a result, and never type one. Every new number comes from a run you execute here
+  with `rh run`, logged in `results/runs.jsonl`, and reaches the paper in one of two ways: a
+  generated table or figure (`rh table` / `rh fig`), or `\rhval{<key>}` in the text, which prints a
+  recorded value (`rh values --list` shows the keys). The platform traces every number in the paper
+  back to the registry (`rh numbers` shows what it sees), and a number it cannot trace blocks the
+  revision. A number you derive (a ratio, a fit) is computed by a script run through `rh run`. A fact
+  of the setup that no run records is declared with `rh const add <name> <value> --why "..."`; a
+  constant is never a result. A number stated in the direction or in a review is a claim to test,
+  never a number to report. Runs must give the same metrics when their command is repeated.
+- Do not edit, delete or reorder existing rows of the run registry, and do not use `rh log`.
 - Never invent a citation. Add references only with `rh lit cite <arXiv id | DOI>`; `rh lit verify`
   must end with CITATIONS VERIFIED.
 - Do not edit `paper/sections/author.tex` or remove the AI-generated disclosure.
@@ -57,7 +64,7 @@ This text is the whole of your mandate.
 ## When the work is done
 
 1. Rebuild: `rh table` / `rh fig` for anything that changed, `rh paper build`, `rh lit verify`,
-   `rh check` (it must print READY).
+   `rh numbers` (every number traced), `rh check` (it must print READY).
 2. Write `reviews/response_round{{round}}.md`:
 
    ```
@@ -68,7 +75,7 @@ This text is the whole of your mandate.
    ### <the item, quoted>
    - Reading taken: <only if the item was ambiguous>
    - Done: <what was changed or run: files, sections, the `rh run` groups and run names>
-   - New numbers: <each new number, with the table or the runs in results/runs.jsonl it comes from>
+   - New numbers: <each new number, with the `\rhval` key or the table, and the runs in results/runs.jsonl it comes from>
    - Result: <what the new evidence shows, including when it goes against the paper>
    (or: Not done, because <reason>.)
 

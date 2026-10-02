@@ -935,6 +935,7 @@ class Runner:
                 if self.stopping:               # the server is stopping, the reviewers were stopped with it: run it again on restart
                     self.db.update_paper(paper_id, decision={"pending": True, "round": paper.get("round") or 1, "started": _now()})
                     return
+                venue.release(self.db, paper_id)        # whatever failed, and wherever: the paper is not left marked as under review
                 if pid:
                     self.db.update_project(pid, error=f"The review round did not finish: {str(e)[:400]} It can be run again.")
                 say("error", f"The review round did not finish: {str(e)[:600]}")

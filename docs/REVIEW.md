@@ -275,7 +275,14 @@ rounds in flight start again on restart; a revision in flight resumes like a stu
   version 1; the next direction continues in the same workspace.
 - **Credits.** A revision holds the study's estimate and charges for what it uses, like a run.
   Review rounds are not charged to the user.
-- **The mock panel proves the plumbing, not the judgement.** The rubric prompts were exercised
-  once with real reviewers (codex and Claude) on a small hand-made paper with a wrong number
-  planted in the abstract: both found it and the paper was rejected. That is one trial, not a
-  calibration of the scores.
+- **The mock panel proves the plumbing, not the judgement.** The real reviewers were exercised
+  twice (2026-10-02), with Claude sonnet and codex as the panel and Claude sonnet as chair: once on
+  a small hand-made paper with a wrong number planted in the abstract (both found it; rejected),
+  and once through `venue.run_review` on the demo backend's own paper (both scored novelty 1 and
+  said it is a textbook comparison with no research claim; codex compared 55 numbers and reported
+  four statements the logs do not support; the chair checked and confirmed them; mean overall 1.75,
+  rejected in round 1; 271 s). Two trials are not a calibration of the scores.
+- **The author's revision with a model backend** (`ClaudeBackend.revise`) has the same process
+  guard and tool set as a study run. Tests cover the prompt and the command it builds (against a
+  stand-in `claude`) and its refusal to run without a direction. A real revision by a model has not
+  been run yet.
