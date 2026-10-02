@@ -70,7 +70,12 @@ a claim rests on) against the evidence: the tables in `results/tables/`, the row
 `results/runs.jsonl`, and the run logs in `results/logs/`. Where the paper reports a mean or a
 standard deviation, recompute it from the registry rows of that system, task and group. If the study
 has `paper/number_trace.json` or `results/integrity_report.json`, read them, and treat what they say
-as a claim to verify, not as proof.
+as a claim to verify, not as proof. The trace says which recorded value each number in the paper was
+matched to: a match of values is not a match of meaning, so check that each number is attributed to
+the right system, task and metric, above all short ones that could match many records. In the
+sources a result may be written as `\rhval{<key>}`: the key names the group, system, task, metric
+and statistic it prints. Read the list of setup constants the author declared and say so if one of
+them is really a result.
 
 A difference that is only rounding at the precision the paper prints is not a mismatch. Everything
 else is: a value that differs from the logs, a number that no run or table supports, a mean over

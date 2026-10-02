@@ -331,6 +331,15 @@ def test_a_failed_round_is_shown_to_the_owner_who_can_start_it_again_and_a_resta
     assert any(e["kind"] == "error" and "codex is not logged in" in e["message"] for e in state["events"])
     assert db.review_rows(pid, kind="review") == [] and c.get(f"/papers/{pid}/reviews.json").json()["label"] == "Awaiting review"
 
+    # a round that fails before a single reviewer is asked (the panel cannot be built) does not leave the paper "under review"
+    def no_panel():
+        raise ReviewError("the panel could not be built")
+    runner.make_panel = no_panel
+    assert c.post(f"/api/projects/{study}/review", json={}).status_code == 200
+    assert runner.wait_idle(60)
+    state = c.get(f"/api/projects/{study}").json()["review"]
+    assert state["in_progress"] is False and state["can_start_review"] is True and "could not be built" in state["error"]
+
     runner.make_panel = None                                 # the configured panel again (the demo backend's mock panel)
     assert c.post(f"/api/projects/{study}/review", json={}).status_code == 200
     assert runner.wait_idle(60)
@@ -490,6 +499,53 @@ def test_no_revision_starts_without_a_stored_direction_from_a_person(settings, t
     assert spy.revisions == [] and project["status"] == "failed" and "No direction from a person" in project["error"]
     assert venue.get(db, study["id"])["status"] == "revise"                        # back to waiting for the owner
     assert owner["id"] == project["user_id"]
+
+
+def test_the_model_backend_revises_with_the_persons_direction_behind_the_guard(tmp_path, monkeypatch):
+    """`ClaudeBackend.revise` against a stand-in `claude`: the prompt is the revision prompt with the direction and the
+    reviews, the process is the same guarded agent as a study run, and its transcript stays out of the workspace."""
+    import sys
+    from rhweb.agent.backends import signal_guard
+    monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")            # hosts without sandbox-exec
+    seen = tmp_path / "seen.json"
+    script = tmp_path / "fake_claude.py"
+    script.write_text(
+        "import json, os, sys\n"
+        f"json.dump({{'argv': sys.argv[1:], 'cwd': os.getcwd(), 'tokens': [k for k in os.environ if k in ('GH_TOKEN', 'ANTHROPIC_API_KEY')]}}, open({str(seen)!r}, 'w'))\n"
+        "print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Revising as directed.'}]}}))\n"
+        "print(json.dumps({'type': 'result', 'is_error': False, 'result': 'PIPELINE_RESULT: {\"status\": \"done\", \"summary\": \"direction carried out\"}'}))\n")
+    exe = tmp_path / "claude"
+    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+    exe.chmod(0o755)
+    monkeypatch.setenv("GH_TOKEN", "ghp-secret")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
+    ws = tmp_path / "data" / "workspaces" / "tester" / "study"
+    ws.mkdir(parents=True)
+    said = []
+    review = rv.normalize_review({"scores": {c: 5 for c in CRITERIA}, "overall": 5.5, "recommendation": "revise", "summary": "Too few seeds.",
+                                  "required_changes": ["Run five seeds. REVIEW-MARK"], "number_check": {"status": "pass", "checked": 4}},
+                                 {"family": "openai", "model": "gpt", "label": "OpenAI reviewer"}, 1)
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python="/opt/py", brand="STEM", emit=lambda *a: said.append(a),
+                     transcript=tmp_path / "logs" / "p.agent.jsonl",
+                     revision={"round": 1, "direction": DIRECTION + " DIRECTION-MARK", "reviews": [review], "meta_review": None, "decision": None})
+    backend = ClaudeBackend(str(exe), "opus")
+    out = backend.revise(ctx)
+    assert out == {"status": "done", "summary": "direction carried out"}
+    got = json.loads(seen.read_text())
+    argv = got["argv"]
+    prompt = argv[argv.index("-p") + 1]
+    for needle in ("DIRECTION-MARK", "REVIEW-MARK", "only that direction", "reviews/response_round1.md", "review round\n2", "/opt/py", "STEM"):
+        assert needle in prompt.replace("review round 2", "review round\n2"), needle
+    assert "BRIEF.md" not in prompt.split("## The person's direction")[0] and "{{" not in prompt        # not the study prompt
+    assert argv[argv.index("--model") + 1] == "opus" and "--safe-mode" in argv and argv[argv.index("--disallowedTools") + 1] == "Agent"
+    assert backend.run_command("x")[:len(signal_guard())] == signal_guard()         # the same guarded process as a study run
+    from pathlib import Path as P
+    assert P(got["cwd"]).resolve() == ws.resolve() and got["tokens"] == []           # in the study, without repository or API tokens
+    assert (tmp_path / "logs" / "p.agent.jsonl").is_file() and not list(ws.glob("**/*.jsonl"))
+    assert any(kind == "say" and "Revising as directed" in message for kind, message, _ in said)
+    ctx.resume = True
+    backend.revise(ctx)
+    assert "was interrupted earlier" in json.loads(seen.read_text())["argv"][1]
 
 
 def test_the_final_round_gets_the_direction_and_the_response_and_ends_the_review(settings, make_client):
