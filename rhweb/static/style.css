@@ -197,7 +197,8 @@ pre.block { background: var(--wash); padding: 0.8rem; overflow-x: auto; font-siz
   .rail li { padding: 2rem 1.1rem 0 0; white-space: nowrap; font-size: 0.8rem; min-width: 5.9rem; }
   .rail li::after { left: 1.45rem; right: 0; top: 0.68rem; bottom: auto; border-left: 0; border-top: 1.5px solid var(--rule); }
   .rail li.done::after { border-color: var(--ink); }
-  .paper { grid-template-columns: 1fr; }
+  .paper { grid-template-columns: minmax(0, 1fr); }
+  .paper h1 { overflow-wrap: anywhere; }
   dl.brief { grid-template-columns: 1fr; gap: 0.1rem; }
   dl.brief dt { margin-top: 0.7rem; }
   .listing li { grid-template-columns: 1fr; }

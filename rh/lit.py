@@ -279,16 +279,30 @@ def bibtex_for(ident: str) -> str | None:
 def add_bib(bib_path: Path, entries: list[str]) -> list[str]:
     bib_path.parent.mkdir(parents=True, exist_ok=True)
     existing = bib_path.read_text() if bib_path.exists() else ""
-    have = set(re.findall(r"@\w+\{([^,]+),", existing))
+    have = {k.lower() for k in re.findall(r"@\w+\{([^,]+),", existing)}
+    ids = set(re.findall(r"(?:eprint|doi)\s*=\s*\{([^}]+)\}", existing, flags=re.IGNORECASE))
     added = []
     with bib_path.open("a") as f:
         for e in entries:
             m = re.search(r"@\w+\{([^,]+),", e)
-            if not m or m.group(1) in have:
+            if not m:
                 continue
+            key = m.group(1)
+            ident = re.search(r"(?:eprint|doi)\s*=\s*\{([^}]+)\}", e, flags=re.IGNORECASE)
+            if ident and ident.group(1) in ids:
+                continue                            # this very paper is already in the bibliography
+            if key.lower() in have:                 # same generated key, different paper: never let one key stand for two
+                n = 2
+                while f"{key}{chr(96 + n)}".lower() in have:
+                    n += 1
+                new = f"{key}{chr(96 + n)}"         # zhang2023learning -> zhang2023learningb
+                e = e.replace("{" + key + ",", "{" + new + ",", 1)
+                key = new
             f.write(("\n" if existing or added else "") + e + "\n")
-            have.add(m.group(1))
-            added.append(m.group(1))
+            have.add(key.lower())
+            if ident:
+                ids.add(ident.group(1))
+            added.append(key)
     return added
 
 

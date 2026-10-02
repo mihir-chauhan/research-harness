@@ -326,16 +326,22 @@ def cmd_lit(a):
             flag = " ARCHIVED" if it["archived"] else ""
             print(f"{it['stars']:>6}  pushed {it['pushed']}  {it['full_name']:<45} {it['language'] or '':<8} {it['license'] or '':<10}{flag}\n        {it['description'][:110]}")
     elif a.lit_cmd == "cite":
-        entries = []
+        entries, failed = [], 0
         for ident in a.ids:
             try:
                 b = lit.bibtex_for(ident)
                 if b:
                     entries.append(b)
+                else:
+                    failed += 1
+                    print(f"failed {ident}: no record found", file=sys.stderr)
             except Exception as e:
+                failed += 1
                 print(f"failed {ident}: {e}", file=sys.stderr)
-        added = lit.add_bib(pp.paper / "refs.bib", entries)
+        added = lit.add_bib(pp.paper / "refs.bib", entries) if entries else []
         print(f"added keys: {added}" if added else "nothing added (already present or failed)")
+        if failed:
+            sys.exit(1)
     elif a.lit_cmd == "verify":
         report = citations.verify_paper(pp.paper)
         print(citations.render(report))

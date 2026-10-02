@@ -212,7 +212,7 @@ def build_paper(ws: Path, timeout: int = 900) -> tuple[bool, str]:
         ok, note = False, f"build did not run: {str(e)[:120]}"
     if ok:
         kept.unlink(missing_ok=True)
-    elif kept.exists() and not pdf.exists():    # leave the workspace as it was found
+    elif kept.exists():                         # leave the workspace as it was found (a partial PDF of the failed build goes)
         kept.replace(pdf)
     return ok, note
 
@@ -228,8 +228,10 @@ def has_disclosure(paper: Path) -> bool:
         except (OSError, subprocess.SubprocessError):
             text = ""
     if text.strip():
-        flat = " ".join(text.replace("-\n", "-").replace("‐", "-").replace("‑", "-").split()).lower()
-        return all(w in flat for w in want)
+        text = text.replace(chr(0x2010), "-").replace(chr(0x2011), "-")      # typographic hyphens
+        flat = " ".join(text.replace("-\n", "-").split()).lower()         # "AI-<newline>generated" -> "AI-generated"
+        joined = " ".join(text.replace("-\n", "").split()).lower()        # "re-<newline>viewed" -> "reviewed"
+        return all(w in flat or w in joined for w in want)
     author, main = paper / "sections" / "author.tex", paper / "main.tex"
     if not (author.exists() and main.exists()):
         return False
@@ -255,7 +257,7 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
     built, build_note = build_paper(ws)
     out: dict = {"pdf": built and pdf.exists() and pdf.stat().st_size > 5000, "pages": pdf_pages(pdf) if pdf.exists() else None,
                  "pdf_built_by_platform": built}
-    out["disclosure"] = has_disclosure(pp.paper) if out["pdf"] else False
+    out["disclosure"] = has_disclosure(pp.paper) if out["pdf"] else None     # None: no PDF to read it in
     df = registry.read(pp.runs, ok_only=False)
     ok = df[df.status == "ok"] if not df.empty else df
     main = ok[ok.group == "main"] if not ok.empty else ok
@@ -275,12 +277,12 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
     fails, warns = rh_checks.run(pp, min_seeds=3)
     out["rh_check"] = {"ready": not fails, "fails": fails[:30], "warns": warns[:30]}
     out["unsupported_numbers"] = rh_checks.prose_numbers(pp, df)
-    out["passed"] = bool(out["pdf"] and out["disclosure"] and out["rh_check"]["ready"] and out["citations"].get("ok")
+    out["passed"] = bool(out["pdf"] and out["disclosure"] is True and out["rh_check"]["ready"] and out["citations"].get("ok")
                          and len(out["systems"]) >= 2)
     reasons = []
     if not out["pdf"]:
         reasons.append("paper/main.pdf was not built" + (f" ({build_note})" if build_note else ""))
-    if not out["disclosure"]:
+    if out["disclosure"] is False:
         reasons.append("the AI-generated / not peer reviewed disclosure is missing from paper/sections/author.tex")
     if len(out["systems"]) < 2:
         reasons.append("fewer than two systems have runs in the main group")

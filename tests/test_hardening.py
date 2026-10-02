@@ -10,6 +10,7 @@ import sys
 import tarfile
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -475,3 +476,98 @@ def test_nothing_the_agent_started_outlives_it(tmp_path):
 
 def test_transcript_check_is_pessimistic_when_git_cannot_answer(tmp_path):
     assert pipeline.transcript_in_history(tmp_path) is True                 # not a repository: never assume it is clean
+
+
+# --------------------------------------------------------------------------- round four
+def test_plain_text_of_titles_and_abstracts_keeps_percent_signs_and_symbols():
+    src = "Success reaches 50\\% with $\\epsilon$-greedy on $8\\times 8$ digits % a comment\nand $\\alpha \\leq 0.5$.\n% whole-line comment\n"
+    out = library.detex(src)
+    assert "50%" in out and "a comment" not in out and "whole-line" not in out
+    assert "ε-greedy" in out and "8× 8" in out.replace("8×8", "8× 8") and "α ≤ 0.5" in out
+
+
+def test_one_reference_key_never_stands_for_two_papers(tmp_path):
+    from rh import lit
+    bib = tmp_path / "refs.bib"
+    a = "@article{zhang2023learning,\n  title={{Learning A}}, author={Zhang, A.}, year={2023}, eprint={2301.00001}}"
+    b = "@article{zhang2023learning,\n  title={{Learning B}}, author={Zhang, B.}, year={2023}, eprint={2302.00002}}"
+    assert lit.add_bib(bib, [a]) == ["zhang2023learning"]
+    assert lit.add_bib(bib, [b]) == ["zhang2023learningb"]                   # a different paper gets its own key
+    assert lit.add_bib(bib, [a, b]) == []                                    # the same papers again: nothing added
+    keys = [e["key"] for e in citations.parse_bib(bib.read_text())]
+    assert keys == ["zhang2023learning", "zhang2023learningb"]
+
+
+def test_duplicate_keys_are_compared_like_bibtex_does(tmp_path):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    fake = "@article{Kingma2014Adam, title={{A Paper That Does Not Exist}}, author={Nobody, N.}, year={2031}}\n"
+    real = ("@article{kingma2014adam, title={{Adam: A Method for Stochastic Optimization}}, author={Diederik P. Kingma and Jimmy Ba},\n"
+            "  journal={arXiv preprint arXiv:1412.6980}, year={2014}, eprint={1412.6980}}\n")
+    (paper / "refs.bib").write_text(fake + real)
+    (paper / "sections" / "a.tex").write_text("\\cite{kingma2014adam}")
+    rep = cit_verify(paper)
+    assert rep["summary"]["ok"] is False and set(rep["summary"]["duplicate_keys"]) == {"Kingma2014Adam", "kingma2014adam"}
+
+
+def test_disclosure_survives_a_hyphenated_line_break(tmp_path, monkeypatch):
+    paper = tmp_path / "paper"
+    paper.mkdir()
+    (paper / "main.pdf").write_bytes(b"%PDF-1.5")
+    monkeypatch.setattr(pipeline.shutil, "which", lambda name: "/usr/bin/true")
+
+    class Out:
+        stdout = "AI-\ngenerated paper. A human supplied the seed. Not peer re-\nviewed.\n"
+
+    monkeypatch.setattr(pipeline.subprocess, "run", lambda *a, **k: Out())
+    assert pipeline.has_disclosure(paper) is True
+    Out.stdout = "A paper by somebody. Peer reviewed at a top venue.\n"
+    assert pipeline.has_disclosure(paper) is False
+
+
+@needs_tex
+def test_a_failed_push_keeps_the_repository_private(client, settings, fake_github):
+    from rhweb.github import GitHubError
+    sign_in(client)
+    pid = start_to_approval(client)
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
+
+    def broken_push(workspace, clone_url, branch="main"):
+        raise GitHubError("remote rejected")
+
+    fake_github.push = broken_push
+    r = client.post(f"/api/projects/{pid}/publish", json={"make_repo_public": True})
+    assert r.status_code == 200 and r.json()["repo_public"] is False and "push to it failed" in r.json()["repo_note"]
+    assert all(private is True for private in fake_github.visibility.values())
+
+
+def test_serve_script_refuses_a_port_that_is_already_served(tmp_path):
+    import http.server
+    import socket
+    import threading as th
+    root = Path(pipeline.__file__).resolve().parent.parent
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    class OK(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, *a):
+            pass
+
+    other = http.server.HTTPServer(("127.0.0.1", port), OK)                  # someone else's server, answering /healthz
+    th.Thread(target=other.serve_forever, daemon=True).start()
+    try:
+        data = tmp_path / "data"
+        data.mkdir()
+        (data / "platform.env").write_text("RH_AGENT=mock\n")
+        r = subprocess.run(["bash", str(root / "scripts" / "serve.sh"), "start"], capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "RH_PORT": str(port), "RH_DATA_DIR": str(data), "RH_TUNNEL": "0"})
+        assert r.returncode == 1 and "already in use" in r.stdout, r.stdout + r.stderr
+        pidfile = data / "run" / "server.pid"
+        assert not pidfile.exists() or not pidfile.read_text().strip()        # nothing of ours was started
+    finally:
+        other.shutdown()

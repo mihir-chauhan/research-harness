@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS ledger (
 );
 CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id);
 CREATE TABLE IF NOT EXISTS papers (
-  id TEXT PRIMARY KEY,             -- YYMM.NNNNN
+  id TEXT PRIMARY KEY,             -- lib-YYMM-NNNNN
   project_id TEXT, user_id INTEGER,
   title TEXT NOT NULL, abstract TEXT NOT NULL,
   authors TEXT NOT NULL,           -- JSON list

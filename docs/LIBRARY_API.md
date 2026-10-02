@@ -34,7 +34,7 @@ provenance{runs_ok, runs_failed, systems[], seeds_per_system_min, compute_second
 limitations, cite_as
 ```
 
-Paper ids are `YYMM.NNNNN` (month of publication, sequence number).
+Paper ids are `lib-YYMM-NNNNN` (month of publication, sequence number), e.g. `lib-2610-00001`.
 
 ## The recursive loop
 

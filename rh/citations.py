@@ -442,8 +442,8 @@ def verify_paper(paper_dir: Path, resolver: Resolver | None = None, use_cache: b
     for r in results:
         r["cited"] = r["key"] in cited
     missing = sorted(cited - have)
-    keys = [e["key"] for e in entries]
-    dupes = sorted({k for k in keys if keys.count(k) > 1})     # BibTeX typesets the first of them; the check must not vouch for it through the last
+    low = [e["key"].lower() for e in entries]                  # BibTeX matches keys case-insensitively and typesets the first
+    dupes = sorted({e["key"] for e in entries if low.count(e["key"].lower()) > 1})
     bad = [r["key"] for r in results if r["cited"] and (r["status"] != "verified" or r["key"] in dupes)]
     report = {
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S"),

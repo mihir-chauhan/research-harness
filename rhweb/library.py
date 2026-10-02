@@ -32,9 +32,18 @@ class PublishError(Exception):
     pass
 
 
+TEX_SYMBOLS = {"times": "\u00d7", "epsilon": "\u03b5", "varepsilon": "\u03b5", "alpha": "\u03b1", "beta": "\u03b2", "gamma": "\u03b3",
+               "delta": "\u03b4", "lambda": "\u03bb", "mu": "\u03bc", "sigma": "\u03c3", "tau": "\u03c4", "theta": "\u03b8", "rho": "\u03c1",
+               "pi": "\u03c0", "eta": "\u03b7", "kappa": "\u03ba", "omega": "\u03c9", "phi": "\u03c6", "Delta": "\u0394", "pm": "\u00b1",
+               "approx": "\u2248", "leq": "\u2264", "le": "\u2264", "geq": "\u2265", "ge": "\u2265", "neq": "\u2260", "sim": "~",
+               "to": "\u2192", "rightarrow": "\u2192", "infty": "\u221e", "cdot": "\u00b7", "ldots": "...", "dots": "...", "ell": "l"}
+
+
 def detex(s: str) -> str:
     """LaTeX fragment -> plain text, good enough for titles and abstracts."""
-    s = "\n".join(l.split("%")[0] if not l.rstrip().endswith("\\%") else l for l in (s or "").splitlines())
+    s = "\n".join(re.split(r"(?<!\\)%", l, maxsplit=1)[0] for l in (s or "").splitlines())      # comments, not \%
+    for cmd, ch in TEX_SYMBOLS.items():
+        s = re.sub(r"\\" + cmd + r"(?![A-Za-z])", ch, s)
     s = re.sub(r"\\(?:cite[tp]?|ref|eqref|label)\*?(?:\[[^\]]*\])?\{[^}]*\}", "", s)
     s = re.sub(r"\\(?:emph|textbf|textit|texttt|textsc|mathrm|mathbf|text|url)\{([^{}]*)\}", r"\1", s)
     s = re.sub(r"\\(?:begin|end)\{[^}]*\}", " ", s)
@@ -247,7 +256,7 @@ def llms_txt(db: DB, settings, base: str) -> str:
     rows, total = list_papers(db, settings, limit=1000)
     out = [f"# {settings.brand}", "",
            f"> {settings.brand} is a public library of AI-generated research papers. Each paper was produced end to end by an AI "
-           f"research agent from a human's research seed: literature search, code, experiments, analysis and text. Every paper "
+           f"research agent from a research seed (given by a person, or chosen for the seed corpus; each record says which in `ai.origin`): literature search, code, experiments, analysis and text. Every paper "
            f"links its code repository and run registry, every reported number comes from an executed run, and every reference "
            f"was verified against arXiv or Crossref. The papers are not peer reviewed. Text is CC BY 4.0, code is MIT.", "",
            "Machines are welcome: fetch, index and build on this work. Cite papers by their id and URL.", "",

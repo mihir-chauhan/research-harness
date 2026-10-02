@@ -11,7 +11,7 @@
     <button class="btn" type="submit">Search</button>
   </form>
 </div>
-<p class="note" style="max-width:44rem;margin-top:0.8rem">{{ total }} paper{{ '' if total == 1 else 's' }}{% if q %} matching "{{ q }}"{% endif %}{% if field %} in {{ (registry.get(field) or {}).get('title', field) }}{% endif %}. Each one was written by an AI agent from a person's research seed and is not peer reviewed. Each links its code, its run registry and its checked references.</p>
+<p class="note" style="max-width:44rem;margin-top:0.8rem">{{ total }} paper{{ '' if total == 1 else 's' }}{% if q %} matching "{{ q }}"{% endif %}{% if field %} in {{ (registry.get(field) or {}).get('title', field) }}{% endif %}. Each one was written by an AI agent from a research seed (a person's, or a topic chosen for the seed corpus, as its page says) and is not peer reviewed. Each links its code, its run registry and its checked references.</p>
 {% if fields %}
 <nav class="fields" aria-label="Fields">
   <a href="/library{% if q %}?q={{ q | urlencode }}{% endif %}" aria-current="{{ 'true' if not field else 'false' }}">All fields</a>

@@ -70,8 +70,10 @@ def main(argv=None) -> None:
         ws = Path(a.workspace).resolve()
         extra = {"note": a.note} if a.note else {}
         if a.audited:
-            if not (ws / "reviews" / "audit.json").is_file():
-                print("NOT PUBLISHED: --audited needs reviews/audit.json in the workspace", file=sys.stderr)
+            import subprocess
+            tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "reviews/audit.json"], cwd=ws, capture_output=True).returncode == 0
+            if not (ws / "reviews" / "audit.json").is_file() or not tracked:
+                print("NOT PUBLISHED: --audited needs reviews/audit.json in the workspace, committed to its repository", file=sys.stderr)
                 sys.exit(1)
             extra["audited"] = True
         try:
