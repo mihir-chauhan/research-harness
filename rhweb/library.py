@@ -10,6 +10,7 @@ from __future__ import annotations
 import gzip
 import html
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -134,6 +135,7 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
            "license": LICENSE, "repo_url": repo_url, "commit_sha": commit_sha or head_sha(ws), "metrics": results_summary(ws),
            "citations": cit.get("references", []), "provenance": provenance, "ai": ai, "limitations": _section(ws, "limitations"),
            "status": "published", "version": 1, "published_at": now(), "updated_at": now()}
+    row = {k: finite(v) if isinstance(v, (list, dict)) else v for k, v in row.items()}
     cols = list(row)
     db.run(f"INSERT INTO papers({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
            tuple(json.dumps(row[c]) if isinstance(row[c], (list, dict)) else row[c] for c in cols))
@@ -155,7 +157,7 @@ def public_record(p: dict, base: str) -> dict:
         "links": {"html": u, "pdf": f"{u}/pdf", "text": f"{u}.txt", "json": f"{u}.json", "bibtex": f"{u}.bib",
                   "source": f"{u}/source.tar.gz"},
         "repository": {"url": p["repo_url"], "commit": p["commit_sha"]},
-        "results": p["metrics"] or [], "references": p["citations"] or [], "provenance": p["provenance"] or {},
+        "results": finite(p["metrics"] or []), "references": p["citations"] or [], "provenance": finite(p["provenance"] or {}),
         "limitations": p["limitations"] or "",
         "cite_as": cite_as(p, base),
     }
@@ -192,6 +194,17 @@ def jsonld(p: dict, base: str) -> dict:
             **({"codeRepository": p["repo_url"]} if p.get("repo_url") else {}),
             "creativeWorkStatus": "AI-generated, not peer reviewed",
             "citation": [{"@type": "ScholarlyArticle", "name": r.get("title"), "url": r.get("url")} for r in (p["citations"] or []) if r.get("url")]}
+
+
+def finite(obj):
+    """The same structure with NaN and infinity replaced by None, so it is valid JSON everywhere it is served."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: finite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [finite(v) for v in obj]
+    return obj
 
 
 def is_listed(paper: dict, settings) -> bool:

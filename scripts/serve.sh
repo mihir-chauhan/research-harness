@@ -22,6 +22,7 @@ start_tunnel() {
     : >"$RUN/tunnel.log"
     nohup cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$RH_PORT" >>"$RUN/tunnel.log" 2>&1 &
     echo $! >"$RUN/tunnel.pid"
+    echo "$RH_PORT" >"$RUN/tunnel.port"       # which port this tunnel exposes
     for _ in $(seq 1 45); do [ -n "$(tunnel_url)" ] && break; sleep 1; done
   fi
 }
@@ -32,8 +33,12 @@ start() {
   # Before anything else, and above all before a public tunnel is pointed at the port: if our server is
   # not running, nobody else may be answering there.
   if ! alive "$RUN/server.pid" && port_busy; then
+    # a tunnel of ours left over from an earlier run would now be serving that other process: take it down
+    if alive "$RUN/tunnel.pid" && [ "$(cat "$RUN/tunnel.port" 2>/dev/null)" = "$RH_PORT" ]; then stop_one tunnel; fi
     echo "port $RH_PORT is already in use by another process; not starting (set RH_PORT to a free port)"; exit 1
   fi
+  # a tunnel that points at another port than the one we are about to serve is of no use: replace it
+  if alive "$RUN/tunnel.pid" && [ "$(cat "$RUN/tunnel.port" 2>/dev/null || echo "$RH_PORT")" != "$RH_PORT" ]; then stop_one tunnel; fi
   before_url="$(tunnel_url)"
   start_tunnel                    # before the server, so the server can be told its public address
   if [ "${RH_TUNNEL:-1}" = "1" ] && [ -n "$before_url" ] && [ "$before_url" != "$(tunnel_url)" ] && alive "$RUN/server.pid"; then

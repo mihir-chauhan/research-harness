@@ -692,3 +692,99 @@ def test_build_timeout_stops_the_engine_too(tmp_path, monkeypatch):
 
 def test_tilde_like_symbols_survive_as_text():
     assert "∼10" in library.detex("about $\\sim$10 runs") .replace("∼ 10", "∼10")
+
+
+# --------------------------------------------------------------------------- after the merge: found on the live library
+@needs_tex
+def test_a_metric_that_is_not_a_number_does_not_break_the_library(client, settings):
+    """Three seed papers logged NaN for a metric a run could not compute; the papers API answered 500."""
+    sign_in(client)
+    pid = start_to_approval(client)
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
+    ws = next((settings.workspaces_dir / "tester").iterdir())
+    runs = ws / "results" / "runs.jsonl"
+    rows = [json.loads(l) for l in runs.read_text().splitlines() if l.strip()]
+    for r in rows:
+        if r.get("group") == "main":
+            r["metrics"]["diverged_metric"] = float("nan") if r["name"] == "GD" else float("inf")
+    runs.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    summary = pipeline.results_summary(ws)
+    bad = [m for m in summary if m["metric"] == "diverged_metric"]
+    assert bad and all(m["mean"] is None for m in bad)
+    json.dumps(summary, allow_nan=False)                                     # strict JSON
+    r = client.post(f"/api/projects/{pid}/publish", json={})
+    assert r.status_code == 200, r.text
+    paper_id = r.json()["paper_id"]
+    assert client.get("/api/v1/papers").status_code == 200
+    rec = client.get(f"/papers/{paper_id}.json")
+    assert rec.status_code == 200 and any(m["metric"] == "diverged_metric" and m["mean"] is None for m in rec.json()["results"])
+    page = client.get(f"/papers/{paper_id}")
+    assert page.status_code == 200 and "n/a" in page.text
+    assert client.get(f"/api/projects/{pid}").status_code == 200
+
+
+def test_finite_replaces_only_non_finite_numbers():
+    src = {"a": float("nan"), "b": [1.5, float("inf"), {"c": -float("inf"), "d": "nan", "e": 0}], "f": None}
+    assert library.finite(src) == {"a": None, "b": [1.5, None, {"c": None, "d": "nan", "e": 0}], "f": None}
+    old = {"id": "lib-2610-00001", "title": "T", "abstract": "A", "authors": [], "field": "", "subfield": "", "keywords": [], "published_at": "2026",
+           "updated_at": "2026", "version": 1, "status": "published", "license": "x", "venue": "v", "ai": {}, "repo_url": None, "commit_sha": None,
+           "metrics": [{"mean": float("nan")}], "citations": [], "provenance": {"x": float("inf")}, "limitations": ""}
+    json.dumps(library.public_record(old, "http://x"), allow_nan=False)      # a record stored before this fix is still served as valid JSON
+
+
+def test_a_leftover_tunnel_is_not_left_serving_someone_elses_port(tmp_path):
+    """Our server died, its tunnel lived, another program took the port: `start` must refuse AND close that tunnel;
+    a start on a free port then opens a new tunnel to the new port."""
+    import http.server
+    import socket
+    import threading as th
+    root = Path(pipeline.__file__).resolve().parent.parent
+
+    def free_port():
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    port, port2 = free_port(), free_port()
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    stub = home / ".local" / "bin" / "cloudflared"
+    stub.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/tunnel-args\necho https://stub-tunnel-abc.trycloudflare.com\n'
+                    "trap 'kill $c 2>/dev/null; exit 0' TERM INT\nsleep 120 &\nc=$!\nwait\n")
+    stub.chmod(0o755)
+    data = tmp_path / "data"
+    (data / "run").mkdir(parents=True)
+    (data / "platform.env").write_text("RH_AGENT=mock\n")
+    env = {**os.environ, "HOME": str(home), "RH_DATA_DIR": str(data), "RH_TUNNEL": "1"}
+    serve = ["bash", str(root / "scripts" / "serve.sh")]
+    # the leftover: a live "tunnel" of ours recorded for `port` (the stub, started the way the script starts it), no server
+    out = subprocess.run(["/bin/sh", "-c", f"nohup {stub} tunnel --url http://127.0.0.1:{port} >/dev/null 2>&1 & echo $!"],
+                         capture_output=True, text=True, check=True)       # detached, like the script's own tunnel (not our child)
+    old = int(out.stdout.strip())
+    (data / "run" / "tunnel.pid").write_text(str(old))
+    (data / "run" / "tunnel.port").write_text(str(port))
+    (data / "run" / "tunnel.log").write_text("https://stub-tunnel-abc.trycloudflare.com\n")
+
+    class OK(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    other = http.server.HTTPServer(("127.0.0.1", port), OK)
+    th.Thread(target=other.serve_forever, daemon=True).start()
+    try:
+        r = subprocess.run(serve + ["start"], capture_output=True, text=True, timeout=120, env={**env, "RH_PORT": str(port)})
+        assert r.returncode == 1 and "already in use" in r.stdout, r.stdout + r.stderr
+        assert not alive(old), "the leftover tunnel still serves the other program's port"
+        r = subprocess.run(serve + ["start"], capture_output=True, text=True, timeout=180, env={**env, "RH_PORT": str(port2)})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (tmp_path / "tunnel-args").read_text().strip().splitlines()[-1].endswith(f"http://127.0.0.1:{port2}")
+        assert (data / "run" / "tunnel.port").read_text().strip() == str(port2)
+    finally:
+        other.shutdown()
+        subprocess.run(serve + ["stop"], capture_output=True, text=True, timeout=120, env={**env, "RH_PORT": str(port2)})
+        if alive(old):
+            os.kill(old, 15)
