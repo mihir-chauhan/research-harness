@@ -7,8 +7,9 @@ area chair writes the meta-review and may make the outcome stricter than the rul
 lenient (`combine`).
 
   round 1:        reviews -> meta-review -> accept | revise | reject
-  revise:         a human reads the reviews and writes the direction; the author agent carries out
-                  that direction and nothing else (prompts/rebuttal_author.md), then resubmits
+  not accepted:   round 1 is never the end. A person reads the reviews and writes the direction (or
+                  withdraws); the author agent carries out that direction and nothing else
+                  (prompts/rebuttal_author.md), then resubmits
   final round:    reviews (with the previous reviews, the direction, the response letter) -> accept | reject
 
 Pure Python: no web framework and no database. Reviewer backends live in rhweb/agent/reviewers.py
@@ -429,14 +430,19 @@ def _mean(xs: list[float]) -> float:
 
 
 def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settings=None, chair_recommendation: str | None = None,
-           round: int | None = None) -> dict:
+           round: int | None = None, traced: int = 0) -> dict:
     """The decision of a review round.
 
     Accept needs all of: mean overall >= the acceptance threshold; every criterion's panel mean >= the
-    criterion floor and soundness >= the soundness floor; no reviewer's number check failed; the
-    platform's own integrity check passed (`integrity_ok`); at least `min_reviews` reviews.
+    criterion floor and soundness >= the soundness floor; no reviewer's number check failed; when the
+    paper reports numbers (`traced` > 0, the count from the platform's integrity report), every
+    reviewer actually compared some of them with the logs (`number_check.checked` > 0); the platform's
+    own integrity check passed (`integrity_ok`); at least `min_reviews` reviews.
     Otherwise: in the final round, reject; before it, revise when the mean overall reaches the revise
-    floor, else reject. The area chair's recommendation can only make this stricter (`combine`)."""
+    floor, else reject. The area chair's recommendation can only make this stricter (`combine`).
+
+    `final` says whether the paper's review ends here: an accept always does; revise and reject do
+    only in the final round (before it, the paper waits for a person's direction or a withdrawal)."""
     st = review_settings(settings)
     if not reviews:
         raise ReviewError("there are no valid reviews: no decision can be made")
@@ -457,6 +463,10 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
         count = sum(len(r["number_check"]["mismatches"]) for r in failed)
         blockers.append(f"number check failed: {who} found numbers in the paper that do not match the logs"
                         + (f" ({count} listed)" if count else ""))
+    unchecked = [r for r in reviews if r not in failed and int(r["number_check"].get("checked") or 0) == 0] if traced > 0 else []
+    if unchecked:
+        blockers.append(f"number check not done: {', '.join(r['reviewer']['label'] for r in unchecked)} compared none of the paper's "
+                        f"{traced} reported numbers with the logs")
     if not integrity_ok:
         blockers.append("integrity check failed: the platform's deterministic check of the paper's numbers against "
                         "the run registry did not pass")
@@ -471,12 +481,12 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
         reasons.append("final round: a paper that does not meet every acceptance condition is rejected")
     elif mean_overall >= st.revise_floor:
         rule = "revise"
-        reasons.append(f"mean overall score {mean_overall:.2f} reaches the revise floor {st.revise_floor:g}: the paper may be "
-                       "revised and resubmitted for one more round")
+        reasons.append(f"mean overall score {mean_overall:.2f} reaches the revise floor {st.revise_floor:g}: a revision is "
+                       "requested")
     else:
         rule = "reject"
-        reasons.append(f"mean overall score {mean_overall:.2f} is below the revise floor {st.revise_floor:g}: rejected without "
-                       "a revision round")
+        reasons.append(f"mean overall score {mean_overall:.2f} is below the revise floor {st.revise_floor:g}: rejected in this "
+                       "round; the paper may be revised once, as a person directs, before the final decision")
 
     chair = clean_recommendation(chair_recommendation)
     decision = combine(rule, chair, final_round=final_round)
@@ -486,9 +496,10 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
         reasons.append(f"the area chair recommended {chair}; the chair cannot be more lenient than the rule, so the decision stays {rule}")
     return {"round": int(round if round is not None else reviews[0].get("round", 1)), "decision": decision, "rule_decision": rule,
             "chair_recommendation": chair, "mean_overall": mean_overall, "criterion_means": criterion_means,
-            "thresholds": st.thresholds(), "reasons": reasons, "final": decision != "revise", "final_round": bool(final_round),
-            "n_reviews": n, "integrity_ok": bool(integrity_ok),
-            "number_check_failed": [r["reviewer"]["label"] for r in failed]}
+            "thresholds": st.thresholds(), "reasons": reasons, "final": decision == "accept" or bool(final_round),
+            "final_round": bool(final_round), "n_reviews": n, "integrity_ok": bool(integrity_ok), "traced": int(traced),
+            "number_check_failed": [r["reviewer"]["label"] for r in failed],
+            "number_check_not_done": [r["reviewer"]["label"] for r in unchecked]}
 
 
 # ============================================================================= materials
@@ -603,13 +614,10 @@ def prepare_materials(workspace, dest, *, title: str | None = None, abstract: st
     Untracked and ignored files, the author agent's transcript, symlinks and anything that resolves
     outside the workspace are left out. The copy is made read-only; nothing a reviewer does in it can
     reach the study."""
-    ws, dest = Path(workspace).resolve(), Path(dest)
+    ws = Path(workspace).resolve()
     if not ws.is_dir():
         raise ReviewError("the study workspace does not exist")
-    if dest.exists() and any(dest.iterdir()):
-        raise ReviewError("the review copy must be made in a new, empty directory")
-    dest.mkdir(parents=True, exist_ok=True)
-    dest = dest.resolve()
+    dest = _new_dir(dest)
     if dest == ws or ws in dest.parents:
         raise ReviewError("the review copy cannot live inside the study workspace")
     tracked = _tracked(ws)
@@ -640,6 +648,60 @@ def prepare_materials(workspace, dest, *, title: str | None = None, abstract: st
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, out)
         files.append(rel)
+    return _materials(dest, files, skipped, commit=commit, title=title, abstract=abstract, field=field, integrity=integrity,
+                      venue=venue, readonly=readonly)
+
+
+def materials_from_snapshot(tarball, dest, *, commit: str | None = None, title: str | None = None, abstract: str | None = None,
+                            field: str = "", integrity: dict | None = None, venue: str = "this venue", readonly: bool = True) -> Materials:
+    """The review copy from a source snapshot (the `source.tar.gz` stored when a version was submitted:
+    exactly what was submitted, whatever happened to the workspace since). Only regular files are
+    taken; links, devices, absolute paths and paths that climb out of `dest` are left out."""
+    import tarfile
+    tarball = Path(tarball)
+    if not tarball.is_file():
+        raise ReviewError("the submitted version has no source snapshot to review")
+    dest = _new_dir(dest)
+    files, skipped = [], []
+    try:
+        with tarfile.open(tarball, "r:*") as tf:
+            for member in tf:
+                rel = member.name.lstrip("./") if member.name.startswith("./") else member.name
+                parts = Path(rel).parts
+                if not rel or Path(rel).is_absolute() or ".." in parts or parts[0] == ".git" or rel in PRIVATE:
+                    continue
+                if not member.isfile():
+                    if not member.isdir():
+                        skipped.append(f"{rel} (not a regular file)")
+                    continue
+                if member.size > MAX_FILE_BYTES:
+                    skipped.append(f"{rel} (larger than {MAX_FILE_BYTES // (1024 * 1024)} MB)")
+                    continue
+                out = dest / rel
+                if dest not in out.resolve().parents:
+                    continue
+                src = tf.extractfile(member)
+                if src is None:
+                    continue
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with out.open("wb") as f:
+                    shutil.copyfileobj(src, f)
+                files.append(rel)
+    except (tarfile.TarError, OSError) as e:
+        raise ReviewError(f"the source snapshot could not be read: {str(e)[:200]}") from e
+    return _materials(dest, files, skipped, commit=commit, title=title, abstract=abstract, field=field, integrity=integrity,
+                      venue=venue, readonly=readonly)
+
+
+def _new_dir(dest) -> Path:
+    dest = Path(dest)
+    if dest.exists() and any(dest.iterdir()):
+        raise ReviewError("the review copy must be made in a new, empty directory")
+    dest.mkdir(parents=True, exist_ok=True)
+    return dest.resolve()
+
+
+def _materials(dest: Path, files: list[str], skipped: list[str], *, commit, title, abstract, field, integrity, venue, readonly) -> Materials:
     m = Materials(root=dest, field=field, venue=venue, commit=commit, files=sorted(files), skipped=skipped)
     m.title = title if title is not None else _detex(m.read("paper/sections/title.tex"))
     m.abstract = abstract if abstract is not None else _detex(m.read("paper/sections/abstract.tex"))
@@ -735,9 +797,12 @@ def rubric_text() -> str:
 def rule_text(st: ReviewSettings) -> str:
     return (f"A paper is accepted only if all of these hold: the mean of the panel's overall scores is at least {st.accept_threshold:g}; "
             f"the panel mean of every criterion is at least {st.criterion_floor:g}, and of soundness at least {st.floor('soundness'):g}; "
-            f"no reviewer's number check failed; the platform's own integrity check passed; at least {st.min_reviews} reviews were "
-            f"returned. Otherwise, before the final round, a mean overall of at least {st.revise_floor:g} gives a revision round and "
-            f"less than that a rejection; in the final round the paper is rejected.")
+            f"no reviewer's number check failed, and every reviewer actually compared the paper's numbers with the logs (a review "
+            f"that checked none, when the paper reports numbers, blocks acceptance); the platform's own integrity check passed; at "
+            f"least {st.min_reviews} reviews were returned. Otherwise, before the final round, the outcome is 'revise' when the mean "
+            f"overall is at least {st.revise_floor:g} and 'reject' below that; either way the paper gets one revision, carried out "
+            f"as a person directs, and then the final round. In the final round a paper that does not meet every condition is "
+            f"rejected.")
 
 
 def integrity_text(integrity: dict | None) -> str:
@@ -747,10 +812,29 @@ def integrity_text(integrity: dict | None) -> str:
     lines = [f"The platform's deterministic check of the paper's numbers against the run registry: {'passed' if ok else 'FAILED'}."]
     if integrity.get("summary"):
         lines.append(_text(integrity["summary"], 2000))
-    for key in ("mismatches", "unsupported_numbers", "reasons", "fails"):
+    if integrity.get("traced") is not None:
+        lines.append(f"Numbers in the paper traced to a logged run: {integrity.get('traced')}.")
+    if integrity.get("note"):
+        lines.append(_text(integrity["note"], 600))
+    rerun = [r for r in integrity.get("reexecuted") or [] if isinstance(r, dict)]
+    if rerun:
+        bad = [r for r in rerun if not r.get("match")]
+        lines.append(f"Runs executed again by the platform: {len(rerun)}, of which {len(bad)} did not reproduce the logged value"
+                     + (": " + clip(json.dumps(bad, ensure_ascii=False), 3000) if bad else "."))
+    for key, label in (("untraced", "numbers in the paper that no logged run supports"), ("run_problems", "problems in the run registry"),
+                       ("hand_logged", "runs logged by hand, not produced by a recorded command"), ("mismatches", "mismatches"),
+                       ("unsupported_numbers", "unsupported numbers"), ("reasons", "reasons"), ("fails", "failures")):
         if integrity.get(key):
-            lines.append(f"{key.replace('_', ' ')}: " + clip(json.dumps(integrity[key], ensure_ascii=False), 3000))
+            lines.append(f"{label}: " + clip(json.dumps(integrity[key], ensure_ascii=False), 3000))
     return "\n".join(lines)
+
+
+def integrity_traced(integrity) -> int:
+    """How many numbers of the paper the platform traced to logged runs (0 when it has no report)."""
+    try:
+        return max(0, int((integrity or {}).get("traced") or 0)) if isinstance(integrity, dict) else 0
+    except (TypeError, ValueError):
+        return 0
 
 
 def integrity_passed(integrity) -> bool:
@@ -790,8 +874,6 @@ def render_meta_md(meta: dict | None, decision: dict | None = None, heading: str
                   f"Recommendation: {meta['recommendation']}.", "", meta["text"]]
         if meta.get("required_changes"):
             lines += ["", "Required changes:"] + [f"- {x}" for x in meta["required_changes"]]
-    elif meta and meta.get("error"):
-        lines += [f"{heading} Meta-review", f"No meta-review was written: {meta['error']}"]
     if decision:
         lines += ["", f"{heading} Decision of round {decision['round']}: {decision['decision']}",
                   f"Mean overall {decision['mean_overall']:.2f}. Criterion means: "
@@ -812,10 +894,10 @@ def round_context(round: int, final_round: bool, previous: dict | None, reviewer
     """What a reviewer or the chair is told about where the paper stands in the process."""
     last = ("This is the final round: the outcome is accept or reject, and your recommendation must be one of those two."
             if final_round else
-            "A revision round may follow this one: recommend accept, revise or reject.")
+            "One revision round may follow this one, and then the final decision: recommend accept, revise or reject.")
     if not previous:
         return f"This is review round {round}, the first review of this paper. {last}"
-    lines = [f"This is review round {round}: the paper was reviewed before and has been revised. {last}", "",
+    lines = [f"This is review round {round}: the paper was reviewed before, was not accepted, and has been revised. {last}", "",
              "After the previous round a person (the owner of the study) read the reviews and wrote a direction for the revision. "
              "The author agent was permitted to do only what that direction says: it does not choose its own rebuttal strategy. "
              "Below are the previous round's reviews and meta-review, the person's direction, and the author's response letter.", "",
@@ -889,24 +971,23 @@ def _failure(reviewer_ident: dict, err: Exception) -> dict:
     return {"reviewer": reviewer_ident, "error": f"{type(err).__name__}: {str(err)[:600]}"}
 
 
+CHAIR_ATTEMPTS = 3
+
+
 def run_chair(chair, materials: Materials, reviews: list[dict], rule_preview: dict, *, round: int, previous: dict | None = None) -> dict:
-    """The area chair's meta-review, normalised. A malformed reply is asked for once more. If the chair
-    cannot produce one, the round still stands on the rule: the returned record says so (`error`,
-    recommendation None) and is published as such."""
+    """The area chair's meta-review, normalised. The chair is required: it is asked up to three times
+    (whatever the failure: an unusable reply, a process error, the time limit), and if there still is
+    no meta-review this raises `ReviewError`: the round has no decision and can be run again."""
     if chair is None:
-        return {"chair": None, "round": int(round), "recommendation": None, "text": "", "reasons": [], "required_changes": [],
-                "error": "no area chair is available on this host", "created": now_iso()}
-    ident, last = reviewer_identity(chair), None
-    for _attempt in (1, 2):
+        raise ReviewError("no area chair is available on this host: the round cannot be decided")
+    last: Exception | None = None
+    for _attempt in range(CHAIR_ATTEMPTS):
         try:
             return normalize_meta_review(chair.meta_review(materials, reviews, rule_preview, previous=previous), chair, round)
-        except MalformedReview as e:
+        except Exception as e:
             last = e
-        except Exception as e:          # the backend failed (process error, time limit): asking again will not help
-            last = e
-            break
-    return {"chair": ident, "round": int(round), "recommendation": None, "text": "", "reasons": [], "required_changes": [],
-            "error": f"{type(last).__name__}: {str(last)[:600]}", "created": now_iso()}
+    raise ReviewError(f"the area chair ({reviewer_identity(chair)['label']}) did not return a meta-review in {CHAIR_ATTEMPTS} attempts: "
+                      f"{type(last).__name__}: {str(last)[:400]}")
 
 
 def run_round(materials: Materials, panel: list, chair, *, round: int, final_round: bool, integrity, previous: dict | None = None,
@@ -915,13 +996,16 @@ def run_round(materials: Materials, panel: list, chair, *, round: int, final_rou
     none sees another's review of this round), then the area chair writes the meta-review, then
     `decide` applies the rule.
 
-    `integrity` is the platform's deterministic number check: a bool, or a dict with `ok`.
+    `integrity` is the platform's deterministic number check: a bool, or its report (a dict with `ok`
+    and `traced`, the number of values in the paper traced to logged runs).
     `previous`, required from round 2 on: {"reviews", "meta_review", "decision", "direction", "response"},
     the previous round's record, the direction a person wrote, and the author's response letter.
 
     A reviewer that fails (process error, time limit, unusable reply after one retry) is listed in
     `failed_reviewers` and the round goes on; with fewer than `min_reviews` valid reviews the round
-    raises `ReviewError`. Returns {"reviews", "failed_reviewers", "meta_review", "decision"}."""
+    raises `ReviewError`, and so does a chair that returns no meta-review in three attempts: nothing
+    is decided and the round can be run again.
+    Returns {"reviews", "failed_reviewers", "meta_review", "decision"}."""
     st = review_settings(settings)
     say = emit or (lambda kind, message: None)
     if round > 1 and not previous:
@@ -929,7 +1013,9 @@ def run_round(materials: Materials, panel: list, chair, *, round: int, final_rou
     if len(panel) < st.min_reviews:
         raise ReviewError(f"the panel has {len(panel)} reviewer{'s' if len(panel) != 1 else ''}; the venue requires at least "
                           f"{st.min_reviews} reviews")
-    integrity_ok = integrity_passed(integrity)
+    if chair is None:
+        raise ReviewError("no area chair is available on this host: the round cannot be decided")
+    integrity_ok, traced = integrity_passed(integrity), integrity_traced(integrity)
     idents = [reviewer_identity(r) for r in panel]
 
     def one(slot: int):
@@ -975,12 +1061,9 @@ def run_round(materials: Materials, panel: list, chair, *, round: int, final_rou
         raise ReviewError(f"only {len(reviews)} of {len(panel)} reviewers returned a valid review; the venue requires at least "
                           f"{st.min_reviews}: " + "; ".join(f"{f['reviewer']['label']}: {f['error'][:160]}" for f in failed))
 
-    preview = decide(reviews, final_round=final_round, integrity_ok=integrity_ok, settings=st, round=round)
+    preview = decide(reviews, final_round=final_round, integrity_ok=integrity_ok, settings=st, round=round, traced=traced)
     meta = run_chair(chair, materials, reviews, preview, round=round, previous=previous)
-    decision = decide(reviews, final_round=final_round, integrity_ok=integrity_ok, settings=st, round=round,
-                      chair_recommendation=meta.get("recommendation"))
-    if meta.get("error"):
-        decision["reasons"].append("the area chair did not return a meta-review; the decision is the rule's outcome")
-        say("error", f"The area chair did not return a meta-review: {meta['error'][:200]}")
+    decision = decide(reviews, final_round=final_round, integrity_ok=integrity_ok, settings=st, round=round, traced=traced,
+                      chair_recommendation=meta["recommendation"])
     say("decision", f"Round {round}: {decision['decision']} (mean overall {decision['mean_overall']:.2f})")
     return {"reviews": reviews, "failed_reviewers": failed, "meta_review": meta, "decision": decision}

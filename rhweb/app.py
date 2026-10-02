@@ -21,7 +21,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, github, library
+from . import billing, github, library, venue
 from . import ontology
 from .agent.backends import make_backend
 from .config import Settings, load_settings
@@ -76,6 +76,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                        https_only=s.cookie_secure, max_age=60 * 60 * 24 * 30)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=str(HERE / "templates"))
+    tpl.env.filters["status_label"] = library.status_label
     app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
 
     # ------------------------------------------------------------------ helpers
@@ -382,6 +383,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                "events": db.events(p["id"], after)}
         if p["brief"]:
             out["estimate"] = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
+        paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
+        if paper:
+            out["review"] = review_state(p, paper)
         if p["checks"]:
             c = p["checks"]
             out["checks"] = {k: c.get(k) for k in ("passed", "pdf", "pages", "runs_ok", "runs_failed", "systems", "seeds", "reasons",
@@ -397,6 +401,26 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             figs = ws / "results" / "figures"
             out["figures"] = sorted(f.name for f in figs.glob("*.png"))[:8] if figs.exists() else []
         return out
+
+    def review_state(p: dict, paper: dict) -> dict:
+        """Where the study's paper stands at the venue, for the study page: status, the latest decision and a
+        short view of each review (the full record is the public page), and whether the owner must act."""
+        d = library.latest_decision(paper) or {}
+        this = next((r for r in venue.rounds(db, paper) if r["round"] == d.get("round")), None) or {}
+        waiting = paper["status"] in library.WAITING and p["status"] not in ("queued", "running")
+        idle = paper["status"] == "submitted" and not library.pending(paper)
+        return {"status": paper["status"], "label": library.status_label(paper), "round": paper["round"] or 1, "version": paper["version"],
+                "score": paper["score"], "in_progress": library.pending(paper), "max_rounds": s.max_rounds,
+                "waiting_for_direction": waiting, "can_start_review": idle,
+                "error": p["error"] if (idle or waiting) else None,
+                "decision": {k: d.get(k) for k in ("round", "decision", "rule_decision", "chair_recommendation", "mean_overall",
+                                                   "criterion_means", "thresholds", "reasons", "n_reviews", "final")} if d else None,
+                "reviews": [{"label": r["reviewer"]["label"], "overall": r["overall"], "recommendation": r["recommendation"],
+                             "number_check": r["number_check"]["status"], "required_changes": r["required_changes"][:8]}
+                            for r in this.get("reviews") or []],
+                "meta_review": {"label": this["meta_review"]["chair"]["label"], "recommendation": this["meta_review"]["recommendation"],
+                                "text": this["meta_review"]["text"][:4000]} if this.get("meta_review") else None,
+                "direction_limits": {"min": venue.DIRECTION_MIN, "max": venue.DIRECTION_MAX}}
 
     @app.get("/api/projects/{pid}")
     def api_project(request: Request, pid: str, after: int = 0):
@@ -470,8 +494,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         u, p = own_project(request, pid)
         if not can_run(u):
             raise HTTPException(403, "Compute is invite-only during the preview.")
-        if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"]:
-            raise HTTPException(409, "This project cannot be started now.")
+        if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"] or p["paper_id"]:
+            raise HTTPException(409, "This project cannot be started now.")     # a submitted study changes only through a revision
         try:
             runner.start(pid)
         except billing.InsufficientCredits as e:
@@ -487,6 +511,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.post("/api/projects/{pid}/publish")
     async def api_publish(request: Request, pid: str):
+        """Submit the finished study to the venue: the publish gate, then the paper is public with status
+        `submitted` and its first review round starts in the background."""
         body = await json_body(request)
         u, _ = own_project(request, pid)
 
@@ -504,6 +530,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 except library.PublishError as e:
                     raise HTTPException(422, str(e))
                 db.update_project(pid, paper_id=paper["id"])
+                try:
+                    runner.start_review(paper["id"])        # round 1, in the background
+                except venue.VenueError as e:
+                    db.event(pid, "error", f"the review round could not be started: {str(e)[:300]}", "publish")
             pushed = True
             if p["repo_full_name"]:             # the published commit must exist in the study repository
                 try:
@@ -530,11 +560,63 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 except github.GitHubError as e:
                     db.event(pid, "log", f"could not make the repository public: {str(e)[:200]}", "publish")
             db.update_project(pid, repo_private=0 if made_public else 1)
-            db.event(pid, "phase", f"Published as {paper['id']}", "publish")
+            db.event(pid, "phase", f"Submitted to the venue as {paper['id']}; the paper and its reviews are public", "publish")
             return {"ok": True, "paper_id": paper["id"], "repo_public": made_public, "repo_note": repo_note,
-                    "listed": library.is_listed(paper, s)}
+                    "listed": library.is_listed(paper, s), "status": "submitted"}
 
         return await run_in_threadpool(publish)
+
+    def owned_paper(p: dict) -> dict:
+        paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
+        if not paper:
+            raise HTTPException(409, "This study has not been submitted.")
+        return paper
+
+    @app.post("/api/projects/{pid}/direction")
+    async def api_direction(request: Request, pid: str):
+        """The owner's direction for the revision, after a round that did not accept the paper. The text is
+        what a person typed: the server stores it as written, publishes it under their name and hands it to
+        the author agent, which may do nothing else. There is no default and no generated direction."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        owned_paper(p)
+        if not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview.")
+        try:
+            await run_in_threadpool(runner.start_revision, pid, u, body.get("direction"))
+        except venue.VenueError as e:
+            raise HTTPException(e.code, str(e))
+        except billing.InsufficientCredits as e:
+            raise HTTPException(402, f"The revision needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
+        return {"ok": True, "status": "revising"}
+
+    @app.post("/api/projects/{pid}/withdraw")
+    async def api_withdraw(request: Request, pid: str):
+        await json_body(request)
+        u, p = own_project(request, pid)
+        paper = owned_paper(p)
+        if p["status"] in ("queued", "running"):
+            raise HTTPException(409, "The revision is running. Stop it first.")
+        try:
+            venue.withdraw(db, s, paper, u)
+        except venue.VenueError as e:
+            raise HTTPException(e.code, str(e))
+        db.update_project(pid, status="done", error=None)
+        db.event(pid, "phase", "Paper withdrawn by its owner", "publish")
+        return {"ok": True, "status": "withdrawn"}
+
+    @app.post("/api/projects/{pid}/review")
+    async def api_review_again(request: Request, pid: str):
+        """Start the paper's current review round when none is running: after a round that could not be
+        completed (a reviewer or the area chair failed), or after a restart between a revision and its round."""
+        await json_body(request)
+        u, p = own_project(request, pid)
+        paper = owned_paper(p)
+        try:
+            runner.start_review(paper["id"])
+        except venue.VenueError as e:
+            raise HTTPException(e.code, str(e))
+        return {"ok": True, "status": "submitted"}
 
     @app.get("/p/{pid}/paper.pdf")
     def project_pdf(request: Request, pid: str):
@@ -572,12 +654,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     # ------------------------------------------------------------------ library (human pages)
     @app.get("/library", response_class=HTMLResponse)
-    def library_page(request: Request, q: str = "", field: str = "", page_n: int = 1):
+    def library_page(request: Request, q: str = "", field: str = "", status: str = "", page_n: int = 1):
         per = 25
         page_n = max(1, page_n)
-        rows, total = library.list_papers(db, s, q=q[:200], field=field[:60], limit=per, offset=(page_n - 1) * per)
-        return page(request, "library.html", papers=rows, total=total, q=q, field=field, fields=library.fields_with_counts(db, s),
-                    page_n=page_n, pages=max(1, -(-total // per)), registry=knowledge.load_all())
+        status = status if status in library.STATUS_FILTERS else ""
+        rows, total = library.list_papers(db, s, q=q[:200], field=field[:60], status=status, limit=per, offset=(page_n - 1) * per)
+        return page(request, "library.html", papers=rows, total=total, q=q, field=field, status=status,
+                    fields=library.fields_with_counts(db, s, status), page_n=page_n, pages=max(1, -(-total // per)),
+                    registry=knowledge.load_all())
 
     def paper_or_404(pid: str) -> dict:
         p = library.get_paper(db, s, pid)
@@ -585,9 +669,51 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(404, "No such paper.")
         return p
 
+    def full_record(p: dict, request: Request) -> dict:
+        """The paper's record with its whole review: every round, review, decision, direction and response."""
+        return library.public_record(p, base_url(request), venue.rounds(db, p))
+
     @app.get("/papers/{pid}.json")
     def paper_json(request: Request, pid: str):
-        return JSONResponse(library.public_record(paper_or_404(pid), base_url(request)), headers={"Access-Control-Allow-Origin": "*"})
+        return JSONResponse(full_record(paper_or_404(pid), request), headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.get("/papers/{pid}/reviews.json")
+    def paper_reviews(request: Request, pid: str):
+        return JSONResponse(venue.record(db, paper_or_404(pid), base_url(request)), headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.get("/papers/{pid}/trace.json")
+    def paper_trace(pid: str):
+        p = paper_or_404(pid)
+        f = library.paper_file(s, p["id"], "number_trace.json")
+        if not f:
+            raise HTTPException(404, "This paper has no number trace.")
+        return FileResponse(f, media_type="application/json", headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.get("/papers/{pid}/integrity.json")
+    def paper_integrity(pid: str):
+        p = paper_or_404(pid)
+        f = library.paper_file(s, p["id"], "integrity_report.json")
+        if not f:
+            raise HTTPException(404, "This paper has no integrity report.")
+        return FileResponse(f, media_type="application/json", headers={"Access-Control-Allow-Origin": "*"})
+
+    VERSION_FILES = {"pdf": ("paper.pdf", "application/pdf"), "paper.txt": ("paper.txt", "text/plain; charset=utf-8"),
+                     "source.tar.gz": ("source.tar.gz", "application/gzip"), "trace.json": ("number_trace.json", "application/json"),
+                     "integrity.json": ("integrity_report.json", "application/json")}
+
+    @app.get("/papers/{pid}/v{version}/{name}")
+    def paper_version_file(pid: str, version: int, name: str):
+        """A file of one version of the paper: every version that was reviewed stays retrievable."""
+        p = paper_or_404(pid)
+        if name not in VERSION_FILES:
+            raise HTTPException(404, "No such file.")
+        stored, media = VERSION_FILES[name]
+        f = library.paper_file(s, p["id"], stored, version=version, current=int(p["version"]))
+        if not f:
+            raise HTTPException(404, "No such version of this paper.")
+        if name == "pdf":
+            return FileResponse(f, media_type=media, filename=f"{pid}v{version}.pdf", content_disposition_type="inline")
+        return FileResponse(f, media_type=media, headers={"Access-Control-Allow-Origin": "*"})
 
     @app.get("/papers/{pid}.bib")
     def paper_bib(request: Request, pid: str):
@@ -621,16 +747,24 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def paper_page(request: Request, pid: str):
         p = paper_or_404(pid)
         b = base_url(request)
+        review = venue.record(db, p, b)
         return page(request, "paper.html", p=p, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
-                    bibtex=library.bibtex(p, b, s.brand), field_title=(knowledge.load_all().get(p["field"]) or {}).get("title", p["field"]))
+                    bibtex=library.bibtex(p, b, s.brand), field_title=(knowledge.load_all().get(p["field"]) or {}).get("title", p["field"]),
+                    review=review, criteria=venue.rv.CRITERIA,
+                    has_trace=bool(library.paper_file(s, p["id"], "number_trace.json")),
+                    has_integrity=bool(library.paper_file(s, p["id"], "integrity_report.json")))
 
     # ------------------------------------------------------------------ public API (read-only, CORS open)
     cors = {"Access-Control-Allow-Origin": "*"}
 
-    @app.get("/api/v1/papers", tags=["library"], summary="List and search published papers")
-    def api_papers(request: Request, q: str = "", field: str = "", limit: int = 25, offset: int = 0):
+    @app.get("/api/v1/papers", tags=["library"], summary="List and search papers (every status is public; `status` filters)")
+    def api_papers(request: Request, q: str = "", field: str = "", status: str = "", limit: int = 25, offset: int = 0):
+        """`status`: empty lists everything except rejected and withdrawn papers; `accepted`, `under_review`, `all`,
+        or one exact status (submitted, revise, rejected, revising, accepted, rejected_final, withdrawn)."""
         limit, offset = max(1, min(limit, 100)), max(0, offset)
-        rows, total = library.list_papers(db, s, q=q[:200], field=field[:60], limit=limit, offset=offset)
+        if status and status not in library.STATUS_FILTERS:
+            raise HTTPException(400, "Unknown status. Use accepted, under_review, all, or one of: " + ", ".join(library.STATUSES))
+        rows, total = library.list_papers(db, s, q=q[:200], field=field[:60], status=status, limit=limit, offset=offset)
         b = base_url(request)
         return JSONResponse({"total": total, "limit": limit, "offset": offset, "results": [library.public_record(p, b) for p in rows]}, headers=cors)
 
@@ -642,9 +776,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             {"id": p["id"], "title": p["title"], "abstract": p["abstract"], "authors": p["authors"], "published_at": p["published_at"],
              "url": f"{b}/papers/{p['id']}", "repo_url": p["repo_url"], "field": p["field"]} for p in rows]}, headers=cors)
 
-    @app.get("/api/v1/papers/{pid}", tags=["library"], summary="One paper: abstract, results, verified references, repository, provenance")
+    @app.get("/api/v1/papers/{pid}", tags=["library"], summary="One paper: abstract, results, verified references, repository, provenance, and its whole review record")
     def api_paper(request: Request, pid: str):
-        return JSONResponse(library.public_record(paper_or_404(pid), base_url(request)), headers=cors)
+        return JSONResponse(full_record(paper_or_404(pid), request), headers=cors)
 
     @app.get("/api/v1/fields", tags=["library"], summary="Fields with paper counts")
     def api_fields():

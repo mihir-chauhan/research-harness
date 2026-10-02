@@ -129,13 +129,97 @@
     return sec;
   }
 
+  // ---- rv: the paper at the venue (self-contained block: its own render functions, classes prefixed rv-) ----
+  // What the server tells us is rendered as text nodes only (h() never parses HTML).
+  function rvDecision(rv) {
+    const d = rv.decision;
+    if (!d) return null;
+    const word = {accept: 'accepted', revise: 'revision requested', reject: 'rejected'}[d.decision] || d.decision;
+    return h('div', {class: 'rv-decision rv-' + d.decision},
+      h('p', {class: 'rv-outcome'}, `Round ${d.round}: ${word}`),
+      h('p', {}, `Mean overall score ${Number(d.mean_overall).toFixed(2)} of 10 from ${d.n_reviews} reviews; ${d.thresholds.accept} is needed to accept.`),
+      h('ul', {class: 'rv-reasons'}, (d.reasons || []).map(x => h('li', {}, x))));
+  }
+
+  function rvReviews(rv) {
+    const kids = (rv.reviews || []).map((r, i) => h('li', {},
+      h('strong', {}, `Reviewer ${i + 1}: ${r.label}. `), `Overall ${r.overall} of 10, ${r.recommendation}; number check ${r.number_check}.`,
+      (r.required_changes || []).length ? h('ul', {}, r.required_changes.map(x => h('li', {class: 'rv-text'}, x))) : null));
+    if (rv.meta_review) kids.push(h('li', {}, h('strong', {}, `Area chair (${rv.meta_review.label}): ${rv.meta_review.recommendation}. `),
+      h('span', {class: 'rv-text'}, rv.meta_review.text)));
+    return kids.length ? h('ul', {class: 'rv-list'}, kids) : null;
+  }
+
+  function rvDirectionForm(s) {
+    const rv = s.review, lim = rv.direction_limits;
+    const area = h('textarea', {class: 'plain', id: 'rv-direction', rows: 8, maxlength: lim.max, 'aria-describedby': 'rv-direction-help'});
+    const count = h('span', {class: 'rv-count'}, `0 of ${lim.max} characters`);
+    const e = s.estimate || {total: s.est_credits};
+    const send = h('button', {class: 'btn', type: 'button', disabled: true, onclick: async () => {
+      const text = area.value.trim();
+      if (text.length < lim.min) return;
+      if (!confirm('Send this direction? The author will carry it out and the paper will be reviewed one last time.')) return;
+      send.disabled = true;
+      const r = await post('/direction', {direction: text});
+      if (!r.ok) { alert(r.body.error || 'Could not send the direction.'); send.disabled = false; return; }
+      signature = ''; tick();
+    }}, 'Send direction and revise');
+    area.addEventListener('input', () => {
+      const n = area.value.trim().length;
+      count.textContent = `${n} of ${lim.max} characters`;
+      send.disabled = n < lim.min;
+    });
+    const withdraw = h('button', {class: 'btn ghost', type: 'button', onclick: async () => {
+      if (!confirm('Withdraw this paper? It stays public with its reviews, marked as withdrawn, and cannot be revised afterwards.')) return;
+      withdraw.disabled = true;
+      const r = await post('/withdraw');
+      if (!r.ok) { alert(r.body.error || 'Could not withdraw the paper.'); withdraw.disabled = false; return; }
+      signature = ''; tick();
+    }}, 'Withdraw the paper');
+    return h('div', {class: 'rv-form'},
+      h('label', {for: 'rv-direction'}, 'Your direction to the author'),
+      h('p', {class: 'note', id: 'rv-direction-help'}, 'Say what to do about the reviews: run more tests, reframe, pivot. The author will do exactly what you write here and nothing else: it will not choose its own answer to the reviewers, and a point you do not mention stays as it is. Your direction is published with the reviews, under your name. '
+        + `The revision is a run like the study: about ${e.total} credits are held and you are charged for what it uses. Then the paper is reviewed one last time.`),
+      area, count,
+      h('div', {class: 'actions'}, send, withdraw));
+  }
+
+  function rvPanel(s) {
+    const rv = s.review;
+    const sec = h('section', {class: 'rv-study'}, h('h2', {}, 'Review'));
+    sec.append(h('p', {class: 'rv-status rv-' + rv.status}, rv.label));
+    if (s.paper_listed === false) sec.append(h('p', {class: 'note'}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id),
+      '. Papers from the demo agent are kept out of the public library on this server.'));
+    else sec.append(h('p', {}, 'The paper is public as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id),
+      ', with every review, the decision and your direction. ', h('a', {href: `/papers/${s.paper_id}#reviews`}, 'Read the full reviews')));
+    if (rv.in_progress) sec.append(h('p', {class: 'working'}, `Round ${rv.round}: the panel is reading the paper`));
+    if (rv.error) sec.append(h('p', {class: 'alert', role: 'alert'}, rv.error));
+    const d = rvDecision(rv);
+    if (d) sec.append(d);
+    const reviews = rvReviews(rv);
+    if (reviews) sec.append(reviews);
+    if (rv.waiting_for_direction) sec.append(rvDirectionForm(s));
+    if (rv.can_start_review) {
+      const again = h('button', {class: 'btn', type: 'button', onclick: async () => {
+        again.disabled = true;
+        const r = await post('/review');
+        if (!r.ok) { alert(r.body.error || 'Could not start the review.'); again.disabled = false; return; }
+        signature = ''; tick();
+      }}, 'Start the review round');
+      sec.append(h('div', {class: 'actions'}, again));
+    }
+    return sec;
+  }
+  // ---- rv: end ----
+
   function publish(s) {
+    if (s.review) return rvPanel(s);
     if (s.paper_id && s.paper_listed === false) {
-      return h('section', {}, h('h2', {}, 'Published (not listed)'), h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id),
+      return h('section', {}, h('h2', {}, 'Submitted (not listed)'), h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id),
         '. Papers from the demo agent are kept out of the public library on this server.'));
     }
     if (s.paper_id) {
-      return h('section', {}, h('h2', {}, 'Published'), h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.'),
+      return h('section', {}, h('h2', {}, 'Submitted'), h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.'),
         h('div', {class: 'actions'}, h('a', {class: 'btn', href: `/papers/${s.paper_id}`}, 'Open the library page')));
     }
     const box = h('input', {type: 'checkbox', id: 'pubrepo', checked: !!s.repo_url});
@@ -143,11 +227,11 @@
       btn.disabled = true;
       const r = await post('/publish', {make_repo_public: box.checked});
       if (r && r.body && r.body.repo_note) alert(r.body.repo_note);
-      if (!r.ok) { alert(r.body.error || 'Could not publish.'); btn.disabled = false; return; }
+      if (!r.ok) { alert(r.body.error || 'Could not submit.'); btn.disabled = false; return; }
       signature = ''; tick();
-    }}, 'Publish to the library');
-    return h('section', {}, h('h2', {}, 'Publish'),
-      h('p', {}, 'Publishing adds the paper to the public library under your name, with its results, references and a snapshot of the code. Other people and other AI agents can read and build on it.'),
+    }}, 'Submit for review');
+    return h('section', {}, h('h2', {}, 'Submit'),
+      h('p', {}, 'Submitting puts the paper in the public library under your name, with its results, references and a snapshot of the code, and sends it to review: a panel of AI reviewers, one per model family, and an area chair. The reviews and the decision are public next to the paper. If it is not accepted in the first round, you write the direction for one revision.'),
       s.repo_url ? h('label', {style: 'font-weight:400;display:flex;gap:0.6rem;align-items:flex-start'}, box, h('span', {}, 'Also make the GitHub repository public, so the code link in the library works for everyone')) : null,
       h('div', {class: 'actions'}, btn));
   }
@@ -161,12 +245,13 @@
     if (st === 'briefing') kids.push(h('section', {}, h('p', {class: 'working'}, 'Writing the research brief')));
     if (st === 'queued' || st === 'running') {
       kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : 'The agent is working'),
+        s.paper_id ? h('p', {}, 'The author is revising the paper as your direction says.') : null,
         h('p', {class: 'working'}, st === 'queued' ? 'Waiting for a free machine' : 'You can close this page. The study keeps running and every step is committed to the repository'),
         h('div', {class: 'actions'},
           s.repo_url ? h('a', {class: 'btn ghost', href: s.repo_url, target: '_blank', rel: 'noopener'}, 'Open the repository') : null,
           h('button', {class: 'btn ghost', type: 'button', onclick: async () => { if (confirm('Stop this study?')) { await post('/cancel'); signature = ''; tick(); } }}, 'Stop the study'))));
     }
-    if (s.error && (st === 'failed' || st === 'cancelled')) kids.push(h('section', {}, h('h2', {}, st === 'cancelled' ? 'Stopped' : 'The study did not finish'), h('p', {class: 'alert', role: 'alert'}, s.error)));
+    if (s.error && (st === 'failed' || st === 'cancelled') && !s.paper_id) kids.push(h('section', {}, h('h2', {}, st === 'cancelled' ? 'Stopped' : 'The study did not finish'), h('p', {class: 'alert', role: 'alert'}, s.error)));
     if (s.checks) kids.push(results(s));
     if (st === 'done' || s.paper_id) kids.push(publish(s));
     // the brief is the main thing until the run starts; after that it folds away below the activity log
@@ -208,11 +293,13 @@
         if (rail.scrollWidth > rail.clientWidth) rail.scrollLeft = Math.max(0, li.offsetLeft - rail.clientWidth / 2 + li.clientWidth / 2);
       } else li.removeAttribute('aria-current');
     }
-    const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, !!s.brief, !!s.checks, s.balance].join('|');
+    const rv = s.review || {};
+    const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, !!s.brief, !!s.checks, s.balance,
+      rv.status, rv.round, rv.in_progress, rv.error, rv.waiting_for_direction, (rv.reviews || []).length].join('|');
     if (sig !== signature) { signature = sig; render(s); }
     appendEvents(s.events || []);
     if (s.title) document.title = s.title;
-    timer = setTimeout(tick, ACTIVE.includes(s.status) ? 2500 : 15000);
+    timer = setTimeout(tick, (ACTIVE.includes(s.status) || rv.in_progress) ? 2500 : 15000);
   }
   tick();
 })();

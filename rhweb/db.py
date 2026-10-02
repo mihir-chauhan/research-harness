@@ -64,6 +64,16 @@ CREATE TABLE IF NOT EXISTS papers (
 );
 CREATE INDEX IF NOT EXISTS papers_field ON papers(field, published_at);
 CREATE TABLE IF NOT EXISTS paper_seq (yymm TEXT PRIMARY KEY, n INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reviews (               -- the public record of a paper's review, one row per step
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  paper_id TEXT NOT NULL,
+  round INTEGER NOT NULL,
+  kind TEXT NOT NULL,              -- integrity | review | meta_review | decision | direction | response | withdrawal
+  author TEXT,                     -- JSON: the reviewer / chair {family, model, label}, or the person {login, name}
+  body TEXT NOT NULL,              -- JSON
+  created TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reviews_paper ON reviews(paper_id, round, id);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project_id TEXT NOT NULL REFERENCES projects(id),
@@ -73,7 +83,12 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_project ON messages(project_id, id);
 CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT NOT NULL, ts REAL NOT NULL);
 """
-JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai"}
+JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
+             "decision", "author", "body"}
+# Columns added after the first release: (table, column, declaration). Added in place when missing, so a live database upgrades on open.
+ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the paper is in (1, then 2 after a revision)
+                 ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
+                 ("papers", "score", "REAL")]          # the latest mean overall score of the panel
 
 
 def now() -> str:
@@ -86,6 +101,21 @@ class DB:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.conn() as c:
             c.executescript(SCHEMA)
+            self._migrate(c)
+
+    @staticmethod
+    def _migrate(c: sqlite3.Connection) -> None:
+        for table, column, decl in ADDED_COLUMNS:
+            if column not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})").fetchall()}:
+                try:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+                except sqlite3.OperationalError as e:      # two processes opening the database at once: the other one added it
+                    if "duplicate column" not in str(e).lower():
+                        raise
+        # Papers published before the venue had reviews carry status 'published'. They are submissions that no panel
+        # has read yet: the same rows, now 'submitted' in round 1 with no reviews (shown as "Awaiting review").
+        c.execute("UPDATE papers SET status='submitted' WHERE status='published'")
+        c.execute("UPDATE papers SET round=1 WHERE round IS NULL")
 
     @contextmanager
     def conn(self):
@@ -124,6 +154,11 @@ class DB:
             cur = c.execute(sql, args)
             return cur.lastrowid or cur.rowcount
 
+    def changed(self, sql: str, args: tuple = ()) -> int:
+        """Run a statement and return how many rows it changed (for compare-and-set updates)."""
+        with self.conn() as c:
+            return c.execute(sql, args).rowcount
+
     # ---------------------------------------------------------------- projects
     def update_project(self, pid: str, **fields) -> None:
         if not fields:
@@ -153,6 +188,29 @@ class DB:
     def messages(self, pid: str, limit: int = 200) -> list[dict]:
         rows = self.all("SELECT id, ts, role, text FROM messages WHERE project_id=? ORDER BY id DESC LIMIT ?", (pid, limit))
         return rows[::-1]
+
+    # ---------------------------------------------------------------- review record
+    def add_review_row(self, paper_id: str, round: int, kind: str, author: dict | None, body: dict) -> int:
+        return self.run("INSERT INTO reviews(paper_id, round, kind, author, body, created) VALUES (?,?,?,?,?,?)",
+                        (paper_id, int(round), kind, json.dumps(author) if author is not None else None, json.dumps(body), now()))
+
+    def review_rows(self, paper_id: str, round: int | None = None, kind: str | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM reviews WHERE paper_id=?", [paper_id]
+        if round is not None:
+            sql, args = sql + " AND round=?", args + [int(round)]
+        if kind is not None:
+            sql, args = sql + " AND kind=?", args + [kind]
+        return self.all(sql + " ORDER BY id", tuple(args))
+
+    def update_paper(self, paper_id: str, **fields) -> None:
+        if not fields:
+            return
+        fields["updated_at"] = now()
+        sets, vals = [], []
+        for k, v in fields.items():
+            sets.append(f"{k}=?")
+            vals.append(json.dumps(v) if isinstance(v, (dict, list)) else v)
+        self.run(f"UPDATE papers SET {', '.join(sets)} WHERE id=?", (*vals, paper_id))
 
     # ---------------------------------------------------------------- paper ids
     def next_paper_id(self) -> str:

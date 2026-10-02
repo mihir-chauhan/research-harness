@@ -29,7 +29,7 @@ from .. import review as rv
 from ..review import Materials, ReviewError
 from .backends import AgentError, _claude_env, guarded, signal_guard, stop_group, stop_tree
 
-DEFAULT_PANEL = "anthropic:opus,openai:codex,anthropic:sonnet"
+DEFAULT_PANEL = "anthropic:opus,openai:codex"       # one seat per model family
 DEFAULT_CHAIR = "anthropic:opus"
 DEFAULT_TIMEOUT_S = 1800
 
@@ -322,7 +322,7 @@ MOCK_PROFILES = {
     "reject": [((2, 3, 5, 2, 4, 6), 3.5), ((3, 3, 5, 3, 4, 6), 4.0), ((3, 4, 6, 3, 4, 6), 4.0)],
 }
 MOCK_FLOWS = {"accept": ("accept", "accept"), "revise": ("revise", "accept"), "reject": ("reject", "reject"),
-              "revise-reject": ("revise", "revise")}       # (first round, later rounds)
+              "revise-reject": ("revise", "revise"), "reject-accept": ("reject", "accept")}       # (first round, later rounds)
 
 
 class MockReviewer(_Base):
@@ -374,10 +374,11 @@ class MockReviewer(_Base):
                 "reasons": list(rule_preview.get("reasons") or [])[:6], "required_changes": []}
 
 
-def mock_panel(flow: str = "revise") -> tuple[list[MockReviewer], MockReviewer]:
+def mock_panel(flow: str = "accept") -> tuple[list[MockReviewer], MockReviewer]:
     """Three mock reviewers and a mock chair. `flow`: accept | revise (revise, then accept in the
-    next round) | reject | revise-reject (revise, then rejected in the final round)."""
-    first, later = MOCK_FLOWS.get(flow, MOCK_FLOWS["revise"])
+    final round) | reject (rejected in both rounds) | revise-reject (revise, then rejected) |
+    reject-accept (rejected, then accepted after the revision)."""
+    first, later = MOCK_FLOWS.get(flow, MOCK_FLOWS["accept"])
     panel = []
     for i in range(3):
         (s1, o1), (s2, o2) = MOCK_PROFILES[first][i], MOCK_PROFILES[later][i]
@@ -392,7 +393,7 @@ def _make(spec: str, settings, env: dict):
     family, _, model = spec.strip().partition(":")
     family, model = family.strip().lower(), model.strip()
     try:
-        timeout = int(env.get("RH_REVIEW_TIMEOUT") or DEFAULT_TIMEOUT_S)
+        timeout = int(getattr(settings, "review_timeout_s", None) or env.get("RH_REVIEW_TIMEOUT") or DEFAULT_TIMEOUT_S)
     except ValueError:
         timeout = DEFAULT_TIMEOUT_S
     if family == "anthropic":
@@ -422,8 +423,10 @@ def panel_plan(settings=None, env: dict | None = None) -> list[dict]:
     used on this host: [{"role", "spec", "family", "model", "available", "reason", "reviewer"}]."""
     e = os.environ if env is None else env
     rows = []
-    seats = [("reviewer", s) for s in (e.get("RH_REVIEW_PANEL") or DEFAULT_PANEL).split(",") if s.strip()]
-    seats.append(("chair", (e.get("RH_REVIEW_CHAIR") or DEFAULT_CHAIR).strip()))
+    # the environment first (an operator's override for one command), then the loaded settings, then the defaults
+    seats = [("reviewer", s) for s in (e.get("RH_REVIEW_PANEL") or getattr(settings, "review_panel", None) or DEFAULT_PANEL).split(",")
+             if s.strip()]
+    seats.append(("chair", (e.get("RH_REVIEW_CHAIR") or getattr(settings, "review_chair", None) or DEFAULT_CHAIR).strip()))
     for role, spec in seats:
         reviewer, reason = _make(spec, settings, e)
         family, _, model = spec.strip().partition(":")
@@ -436,15 +439,16 @@ def build_panel(settings=None, env: dict | None = None) -> tuple[list, object | 
     """(panel, chair) for this host.
 
     With the demo agent backend (`settings.agent_backend == "mock"`): three mock reviewers and a mock
-    chair (RH_MOCK_REVIEW picks the flow: accept | revise | reject | revise-reject). Otherwise the seats
-    of RH_REVIEW_PANEL (default "anthropic:opus,openai:codex,anthropic:sonnet") that are available here
-    (CLI on PATH, API key set), in order; the chair is RH_REVIEW_CHAIR (default "anthropic:opus"), its
-    own instance and its own session. If the configured chair is unavailable, the first available
-    family of the panel chairs, again as a separate instance; with no reviewer at all the chair is None.
+    chair (RH_MOCK_REVIEW picks the flow: accept, the default | revise | reject | revise-reject |
+    reject-accept). Otherwise the seats of RH_REVIEW_PANEL (default "anthropic:opus,openai:codex": one
+    seat per model family) that are available here (CLI on PATH, API key set), in order; the chair is
+    RH_REVIEW_CHAIR (default "anthropic:opus"), its own instance and its own session. If the configured
+    chair is unavailable, the first available family of the panel chairs, again as a separate
+    instance; with no reviewer at all the chair is None.
     The panel may come back smaller than the venue's minimum: `run_round` refuses to run it."""
     e = os.environ if env is None else env
     if getattr(settings, "agent_backend", None) == "mock":
-        return mock_panel((e.get("RH_MOCK_REVIEW") or "revise").strip().lower())
+        return mock_panel((e.get("RH_MOCK_REVIEW") or getattr(settings, "mock_review", None) or "accept").strip().lower())
     plan = panel_plan(settings, e)
     panel = [row["reviewer"] for row in plan if row["role"] == "reviewer" and row["available"]]
     chair_row = plan[-1]

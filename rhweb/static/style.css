@@ -265,3 +265,38 @@ a.fg-node:focus-visible path { stroke: var(--red); }
   .fg-cols { grid-template-columns: minmax(0, 1fr); }      /* the panel goes below the graph */
 }
 /* ------------------------------------------------------------ field graph: end */
+/* ------------------------------------------------------------ rv: the review record (paper page, library rows, study page): start */
+.rv-status { font: 600 0.88rem/1.3 var(--sans); margin: 0.35rem 0 0.6rem; }
+.rv-status a { text-decoration: none; }
+.rv-status::before { content: ""; display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.45rem; background: var(--graphite); }
+.rv-status.rv-accepted::before { background: #1f7a3d; }
+.rv-status.rv-rejected::before, .rv-status.rv-rejected_final::before { background: var(--red); }
+.rv-status.rv-revise::before, .rv-status.rv-revising::before { background: #b57700; }
+.rv-status.rv-withdrawn::before { background: transparent; border: 1px solid var(--graphite); }
+.listing .rv-status { font-size: 0.82rem; margin: 0.1rem 0 0.3rem; }
+.rv-filter { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; margin: 0.9rem 0 0.2rem; font-size: 0.9rem; }
+.rv-filter a { text-decoration: none; }
+.rv-filter a[aria-current="true"] { font-weight: 700; text-decoration: underline; text-decoration-color: var(--red); }
+.rv { margin-top: 2.2rem; min-width: 0; }
+.rv h3 { font-size: 1.05rem; margin: 1.6rem 0 0.5rem; padding-top: 0.9rem; border-top: 2px solid var(--ink); }
+.rv h4 { font-size: 0.95rem; margin: 1.1rem 0 0.25rem; }
+.rv h5 { font-size: 0.85rem; margin: 0.8rem 0 0.15rem; color: var(--graphite); text-transform: uppercase; letter-spacing: 0.03em; }
+.rv-none { color: var(--graphite); }
+.rv-decision { background: var(--wash); padding: 0.8rem 1rem; border-left: 4px solid var(--graphite); }
+.rv-decision.rv-accept { border-left-color: #1f7a3d; }
+.rv-decision.rv-reject { border-left-color: var(--red); }
+.rv-decision.rv-revise { border-left-color: #b57700; }
+.rv-outcome { font-weight: 700; margin: 0 0 0.3rem; }
+.rv-reasons { margin: 0.5rem 0 0; padding-left: 1.2rem; font-size: 0.92rem; }
+.rv table { font-size: 0.86rem; margin: 0.5rem 0; }
+.rv-who { color: var(--graphite); font-size: 0.86rem; margin: 0.2rem 0 0.5rem; overflow-wrap: anywhere; }
+.rv-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-review, .rv-response { border-top: 1px solid var(--rule); padding: 0.6rem 0; }
+.rv-review summary, .rv-response summary { cursor: pointer; font-weight: 600; }
+.rv-direction { border: 1px solid var(--ink); padding: 0.7rem 1rem; margin: 1rem 0; }
+.rv-direction h4 { margin-top: 0; }
+.rv-letter { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 0.84rem/1.5 var(--mono); background: var(--wash); padding: 0.8rem; margin: 0.4rem 0 0; }
+.rv-versions, .rv-withdrawal { margin-top: 1rem; font-size: 0.9rem; }
+.rv-form textarea { width: 100%; min-height: 9rem; }
+.rv-form .rv-count { font-size: 0.8rem; color: var(--graphite); }
+/* ------------------------------------------------------------ rv: end */
