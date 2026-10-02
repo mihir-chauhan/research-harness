@@ -34,7 +34,7 @@
     <p class="note">Mean and standard deviation over seeds, read from the run registry in the repository.</p>
     <div class="scroll-x"><table>
       <thead><tr><th>Task</th><th>System</th><th>Metric</th><th>Mean</th><th>Std</th><th>n</th></tr></thead>
-      <tbody>{% for m in p.metrics[:40] %}<tr><td>{{ m.task }}</td><td>{{ m.system }}{% if m.kind == 'method' %} (method){% endif %}</td><td>{{ m.metric }}</td><td class="mono">{{ '%.4g' % m.mean }}</td><td class="mono">{% if m.std is not none %}{{ '%.3g' % m.std }}{% endif %}</td><td class="mono">{{ m.n }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for m in p.metrics[:40] %}<tr><td>{{ m.task }}</td><td>{{ m.system }}{% if m.kind == 'method' %} (method){% endif %}</td><td>{{ m.metric }}</td><td class="mono">{% if m.mean is number and m.mean == m.mean %}{{ '%.4g' % m.mean }}{% else %}n/a{% endif %}</td><td class="mono">{% if m.std is number and m.std == m.std %}{{ '%.3g' % m.std }}{% endif %}</td><td class="mono">{{ m.n }}</td></tr>{% endfor %}</tbody>
     </table></div>
     {% endif %}
 

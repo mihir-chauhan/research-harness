@@ -8,6 +8,7 @@ change is written to SQLite so a page reload or a server restart loses nothing.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -188,8 +189,12 @@ def results_summary(ws: Path) -> list[dict]:
     if long.empty:
         return []
     agg = aggregate(long)
-    return [{"system": r.name, "kind": r.kind, "task": r.task, "metric": r.metric, "mean": round(float(r.mean), 6),
-             "std": round(float(r.std), 6) if r.std == r.std else None, "n": int(r.n)} for r in agg.itertuples()]
+    def num(x):                                 # NaN and infinity are not JSON: a metric a run could not compute is null
+        x = float(x)
+        return round(x, 6) if math.isfinite(x) else None
+
+    return [{"system": r.name, "kind": r.kind, "task": r.task, "metric": r.metric, "mean": num(r.mean),
+             "std": num(r.std), "n": int(r.n)} for r in agg.itertuples()]
 
 
 def build_paper(ws: Path, timeout: int = 900) -> tuple[bool, str]:
