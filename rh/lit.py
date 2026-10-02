@@ -26,6 +26,8 @@ from pathlib import Path
 
 import requests
 
+from .netpace import pace
+
 UA = {"User-Agent": "research-harness/0.1 (+https://github.com/)"}
 S2 = "https://api.semanticscholar.org/graph/v1"
 S2_FIELDS = "title,authors,year,venue,externalIds,citationCount,abstract,url,openAccessPdf,publicationDate"
@@ -52,6 +54,7 @@ def _get(url, *, params=None, headers=None, retries=4, timeout=60):
     last = None
     for i in range(retries):
         try:
+            pace(url)
             r = requests.get(url, params=params, headers=headers, timeout=timeout)
         except requests.RequestException as e:
             last = e

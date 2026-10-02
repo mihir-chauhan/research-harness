@@ -21,6 +21,8 @@ from pathlib import Path
 
 import requests
 
+from .netpace import arxiv_cached, arxiv_store, pace
+
 UA = {"User-Agent": "research-harness/0.2 (citation verifier; mailto:research-harness@users.noreply.github.com)"}
 ARXIV_RE = re.compile(r"(?:arxiv[:.\s/]*|abs/)(\d{4}\.\d{4,5})(?:v\d+)?", re.IGNORECASE)
 ARXIV_OLD_RE = re.compile(r"(?:arxiv[:.\s/]*|abs/)([a-z\-]+(?:\.[A-Z]{2})?/\d{7})", re.IGNORECASE)
@@ -128,6 +130,7 @@ def _get(url, params=None, headers=None, timeout=30, retries=3):
     last = None
     for i in range(retries):
         try:
+            pace(url)
             r = requests.get(url, params=params, headers={**UA, **(headers or {})}, timeout=timeout)
         except requests.RequestException as e:
             last = e
@@ -141,13 +144,19 @@ def _get(url, params=None, headers=None, timeout=30, retries=3):
     raise last if last else RuntimeError(f"request failed: {url}")
 
 
-def arxiv_lookup(ids: list[str]) -> dict[str, dict]:
-    """arXiv id -> {title, authors, year, url}. Batched; missing ids are absent from the result."""
+def arxiv_lookup(ids: list[str], use_cache: bool = True) -> dict[str, dict]:
+    """arXiv id -> {title, authors, year, url}. Batched; missing ids are absent from the result.
+    `use_cache=False` asks the API for every id (the platform's own check never trusts a file)."""
     out: dict[str, dict] = {}
     ns = {"a": "http://www.w3.org/2005/Atom"}
+    for aid in ids if use_cache else []:              # records the API returned earlier (see netpace)
+        rec = arxiv_cached(aid)
+        if rec:
+            out[aid] = rec
+    ids = [a for a in ids if a not in out]
     for k in range(0, len(ids), 40):
         chunk = ids[k:k + 40]
-        r = _get("https://export.arxiv.org/api/query", params={"id_list": ",".join(chunk), "max_results": len(chunk)})
+        r = _get("https://export.arxiv.org/api/query", params={"id_list": ",".join(chunk), "max_results": len(chunk)}, retries=5)
         r.raise_for_status()
         for e in ET.fromstring(r.text).findall("a:entry", ns):
             idn = e.find("a:id", ns)
@@ -159,8 +168,7 @@ def arxiv_lookup(ids: list[str]) -> dict[str, dict]:
                         "authors": [a.find("a:name", ns).text for a in e.findall("a:author", ns)],
                         "year": int(e.find("a:published", ns).text[:4]),
                         "url": f"https://arxiv.org/abs/{aid}", "arxiv": aid}
-        if k + 40 < len(ids):
-            time.sleep(3)
+            arxiv_store(aid, out[aid])
     return out
 
 
@@ -242,6 +250,15 @@ class Resolver:
     crossref_search = staticmethod(crossref_search)
     openalex_search = staticmethod(openalex_search)
     arxiv_title_search = staticmethod(arxiv_title_search)
+
+
+class FreshResolver(Resolver):
+    """Every lookup goes to the network: no disk cache. Used by the platform's final check and by
+    publishing, so nothing a study wrote on disk can stand in for the reference index."""
+
+    @staticmethod
+    def arxiv_lookup(ids: list[str]) -> dict[str, dict]:
+        return arxiv_lookup(ids, use_cache=False)
 
 
 def _fingerprint(entry: dict) -> str:
@@ -353,27 +370,39 @@ def strip_comments(tex: str) -> str:
     return "\n".join(re.split(r"(?<!\\)%", l, maxsplit=1)[0] for l in tex.splitlines())
 
 
+# every command that puts a reference in the bibliography: \cite, \citet, \citep, \citeauthor, \citealt,
+# \citeyear, \autocite, \parencite, \textcite, \footcite, \nocite ... with up to two optional arguments
+CITE_RE = re.compile(r"\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\]){0,2}\{([^}]+)\}")
+
+
 def cited_keys(paper_dir: Path) -> set[str]:
+    """Keys cited anywhere in the paper sources. `\nocite{*}` yields the key "*" (the whole bibliography)."""
     keys: set[str] = set()
     for t in paper_dir.rglob("*.tex"):
         body = strip_comments(t.read_text(errors="ignore"))
-        for m in re.finditer(r"\\cite[tp]?\*?(?:\[[^\]]*\])?\{([^}]+)\}", body):
+        for m in CITE_RE.finditer(body):
             keys.update(k.strip() for k in m.group(1).split(",") if k.strip())
     return keys
 
 
-def verify_paper(paper_dir: Path, resolver: Resolver | None = None) -> dict:
-    """Verify paper/refs.bib, write paper/citations.json, return the report."""
+def verify_paper(paper_dir: Path, resolver: Resolver | None = None, use_cache: bool = True) -> dict:
+    """Verify paper/refs.bib, write paper/citations.json, return the report.
+
+    `use_cache=True` (the agent's own `rh lit verify`) skips entries the previous report already
+    verified. The report lives in the workspace, where the agent can edit it, so anything that
+    decides whether a paper may be published passes `use_cache=False` and resolves every entry again."""
     bib = paper_dir / "refs.bib"
     entries = parse_bib(bib.read_text(errors="ignore")) if bib.exists() else []
     out_path = paper_dir / "citations.json"
     cache = {}
-    if out_path.exists():
+    if use_cache and out_path.exists():
         try:
             cache = {r["key"]: r for r in json.loads(out_path.read_text()).get("entries", [])}
         except (ValueError, KeyError, TypeError):
             cache = {}
     cited = cited_keys(paper_dir)
+    if "*" in cited:                                  # \nocite{*}: every entry is in the bibliography
+        cited = (cited - {"*"}) | {e["key"] for e in entries}
     results = verify_entries(entries, resolver, cache)
     have = {r["key"] for r in results}
     for r in results:

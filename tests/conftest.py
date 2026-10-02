@@ -67,6 +67,12 @@ class FakeGitHub:
         self.visibility[full_name] = private
 
 
+@pytest.fixture(autouse=True)
+def _own_cache_dir(tmp_path, monkeypatch):
+    """Pacing lock files and the arXiv record cache stay inside the test's tmp_path."""
+    monkeypatch.setenv("RH_CACHE_DIR", str(tmp_path / "rh-cache"))
+
+
 @pytest.fixture
 def resolver():
     return FakeResolver()

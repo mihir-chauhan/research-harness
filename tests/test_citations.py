@@ -1,3 +1,5 @@
+import time
+
 from rh import citations
 
 from conftest import FakeResolver
@@ -89,3 +91,43 @@ def test_verified_entries_are_cached(tmp_path):
     first = r.calls
     citations.verify_paper(paper, r)
     assert r.calls - first < first      # verified entries are not looked up again
+
+
+# --------------------------------------------------------------------------- shared pacing and the arXiv cache
+def test_requests_to_one_host_are_paced_across_callers(monkeypatch):
+    from rh import netpace
+    monkeypatch.setitem(netpace.MIN_INTERVAL, "export.arxiv.org", 0.3)
+    t0 = time.time()
+    assert netpace.pace("https://export.arxiv.org/api/query") == 0.0          # first caller goes at once
+    waited = netpace.pace("https://export.arxiv.org/api/query?id_list=1")      # second waits its turn
+    assert 0.2 <= waited <= 0.3 and time.time() - t0 >= 0.28
+    assert netpace.pace("https://example.org/anything") == 0.0                 # hosts without a limit are not delayed
+
+
+def test_arxiv_lookup_uses_cached_records_and_fetches_only_the_rest(monkeypatch):
+    from rh import citations, netpace
+    asked = []
+
+    class R:
+        status_code = 200
+        text = ('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/1706.03762v7</id>'
+                "<title>Attention Is All\n You Need</title><published>2017-06-12T00:00:00Z</published>"
+                "<author><name>Ashish Vaswani</name></author></entry></feed>")
+
+        def raise_for_status(self):
+            pass
+
+    def fake_get(url, params=None, **kw):
+        asked.append(params["id_list"])
+        return R()
+
+    monkeypatch.setattr(citations, "_get", fake_get)
+    first = citations.arxiv_lookup(["1706.03762"])
+    assert first["1706.03762"]["title"] == "Attention Is All You Need" and asked == ["1706.03762"]
+    again = citations.arxiv_lookup(["1706.03762", "9999.00001"])              # the known id comes from disk
+    assert again["1706.03762"] == first["1706.03762"] and asked == ["1706.03762", "9999.00001"]
+    assert "9999.00001" not in again                                           # an id the API does not return is never invented
+    assert netpace.arxiv_cached("9999.00001") is None
+    monkeypatch.setenv("RH_NO_CACHE", "1")
+    citations.arxiv_lookup(["1706.03762"])
+    assert asked[-1] == "1706.03762"                                           # cache off: asked again
