@@ -22,9 +22,11 @@ has runs.
 `rh run --kind ablation --name "Ours w/o <X>" --group abl_components --task <t> --seed <s> --config experiments/configs/abl_components__no_<x>.yaml --metrics-file ... -- python method/train.py ...`
 Sweeps: `--group sweep_<param> --config <cfg with the value>`; the value must be present in the
 config so `rh fig sweep --param <param>` can read it from the registry row.
-Also log the full method rows into each ablation group (re-use main-group results by re-logging
-with `rh log --kind method --group abl_components ...` copying metrics from `rh runs --group
-main`, noting `--note "copied from main run <run_id>"`) so every table is self-contained.
+Also list the full method rows in each ablation group so every table is self-contained: re-use
+the main-group runs with `rh log --kind method --name <method> --group abl_components --task <t>
+--seed <s> --from-run <run_id>` (ids from `rh runs --group main`). `--from-run` copies the run's
+metrics and provenance from the registry; never type metrics (`rh log --metric ...` rows are
+hand-logged and `rh check` refuses them in any group the paper uses).
 
 ## Analyse
 `rh agg --group abl_components`, `rh compare --group abl_components --metric <primary>`.

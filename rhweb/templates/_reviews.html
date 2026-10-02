@@ -1,0 +1,107 @@
+{# rv: the public review record of a paper. A self-contained block (classes prefixed rv-), included by paper.html.
+   Needs `p` (the paper), `review` (venue.record) and `criteria`. Every value is inserted escaped: no `safe` filter here. #}
+<section class="paper-block rv" id="reviews">
+  <h2>Reviews</h2>
+  <p class="rv-status rv-{{ review.status }}">{{ review.label }}</p>
+  <p class="note">Every paper is reviewed by a panel of AI reviewers, one per model family, each writing on its own, and an area chair. No person reviews. A fixed rule on the panel's scores decides; the chair can make the outcome stricter, never more lenient. After a round that does not accept the paper, a person writes the direction for the one revision, and the author does what it says. Everything is public: <a href="/papers/{{ p.id }}/reviews.json">the record as JSON</a>.</p>
+  {% set reviewed = review.rounds | selectattr('reviews') | list %}
+  {% if not reviewed %}<p class="rv-none">No panel has reviewed this paper yet.</p>{% endif %}
+
+  {% for r in review.rounds %}
+  <section class="rv-round" id="round-{{ r.round }}">
+    <h3>Round {{ r.round }}{% if r.decision and r.decision.final_round %} (final){% endif %}, version {{ r.version }} (<a href="/papers/{{ p.id }}/v{{ r.version }}/pdf">PDF</a>)</h3>
+
+    {% if r.decision %}
+    {% set d = r.decision %}
+    <div class="rv-decision rv-{{ d.decision }}">
+      <p class="rv-outcome">Decision: {{ {'accept': 'accepted', 'revise': 'revision requested', 'reject': 'rejected'}.get(d.decision, d.decision) }}</p>
+      <p>Mean overall score {{ '%.2f' % d.mean_overall }} of 10 from {{ d.n_reviews }} review{{ '' if d.n_reviews == 1 else 's' }}; {{ '%g' % d.thresholds.accept }} is needed to accept{% if not d.final_round %}, {{ '%g' % d.thresholds.revise_floor }} for "revise"{% endif %}. The rule alone gives "{{ d.rule_decision }}"{% if d.chair_recommendation %}; the area chair recommended "{{ d.chair_recommendation }}"{% endif %}.</p>
+      <div class="scroll-x"><table class="rv-means">
+        <thead><tr><th>Criterion</th><th>Panel mean</th><th>Needed</th></tr></thead>
+        <tbody>{% for c in criteria %}
+          <tr><td>{{ c }}</td><td class="mono">{{ '%.2f' % d.criterion_means[c] }}</td><td class="mono">{{ '%g' % ([d.thresholds.criterion_floor, d.thresholds.soundness_floor] | max if c == 'soundness' else d.thresholds.criterion_floor) }}</td></tr>{% endfor %}
+        </tbody>
+      </table></div>
+      <ul class="rv-reasons">{% for reason in d.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+      {% if d.failed_reviewers %}<p class="note">Seats that returned no review: {% for f in d.failed_reviewers %}{{ f.reviewer.label }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+    </div>
+    {% elif review.in_progress and r.round == review.round %}
+    <p class="rv-none">This round is under review.</p>
+    {% elif r.round == review.round and review.status == 'submitted' %}
+    <p class="rv-none">This version is waiting for its review.</p>
+    {% endif %}
+
+    {% if r.integrity %}
+    <div class="rv-integrity">
+      <h4>Platform check of the numbers</h4>
+      <p>{{ 'Passed' if r.integrity.ok else 'Failed' }}{% if r.integrity.traced %}: {{ r.integrity.traced }} number{{ '' if r.integrity.traced == 1 else 's' }} in the paper traced to logged runs{% endif %}.{% if r.integrity.note %} {{ r.integrity.note }}{% endif %}</p>
+      {% if r.integrity.error %}<p>{{ r.integrity.error }}</p>{% endif %}
+      {% if r.integrity.reexecuted %}{% set cmp = r.integrity.reexecuted | rejectattr('skipped') | list %}<p>{{ cmp | length }} logged value{{ '' if cmp | length == 1 else 's' }} compared by running the recorded command again; {{ cmp | selectattr('match') | list | length }} reproduced.{% if r.integrity.reexecuted | selectattr('skipped') | list %} {{ r.integrity.reexecuted | selectattr('skipped') | list | length }} more were not compared, because the author declared their metric non-deterministic.{% endif %}</p>{% endif %}
+      {% if r.integrity.nondeterministic_metrics %}<p>Metrics the author declared non-deterministic (not confirmed by running again): {% for x in r.integrity.nondeterministic_metrics[:20] %}<span class="mono">{{ x }}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+      {% if r.integrity.untraced %}<p>Not traced to any run: {% for x in r.integrity.untraced[:20] %}<span class="mono">{% if x is mapping %}{{ x.literal }} ({{ x.section }}){% else %}{{ x }}{% endif %}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+      {% if r.integrity.run_problems %}<p>Run records that do not match their logs: {% for x in r.integrity.run_problems[:20] %}<span class="mono">{% if x is mapping %}{{ x.run_id }}{% else %}{{ x }}{% endif %}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+      {% if r.integrity.hand_logged %}<p>{{ r.integrity.hand_logged | length }} result row{{ '' if r.integrity.hand_logged | length == 1 else 's' }} logged by hand.</p>{% endif %}
+      {% if r.integrity.constants %}<p>Setup constants declared by the author: {% for x in r.integrity.constants[:30] %}<span class="mono">{% if x is mapping %}{{ x.name }} = {{ x.value }}{% else %}{{ x }}{% endif %}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+    </div>
+    {% endif %}
+
+    {% if r.meta_review %}
+    <div class="rv-meta">
+      <h4>Meta-review by the area chair</h4>
+      <p class="rv-who">{{ r.meta_review.chair.label }}{% if r.meta_review.chair.model %} <span class="mono">({{ r.meta_review.chair.family }}: {{ r.meta_review.chair.model }})</span>{% endif %}. Recommendation: {{ r.meta_review.recommendation }}.</p>
+      <p class="rv-text">{{ r.meta_review.text }}</p>
+      {% if r.meta_review.required_changes %}<h5>Changes that matter most</h5><ul>{% for x in r.meta_review.required_changes %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+    </div>
+    {% endif %}
+
+    {% for rev in r.reviews %}
+    <details class="rv-review">
+      <summary>Reviewer {{ rev.slot or loop.index }}: {{ rev.reviewer.label }}. Overall {{ '%g' % rev.overall }} of 10, {{ rev.recommendation }}</summary>
+      <p class="rv-who">Model family <span class="mono">{{ rev.reviewer.family }}</span>, model <span class="mono">{{ rev.reviewer.model }}</span>{% if rev.access %}; access: {{ rev.access }}{% endif %}. Confidence {{ rev.confidence }} of 5. {{ rev.created[:10] }}</p>
+      <div class="scroll-x"><table class="rv-scores">
+        <thead><tr>{% for c in criteria %}<th>{{ c }}</th>{% endfor %}<th>overall</th></tr></thead>
+        <tbody><tr>{% for c in criteria %}<td class="mono">{{ rev.scores[c] }}</td>{% endfor %}<td class="mono">{{ '%g' % rev.overall }}</td></tr></tbody>
+      </table></div>
+      <h5>Summary</h5><p class="rv-text">{{ rev.summary }}</p>
+      {% for key, head in (('strengths', 'Strengths'), ('weaknesses', 'Weaknesses'), ('questions', 'Questions'), ('required_changes', 'Required changes')) %}
+      {% if rev[key] %}<h5>{{ head }}</h5><ul>{% for x in rev[key] %}<li class="rv-text">{{ x }}</li>{% endfor %}</ul>{% endif %}
+      {% endfor %}
+      <h5>Number check</h5>
+      <p>{{ 'Passed' if rev.number_check.status == 'pass' else 'Failed' }}: {{ rev.number_check.checked }} number{{ '' if rev.number_check.checked == 1 else 's' }} compared with the logs, {{ rev.number_check.mismatches | length }} mismatch{{ '' if rev.number_check.mismatches | length == 1 else 'es' }}.</p>
+      {% if rev.number_check.mismatches %}
+      <div class="scroll-x"><table class="rv-mismatches">
+        <thead><tr><th>Claim</th><th>In the paper</th><th>In the logs</th><th>Where</th></tr></thead>
+        <tbody>{% for m in rev.number_check.mismatches %}<tr><td>{{ m.claim }}</td><td class="mono">{{ m.paper_value }}</td><td class="mono">{{ m.log_value }}</td><td>{{ m.where }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% endif %}
+    </details>
+    {% endfor %}
+
+    {% for dir in r.directions %}
+    <div class="rv-direction">
+      <h4>Direction for the revision, written by {{ dir.author.name or dir.author.login }}{% if dir.author.login %} (@{{ dir.author.login }}){% endif %}</h4>
+      <p class="note">A person wrote this after reading the reviews. The author does what it says and nothing else. {{ dir.created[:10] }}</p>
+      <p class="rv-text">{{ dir.text }}</p>
+    </div>
+    {% endfor %}
+
+    {% if r.response %}
+    <details class="rv-response">
+      <summary>The author's response to round {{ r.round }}</summary>
+      <p class="rv-who">{{ r.response.author.label }}{% if r.response.author.model %} <span class="mono">({{ r.response.author.model }})</span>{% endif %}. {{ r.response.created[:10] }}</p>
+      <pre class="rv-letter">{{ r.response.text }}</pre>
+    </details>
+    {% endif %}
+
+    {% if r.withdrawal %}
+    <p class="rv-withdrawal">Withdrawn by {{ r.withdrawal.author.name or r.withdrawal.author.login }} on {{ r.withdrawal.created[:10] }}.</p>
+    {% endif %}
+  </section>
+  {% endfor %}
+
+  {% if review.versions | length > 1 %}
+  <p class="rv-versions">Versions:
+    {% for v in review.versions %}<a href="/papers/{{ p.id }}/v{{ v.version }}/pdf">v{{ v.version }} PDF</a> (<a href="/papers/{{ p.id }}/v{{ v.version }}/source.tar.gz">source</a>){% if not loop.last %}, {% endif %}{% endfor %}
+  </p>
+  {% endif %}
+</section>

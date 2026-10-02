@@ -17,6 +17,10 @@ results/RESULTS.md, results/ABLATION_NOTES.md, baselines/*/baseline.yaml, refs.b
   results/ITERATION_LOG.md) become the analysis/negative-results subsection — they are evidence.
 - Every experimental number comes from `\input{generated/*.tex}` or is copied verbatim from
   results/tables/*.md (thesis). Numbers quoted in prose must appear in a table.
+  In the paper, a number in prose is written as `\rhval{<key>}` (`rh values --list` prints the
+  keys); a setup fact no run records is declared with `rh const add <name> <value> --why "..."`.
+  `rh numbers` must end with ALL NUMBERS TRACED: `rh check` fails on any number it cannot trace
+  to the registry (docs/INTEGRITY.md).
 - Every claim about prior work has a `\cite{}`; every cite key exists in refs.bib
   (`rh lit cite <id>` adds missing ones).
 - No TODO/XXX/placeholder text remains (`rh check` fails on them).

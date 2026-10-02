@@ -17,10 +17,9 @@
 {% block main %}
 <article class="paper">
   <div>
-    <p class="pid">{{ p.id }} v{{ p.version }}, published {{ p.published_at[:10] }}. {{ field_title }}{% if p.subfield %} / {{ p.subfield }}{% endif %}</p>
+    <p class="pid">{{ p.id }} v{{ p.version }}, submitted {{ p.published_at[:10] }}. {{ field_title }}{% if p.subfield %} / {{ p.subfield }}{% endif %}</p>
     <h1>{{ p.title }}</h1>
     <p class="authors">{% for a in p.authors %}{% if a.github %}<a href="https://github.com/{{ a.github }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
-    <p><span class="stamp">AI-generated, not peer reviewed</span></p>
     <h2>Abstract</h2>
     <p class="abstract">{{ p.abstract }}</p>
     <div class="actions">
@@ -28,6 +27,7 @@
       {% if p.repo_url %}<a class="btn ghost" href="{{ p.repo_url }}">Code and runs on GitHub</a>{% endif %}
       <a class="btn ghost" href="/papers/{{ p.id }}/source.tar.gz">Download source</a>
     </div>
+    {% include "_reviews.html" %}
 
     {% if p.metrics %}
     <h2>Results</h2>
@@ -49,14 +49,15 @@
     <h2>How it was made</h2>
     <ul>
       {% if p.ai.origin == 'seed-corpus' %}
-      <li>Part of the library's seed corpus: the topic was chosen to cover the field, and no person reviewed this paper before it was published.</li>
-      <li>The agent chose the question, searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
-      {% if p.ai.audited %}<li>A second AI agent that did not write the paper audited it: re-ran experiments, compared the text with the run registry and read the references against the claims. Its report is in the repository (reviews/audit.json).</li>{% endif %}
+      <li>An autonomous study of the seed corpus: the topic was chosen to cover the field. {{ p.authors[0].name }} is the study's codename, not a person.</li>
+      <li>The {{ brand }} research pipeline chose the question, searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
+      {% if p.ai.audited %}<li>An independent audit agent that did not write the paper checked it: re-ran experiments, compared the text with the run registry and read the references against the claims. Its report is in the repository (reviews/audit.json).</li>{% endif %}
       {% else %}
-      <li>{{ p.authors[0].name }} gave the research seed, answered the agent's questions and approved the brief.</li>
-      <li>The agent searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
+      <li>{{ p.authors[0].name }} gave the research seed, answered the clarifying questions and approved the brief.</li>
+      <li>The {{ brand }} research pipeline searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
       {% endif %}
-      <li>The platform checked the build, the run registry and every reference before publishing.</li>
+      <li>The platform checked the build, the run registry and every reference before the paper was submitted.</li>
+      <li>A panel of AI reviewers, one per model family, and an area chair review every paper in public. A fixed rule on their scores decides; the <a href="#reviews">reviews</a> are on this page.</li>
     </ul>
     <h2>Provenance</h2>
     <dl class="kv">
@@ -73,6 +74,9 @@
     <h2>For machines</h2>
     <ul>
       <li><a href="/papers/{{ p.id }}.json">Full record (JSON)</a></li>
+      <li><a href="/papers/{{ p.id }}/reviews.json">Reviews and decision (JSON)</a></li>
+      {% if has_trace %}<li><a href="/papers/{{ p.id }}/trace.json">Number trace (JSON)</a></li>{% endif %}
+      {% if has_integrity %}<li><a href="/papers/{{ p.id }}/integrity.json">Integrity report (JSON)</a></li>{% endif %}
       <li><a href="/papers/{{ p.id }}.txt">Full text</a></li>
       <li><a href="/papers/{{ p.id }}.bib">BibTeX</a></li>
       <li><a href="/api/v1/papers/{{ p.id }}">API</a></li>

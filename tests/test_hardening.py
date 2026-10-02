@@ -302,12 +302,12 @@ def test_publish_uses_the_platforms_own_build_and_keeps_a_tainted_repo_private(c
     assert r.status_code == 422 and "was not built" in r.text
     results_tex.write_text(good)
 
-    # the disclosure cannot be removed
+    # the provenance note cannot be removed
     author = paper / "sections" / "author.tex"
     disclosure = author.read_text()
     author.write_text("\\author{Somebody}\n")
     r = client.post(f"/api/projects/{pid}/publish", json={})
-    assert r.status_code == 422 and "disclosure" in r.text
+    assert r.status_code == 422 and "provenance note" in r.text
     author.write_text(disclosure)
 
     # a repository whose history holds the raw transcript (older platform versions) stays private
@@ -453,7 +453,7 @@ def test_disclosure_must_be_in_what_gets_typeset(tmp_path, monkeypatch):
     paper = tmp_path / "paper"
     (paper / "sections").mkdir(parents=True)
     monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)       # no pdftotext: the source rules apply
-    notice = "\\thanks{AI-generated paper. Not peer reviewed.}"
+    notice = "\\thanks{Produced by the STEM autonomous AI research pipeline.}"
     (paper / "main.tex").write_text("\\input{sections/author}\n")
     (paper / "sections" / "author.tex").write_text("\\author{A}" + notice + "\n")
     assert pipeline.has_disclosure(paper) is True
@@ -520,11 +520,11 @@ def test_disclosure_survives_a_hyphenated_line_break(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline.shutil, "which", lambda name: "/usr/bin/true")
 
     class Out:
-        stdout = "AI-\ngenerated paper. A human supplied the seed. Not peer re-\nviewed.\n"
+        stdout = "Produced by the STEM auto-\nnomous AI research pipe-\nline from a research seed.\n"
 
     monkeypatch.setattr(pipeline.subprocess, "run", lambda *a, **k: Out())
     assert pipeline.has_disclosure(paper) is True
-    Out.stdout = "This is an AIgenerated paper. Not peer reviewed.\n"       # pdftotext joined the broken line and dropped the hyphen
+    Out.stdout = "Produced by the STEM autonomousAI researchpipeline.\n"    # pdftotext joined broken lines and dropped spaces
     assert pipeline.has_disclosure(paper) is True
     Out.stdout = "A paper by somebody. Peer reviewed at a top venue.\n"
     assert pipeline.has_disclosure(paper) is False
@@ -696,19 +696,17 @@ def test_tilde_like_symbols_survive_as_text():
 
 # --------------------------------------------------------------------------- after the merge: found on the live library
 @needs_tex
-def test_a_metric_that_is_not_a_number_does_not_break_the_library(client, settings):
+def test_a_metric_that_is_not_a_number_does_not_break_the_library(client, settings, monkeypatch):
     """Three seed papers logged NaN for a metric a run could not compute; the papers API answered 500."""
+    # the runs themselves write the metric: since the number gate, a value edited into runs.jsonl does not publish
+    monkeypatch.setattr(backends, "MOCK_TRAIN", backends.MOCK_TRAIN.replace(
+        'json.dump({"final_loss"', 'json.dump({"diverged_metric": float("nan") if a.system == "gd" else float("inf"), "final_loss"'))
+    assert "diverged_metric" in backends.MOCK_TRAIN
     sign_in(client)
     pid = start_to_approval(client)
     assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
     assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
     ws = next((settings.workspaces_dir / "tester").iterdir())
-    runs = ws / "results" / "runs.jsonl"
-    rows = [json.loads(l) for l in runs.read_text().splitlines() if l.strip()]
-    for r in rows:
-        if r.get("group") == "main":
-            r["metrics"]["diverged_metric"] = float("nan") if r["name"] == "GD" else float("inf")
-    runs.write_text("".join(json.dumps(r) + "\n" for r in rows))
     summary = pipeline.results_summary(ws)
     bad = [m for m in summary if m["metric"] == "diverged_metric"]
     assert bad and all(m["mean"] is None for m in bad)
@@ -788,3 +786,14 @@ def test_a_leftover_tunnel_is_not_left_serving_someone_elses_port(tmp_path):
         subprocess.run(serve + ["stop"], capture_output=True, text=True, timeout=120, env={**env, "RH_PORT": str(port2)})
         if alive(old):
             os.kill(old, 15)
+
+
+@needs_tex
+def test_a_paper_under_four_pages_does_not_pass_the_final_check(make_client):
+    c = make_client(min_pages=4)                                             # the real default; the demo paper is shorter
+    sign_in(c)
+    pid = start_to_approval(c)
+    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    s = wait_for(c, pid, {"done", "failed"}, timeout=420)
+    assert s["status"] == "failed" and "minimum is 4" in s["error"]
+    assert c.post(f"/api/projects/{pid}/publish", json={}).status_code == 409

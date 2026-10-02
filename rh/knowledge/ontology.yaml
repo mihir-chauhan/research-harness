@@ -1,0 +1,38 @@
+# Top level of the field graph (/fields, /api/v1/ontology): the registry fields in fields/*.yaml
+# grouped into research domains. Every field id belongs to exactly one domain. The levels below a
+# field (subfields, topics) are read from the field's own registry file, so this file is the only
+# hand-written part of the tree. Domain ids are part of public URLs: rename with care.
+root:
+  name: All fields
+  summary: Every research field in the registry, grouped by domain. Pick one and keep going deeper.
+
+domains:
+  - id: machine-learning-foundations
+    name: Machine learning foundations
+    summary: How learning systems are trained and why they work, and the model families the other domains build on.
+    fields: [ml-theory-optimization, generative-models, graph-learning, time-series]
+
+  - id: perception-and-language
+    name: Perception and language
+    summary: Models that read images, video and text, and the language models built on them.
+    fields: [computer-vision, nlp-llm]
+
+  - id: robotics-and-control
+    name: Robotics, control and decision making
+    summary: Agents that act, alone or in groups, from learned policies to controllers with guarantees and physical robots.
+    fields: [reinforcement-learning, multi-agent, robotics, control-systems]
+
+  - id: physical-sciences
+    name: Physical sciences
+    summary: Machine learning for physics, chemistry, materials, weather and climate, and learned solvers for the equations behind them.
+    fields: [physics, chemistry-materials, climate-weather, scientific-ml]
+
+  - id: life-sciences-and-health
+    name: Life sciences and health
+    summary: Machine learning for proteins, genomes and cells, and for medical images, records and signals.
+    fields: [biology, medicine-health]
+
+  - id: mathematics-and-reasoning
+    name: Mathematics and reasoning
+    summary: Formal proof, mathematical problem solving, algorithmic generalisation and learned solvers for combinatorial problems.
+    fields: [math-reasoning]

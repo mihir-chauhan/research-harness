@@ -1,23 +1,22 @@
 {% extends "base.html" %}
-{% block title %}My studies: {{ brand }}{% endblock %}
+{% block title %}Your studies: {{ brand }}{% endblock %}
 {% block main %}
-<div class="page wide">
-  <h1>My studies</h1>
+<div class="page">
+  <h1>Your studies</h1>
   {% if projects %}
-  <div class="scroll-x"><table>
-    <thead><tr><th>Study</th><th>Status</th><th>Started</th><th>Repository</th><th>Paper</th></tr></thead>
-    <tbody>
+  <ul class="rows">
     {% for p in projects %}
-      <tr>
-        <td><a href="/p/{{ p.id }}">{{ p.title or (p.seed[:90] ~ ('...' if p.seed|length > 90 else '')) }}</a></td>
-        <td>{{ p.status.replace('_', ' ') }}</td>
-        <td class="mono">{{ p.created[:10] }}</td>
-        <td>{% if p.repo_url %}<a href="{{ p.repo_url }}">GitHub</a>{% endif %}</td>
-        <td>{% if p.paper_id %}<a href="/papers/{{ p.paper_id }}" class="mono">{{ p.paper_id }}</a>{% endif %}</td>
-      </tr>
+    <li>
+      <a class="row-title" href="/p/{{ p.id }}">{{ p.title or (p.seed[:90] ~ ('...' if p.seed|length > 90 else '')) }}</a>
+      <p class="row-meta">
+        <span class="badge">{{ p.status.replace('_', ' ') | capitalize }}</span>
+        <span class="mono">{{ p.created[:10] }}</span>
+        {% if p.repo_url %}<a href="{{ p.repo_url }}">GitHub</a>{% endif %}
+        {% if p.paper_id %}<a href="/papers/{{ p.paper_id }}" class="mono">{{ p.paper_id }}</a>{% endif %}
+      </p>
+    </li>
     {% endfor %}
-    </tbody>
-  </table></div>
+  </ul>
   {% else %}
   <p class="empty">No studies yet. <a href="/">Type a research seed</a> to start the first one.</p>
   {% endif %}

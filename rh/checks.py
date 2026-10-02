@@ -9,8 +9,11 @@ Hard checks (fail):
   - every \\input{generated/X} and \\includegraphics{generated/X} exists
   - every \\cite key exists in refs.bib
   - every cited reference is verified as a real paper (paper/citations.json from `rh lit verify`)
+  - every number the paper reports is traced to a logged run, a statistic recomputed from the
+    registry, a run setting or a declared constant (`rh numbers`; rh/numbers.py)
+  - no result row in a group the paper uses was logged by hand (`rh log`): it must come from `rh run`
+  - every `rh run` row is consistent with its log and metrics file (hashes; registry.verify_row)
 Soft checks (warn):
-  - decimal numbers in the paper's prose that appear in no results table or registry row
   - baselines older than 2 years with no newer baseline present
   - any system with fewer seeds than the method
   - figures referenced in text but not in paper/generated
@@ -26,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-from . import citations, registry
+from . import citations, numbers, registry
 from .paths import ProjectPaths
 
 
@@ -34,44 +37,49 @@ def _load_yaml(p: Path) -> dict:
     return yaml.safe_load(p.read_text()) or {} if p.exists() else {}
 
 
-def _numbers(text: str) -> set[str]:
-    """Decimal numbers as written (e.g. 0.873, 12.5), ignoring integers, years and LaTeX lengths."""
-    text = re.sub(r"\\(?:cite|ref|label|input|includegraphics|eqref)[tp]?\*?(?:\[[^\]]*\])?\{[^}]*\}", " ", text)
-    text = re.sub(r"\d+(?:\.\d+)?\s*(?:pt|em|ex|cm|mm|in|\\columnwidth|\\linewidth|\\textwidth)", " ", text)
-    return set(re.findall(r"(?<![\w.])\d+\.\d+(?![\w.]*\d)", text))
-
-
-def _known_numbers(pp: ProjectPaths, df) -> set[str]:
-    """Every decimal string that a table or a registry row can justify, at 1-4 decimals."""
-    known: set[str] = set()
-    for t in list(pp.tables.glob("*.md")) + list(pp.tables.glob("*.tex")) + list(pp.tables.glob("*.csv")):
-        known |= _numbers(t.read_text(errors="ignore"))
-    vals: list[float] = []
-    if not df.empty:
-        for m in df.get("metrics", []):
-            vals += [float(v) for v in (m or {}).values() if isinstance(v, (int, float))]
-        for c in df.get("config", []):
-            if isinstance(c, dict):
-                vals += [float(v) for v in c.values() if isinstance(v, (int, float)) and not isinstance(v, bool)]
-    for v in vals:
-        for scale in (1.0, 100.0):
-            for prec in (1, 2, 3, 4):
-                known.add(f"{v * scale:.{prec}f}")
-    return known
-
-
 def prose_numbers(pp: ProjectPaths, df=None) -> list[str]:
-    """Decimal numbers typed into paper/sections/*.tex that no table or run can justify."""
-    if df is None:
-        df = registry.read(pp.runs, ok_only=False)
-    known = _known_numbers(pp, df)
-    out = []
-    for t in sorted((pp.paper / "sections").glob("*.tex")) if (pp.paper / "sections").exists() else []:
-        body = citations.strip_comments(t.read_text(errors="ignore"))
-        loose = sorted(_numbers(body) - known)
-        if loose:
-            out.append(f"{t.name}: {', '.join(loose[:12])}{' ...' if len(loose) > 12 else ''}")
-    return out
+    """Numbers in the paper that cannot be traced (`rh numbers`), as `<file>: a, b, c` per file.
+    `df` is accepted for older callers and not used: the tracer reads the registry itself."""
+    return numbers.untraced_by_file(numbers.trace(pp))
+
+
+def run_records(pp: ProjectPaths, used_groups: set[str]) -> tuple[list[dict], list[dict]]:
+    """(hand-logged rows, rows whose record does not check out).
+
+    Hand-logged: ok rows without a command (`rh log`) in a group the paper uses. Problems: what
+    `registry.verify_row` reports for any `rh run` row (schema 2), and for legacy rows of the used groups."""
+    hand, problems = [], []
+    rows = registry.read_rows(pp.runs)
+    for row, found in registry.verify_rows(pp.root, rows):
+        ident = {"run_id": row.get("run_id"), "group": row.get("group"), "system": row.get("name"), "task": row.get("task"),
+                 "seed": row.get("seed")}
+        in_paper = row.get("status") == "ok" and str(row.get("group")) in used_groups
+        if registry.is_hand_logged(row):
+            if in_paper:
+                hand.append(ident)
+        elif found and (registry.schema_of(row) >= registry.SCHEMA or in_paper):
+            problems.append({**ident, "problems": found})
+    return hand, problems
+
+
+def integrity(pp: ProjectPaths, tr: dict | None = None) -> list[str]:
+    """The hard fails of the number gate, one line each."""
+    tr = tr or numbers.trace(pp)
+    fails = []
+    if tr["untraced"]:
+        fails.append(f"untraced numbers in the paper ({len(tr['untraced'])}; no logged run, statistic, run setting or declared "
+                     f"constant has the value): " + "; ".join(numbers.untraced_by_file(tr))
+                     + ". See `rh numbers`; report results with \\rhval{<key>}, declare setup facts with `rh const add`")
+    hand, problems = run_records(pp, numbers.groups_used(pp, tr))
+    if hand:
+        groups = sorted({h["group"] for h in hand})
+        fails.append(f"hand-logged results ({len(hand)} rows in {', '.join(repr(g) for g in groups)} have no command behind them: "
+                     f"`rh log` instead of `rh run`): run ids {[h['run_id'] for h in hand][:8]}")
+    for p in problems[:8]:
+        fails.append(f"run record {p['run_id']} ({p['system']}, {p['task']}, seed {p['seed']}): " + "; ".join(p["problems"]))
+    if len(problems) > 8:
+        fails.append(f"run record problems in {len(problems) - 8} more rows")
+    return fails
 
 
 def run(pp: ProjectPaths, min_seeds: int = 3, profile: str | None = None) -> tuple[list[str], list[str]]:
@@ -179,8 +187,7 @@ def run(pp: ProjectPaths, min_seeds: int = 3, profile: str | None = None) -> tup
             fails.append(f"citations not verified: {why}")
     elif texs and profile == "quick":
         fails.append("the paper cites nothing; related work must cite verified references")
-    for line in prose_numbers(pp, df):
-        warns.append(f"numbers in prose not found in any table or run: {line}")
+    fails += integrity(pp)
     try:
         from . import verdict as _v
         res = _v.compute(pp)

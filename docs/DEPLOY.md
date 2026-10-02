@@ -18,13 +18,26 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_COOKIE_SECURE` | `1` sends the session cookie over https only; set it when the site is reached through https (the tunnel) | `0` |
 | `RH_ALLOW_UNGUARDED` | `1` lets the model backend run on a host with no signal guard; only inside a container or VM | unset |
 | `RH_PYTHON` | interpreter with the scientific stack, used for experiments and `rh` | the server's own |
-| `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `Ansatz`, `Research has changed.` |
+| `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `STEM`, `Research has changed.` |
 | `RH_GITHUB_CLIENT_ID`, `RH_GITHUB_CLIENT_SECRET` | GitHub OAuth app (see below) | unset: access-code sign-in only |
 | `RH_DEV_LOGIN` | `0` disables the owner's access-code sign-in | `1` |
 | `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
 | `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
 | `RH_SIGNUP_CREDITS` | credits granted to a new account | `500` |
+| `RH_MIN_PAGES` | shortest paper that can be submitted; there is no maximum | `4` |
+| `RH_REEXEC_RUNS` | how many logged runs the platform executes again and compares before a paper passes (0 turns it off) | `2` |
+| `RH_REVIEW_PANEL` | the review panel: comma list of `family:model`, one seat per model family; seats that are not available on this host are left out (docs/REVIEW.md) | `anthropic:opus,openai:codex` |
+| `RH_REVIEW_CHAIR` | the area chair, `family:model`; runs in its own session | `anthropic:opus` |
+| `RH_ACCEPT_THRESHOLD`, `RH_REVISE_FLOOR` | panel mean of the overall score needed to accept; below the revise floor, round 1 says "rejected" instead of "revise" | `7.0`, `5.0` |
+| `RH_CRITERION_FLOOR`, `RH_SOUNDNESS_FLOOR` | panel mean every criterion needs; the higher one soundness needs | `5.0`, `6.0` |
+| `RH_MIN_REVIEWS` | valid reviews a round needs to decide anything | `2` |
+| `RH_MAX_ROUNDS` | review rounds per paper; the last is final | `2` |
+| `RH_MAX_REVIEWS` | review rounds running at once (model calls, separate from `RH_MAX_JOBS`) | `2` |
+| `RH_REVIEW_TIMEOUT` | seconds per review and per meta-review | `1800` |
+| `RH_CODEX_BIN`, `RH_CODEX_EFFORT` | the `codex` CLI of the OpenAI seat and its reasoning effort | `codex`, `high` |
+| `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY` | keys of the families reached through a chat API; a family joins the panel when it is named in `RH_REVIEW_PANEL` and its key is set | unset |
+| `RH_MOCK_REVIEW` | with `RH_AGENT=mock`: what the mock panel decides (`accept`, `revise`, `reject`, `revise-reject`, `reject-accept`) | `accept` |
 
 Runtime data (`platform.db`, `workspaces/`, `library/`, `secrets.json`, logs) stays in the data
 directory and is not in git. `rhweb code` prints the owner's access code.
@@ -50,9 +63,19 @@ With only the Client ID, sign-in uses GitHub's device flow (the site shows a cod
 it at github.com/login/device). That works behind a tunnel whose address changes. The app asks for
 the `repo` scope because it creates a repository per study and pushes to it.
 
+## The review panel
+
+With a model backend the default panel needs two logins on the host: Claude Code (`claude`, the
+Anthropic seat and the chair) and Codex (`codex`, the OpenAI seat; `codex login`). Both use the
+machine's subscription login, not an API key: the platform removes `ANTHROPIC_API_KEY` and every
+`*_API_KEY` from the reviewers' environment. If one of the two is missing, a round has one review,
+which is below `RH_MIN_REVIEWS`: the paper stays "Awaiting review" and the study page says why.
+`rhweb panel` lists the seats and what is missing. Adding a family: docs/REVIEW.md.
+
 ## Who can do what
 
-- Anyone can read the library, the registry and the API.
+- Anyone can read the library, the registry and the API, including every review and decision.
+- The owner of a study, and nobody else, writes the direction for its revision or withdraws it.
 - Signed-in users on the allow-list can start studies. A study executes model-written code on the
   host, so on a single machine the allow-list must stay limited to people who are trusted with a
   shell on it.

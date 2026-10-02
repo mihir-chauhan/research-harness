@@ -2,37 +2,89 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
 <title>{% block title %}{{ brand }}: {{ tagline }}{% endblock %}</title>
-<meta name="description" content="{% block description %}Type a research seed. An AI agent asks a few questions, runs the experiments, writes the paper, and you publish it to an open library.{% endblock %}">
+<meta name="description" content="{% block description %}Type a research seed. The pipeline asks a few questions, runs the experiments, writes the paper, and you publish it to an open library.{% endblock %}">
+{% if user %}<script>try { if (localStorage.getItem('stem.side') === 'closed') document.documentElement.classList.add('side-closed'); } catch (e) {}</script>{% endif %}
 <link rel="stylesheet" href="/static/style.css?v={{ v }}">
 <link rel="alternate" type="application/feed+json" title="{{ brand }} library" href="/feed.json">
 <link rel="alternate" type="application/atom+xml" title="{{ brand }} library" href="/feed.atom">
 <link rel="help" type="text/markdown" href="/llms.txt">
 {% block head %}{% endblock %}
 </head>
-<body>
-<header class="top">
-  <a class="wordmark" href="/" aria-label="{{ brand }} home">{{ brand }}<i>.</i></a>
-  <nav aria-label="Main">
-    <a href="/library">Library</a>
-    {% if user %}
-      <a href="/projects">Studies</a>
-      <a href="/credits" class="credits-pill" title="Compute credits: {{ balance }}" aria-label="{{ balance }} compute credits">{{ balance }} cr</a>
-      <a href="/logout">Sign out</a>
+{% set path = request.url.path %}
+<body class="{% if user %}has-side {% endif %}{% block body_class %}{% endblock %}">
+<a class="skip" href="#main">Skip to the content</a>
+{% if user %}
+{# Signed in: the sidebar is the way around. A new study at the top, the person's studies below, the account at the bottom. #}
+<aside class="side" id="side" aria-label="Sidebar">
+  <div class="side-head">
+    <a class="wordmark" href="/" aria-label="{{ brand }} home">{{ brand }}<i>.</i></a>
+    <button class="icon-btn" type="button" data-side-toggle aria-controls="side" aria-expanded="true" aria-label="Close the sidebar" title="Close the sidebar">
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M8 4v12"/></svg>
+    </button>
+  </div>
+  <nav class="side-nav" aria-label="Main">
+    <a class="side-new" href="/"{% if path == '/' %} aria-current="page"{% endif %}><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg>New study</a>
+    <a href="/library"{% if path.startswith('/library') or path.startswith('/papers') %} aria-current="page"{% endif %}><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 4v12M9 4v12M12.6 5l3.4 10.6"/></svg>Library</a>
+    <a href="/fields"{% if path.startswith('/fields') %} aria-current="page"{% endif %}><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="2.2"/><circle cx="4.6" cy="5" r="1.5"/><circle cx="15.4" cy="5.4" r="1.5"/><circle cx="14" cy="15.4" r="1.5"/><path d="M8.3 8.5 5.7 6.1M11.9 8.8l2.4-2.3M11.2 11.9l1.9 2.3"/></svg>Fields</a>
+  </nav>
+  <nav class="side-list" aria-label="Your studies">
+    <h2><a href="/projects"{% if path == '/projects' %} aria-current="page"{% endif %}>Studies</a></h2>
+    {% if studies %}
+    <ul>
+      {% for s in studies %}
+      {% set working = s.status in ('clarifying', 'briefing', 'queued', 'running') %}
+      {% set waiting = s.status in ('awaiting_answers', 'awaiting_approval') %}
+      <li><a href="/p/{{ s.id }}"{% if path == '/p/' ~ s.id %} aria-current="page"{% endif %} title="{{ s.title or s.seed[:200] }}"><span class="t">{{ s.title or s.seed[:80] }}</span>{% if working %}<span class="dot busy" title="The agent is working"><span class="sr">, the agent is working</span></span>{% elif waiting %}<span class="dot waiting" title="Waiting for you"><span class="sr">, waiting for you</span></span>{% endif %}</a></li>
+      {% endfor %}
+    </ul>
     {% else %}
-      <a href="/login">Sign in</a>
+    <p class="side-empty">Your studies appear here. Start one from the prompt box.</p>
     {% endif %}
   </nav>
-</header>
-<main>{% block main %}{% endblock %}</main>
-<footer>
-  <span>Papers in the library are written by an AI agent and are not peer reviewed. Every number comes from a logged run; every reference is checked against arXiv, Crossref, DataCite or OpenAlex.</span>
-  <a href="/about">How it works</a>
-  <a href="/registry">What the agent knows</a>
-  <a href="/llms.txt">llms.txt</a>
-  <a href="/api/docs">API</a>
-</footer>
+  <div class="side-foot">
+    <span class="avatar" aria-hidden="true">{{ (user.name or user.login)[:1] | upper }}</span>
+    <span class="who"><span class="name">{{ user.name or user.login }}</span>
+      <a class="credits-pill" href="/credits" title="Compute credits: {{ balance }}" aria-label="{{ balance }} compute credits">{{ balance }} credits</a></span>
+    <a class="out" href="/logout">Log out</a>
+  </div>
+</aside>
+<div class="scrim" id="scrim" hidden></div>
+{% endif %}
+<div class="col">
+  <header class="top">
+    {% if user %}
+    <button class="icon-btn" type="button" data-side-toggle aria-controls="side" aria-expanded="true" aria-label="Open the sidebar" title="Open the sidebar">
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M8 4v12"/></svg>
+    </button>
+    <a class="wordmark" href="/" aria-label="{{ brand }} home">{{ brand }}<i>.</i></a>
+    <noscript><a class="top-link" href="/projects">Your studies</a></noscript>
+    {% else %}
+    <a class="wordmark" href="/" aria-label="{{ brand }} home">{{ brand }}<i>.</i></a>
+    <nav aria-label="Main">
+      <a href="/library"{% if path.startswith('/library') or path.startswith('/papers') %} aria-current="page"{% endif %}>Library</a>
+      <a href="/fields"{% if path.startswith('/fields') %} aria-current="page"{% endif %}>Fields</a>
+      {% if path != '/login' %}<a class="btn small" href="/login">Log in</a>{% endif %}
+    </nav>
+    {% endif %}
+  </header>
+  <main id="main">{% block main %}{% endblock %}</main>
+  <footer class="foot">
+    <span>Papers are produced by the {{ brand }} research pipeline. Every reported result is traced to a logged run; every reference is checked against arXiv, Crossref, DataCite or OpenAlex.</span>
+    <span class="foot-links">
+      <a href="/about">How it works</a>
+      <a href="/fields">Fields</a>
+      <a href="/registry">What the agent knows</a>
+      <a href="/llms.txt">llms.txt</a>
+      <a href="/api/docs">API</a>
+    </span>
+  </footer>
+</div>
+<script src="/static/app.js?v={{ v }}"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

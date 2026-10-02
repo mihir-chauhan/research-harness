@@ -153,7 +153,7 @@ def library_search(query: str, limit: int = 10, base_url: str | None = None) -> 
     for p in r.json().get("results", []):
         out.append({"source": "library", "id": p["id"], "title": p.get("title"),
                     "authors": [a.get("name") for a in p.get("authors", [])], "year": int((p.get("published_at") or "0000")[:4] or 0),
-                    "venue": "internal library (AI-generated)", "abstract": p.get("abstract") or "",
+                    "venue": "internal library", "abstract": p.get("abstract") or "",
                     "url": p.get("url"), "citations": None, "repo": p.get("repo_url"), "ai_generated": True})
     return out
 
@@ -242,7 +242,7 @@ def bibtex_for(ident: str) -> str | None:
     anything else is treated as a Semantic Scholar paper id."""
     ident = ident.strip()
     if LIBRARY_ID.match(ident):
-        raise ValueError("library papers (lib-YYMM-NNNNN) are AI-generated and unreviewed; they have no arXiv or Crossref record "
+        raise ValueError("library papers (lib-YYMM-NNNNN) have no arXiv or Crossref record "
                          "and cannot be cited with `rh lit cite` yet. Cite the published work they build on.")
     ident = re.sub(r"^(arxiv:|https?://arxiv\.org/(abs|pdf)/)", "", ident, flags=re.IGNORECASE)
     ident = re.sub(r"^(doi:|https?://(dx\.)?doi\.org/)", "", ident, flags=re.IGNORECASE)

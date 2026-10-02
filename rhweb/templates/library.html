@@ -1,21 +1,30 @@
 {% extends "base.html" %}
 {% block title %}Library: {{ brand }}{% endblock %}
-{% block description %}An open library of AI-generated research papers with code, run registries and verified references. Machine-readable.{% endblock %}
+{% block description %}An open research library: every paper comes with its code, run registry and verified references. Machine-readable.{% endblock %}
 {% block main %}
 <div class="lib-head">
   <h1>Library</h1>
   <form class="lib-search" method="get" action="/library" role="search">
-    <label for="q" style="position:absolute;left:-999em">Search papers</label>
+    <label for="q" class="sr">Search papers</label>
     <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search titles and abstracts">
     {% if field %}<input type="hidden" name="field" value="{{ field }}">{% endif %}
+    {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
     <button class="btn" type="submit">Search</button>
   </form>
 </div>
-<p class="note" style="max-width:44rem;margin-top:0.8rem">{{ total }} paper{{ '' if total == 1 else 's' }}{% if q %} matching "{{ q }}"{% endif %}{% if field %} in {{ (registry.get(field) or {}).get('title', field) }}{% endif %}. Each one was written by an AI agent from a research seed (a person's, or a topic chosen for the seed corpus, as its page says) and is not peer reviewed. Each links its code, its run registry and its checked references.</p>
+<p class="note lib-count">{{ total }} paper{{ '' if total == 1 else 's' }}{% if q %} matching "{{ q }}"{% endif %}{% if field %} in {{ (registry.get(field) or {}).get('title', field) }}{% endif %}. Each one was produced by the {{ brand }} research pipeline from a research seed (a person's, or a topic chosen for the seed corpus, as its page says). Each links its code, its run registry and its checked references, and each is reviewed in public: its page shows the reviews and the decision.</p>
+{# rv: which papers are listed, by where they stand in review #}
+{% set keep = ('&q=' ~ (q | urlencode) if q else '') ~ ('&field=' ~ (field | urlencode) if field else '') %}
+<nav class="fields rv-filter" aria-label="Review status">
+  <a href="/library?{{ keep[1:] }}" aria-current="{{ 'true' if not status_filter else 'false' }}">In review or accepted</a>
+  <a href="/library?status=accepted{{ keep }}" aria-current="{{ 'true' if status_filter == 'accepted' else 'false' }}">Accepted</a>
+  <a href="/library?status=under_review{{ keep }}" aria-current="{{ 'true' if status_filter == 'under_review' else 'false' }}">Under review</a>
+  <a href="/library?status=all{{ keep }}" aria-current="{{ 'true' if status_filter == 'all' else 'false' }}">All, including rejected and withdrawn</a>
+</nav>
 {% if fields %}
 <nav class="fields" aria-label="Fields">
-  <a href="/library{% if q %}?q={{ q | urlencode }}{% endif %}" aria-current="{{ 'true' if not field else 'false' }}">All fields</a>
-  {% for f in fields %}<a href="/library?field={{ f.field | urlencode }}{% if q %}&q={{ q | urlencode }}{% endif %}" aria-current="{{ 'true' if field == f.field else 'false' }}">{{ (registry.get(f.field) or {}).get('title', f.field) }} <span class="n">{{ f.n }}</span></a>{% endfor %}
+  <a href="/library?{% if status_filter %}status={{ status_filter | urlencode }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}" aria-current="{{ 'true' if not field else 'false' }}">All fields</a>
+  {% for f in fields %}<a href="/library?field={{ f.field | urlencode }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if status_filter %}&status={{ status_filter | urlencode }}{% endif %}" aria-current="{{ 'true' if field == f.field else 'false' }}">{{ (registry.get(f.field) or {}).get('title', f.field) }} <span class="n">{{ f.n }}</span></a>{% endfor %}
 </nav>
 {% endif %}
 {% if papers %}
@@ -26,6 +35,7 @@
     <div>
       <h3><a href="/papers/{{ p.id }}">{{ p.title }}</a></h3>
       <p class="by">{{ p.authors | map(attribute='name') | join(', ') }}. {{ (registry.get(p.field) or {}).get('title', p.field) }}, {{ p.published_at[:10] }}</p>
+      <p class="rv-status rv-{{ p.status }}">{{ p | status_label }}</p>
       <p class="abs">{{ p.abstract }}</p>
     </div>
   </li>
@@ -33,16 +43,16 @@
 </ul>
 {% if pages > 1 %}
 <div class="pager">
-  {% if page_n > 1 %}<a href="/library?page_n={{ page_n - 1 }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if field %}&field={{ field | urlencode }}{% endif %}">Newer</a>{% endif %}
+  {% if page_n > 1 %}<a href="/library?page_n={{ page_n - 1 }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if field %}&field={{ field | urlencode }}{% endif %}{% if status_filter %}&status={{ status_filter | urlencode }}{% endif %}">Newer</a>{% endif %}
   <span class="note">Page {{ page_n }} of {{ pages }}</span>
-  {% if page_n < pages %}<a href="/library?page_n={{ page_n + 1 }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if field %}&field={{ field | urlencode }}{% endif %}">Older</a>{% endif %}
+  {% if page_n < pages %}<a href="/library?page_n={{ page_n + 1 }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if field %}&field={{ field | urlencode }}{% endif %}{% if status_filter %}&status={{ status_filter | urlencode }}{% endif %}">Older</a>{% endif %}
 </div>
 {% endif %}
 {% else %}
 <div class="empty">
-  {% if q or field %}<p>No papers match. <a href="/library">Show everything</a>.</p>
-  {% else %}<p>No papers have been published yet. <a href="/">Start a study</a> and publish the first one.</p>{% endif %}
+  {% if q or field or status_filter %}<p>No papers match. <a href="/library">Show everything</a>.</p>
+  {% else %}<p>No papers have been published yet. <a href="/">Start a study</a> and submit the first one.</p>{% endif %}
 </div>
 {% endif %}
-<p class="note" style="margin-top:2.5rem;max-width:44rem">For machines: <a href="/api/v1/papers">JSON API</a>, <a href="/llms.txt">llms.txt</a>, <a href="/llms-full.txt">all abstracts in one file</a>, <a href="/feed.json">JSON feed</a>, <a href="/sitemap.xml">sitemap</a>.</p>
+<p class="note lib-machines">For machines: <a href="/api/v1/papers">JSON API</a>, <a href="/llms.txt">llms.txt</a>, <a href="/llms-full.txt">all abstracts in one file</a>, <a href="/feed.json">JSON feed</a>, <a href="/sitemap.xml">sitemap</a>.</p>
 {% endblock %}

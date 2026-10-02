@@ -101,6 +101,24 @@ rh check --min-seeds 3 || true
 out=$(rh check --min-seeds 3 || true)
 echo "$out" | grep -q "citations not verified" || { echo "citation gate missing: rh check did not flag the unverified reference"; exit 1; }
 echo "citation gate blocks unverified references: ok"
+# the number gate: recorded values reach the text through \rhval, a declared constant is accepted, a typed
+# result and a hand-logged row are hard fails
+echo "=== number integrity"
+rh values --list --group main | grep -c "^main/" | xargs -I{} echo "\\rhval keys for group main: {}"
+printf '\nOurs reaches \\rhval{main/ours/taska/accuracy/mean:3} on TaskA; curves are logged for 1000 steps.\n' >> $P/paper/sections/results.tex
+rh const add curve_steps 1000 --why "length of the logged learning curves in steps" >/dev/null
+rh paper build | tail -1
+rh numbers --quiet | grep -E "^(NUMBERS|ALL NUMBERS TRACED)" || { echo "number gate: the self-test paper has untraced numbers"; exit 1; }
+printf 'A typed result: 99.7\\%% accuracy.\n' >> $P/paper/sections/results.tex
+if rh numbers --quiet >/dev/null; then echo "number gate missing: a typed result was traced"; exit 1; fi
+out=$(rh check --min-seeds 3 || true)
+echo "$out" | grep -q "untraced numbers in the paper (1" || { echo "number gate missing: rh check did not flag the typed result"; exit 1; }
+echo "number gate blocks a typed result: ok"
+rh log --kind baseline --name Typed --task TaskA --seed 0 --metric accuracy=0.99 >/dev/null
+out=$(rh check --min-seeds 3 || true)
+echo "$out" | grep -q "hand-logged results" || { echo "number gate missing: rh check accepted a hand-logged row"; exit 1; }
+echo "$out" | grep -q "run record" && { echo "run records of the self-test do not verify"; exit 1; }
+echo "hand-logged rows cannot back a paper, run records verify: ok"
 rh status | head -14
 echo; echo "SELFTEST OK"
 if [ "${KEEP:-0}" != 1 ]; then rm -rf projects/selftest; fi
