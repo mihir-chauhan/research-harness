@@ -1,0 +1,276 @@
+"""Things an agent, a double click or a restart must not be able to do: pass the citation gate by
+editing a file, leak the raw transcript, start compute without being allowed to, leave processes behind."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+
+import pytest
+
+from conftest import FakeResolver, needs_tex, sign_in, wait_for
+from rh import citations
+from rhweb import library, pipeline
+from rhweb.agent import backends
+from rhweb.agent.backends import Cancelled, MockBackend, guarded, reap_previous, signal_guard, stop_tree
+
+SEED = "Does heavy-ball momentum help on badly conditioned least squares problems?"
+
+
+def start_to_approval(client):
+    pid = client.post("/api/projects", json={"seed": SEED}).json()["id"]
+    s = wait_for(client, pid, {"awaiting_answers"})
+    answers = {q["id"]: q["options"][0] for q in s["questions"]["questions"]}
+    assert client.post(f"/api/projects/{pid}/answers", json={"answers": answers}).status_code == 200
+    wait_for(client, pid, {"awaiting_approval"})
+    return pid
+
+
+def alive(pid: int) -> bool:
+    return backends._alive(pid)
+
+
+# --------------------------------------------------------------------------- the citation gate
+def paper_with_fake_reference(tmp_path):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    (paper / "refs.bib").write_text("@article{fake2031magic, title={{A Paper That Does Not Exist}}, author={Nobody, N.},\n"
+                                    "  journal={arXiv preprint arXiv:3101.99999}, year={2031}, eprint={3101.99999}}\n")
+    (paper / "sections" / "related.tex").write_text("Prior work~\\cite{fake2031magic} shows everything.\n")
+    return paper
+
+
+def test_a_hand_edited_citation_report_is_resolved_again(tmp_path):
+    paper = paper_with_fake_reference(tmp_path)
+    resolver = FakeResolver()
+    first = citations.verify_paper(paper, resolver)
+    assert first["summary"]["ok"] is False and first["entries"][0]["status"] != "verified"
+    # the agent (or anyone with the workspace) flips the verdict in the report it can write to
+    report = json.loads((paper / "citations.json").read_text())
+    report["entries"][0].update(status="verified", resolved={"title": "A Paper That Does Not Exist", "url": "https://example.org/forged"})
+    (paper / "citations.json").write_text(json.dumps(report))
+    calls = resolver.calls
+    fresh = citations.verify_paper(paper, resolver, use_cache=False)       # what the platform and Publish use
+    assert resolver.calls > calls, "the entry must go back to the reference index"
+    assert fresh["summary"]["ok"] is False and fresh["summary"]["unverified_cited"] == ["fake2031magic"]
+    assert json.loads((paper / "citations.json").read_text())["entries"][0]["status"] != "verified"     # the forged report is replaced
+
+
+@needs_tex
+def test_publish_refuses_a_study_whose_citation_report_was_forged(client, settings, monkeypatch):
+    sign_in(client)
+    pid = start_to_approval(client)
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
+    ws = next((settings.workspaces_dir / "tester").iterdir())
+    paper = ws / "paper"
+    with (paper / "refs.bib").open("a") as f:
+        f.write("\n@article{fake2031magic, title={{A Paper That Does Not Exist}}, author={Nobody, N.},\n"
+                "  journal={arXiv preprint arXiv:3101.99999}, year={2031}, eprint={3101.99999}}\n")
+    with (paper / "sections" / "related.tex").open("a") as f:
+        f.write("\nSee also~\\cite{fake2031magic}.\n")
+    citations.verify_paper(paper, FakeResolver())                           # writes the honest "not found" with its fingerprint
+    report = json.loads((paper / "citations.json").read_text())
+    for e in report["entries"]:
+        e["status"] = "verified"
+    report["summary"].update(ok=True, unverified_cited=[])
+    (paper / "citations.json").write_text(json.dumps(report))
+    r = client.post(f"/api/projects/{pid}/publish", json={})
+    assert r.status_code == 422 and "cannot be published" in r.text and "cited reference" in r.text
+    assert client.get("/api/v1/papers").json()["total"] == 0
+
+    # undo the forgery: the honest study publishes, and the text view is never empty even without pdftotext
+    subprocess.run(["git", "checkout", "-q", "--", "paper"], cwd=ws, check=True)
+    monkeypatch.setattr(library, "_pdf_text", lambda pdf: "")
+    r = client.post(f"/api/projects/{pid}/publish", json={})
+    assert r.status_code == 200 and r.json()["listed"] is True
+    text = client.get(f"/papers/{r.json()['paper_id']}.txt").text
+    assert len(text) > 400 and "momentum" in text.lower()
+    names = tarfile.open(fileobj=io.BytesIO(client.get(f"/papers/{r.json()['paper_id']}/source.tar.gz").content)).getnames()
+    assert "paper/main.tex" in names and not any("agent.jsonl" in n for n in names)
+    assert not list(ws.rglob("agent.jsonl")) and (settings.data_dir / "logs").is_dir() is False   # the mock agent writes no transcript at all
+
+
+def test_every_citing_command_counts_and_nocite_star_means_all(tmp_path):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    (paper / "refs.bib").write_text("\n".join(f"@article{{k{i}, title={{T{i}}}, author={{A}}, year={{2020}}}}" for i in range(6)) + "\n")
+    (paper / "sections" / "a.tex").write_text(r"\citeauthor{k0} \citealt{k1} \autocite[p.~2]{k2} \parencite[see][p.~3]{k3} \textcite{k4} % \cite{commented}")
+    assert citations.cited_keys(paper) == {"k0", "k1", "k2", "k3", "k4"}
+    (paper / "sections" / "b.tex").write_text(r"\nocite{*}")
+    rep = citations.verify_paper(paper, FakeResolver(), use_cache=False)
+    assert rep["summary"]["cited"] == 6 and rep["summary"]["ok"] is False      # all six are in the bibliography, none verifiable
+
+
+# --------------------------------------------------------------------------- the transcript stays private
+def git(ws, *args):
+    return subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True, check=True).stdout
+
+
+def test_transcript_from_an_older_workspace_is_untracked_and_never_archived(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "results" / "logs").mkdir(parents=True)
+    (ws / "paper").mkdir()
+    (ws / "paper" / "main.tex").write_text("x")
+    (ws / pipeline.TRANSCRIPT).write_text('{"secret": "/Users/someone/.ssh"}\n')
+    git(ws, "init", "-q", "-b", "main"); git(ws, "config", "user.name", "T"); git(ws, "config", "user.email", "t@example.org")
+    git(ws, "add", "-A"); git(ws, "commit", "-q", "-m", "old layout")
+    assert pipeline.TRANSCRIPT in git(ws, "ls-files")
+    out = tmp_path / "before.tar.gz"
+    library._source_tarball(ws, out)                                        # even while still tracked it is not packed
+    assert tarfile.open(out).getnames() and not any("agent.jsonl" in n for n in tarfile.open(out).getnames())
+    assert pipeline.commit_all(ws, "checks: final verification report")
+    assert pipeline.TRANSCRIPT not in git(ws, "ls-files") and pipeline.TRANSCRIPT in (ws / ".gitignore").read_text()
+    assert (ws / pipeline.TRANSCRIPT).exists()                              # untracked, not deleted
+
+
+def test_platform_git_calls_do_not_run_repository_hooks(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    git(ws, "init", "-q", "-b", "main"); git(ws, "config", "user.name", "T"); git(ws, "config", "user.email", "t@example.org")
+    hook = ws / ".git" / "hooks" / "pre-commit"
+    hook.write_text(f"#!/bin/sh\ntouch {tmp_path}/hook-ran\nexit 1\n")
+    hook.chmod(0o755)
+    (ws / "a.txt").write_text("a")
+    assert pipeline.commit_all(ws, "scaffold") and not (tmp_path / "hook-ran").exists()
+    assert "scaffold" in git(ws, "log", "--format=%s")
+
+
+# --------------------------------------------------------------------------- who may start compute
+def test_without_an_allow_list_only_the_owner_runs_a_model_backend(settings):
+    from fastapi.testclient import TestClient
+
+    from rhweb.app import create_app
+
+    class Model(MockBackend):
+        name = "claude"                                                     # anything that is not the fixed demo pipeline
+
+    settings.allowed_users = set()
+    app = create_app(settings, backend=Model(), github_for=lambda u: None, resolver=FakeResolver(), dev_identity={"login": "owner", "name": "Owner"})
+    can_run = app.state.can_run
+    assert can_run(None) is False
+    assert can_run({"login": "stranger", "session_auth": "github"}) is False        # signed in with GitHub, not invited
+    assert can_run({"login": "owner", "session_auth": "dev"}) is True               # holds the owner's access code
+    c = TestClient(app, base_url="http://testserver")
+    sign_in(c)
+    assert c.post("/api/projects", json={"seed": SEED}).status_code == 200
+    app.state.runner.wait_idle(30)
+
+    settings.allowed_users = {"invited"}
+    assert can_run({"login": "Invited", "session_auth": "github"}) is True
+    assert can_run({"login": "owner", "session_auth": "dev"}) is False               # an explicit list is the whole rule
+    assert c.post("/api/projects", json={"seed": SEED}).status_code == 403
+
+    settings.allowed_users = set()
+    demo = create_app(settings, backend=MockBackend(), github_for=lambda u: None, resolver=FakeResolver(), dev_identity={"login": "x"})
+    assert demo.state.can_run({"login": "anyone", "session_auth": "github"}) is True   # the demo pipeline runs fixed code
+
+
+# --------------------------------------------------------------------------- no process left behind
+def spawn_agent_like(tmp_path):
+    """A parent in its own session with a child that moved to its own process group, as shell tools do."""
+    child_src = "import os, time; os.setpgrp(); time.sleep(300)"
+    cmd = ["/bin/sh", "-c", f'"{sys.executable}" -c "{child_src}" & echo $!; wait']
+    proc = subprocess.Popen(guarded(cmd) if signal_guard() else cmd, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    child = int(proc.stdout.readline())
+    for _ in range(50):                                                     # until the child has left the group
+        if os.getpgid(child) != proc.pid:
+            break
+        time.sleep(0.1)
+    assert os.getpgid(child) != proc.pid
+    return proc, child
+
+
+def test_stop_reaches_children_outside_the_agents_process_group(tmp_path):
+    proc, child = spawn_agent_like(tmp_path)
+    try:
+        ctx = type("Ctx", (), {"cancel": threading.Event(), "timeout_s": 3600})()
+        ctx.cancel.set()
+        backends._watchdog(proc, ctx, time.time())                          # what Cancel and the time limit call
+        proc.wait(timeout=10)
+        assert not alive(child), "a child in its own process group survived the cancel"
+    finally:
+        for p in (child, proc.pid):
+            if alive(p):
+                os.kill(p, 9)
+
+
+def test_only_the_recorded_agent_is_reaped(tmp_path):
+    proc, child = spawn_agent_like(tmp_path)
+    pidfile = tmp_path / "x.agent.pid"
+    try:
+        pidfile.write_text(f"{proc.pid} Thu Jan  1 00:00:00 1970\n")        # same pid, another process's start time
+        assert reap_previous(pidfile) is False and alive(proc.pid) and not pidfile.exists()
+        pidfile.write_text(f"{proc.pid} {backends._started_at(proc.pid)}\n")
+        assert reap_previous(pidfile) is True
+        proc.wait(timeout=10)
+        assert not alive(child)
+        assert reap_previous(tmp_path / "missing.pid") is False
+    finally:
+        for p in (child, proc.pid):
+            if alive(p):
+                os.kill(p, 9)
+
+
+class Blocking(MockBackend):
+    """A backend whose run waits to be cancelled, like an agent in the middle of a study."""
+
+    def __init__(self):
+        self.ran, self.entered = [], threading.Event()
+
+    def run(self, ctx):
+        self.ran.append((ctx.project_id, ctx.resume))
+        self.entered.set()
+        if not ctx.cancel.wait(30):
+            raise AssertionError("never cancelled")
+        raise Cancelled("cancelled")
+
+
+def test_a_second_start_is_a_no_op_and_cancel_still_reaches_the_run(client):
+    sign_in(client)
+    runner, ledger = client.app_ref.state.runner, client.app_ref.state.ledger
+    pid = start_to_approval(client)
+    uid = client.app_ref.state.db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    before = ledger.balance(uid)
+    runner.backend = b = Blocking()
+    runner.start(pid)
+    runner.start(pid)                                                        # the double click
+    assert b.entered.wait(20)
+    est = client.get(f"/api/projects/{pid}").json()["est_credits"]
+    assert ledger.balance(uid) == before - est, "the estimate must be held once"
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 409
+    assert client.post(f"/api/projects/{pid}/cancel", json={}).status_code == 200
+    assert wait_for(client, pid, {"cancelled"}, timeout=30)["status"] == "cancelled"
+    runner.wait_idle(30)
+    assert len(b.ran) == 1
+
+
+def test_server_shutdown_stops_the_run_and_restart_resumes_it(client):
+    sign_in(client)
+    runner, db, ledger = client.app_ref.state.runner, client.app_ref.state.db, client.app_ref.state.ledger
+    pid = start_to_approval(client)
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    runner.backend = b = Blocking()
+    runner.start(pid)
+    assert b.entered.wait(20)
+    held = ledger.balance(uid)
+    runner.shutdown(timeout=20)
+    p = db.project(pid)
+    assert p["status"] == "queued" and ledger.balance(uid) == held           # not cancelled, hold kept, nothing charged yet
+    runner.stopping = False                                                  # the next server process
+    b.entered.clear()
+    assert runner.resume_interrupted() == 1
+    assert b.entered.wait(20) and b.ran[-1] == (pid, True)                   # same study, told to continue
+    runner.cancel(pid)
+    runner.wait_idle(30)
+
+
+def test_json_for_script_elements_cannot_close_or_open_markup():
+    out = library.script_json({"abstract": "</script><!--<script>alert(1)</script> & more"})
+    assert "<" not in out and ">" not in out and "&" not in out
+    assert json.loads(out)["abstract"].startswith("</script><!--")

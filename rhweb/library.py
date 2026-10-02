@@ -19,7 +19,7 @@ from xml.sax.saxutils import escape as xml_escape
 from rh import knowledge
 
 from .db import DB, now
-from .pipeline import head_sha, results_summary, verify_workspace
+from .pipeline import TRANSCRIPT, head_sha, results_summary, verify_workspace
 
 LICENSE = "CC-BY-4.0"
 PUBLIC_FILES = {"paper.pdf", "paper.txt", "source.tar.gz", "metadata.json"}
@@ -60,7 +60,8 @@ def _pdf_text(pdf: Path) -> str:
 
 def _source_tarball(ws: Path, dest: Path) -> None:
     """Snapshot of the committed repository (git archive), so nothing untracked or ignored leaks."""
-    r = subprocess.run(["git", "archive", "--format=tar.gz", "-o", str(dest), "HEAD"], cwd=ws, capture_output=True, text=True, timeout=120)
+    r = subprocess.run(["git", "archive", "--format=tar.gz", "-o", str(dest), "HEAD", "--", ".", f":(exclude){TRANSCRIPT}"],
+                       cwd=ws, capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         with tarfile.open(dest, "w:gz") as tf:  # not a git repo: fall back to the paper sources only
             for p in sorted((ws / "paper").rglob("*")):
@@ -85,6 +86,10 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
     dest.mkdir(parents=True, exist_ok=False)
     shutil.copy2(ws / "paper" / "main.pdf", dest / "paper.pdf")
     text = _pdf_text(dest / "paper.pdf")
+    if not text.strip():                    # no pdftotext on this host: the sections, de-TeXed, instead of an empty file
+        parts = [_section(ws, n) for n in ("title", "abstract", "introduction", "related", "method", "setup", "results",
+                                           "ablations", "limitations", "conclusion")]
+        text = "\n\n".join(p for p in parts if p)
     (dest / "paper.txt").write_text(text)
     _source_tarball(ws, dest / "source.tar.gz")
     name = user.get("name") or user["login"]
@@ -169,6 +174,22 @@ def jsonld(p: dict, base: str) -> dict:
             **({"codeRepository": p["repo_url"]} if p.get("repo_url") else {}),
             "creativeWorkStatus": "AI-generated, not peer reviewed",
             "citation": [{"@type": "ScholarlyArticle", "name": r.get("title"), "url": r.get("url")} for r in (p["citations"] or []) if r.get("url")]}
+
+
+def is_listed(paper: dict, settings) -> bool:
+    """Papers from the no-model demo backend are stored but not listed unless RH_SHOW_DEMO=1."""
+    ai = paper.get("ai") or {}
+    if isinstance(ai, str):
+        try:
+            ai = json.loads(ai)
+        except ValueError:
+            ai = {}
+    return bool(settings.show_demo_papers) or ai.get("backend") != "mock"
+
+
+def script_json(obj) -> str:
+    """JSON that is safe inside a <script> element: no `<`, `>` or `&` can end or open markup."""
+    return json.dumps(obj).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
 def _visible(settings) -> str:

@@ -16,6 +16,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
@@ -64,11 +65,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     async def lifespan(_app: FastAPI):
         runner.resume_interrupted()            # runs that were in flight when the server stopped
         yield
+        runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
 
     app = FastAPI(title=f"{s.brand} API", version="0.2.0", docs_url="/api/docs", redoc_url=None, lifespan=lifespan,
                   description="Public, read-only API of the library of AI-generated research papers, plus the knowledge registry.")
     app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
-                       https_only=False, max_age=60 * 60 * 24 * 30)
+                       https_only=s.cookie_secure, max_age=60 * 60 * 24 * 30)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=str(HERE / "templates"))
     app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
@@ -83,10 +85,21 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     def current_user(request: Request) -> dict | None:
         uid = request.session.get("uid")
-        return db.one("SELECT * FROM users WHERE id=?", (uid,)) if uid else None
+        u = db.one("SELECT * FROM users WHERE id=?", (uid,)) if uid else None
+        if u:
+            u["session_auth"] = request.session.get("auth")     # how THIS session signed in: "dev" (owner code) or "github"
+        return u
 
     def can_run(user: dict | None) -> bool:
-        return bool(user) and (not s.allowed_users or user["login"].lower() in s.allowed_users)
+        """Who may start compute. A study runs model-written code on this host, so with no allow-list
+        configured a model backend runs only for the owner (signed in with the access code)."""
+        if not user:
+            return False
+        if s.allowed_users:
+            return user["login"].lower() in s.allowed_users
+        return backend.name == "mock" or user.get("session_auth") == "dev"
+
+    app.state.can_run = can_run
 
     def require_user(request: Request) -> dict:
         u = current_user(request)
@@ -142,6 +155,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     def finish_login(request: Request, user: dict) -> str:
         request.session["uid"] = user["id"]
+        request.session["auth"] = user["auth"]
+        user = {**user, "session_auth": user["auth"]}
         seed = request.session.pop("pending_seed", None)
         if seed and can_run(user):
             return f"/p/{runner.create_project(user, seed)}"
@@ -237,11 +252,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         code = request.session.get("device_code")
         if not code or not s.github_enabled:
             raise HTTPException(400, "Start the sign-in again.")
-        r = github.device_poll(s.github_client_id, code)
+        r = await run_in_threadpool(github.device_poll, s.github_client_id, code)
         if r.get("access_token"):
             request.session.pop("device_code", None)
             try:
-                gu = github.GitHub(r["access_token"]).user()
+                gu = await run_in_threadpool(lambda: github.GitHub(r["access_token"]).user())
             except github.GitHubError as e:
                 raise HTTPException(502, str(e))
             user = upsert_user(gu["login"], gu.get("name"), gu.get("avatar_url"), "github", r["access_token"])
@@ -266,11 +281,13 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return RedirectResponse("/login?error=That+access+code+is+not+right.", status_code=303)
         ident = dev_identity
         if ident is None:  # act as the GitHub account logged in on this machine
-            tok = github.gh_cli_token()
-            try:
-                gu = github.GitHub(tok).user() if tok else None
-            except github.GitHubError:
-                gu = None
+            def host_account():
+                tok = github.gh_cli_token()
+                try:
+                    return github.GitHub(tok).user() if tok else None
+                except github.GitHubError:
+                    return None
+            gu = await run_in_threadpool(host_account)
             ident = {"login": gu["login"], "name": gu.get("name"), "avatar_url": gu.get("avatar_url")} if gu else {"login": "dev", "name": "Dev user"}
         user = upsert_user(ident["login"], ident.get("name"), ident.get("avatar_url"), "dev")
         return RedirectResponse(finish_login(request, user), status_code=303)
@@ -329,7 +346,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             stations.append({"id": k, "label": STATION_LABELS[k], "state": st})
         out = {"id": p["id"], "status": p["status"], "phase": p["phase"], "seed": p["seed"], "title": p["title"],
                "questions": p["questions"], "answers": p["answers"], "brief": p["brief"], "repo_url": p["repo_url"],
-               "error": p["error"], "paper_id": p["paper_id"], "stations": stations, "balance": ledger.balance(u["id"]),
+               "error": p["error"], "paper_id": p["paper_id"], "paper_listed": bool(p["paper_id"]) and bool(library.get_paper(db, s, p["paper_id"])),
+               "stations": stations, "balance": ledger.balance(u["id"]),
                "est_credits": p["est_credits"], "charged_credits": p["charged_credits"], "backend": p["backend"],
                "events": db.events(p["id"], after)}
         if p["brief"]:
@@ -392,31 +410,35 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     async def api_publish(request: Request, pid: str):
         body = await json_body(request)
         u, _ = own_project(request, pid)
-        with publish_lock:                      # one publication per study, even on a double click
-            p = db.project(pid)
-            if p["paper_id"]:
-                return {"ok": True, "paper_id": p["paper_id"]}
-            if p["status"] != "done" or not p["workspace"]:
-                raise HTTPException(409, "Only a finished study that passed its checks can be published.")
-            try:
-                paper = library.publish_workspace(db, s, Path(p["workspace"]), user=u, project=p, repo_url=p["repo_url"],
-                                                  field=p["field"] or "", subfield=p["subfield"] or "", backend_name=p["backend"],
-                                                  model=backend.model, resolver=resolver, seed=p["seed"])
-            except library.PublishError as e:
-                raise HTTPException(422, str(e))
-            db.update_project(pid, paper_id=paper["id"])
-        made_public = False
-        if body.get("make_repo_public") and p["repo_full_name"]:
-            gh = gh_for(u)
-            try:
-                if gh:
-                    gh.set_private(p["repo_full_name"], False)
-                    made_public = True
-            except github.GitHubError as e:
-                db.event(pid, "log", f"could not make the repository public: {str(e)[:200]}", "publish")
-        db.update_project(pid, repo_private=0 if made_public else 1)
-        db.event(pid, "phase", f"Published as {paper['id']}", "publish")
-        return {"ok": True, "paper_id": paper["id"], "repo_public": made_public}
+
+        def publish() -> dict:                  # citation lookups, pdftotext, git archive: off the event loop
+            with publish_lock:                  # one publication per study, even on a double click
+                p = db.project(pid)
+                if p["paper_id"]:
+                    return {"ok": True, "paper_id": p["paper_id"]}
+                if p["status"] != "done" or not p["workspace"]:
+                    raise HTTPException(409, "Only a finished study that passed its checks can be published.")
+                try:
+                    paper = library.publish_workspace(db, s, Path(p["workspace"]), user=u, project=p, repo_url=p["repo_url"],
+                                                      field=p["field"] or "", subfield=p["subfield"] or "", backend_name=p["backend"],
+                                                      model=backend.model, resolver=resolver, seed=p["seed"])
+                except library.PublishError as e:
+                    raise HTTPException(422, str(e))
+                db.update_project(pid, paper_id=paper["id"])
+            made_public = False
+            if body.get("make_repo_public") and p["repo_full_name"]:
+                gh = gh_for(u)
+                try:
+                    if gh:
+                        gh.set_private(p["repo_full_name"], False)
+                        made_public = True
+                except github.GitHubError as e:
+                    db.event(pid, "log", f"could not make the repository public: {str(e)[:200]}", "publish")
+            db.update_project(pid, repo_private=0 if made_public else 1)
+            db.event(pid, "phase", f"Published as {paper['id']}", "publish")
+            return {"ok": True, "paper_id": paper["id"], "repo_public": made_public, "listed": library.is_listed(paper, s)}
+
+        return await run_in_threadpool(publish)
 
     @app.get("/p/{pid}/paper.pdf")
     def project_pdf(request: Request, pid: str):
@@ -503,7 +525,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def paper_page(request: Request, pid: str):
         p = paper_or_404(pid)
         b = base_url(request)
-        return page(request, "paper.html", p=p, jsonld=json.dumps(library.jsonld(p, b)).replace("</", "<\\/"), record=library.public_record(p, b),
+        return page(request, "paper.html", p=p, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
                     bibtex=library.bibtex(p, b), field_title=(knowledge.load_all().get(p["field"]) or {}).get("title", p["field"]))
 
     # ------------------------------------------------------------------ public API (read-only, CORS open)

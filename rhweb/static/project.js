@@ -122,6 +122,10 @@
   }
 
   function publish(s) {
+    if (s.paper_id && s.paper_listed === false) {
+      return h('section', {}, h('h2', {}, 'Published (not listed)'), h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id),
+        '. Papers from the demo agent are kept out of the public library on this server.'));
+    }
     if (s.paper_id) {
       return h('section', {}, h('h2', {}, 'Published'), h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.'),
         h('div', {class: 'actions'}, h('a', {class: 'btn', href: `/papers/${s.paper_id}`}, 'Open the library page')));

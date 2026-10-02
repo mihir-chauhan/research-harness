@@ -54,7 +54,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
-GITIGNORE = ".venv/\n__pycache__/\n*.pyc\ndata/\nresults/raw/\npaper/*.aux\npaper/*.log\npaper/*.out\npaper/*.bbl\npaper/*.blg\npaper/*.xdv\n.DS_Store\n"
+TRANSCRIPT = "results/logs/agent.jsonl"   # where older versions wrote the raw agent transcript: never tracked, never published
+GITIGNORE = ".venv/\n__pycache__/\n*.pyc\ndata/\nresults/raw/\n" + TRANSCRIPT + "\npaper/*.aux\npaper/*.log\npaper/*.out\npaper/*.bbl\npaper/*.blg\npaper/*.xdv\n.DS_Store\n"
 
 
 def tex_escape(s: str) -> str:
@@ -139,7 +140,18 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
     gitops.init(ws)  # commit-msg hook
 
 
+def keep_transcript_private(ws: Path) -> None:
+    """A workspace made by an older version tracks the raw agent transcript: ignore and untrack it."""
+    gi = ws / ".gitignore"
+    text = gi.read_text() if gi.exists() else ""
+    if TRANSCRIPT not in text.splitlines():
+        gi.write_text(text + ("" if text.endswith("\n") or not text else "\n") + TRANSCRIPT + "\n")
+    if git(["ls-files", "--error-unmatch", TRANSCRIPT], ws, check=False).returncode == 0:
+        git(["rm", "--cached", "-q", TRANSCRIPT], ws)
+
+
 def commit_all(ws: Path, message: str) -> bool:
+    keep_transcript_private(ws)
     git(["add", "-A"], ws)
     if not git(["diff", "--cached", "--name-only"], ws).stdout.strip():
         return False
@@ -194,7 +206,7 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
     out["seeds"] = int(main.groupby("name").seed.nunique().min()) if not main.empty else 0
     out["compute_seconds"] = round(float(sum((p or {}).get("duration_s") or 0 for p in df.provenance)), 1) if not df.empty else 0.0
     try:
-        rep = rh_citations.verify_paper(pp.paper, resolver)
+        rep = rh_citations.verify_paper(pp.paper, resolver or rh_citations.FreshResolver(), use_cache=False)
         out["citations"] = {**rep["summary"], "references": [
             {"key": r["key"], "status": r["status"], "title": (r.get("resolved") or {}).get("title") or r.get("title"),
              "url": (r.get("resolved") or {}).get("url"), "year": (r.get("resolved") or {}).get("year"),
@@ -227,6 +239,7 @@ class Runner:
         self.cancels: dict[str, threading.Event] = {}
         self.threads: list[threading.Thread] = []
         self.lock = threading.Lock()
+        self.stopping = False               # set by shutdown(): cancelled runs go back to "queued" and resume on restart
 
     # ------------------------------------------------------------ helpers
     def _spawn(self, fn, pid: str) -> None:
@@ -299,12 +312,28 @@ class Runner:
     # ------------------------------------------------------------ run
     def start(self, pid: str) -> None:
         """Hold the estimate and queue the run. Raises billing.InsufficientCredits."""
-        p = self.db.project(pid)
-        self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
-        self.db.update_project(pid, status="queued", phase="repo", error=None)
+        with self.lock:                     # two start requests for one project: the second is a no-op
+            p = self.db.project(pid)
+            if p["status"] in ("queued", "running"):
+                return
+            self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
+            self.db.update_project(pid, status="queued", phase="repo", error=None)
+            self.cancels[pid] = threading.Event()
         self.db.event(pid, "phase", "Queued", "repo")
-        self.cancels[pid] = threading.Event()
         self._spawn(self._run, pid)
+
+    def shutdown(self, timeout: float = 25) -> None:
+        """The server is stopping: stop every agent with it (they would otherwise keep running with no
+        one watching) and leave their runs queued, so `resume_interrupted` continues them on restart."""
+        self.stopping = True
+        for ev in list(self.cancels.values()):
+            ev.set()
+        end = time.time() + timeout
+        while time.time() < end:
+            with self.lock:
+                if not any(t.is_alive() and t.name.startswith("_run-") for t in self.threads):
+                    return
+            time.sleep(0.2)
 
     def cancel(self, pid: str) -> None:
         ev = self.cancels.get(pid)
@@ -319,8 +348,8 @@ class Runner:
         """After a restart: re-queue runs that were in flight (the harness state is resumable)."""
         n = 0
         for p in self.db.all("SELECT id, attempts, user_id FROM projects WHERE status IN ('queued','running')"):
-            if (p["attempts"] or 0) >= 2:
-                self.db.update_project(p["id"], status="failed", error="The run was interrupted twice by a server restart.")
+            if (p["attempts"] or 0) >= 3:
+                self.db.update_project(p["id"], status="failed", error="The run was interrupted three times by a server restart.")
                 self.ledger.settle(p["user_id"], p["id"], 0)
                 continue
             self.db.update_project(p["id"], status="queued")
@@ -354,6 +383,7 @@ class Runner:
             ws = Path(p["workspace"]) if p["workspace"] else self.s.workspaces_dir / user["login"] / f"{p['slug']}-{pid[:6]}"
             gh: GitHub | None = None
             clone_url = None
+            interrupted = False
             try:
                 # --- repository
                 gh = self.github_for(user)
@@ -379,6 +409,7 @@ class Runner:
 
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
                                  emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume,
+                                 transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
                                  env={"RH_LIBRARY_URL": f"http://127.0.0.1:{self.s_port()}"})
                 result = self.backend.run(ctx)
 
@@ -399,15 +430,21 @@ class Runner:
                                            error="The study finished but did not pass the final checks: " + "; ".join(checks["reasons"][:4]))
                     self.db.event(pid, "error", "Final checks failed: " + "; ".join(checks["reasons"][:6]), "paper")
             except Cancelled:
-                self.db.update_project(pid, status="cancelled", error="Cancelled.")
-                self.db.event(pid, "log", "Run cancelled")
+                if self.stopping:
+                    interrupted = True
+                    self.db.update_project(pid, status="queued")
+                    self.db.event(pid, "log", "Server stopping; the run continues when it is back")
+                else:
+                    self.db.update_project(pid, status="cancelled", error="Cancelled.")
+                    self.db.event(pid, "log", "Run cancelled")
             except (AgentError, GitHubError) as e:
                 self.db.update_project(pid, status="failed", error=str(e)[:600])
                 self.db.event(pid, "error", str(e)[:1000])
             finally:
-                used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started)
-                charged = self.ledger.settle(p["user_id"], pid, used)
-                self.db.update_project(pid, charged_credits=(p["charged_credits"] or 0) + charged)
+                if not interrupted:         # an interrupted run keeps its hold and is charged when it finishes
+                    used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started)
+                    charged = self.ledger.settle(p["user_id"], pid, used)
+                    self.db.update_project(pid, charged_credits=(p["charged_credits"] or 0) + charged)
                 self.cancels.pop(pid, None)
 
     def s_port(self) -> int:

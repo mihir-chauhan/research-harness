@@ -35,6 +35,7 @@ class Settings:
     public_url: str = ""                   # canonical base URL; empty = derive from each request
     signup_credits: int = 500
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
+    cookie_secure: bool = False            # send the session cookie over https only (set when served behind https)
     python_bin: str = ""                   # interpreter with the scientific stack for experiments
     session_secret: str = ""
     token_key: str = ""
@@ -110,6 +111,7 @@ def load_settings(env: dict | None = None) -> Settings:
         public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),
         signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
         show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
+        cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes"),
         python_bin=e.get("RH_PYTHON") or "",
         session_secret=e.get("RH_SESSION_SECRET") or sec["session_secret"],
         token_key=sec["token_key"],

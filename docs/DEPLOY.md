@@ -14,7 +14,9 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | Variable | Meaning | Default |
 |---|---|---|
 | `RH_AGENT` | `claude` (headless Claude Code) or `mock` (no model, fixed demo experiment) | `mock` |
-| `RH_ALLOWED_USERS` | comma list of GitHub logins allowed to start studies; empty = anyone signed in | empty |
+| `RH_ALLOWED_USERS` | comma list of GitHub logins allowed to start studies. Empty: with a model backend only the owner (signed in with the access code) may; with `mock`, anyone signed in | empty |
+| `RH_COOKIE_SECURE` | `1` sends the session cookie over https only; set it when the site is reached through https (the tunnel) | `0` |
+| `RH_ALLOW_UNGUARDED` | `1` lets the model backend run on a host with no signal guard; only inside a container or VM | unset |
 | `RH_PYTHON` | interpreter with the scientific stack, used for experiments and `rh` | the server's own |
 | `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `Ansatz`, `Research has changed.` |
 | `RH_GITHUB_CLIENT_ID`, `RH_GITHUB_CLIENT_SECRET` | GitHub OAuth app (see below) | unset: access-code sign-in only |
@@ -54,7 +56,10 @@ the `repo` scope because it creates a repository per study and pushes to it.
 - Signed-in users on the allow-list can start studies. A study executes model-written code on the
   host, so on a single machine the allow-list must stay limited to people who are trusted with a
   shell on it.
-- The agent process gets no GitHub token and no platform secrets; the platform does the pushing.
+- The agent's environment carries no GitHub token and no platform secrets, and the platform does
+  the pushing (its own git calls never run the repository's hooks). This is not confinement: the
+  agent runs as the host user, so until runs are containerised (#2) it could read files that user
+  can read, including this server's `data/secrets.json`.
   The agent runs Claude Code in `--safe-mode` (none of the host user's CLAUDE.md, skills, hooks or
   MCP servers) with a fixed tool allow-list.
 - Process guard. `--safe-mode` also means no host hooks check the agent's shell commands, so the

@@ -260,7 +260,7 @@ def test_restart_resumes_or_fails_interrupted_work(client):
     for pid in (resumable, exhausted):
         ledger.hold(uid, pid, 100)
     db.update_project(resumable, status="running", attempts=1)
-    db.update_project(exhausted, status="running", attempts=2)
+    db.update_project(exhausted, status="running", attempts=3)
     db.update_project(intake, status="briefing")
     before = ledger.balance(uid)
     runner.backend = Stub()
@@ -269,7 +269,7 @@ def test_restart_resumes_or_fails_interrupted_work(client):
     r, e, i = (client.get(f"/api/projects/{p}").json() for p in pids)
     assert Stub.ran and Stub.ran[0][0] == resumable
     assert r["status"] == "failed" and "stub backend" in r["error"]
-    assert e["status"] == "failed" and "interrupted twice" in e["error"]
+    assert e["status"] == "failed" and "interrupted three times" in e["error"]
     assert i["status"] == "failed" and "Start again" in i["error"]
     # both holds were released; only the resumed run was charged for the seconds it used
     assert ledger.balance(uid) == before + 200 - r["charged_credits"] and e["charged_credits"] == 0

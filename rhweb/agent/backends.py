@@ -48,6 +48,7 @@ class RunContext:
     timeout_s: int = 5400
     env: dict = field(default_factory=dict)
     resume: bool = False
+    transcript: Path | None = None      # raw agent transcript; kept outside the workspace (it is never published)
 
 
 def slugify(s: str, n: int = 48) -> str:
@@ -434,7 +435,7 @@ class ClaudeBackend:
         cmd = [self.bin, "-p", prompt, "--model", self.fast_model, "--output-format", "json", "--safe-mode",
                "--permission-prompts", "none", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env())
+            r = subprocess.run(guarded(cmd), capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env())
         except subprocess.TimeoutExpired as e:
             raise AgentError("the model took too long to answer") from e
         if r.returncode != 0:
@@ -479,10 +480,15 @@ class ClaudeBackend:
         env = _claude_env(harness_env({**ctx.env, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
                                        "OPENBLAS_NUM_THREADS": "2", "VECLIB_MAXIMUM_THREADS": "2",
                                        "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
-        log = ctx.workspace / "results" / "logs" / "agent.jsonl"
+        # The transcript holds every tool result and host path the agent saw. It stays out of the
+        # workspace so it can never be committed, pushed or packed into the public source snapshot.
+        log = ctx.transcript or ctx.workspace.parent / f".{ctx.workspace.name}.agent.jsonl"
         log.parent.mkdir(parents=True, exist_ok=True)
+        pidfile = log.with_suffix(".pid")
+        reap_previous(pidfile)                  # a server that died hard leaves its agent running: never two in one workspace
         proc = subprocess.Popen(cmd, cwd=ctx.workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                                 start_new_session=True)
+        pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
         started, final_text, seen_phase = time.time(), "", {}
         killer = threading.Thread(target=_watchdog, args=(proc, ctx, started), daemon=True)
         killer.start()
@@ -498,6 +504,7 @@ class ClaudeBackend:
                     _phase_events(ctx, seen_phase)
         finally:
             proc.wait()
+            pidfile.unlink(missing_ok=True)
         if ctx.cancel.is_set():
             raise Cancelled("cancelled")
         if time.time() - started > ctx.timeout_s:
@@ -555,19 +562,88 @@ def _claude_env(extra: dict | None = None) -> dict:
     return env
 
 
+def _descendants(pid: int) -> list[int]:
+    """Every process below `pid` right now (children that left the process group included)."""
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    kids: dict[int, list[int]] = {}
+    for line in out.splitlines():
+        try:
+            c, p = (int(x) for x in line.split())
+        except ValueError:
+            continue
+        kids.setdefault(p, []).append(c)
+    found, stack = [], [pid]
+    while stack:
+        for c in kids.get(stack.pop(), []):
+            found.append(c)
+            stack.append(c)
+    return found
+
+
+def _started_at(pid: int) -> str:
+    """Start time of a process as `ps` prints it: with the pid it identifies one process, even after pid reuse."""
+    try:
+        return subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def stop_tree(pid: int, grace: float = 5.0) -> None:
+    """Stop an agent this platform started, and everything below it: SIGTERM to its process group and
+    to each descendant by pid (some tools put children in their own group), then SIGKILL to what is left."""
+    tree = _descendants(pid)
+    for sig in (15, 9):
+        try:
+            os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+        for p in tree:
+            try:
+                os.kill(p, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        end = time.time() + grace
+        while time.time() < end:
+            if not any(_alive(p) for p in [pid, *tree]):
+                return
+            time.sleep(0.2)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:                                    # a zombie still answers signal 0
+        st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return bool(st) and not st.startswith("Z")
+
+
+def reap_previous(pidfile: Path) -> bool:
+    """Stop the agent recorded in `pidfile` if that exact process (pid and start time) is still running."""
+    try:
+        pid_s, _, started = pidfile.read_text().strip().partition(" ")
+        pid = int(pid_s)
+    except (OSError, ValueError):
+        return False
+    hit = bool(started) and _started_at(pid) == started
+    if hit:
+        stop_tree(pid)
+    pidfile.unlink(missing_ok=True)
+    return hit
+
+
 def _watchdog(proc: subprocess.Popen, ctx: RunContext, started: float) -> None:
     while proc.poll() is None:
         if ctx.cancel.is_set() or time.time() - started > ctx.timeout_s:
-            try:
-                os.killpg(proc.pid, 15)
-            except (ProcessLookupError, PermissionError):
-                pass
-            time.sleep(5)
-            if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, 9)
-                except (ProcessLookupError, PermissionError):
-                    pass
+            stop_tree(proc.pid)
             return
         time.sleep(2)
 
