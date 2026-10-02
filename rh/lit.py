@@ -1,9 +1,16 @@
 """Literature and repository discovery helpers (no API keys required).
 
-  rh lit search "query" --since 2024 --limit 25     arXiv + Semantic Scholar -> literature/candidates.jsonl
+  rh lit search "query" --since 2024 --limit 25     internal library first, then arXiv + Semantic
+                                                    Scholar + OpenAlex + OpenReview -> literature/candidates.jsonl
   rh lit repos "query" --since 2024 --limit 20      GitHub code search sorted by stars, active repos only
   rh lit cite <arxiv_id|DOI|S2 paperId> ...         append BibTeX to paper/refs.bib (dedup by key)
   rh lit citations <arxiv_id>                       papers citing a paper (find what came *after* the SOTA)
+  rh lit verify                                     check every refs.bib entry is a real paper (rh/citations.py)
+
+The internal library is the platform's own collection of published AI-written papers
+($RH_LIBRARY_URL, e.g. http://127.0.0.1:8787). It is searched first so new studies build on what
+the platform has already produced; when it is empty or unreachable the search simply falls through
+to the external indexes.
 
 Semantic Scholar is rate-limited without a key (~1 req/s); set S2_API_KEY to raise it.
 GitHub search is unauthenticated (10 req/min) unless GITHUB_TOKEN is set.
@@ -19,6 +26,9 @@ from pathlib import Path
 
 import requests
 
+from .netpace import pace
+
+LIBRARY_ID = re.compile(r"^lib[-:]", re.IGNORECASE)   # ids of the platform's own library; never arXiv ids
 UA = {"User-Agent": "research-harness/0.1 (+https://github.com/)"}
 S2 = "https://api.semanticscholar.org/graph/v1"
 S2_FIELDS = "title,authors,year,venue,externalIds,citationCount,abstract,url,openAccessPdf,publicationDate"
@@ -45,6 +55,7 @@ def _get(url, *, params=None, headers=None, retries=4, timeout=60):
     last = None
     for i in range(retries):
         try:
+            pace(url)
             r = requests.get(url, params=params, headers=headers, timeout=timeout)
         except requests.RequestException as e:
             last = e
@@ -131,6 +142,45 @@ def openalex_search(query: str, limit: int = 25, since: int | None = None) -> li
     return out
 
 
+def library_search(query: str, limit: int = 10, base_url: str | None = None) -> list[dict]:
+    """The platform's own library of published papers (searched before external indexes)."""
+    base = (base_url or os.environ.get("RH_LIBRARY_URL") or "").rstrip("/")
+    if not base:
+        return []
+    r = requests.get(f"{base}/api/v1/search", params={"q": query, "limit": limit}, headers=UA, timeout=15)
+    r.raise_for_status()
+    out = []
+    for p in r.json().get("results", []):
+        out.append({"source": "library", "id": p["id"], "title": p.get("title"),
+                    "authors": [a.get("name") for a in p.get("authors", [])], "year": int((p.get("published_at") or "0000")[:4] or 0),
+                    "venue": "internal library (AI-generated)", "abstract": p.get("abstract") or "",
+                    "url": p.get("url"), "citations": None, "repo": p.get("repo_url"), "ai_generated": True})
+    return out
+
+
+def openreview_search(query: str, limit: int = 25, since: int | None = None) -> list[dict]:
+    """OpenReview full-text search over forum notes (ICLR, NeurIPS, CoRL, TMLR, workshops)."""
+    r = _get("https://api2.openreview.net/notes/search", headers=UA, retries=2, timeout=30,
+             params={"term": query, "type": "terms", "content": "all", "source": "forum", "limit": min(limit, 50)})
+    out = []
+
+    def val(c, k):
+        v = c.get(k)
+        return v.get("value") if isinstance(v, dict) else v
+
+    for n in r.json().get("notes", []):
+        c = n.get("content") or {}
+        ms = n.get("pdate") or n.get("cdate") or 0
+        year = time.gmtime(ms / 1000).tm_year if ms else None
+        if since and year and year < since:
+            continue
+        out.append({"source": "openreview", "id": n.get("forum") or n.get("id"), "title": val(c, "title"),
+                    "authors": val(c, "authors") or [], "year": year, "venue": val(c, "venue") or "",
+                    "abstract": val(c, "abstract") or "", "url": f"https://openreview.net/forum?id={n.get('forum') or n.get('id')}",
+                    "citations": None})
+    return out
+
+
 def s2_citations(arxiv_id: str, limit: int = 50, since: int | None = None) -> list[dict]:
     params = {"limit": min(max(limit * 10, 100), 1000), "fields": S2_FIELDS}
     r = _get(f"{S2}/paper/arXiv:{arxiv_id}/citations", params=params, headers=_s2_headers())
@@ -174,43 +224,100 @@ def dedup(items: list[dict]) -> list[dict]:
     return out
 
 
+def _bib_key(authors: list[str], year, title: str) -> str:
+    first = re.sub(r"[^a-z]", "", (authors[0].split()[-1] if authors else "anon").lower()) or "anon"
+    stop = {"a", "an", "the", "on", "of", "for", "in", "to", "and", "with", "towards", "toward"}
+    word = next((w for w in re.sub(r"[^a-z ]", " ", (title or "").lower()).split() if w not in stop), "paper")
+    return f"{first}{year or ''}{word}"
+
+
+def _bib_escape(s: str) -> str:
+    return re.sub(r"([&%#_])", r"\\\1", s or "")
+
+
 def bibtex_for(ident: str) -> str | None:
-    """arXiv id -> BibTeX via arXiv API + S2 metadata (S2 gives venue if published)."""
+    """Identifier -> BibTeX with a resolvable id field, so `rh lit verify` can check it later.
+
+    arXiv ids come from the arXiv API and DOIs from Crossref (both authoritative and keyless);
+    anything else is treated as a Semantic Scholar paper id."""
     ident = ident.strip()
-    if re.match(r"^\d{4}\.\d{4,5}$", ident):
-        key = f"arXiv:{ident}"
-    elif ident.lower().startswith("10."):
-        key = f"DOI:{ident}"
-    else:
-        key = ident
-    r = _get(f"{S2}/paper/{key}", params={"fields": S2_FIELDS + ",citationStyles"}, headers=_s2_headers())
+    if LIBRARY_ID.match(ident):
+        raise ValueError("library papers (lib-YYMM-NNNNN) are AI-generated and unreviewed; they have no arXiv or Crossref record "
+                         "and cannot be cited with `rh lit cite` yet. Cite the published work they build on.")
+    ident = re.sub(r"^(arxiv:|https?://arxiv\.org/(abs|pdf)/)", "", ident, flags=re.IGNORECASE)
+    ident = re.sub(r"^(doi:|https?://(dx\.)?doi\.org/)", "", ident, flags=re.IGNORECASE)
+    if re.match(r"^\d{4}\.\d{4,5}(v\d+)?$", ident):
+        from .citations import arxiv_lookup
+        aid = re.sub(r"v\d+$", "", ident)
+        rec = arxiv_lookup([aid]).get(aid)
+        if not rec:
+            return None
+        key = _bib_key(rec["authors"], rec["year"], rec["title"])
+        return (f"@article{{{key},\n  title={{{{{_bib_escape(rec['title'])}}}}},\n  author={{{' and '.join(rec['authors'])}}},\n"
+                f"  journal={{arXiv preprint arXiv:{aid}}},\n  year={{{rec['year']}}},\n  eprint={{{aid}}},\n"
+                f"  archivePrefix={{arXiv}},\n  url={{https://arxiv.org/abs/{aid}}}\n}}")
+    if ident.lower().startswith("10."):
+        from .citations import crossref_doi
+        rec = crossref_doi(ident)
+        if not rec:
+            return None
+        key = _bib_key(rec["authors"], rec["year"], rec["title"])
+        venue = rec.get("venue") or ""
+        return (f"@article{{{key},\n  title={{{{{_bib_escape(rec['title'])}}}}},\n  author={{{' and '.join(rec['authors'])}}},\n"
+                f"  journal={{{_bib_escape(venue)}}},\n  year={{{rec['year']}}},\n  doi={{{ident}}},\n  url={{https://doi.org/{ident}}}\n}}")
+    r = _get(f"{S2}/paper/{ident}", params={"fields": S2_FIELDS + ",citationStyles"}, headers=_s2_headers())
     p = r.json()
-    bib = (p.get("citationStyles") or {}).get("bibtex")
-    if bib:
-        return bib.strip()
-    # fallback: hand-build
     ext = p.get("externalIds") or {}
-    first = (p.get("authors") or [{"name": "anon"}])[0]["name"].split()[-1].lower()
-    cite = f"{first}{p.get('year')}{re.sub(r'[^a-z]', '', (p.get('title') or '').split()[0].lower())}"
-    authors = " and ".join(a["name"] for a in p.get("authors", []))
-    venue = p.get("venue") or ("arXiv preprint arXiv:" + ext["ArXiv"] if ext.get("ArXiv") else "")
-    return (f"@article{{{cite},\n  title={{{p.get('title')}}},\n  author={{{authors}}},\n"
-            f"  journal={{{venue}}},\n  year={{{p.get('year')}}}\n}}")
+    if ext.get("ArXiv"):
+        return bibtex_for(ext["ArXiv"])
+    if ext.get("DOI"):
+        return bibtex_for(ext["DOI"])
+    bib = (p.get("citationStyles") or {}).get("bibtex")
+    return bib.strip() if bib else None
 
 
-def add_bib(bib_path: Path, entries: list[str]) -> list[str]:
+def _suffix(n: int) -> str:
+    """2 -> b, 3 -> c, ..., 26 -> z, 27 -> x27 (always letters and digits, valid in a BibTeX key)."""
+    return chr(96 + n) if n <= 26 else f"x{n}"
+
+
+def add_bib(bib_path: Path, entries: list[str], present: dict | None = None) -> list[str]:
+    """Append entries to refs.bib and return the keys added. A paper that is already there (same arXiv id
+    or DOI) is not added again; `present`, if given, receives {id: existing key} for those, so the caller
+    can tell the author which key to cite."""
     bib_path.parent.mkdir(parents=True, exist_ok=True)
     existing = bib_path.read_text() if bib_path.exists() else ""
-    have = set(re.findall(r"@\w+\{([^,]+),", existing))
+    have = {k.lower() for k in re.findall(r"@\w+\{([^,]+),", existing)}
+    ids: dict[str, str] = {}                        # arXiv id or DOI -> the key that already cites it
+    for blk in re.finditer(r"@\w+\{([^,]+),(.*?)(?=\n@|\Z)", existing, flags=re.DOTALL):
+        for i in re.findall(r"(?:eprint|doi)\s*=\s*\{([^}]+)\}", blk.group(2), flags=re.IGNORECASE):
+            ids[i] = blk.group(1)
     added = []
     with bib_path.open("a") as f:
         for e in entries:
             m = re.search(r"@\w+\{([^,]+),", e)
-            if not m or m.group(1) in have:
+            if not m:
                 continue
+            key = m.group(1)
+            ident = re.search(r"(?:eprint|doi)\s*=\s*\{([^}]+)\}", e, flags=re.IGNORECASE)
+            if ident and ident.group(1) in ids:     # this very paper is already in the bibliography
+                if present is not None:
+                    present[ident.group(1)] = ids[ident.group(1)]
+                continue
+            if " ".join(e.split()) in " ".join(existing.split()):
+                continue                            # the identical entry (one without an id) is already there
+            if key.lower() in have:                 # same generated key, different paper: never let one key stand for two
+                n = 2
+                while f"{key}{_suffix(n)}".lower() in have:
+                    n += 1
+                new = f"{key}{_suffix(n)}"          # zhang2023learning -> zhang2023learningb
+                e = e.replace("{" + key + ",", "{" + new + ",", 1)
+                key = new
             f.write(("\n" if existing or added else "") + e + "\n")
-            have.add(m.group(1))
-            added.append(m.group(1))
+            have.add(key.lower())
+            if ident:
+                ids[ident.group(1)] = key
+            added.append(key)
     return added
 
 

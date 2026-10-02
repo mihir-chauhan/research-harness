@@ -1,0 +1,706 @@
+"""Agent backends. A backend answers three calls:
+
+  clarify(seed)            -> {field, subfield, understanding, questions[]}
+  brief(seed, answers)     -> the research brief (title, slug, hypotheses, baselines, tasks, ...)
+  run(ctx)                 -> carries out the study inside ctx.workspace, emitting progress events
+
+`claude` drives headless Claude Code (`claude -p`) with the pipeline prompt. `mock` uses no model:
+it runs one fixed, real, tiny experiment through exactly the same `rh` plumbing, so the whole
+platform can be tested and demonstrated offline and deterministically.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from rh import knowledge
+
+PROMPTS = Path(__file__).resolve().parent / "prompts"
+Emit = Callable[[str, str, str | None], None]   # (kind, message, phase)
+
+
+class AgentError(RuntimeError):
+    pass
+
+
+class Cancelled(AgentError):
+    pass
+
+
+@dataclass
+class RunContext:
+    project_id: str
+    seed: str
+    brief: dict
+    workspace: Path
+    python: str
+    brand: str
+    emit: Emit
+    cancel: threading.Event = field(default_factory=threading.Event)
+    timeout_s: int = 5400
+    env: dict = field(default_factory=dict)
+    resume: bool = False
+    transcript: Path | None = None      # raw agent transcript; kept outside the workspace (it is never published)
+    note: str = ""                      # why the previous attempt ended (failed checks, time limit), for a rerun
+
+
+def slugify(s: str, n: int = 48) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")[:n].strip("-") or "study"
+
+
+def _json_from(text: str) -> dict:
+    """First JSON object in a model reply (tolerates a code fence or stray prose)."""
+    text = text.strip()
+    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
+    if m:
+        text = m.group(1)
+    start = text.find("{")
+    if start < 0:
+        raise AgentError("the model did not return JSON")
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        c = text[i]
+        if in_str:
+            esc = (c == "\\") and not esc
+            if c == '"' and not esc:
+                in_str = False
+            if c != "\\":
+                esc = False
+            continue
+        if c == '"':
+            in_str = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return json.loads(text[start:i + 1])
+    raise AgentError("the model returned incomplete JSON")
+
+
+def normalize_questions(d: dict) -> dict:
+    qs = []
+    for i, q in enumerate((d.get("questions") or [])[:5], 1):
+        if isinstance(q, dict) and str(q.get("question", "")).strip():
+            qs.append({"id": f"q{i}", "question": str(q["question"]).strip()[:400], "why": str(q.get("why", "")).strip()[:300],
+                       "options": [str(o).strip()[:200] for o in (q.get("options") or [])[:4] if str(o).strip()]})
+    if not qs:
+        raise AgentError("no clarifying questions were produced")
+    return {"field": str(d.get("field") or ""), "subfield": str(d.get("subfield") or ""),
+            "understanding": str(d.get("understanding") or "")[:500], "questions": qs}
+
+
+def normalize_brief(d: dict, seed: str) -> dict:
+    def lst(k, n=8):
+        v = d.get(k) or []
+        return [str(x).strip()[:700] for x in (v if isinstance(v, list) else [v]) if str(x).strip()][:n]
+
+    title = str(d.get("title") or seed).strip()[:160]
+    try:
+        minutes = max(5, min(int(d.get("est_minutes") or 30), 240))
+    except (TypeError, ValueError):
+        minutes = 30
+    return {"title": title, "slug": slugify(d.get("slug") or title), "field": str(d.get("field") or ""),
+            "subfield": str(d.get("subfield") or ""), "question": str(d.get("question") or "").strip()[:600],
+            "hypotheses": lst("hypotheses"), "method": str(d.get("method") or "").strip()[:1200],
+            "baselines": lst("baselines"), "tasks": lst("tasks"), "metrics": lst("metrics"), "ablations": lst("ablations"),
+            "plan": lst("plan", 12), "out_of_scope": lst("out_of_scope"),
+            "hardware": "cpu", "est_minutes": minutes}
+
+
+HARNESS_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def harness_env(extra: dict | None = None) -> dict:
+    """Environment for harness subprocesses: the experiment interpreter may be a separate virtualenv
+    (scientific stack) that does not have the harness installed, so the harness is put on PYTHONPATH."""
+    env = {**os.environ, "MPLBACKEND": "Agg", **(extra or {})}
+    env["PYTHONPATH"] = os.pathsep.join(x for x in (str(HARNESS_ROOT), os.environ.get("PYTHONPATH", "")) if x)
+    return env
+
+
+# ---- process guard
+# The study agent runs model-written shell commands on this machine. On 2026-10-01 one ran `pkill -f "cat"`
+# to stop its own `cat`, and SIGTERM went to every process of the user whose command line contained "cat"
+# ("/System/Applications/...", other agents). So the agent is started inside a sandbox in which a signal can
+# only reach a process of the same sandbox: enforced by the kernel for the agent and everything it starts.
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+SIGNAL_SANDBOX = "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))"
+KILL_SHIM = ("#!/bin/sh\n"
+             'echo "$(basename "$0") is not available here: other programs run on this machine. Stop only a process you started," >&2\n'
+             'echo "by the PID you saved (cmd & pid=\\$!; ...; kill \\$pid). Signals outside this job are blocked." >&2\n'
+             "exit 1\n")
+
+
+def signal_guard() -> list[str]:
+    """Command prefix that confines signals to the agent's own processes; empty where there is none."""
+    if sys.platform == "darwin" and os.access(SANDBOX_EXEC, os.X_OK):
+        return [SANDBOX_EXEC, "-p", SIGNAL_SANDBOX]
+    return []
+
+
+def guarded(cmd: list[str]) -> list[str]:
+    """`cmd` behind the signal guard. Without a guard the run is refused unless the operator opted in
+    (RH_ALLOW_UNGUARDED=1, e.g. inside a container that is itself the boundary)."""
+    guard = signal_guard()
+    if not guard and os.environ.get("RH_ALLOW_UNGUARDED") != "1":
+        raise AgentError("this host has no process guard for model-written commands (macOS sandbox-exec); "
+                         "run inside a container and set RH_ALLOW_UNGUARDED=1")
+    return guard + cmd
+
+
+def ensure_rh_shim(bin_dir: Path, python: str) -> Path:
+    """`rh` on PATH for the agent, bound to the experiment interpreter and this harness checkout; plus
+    `pkill` / `killall` stand-ins that refuse with an explanation (the kernel guard is the enforcement)."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    shim = bin_dir / "rh"
+    body = f'#!/bin/sh\nPYTHONPATH="{HARNESS_ROOT}${{PYTHONPATH:+:$PYTHONPATH}}" exec "{python}" -m rh.cli "$@"\n'
+    for path, text in ((shim, body), (bin_dir / "pkill", KILL_SHIM), (bin_dir / "killall", KILL_SHIM)):
+        if not path.exists() or path.read_text() != text:
+            path.write_text(text)
+            path.chmod(0o755)
+    return shim
+
+
+def rh(python: str, workspace: Path, *args: str, env: dict | None = None, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
+    """Run an `rh` subcommand against a workspace."""
+    e = harness_env({**(env or {}), "RH_PROJECT": str(workspace)})
+    r = subprocess.run([python, "-P", "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True, timeout=timeout)
+    if check and r.returncode != 0:
+        raise AgentError(f"rh {' '.join(args[:3])} failed: {(r.stdout + r.stderr).strip()[-600:]}")
+    return r
+
+
+# =============================================================================== mock
+MOCK_TRAIN = r'''"""Gradient descent variants on an ill-conditioned least-squares problem (numpy only).
+
+usage: run.py --system gd|momentum|adam --task cond10|cond1000 --seed S --out metrics.json [--beta 0.9]
+Writes {"final_loss": float, "steps_to_tol": float}.
+"""
+import argparse, json
+import numpy as np
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--system", required=True); ap.add_argument("--task", required=True)
+ap.add_argument("--seed", type=int, required=True); ap.add_argument("--out", required=True)
+ap.add_argument("--beta", type=float, default=0.9); ap.add_argument("--steps", type=int, default=400)
+a = ap.parse_args()
+
+rng = np.random.default_rng(a.seed)
+d, n = 20, 200
+cond = {"cond10": 10.0, "cond1000": 1000.0}[a.task]
+scales = np.geomspace(1.0, np.sqrt(cond), d)            # column scales set the condition number
+X = rng.normal(size=(n, d)) * scales
+w_true = rng.normal(size=d)
+y = X @ w_true + 0.01 * rng.normal(size=n)
+H = X.T @ X / n
+L = float(np.linalg.eigvalsh(H).max())                  # smoothness constant
+
+def loss(w):
+    r = X @ w - y
+    return float(r @ r) / (2 * n)
+
+w_star = np.linalg.lstsq(X, y, rcond=None)[0]
+f_star = loss(w_star)
+w = np.zeros(d); v = np.zeros(d); m = np.zeros(d); s = np.zeros(d)
+tol, hit = 1e-3, None
+for t in range(1, a.steps + 1):
+    g = X.T @ (X @ w - y) / n
+    if a.system == "gd":
+        w = w - (1.0 / L) * g
+    elif a.system == "momentum":                        # heavy ball
+        v = a.beta * v - (1.0 / L) * g
+        w = w + v
+    elif a.system == "adam":
+        m = 0.9 * m + 0.1 * g; s = 0.999 * s + 0.001 * g * g
+        w = w - 0.05 * (m / (1 - 0.9 ** t)) / (np.sqrt(s / (1 - 0.999 ** t)) + 1e-8)
+    else:
+        raise SystemExit(f"unknown system {a.system}")
+    if hit is None and loss(w) - f_star < tol:
+        hit = t
+json.dump({"final_loss": loss(w) - f_star, "steps_to_tol": float(hit if hit is not None else a.steps)}, open(a.out, "w"))
+'''
+
+MOCK_REFS = ["1412.6980", "1609.04747", "10.1016/0041-5553(64)90137-5"]
+MOCK_BIB = r"""@article{kingma2014adam,
+  title={{Adam: A Method for Stochastic Optimization}},
+  author={Diederik P. Kingma and Jimmy Ba},
+  journal={arXiv preprint arXiv:1412.6980},
+  year={2014},
+  eprint={1412.6980},
+  archivePrefix={arXiv},
+  url={https://arxiv.org/abs/1412.6980}
+}
+@article{ruder2016overview,
+  title={{An overview of gradient descent optimization algorithms}},
+  author={Sebastian Ruder},
+  journal={arXiv preprint arXiv:1609.04747},
+  year={2016},
+  eprint={1609.04747},
+  archivePrefix={arXiv},
+  url={https://arxiv.org/abs/1609.04747}
+}
+@article{polyak1964some,
+  title={{Some methods of speeding up the convergence of iteration methods}},
+  author={B. T. Polyak},
+  journal={USSR Computational Mathematics and Mathematical Physics},
+  year={1964},
+  doi={10.1016/0041-5553(64)90137-5},
+  url={https://doi.org/10.1016/0041-5553(64)90137-5}
+}
+"""
+
+
+class MockBackend:
+    """No model. Fixed questions, a fixed brief shape, and one small real experiment."""
+    name = "mock"
+    model = "none (deterministic demo pipeline)"
+
+    def clarify(self, seed: str) -> dict:
+        ranked = knowledge.route(seed)
+        fid, sid = (ranked[0][1], ranked[0][2] or "") if ranked else ("", "")
+        return normalize_questions({"field": fid, "subfield": sid,
+            "understanding": f"Study: {seed.strip()[:200]}",
+            "questions": [
+                {"question": "What should the study measure?", "why": "Sets the primary metric.",
+                 "options": ["Final accuracy or loss", "Sample efficiency (steps to a target)", "Robustness across conditions"]},
+                {"question": "How large should the first study be?", "why": "Sets the compute budget.",
+                 "options": ["Quick CPU study (minutes)", "Single-GPU study (hours)"]},
+                {"question": "Which baseline matters most to you?", "why": "Decides what the method is compared against.",
+                 "options": ["The standard baseline for the field", "The most recent published method", "A simple heuristic"]},
+            ]})
+
+    def brief(self, seed: str, answers: dict, questions: dict | None = None) -> dict:
+        q = questions or {}
+        return normalize_brief({
+            "title": "A Pipeline Demonstration: Heavy-Ball Momentum on Ill-Conditioned Least Squares",
+            "slug": "demo-" + slugify(seed, 32),
+            "field": q.get("field") or "ml-theory-optimization", "subfield": q.get("subfield") or "",
+            "question": "Does heavy-ball momentum reach a fixed tolerance in fewer steps than plain gradient descent and Adam as conditioning worsens?",
+            "hypotheses": ["H1: momentum needs fewer steps than gradient descent at condition number 1000.",
+                           "H2: the gap between momentum and gradient descent is smaller at condition number 10."],
+            "method": "Demo backend (no language model): a fixed numpy experiment comparing gradient descent, heavy-ball "
+                      "momentum and Adam on synthetic least squares. It exercises the pipeline; it is not a response to the seed.",
+            "baselines": ["Gradient descent (reimplemented)", "Adam (reimplemented)"],
+            "tasks": ["Least squares, condition number 10", "Least squares, condition number 1000"],
+            "metrics": ["steps_to_tol (lower is better)", "final_loss (lower is better)"],
+            "ablations": ["Momentum coefficient sweep (0.5, 0.8, 0.9, 0.95)"],
+            "plan": ["Implement the three optimisers", "Run 3 seeds per system and task", "Sweep the momentum coefficient", "Tables, figures, paper"],
+            "out_of_scope": ["Anything specific to the seed: the demo backend runs one fixed experiment"],
+            "est_minutes": 5}, seed)
+
+    def run(self, ctx: RunContext) -> dict:
+        ws, py, emit = ctx.workspace, ctx.python, ctx.emit
+
+        def step(phase: str, status: str, note: str = ""):
+            if ctx.cancel.is_set():
+                raise Cancelled("cancelled")
+            args = ["phase", phase, status] + (["--note", note] if note else [])
+            rh(py, ws, *args)
+            emit("phase", f"{phase}: {status}" + (f" ({note})" if note else ""), phase)
+
+        import yaml
+        step("novelty", "in_progress")
+        ry = yaml.safe_load((ws / "research.yaml").read_text())
+        ry.update({"problem": ctx.brief.get("question", ""), "gap": "Demonstration run: no gap is claimed.",
+                   "contribution": "None. This run demonstrates the platform pipeline with a textbook comparison.",
+                   "hypotheses": [{"id": f"H{i + 1}", "statement": h, "test": "group main, metric steps_to_tol"}
+                                  for i, h in enumerate(ctx.brief.get("hypotheses", []))],
+                   "tasks": ["cond10", "cond1000"], "seeds": [0, 1, 2], "baselines": ["GD", "Adam"],
+                   "metrics": {"steps_to_tol": {"higher_is_better": False}, "final_loss": {"higher_is_better": False}},
+                   "ablations": []})
+        ry["method"].update({"name": "Momentum", "summary": "Heavy-ball momentum with step 1/L.", "components": ["momentum"],
+                             "entrypoint": "method/run.py --system momentum --task {task} --seed {seed} --out $RH_METRICS_FILE"})
+        (ws / "research.yaml").write_text(yaml.safe_dump(ry, sort_keys=False))
+        (ws / "literature" / "landscape.md").write_text(
+            "# Landscape\n\nDemo run. Heavy-ball momentum is due to Polyak (1964); Adam to Kingma and Ba (2014); "
+            "Ruder (2016) surveys gradient descent variants. No literature search was performed by the demo backend.\n")
+        (ws / "proposal.md").write_text(f"# Proposal\n\nSeed: {ctx.seed}\n\n" + "\n".join(f"- {h}" for h in ctx.brief.get("hypotheses", [])) + "\n")
+        (ws / "paper" / "refs.bib").write_text(MOCK_BIB)
+        step("novelty", "done", "demo: fixed references")
+
+        step("setup", "in_progress")
+        (ws / "method" / "run.py").write_text(MOCK_TRAIN)
+        (ws / "method" / "DESIGN.md").write_text("# Design\n\nThree optimisers on synthetic least squares, step size 1/L for GD and momentum, Adam with lr 0.05.\n")
+        raw = ws / "results" / "raw"
+        raw.mkdir(parents=True, exist_ok=True)
+        step("setup", "done")
+
+        def run(kind, name, system, group, task, seed, extra=(), config=None):
+            if ctx.cancel.is_set():
+                raise Cancelled("cancelled")
+            out = raw / f"{group}_{system}_{task}_s{seed}{'_' + str(config) if config else ''}.json".replace(" ", "")
+            args = ["run", "--kind", kind, "--name", name, "--group", group, "--task", task, "--seed", str(seed),
+                    "--metrics-file", str(out)]
+            if config:
+                args += ["--config", json.dumps(config)]
+            rh(py, ws, *args, "--", py, "method/run.py", "--system", system, "--task", task, "--seed", str(seed), "--out", str(out), *extra)
+
+        step("baselines", "in_progress")
+        (ws / "experiments" / "PROTOCOL.md").write_text("# Protocol\n\nTasks cond10, cond1000; seeds 0-2; 400 steps; tolerance 1e-3 on the excess loss.\n")
+        for task in ("cond10", "cond1000"):
+            for seed in (0, 1, 2):
+                run("baseline", "GD", "gd", "main", task, seed)
+                run("baseline", "Adam", "adam", "main", task, seed)
+        emit("log", "baselines: 12 runs logged", "baselines")
+        step("baselines", "done")
+        step("experiments", "in_progress")
+        for task in ("cond10", "cond1000"):
+            for seed in (0, 1, 2):
+                run("method", "Momentum", "momentum", "main", task, seed)
+        emit("log", "experiments: 6 runs logged", "experiments")
+        step("experiments", "done")
+        step("ablations", "in_progress")
+        for beta in (0.5, 0.8, 0.9, 0.95):
+            for seed in (0, 1, 2):
+                run("ablation", "Momentum", "momentum", "sweep_beta", "cond1000", seed, ("--beta", str(beta)), {"beta": beta})
+        step("ablations", "done", "momentum coefficient sweep")
+
+        step("results", "in_progress")
+        rh(py, ws, "table", "--group", "main", "--prec", "3")
+        rh(py, ws, "fig", "bars", "--group", "main", "--metric", "steps_to_tol")
+        rh(py, ws, "fig", "sweep", "--group", "sweep_beta", "--metric", "steps_to_tol", "--param", "beta", "--name", "sweep_beta")
+        rh(py, ws, "compare", "--metric", "steps_to_tol", check=False)
+        (ws / "results" / "RESULTS.md").write_text("# Results\n\nSee tables/main.md. Hypothesis verdicts are read from the generated table; "
+                                                    "the demo backend does not interpret them.\n")
+        rh(py, ws, "verdict", check=False)
+        step("results", "done")
+        step("improve", "done", "quick study: no improve loop")
+
+        step("paper", "in_progress")
+        S = ws / "paper" / "sections"
+        tex = lambda s: re.sub(r"([&%$#_{}])", r"\\\1", s)
+        (S / "title.tex").write_text(tex(ctx.brief["title"]) + "\n")
+        (S / "abstract.tex").write_text(
+            "This document was produced by the platform's demonstration backend, which uses no language model. It runs one fixed "
+            "experiment, a comparison of gradient descent, heavy-ball momentum~\\cite{polyak1964some} and Adam~\\cite{kingma2014adam} "
+            "on synthetic ill-conditioned least squares, to exercise the full pipeline: repository, runs, tables, figures, citation "
+            "checks and this paper. It makes no research claim and does not address the seed it was started from.\n")
+        (S / "keywords.tex").write_text("pipeline demonstration, gradient descent, momentum\n")
+        (S / "introduction.tex").write_text(
+            "First-order optimisers are the standard tools for fitting models~\\cite{ruder2016overview}. This demonstration compares "
+            "three of them on a problem whose conditioning is controlled, so that every stage of the platform has real inputs.\n")
+        (S / "related.tex").write_text(
+            "Heavy-ball momentum was introduced by Polyak~\\cite{polyak1964some}. Adam~\\cite{kingma2014adam} adapts per-coordinate "
+            "step sizes. Ruder~\\cite{ruder2016overview} surveys these methods.\n")
+        (S / "method.tex").write_text(
+            "We minimise $f(w)=\\frac{1}{2n}\\|Xw-y\\|^2$. Gradient descent and momentum use step $1/L$, with $L$ the largest "
+            "eigenvalue of $X^\\top X/n$; momentum adds a velocity term with coefficient $\\beta$. Adam uses its default moments.\n")
+        (S / "setup.tex").write_text(
+            "Synthetic data with $n=200$ and $d=20$; column scales set the condition number to 10 or 1000. Each system runs 400 steps "
+            "on three seeds. We report the excess loss after the last step and the number of steps to reach a fixed tolerance. "
+            "All baselines are reimplemented in numpy.\n")
+        (S / "results.tex").write_text(
+            "Table~\\ref{tab:main} and Fig.~\\ref{fig:main} report all systems on both tasks.\n"
+            "\\begin{table}[t]\\centering\\caption{Steps to tolerance and final excess loss (mean $\\pm$ std over seeds).}\\label{tab:main}\n"
+            "\\resizebox{\\columnwidth}{!}{\\input{generated/main.tex}}\\end{table}\n"
+            "\\begin{figure}[t]\\centering\\includegraphics[width=\\columnwidth]{bars_main_steps_to_tol.pdf}\n"
+            "\\caption{Steps to tolerance per task.}\\label{fig:main}\\end{figure}\n")
+        (S / "ablations.tex").write_text(
+            "Fig.~\\ref{fig:sweep} shows the effect of the momentum coefficient on the harder task.\n"
+            "\\begin{figure}[t]\\centering\\includegraphics[width=\\columnwidth]{sweep_beta.pdf}\n"
+            "\\caption{Momentum coefficient sweep.}\\label{fig:sweep}\\end{figure}\n")
+        (S / "limitations.tex").write_text(
+            "This is a pipeline demonstration on a toy problem with three seeds. It supports no conclusion beyond the table above.\n")
+        (S / "conclusion.tex").write_text("The pipeline ran end to end: runs were logged, tables and figures generated, and references verified.\n")
+        b = rh(py, ws, "paper", "build", check=False, timeout=600)
+        if b.returncode != 0:
+            raise AgentError("paper build failed: " + (b.stdout + b.stderr)[-800:])
+        emit("log", "paper: PDF built", "paper")
+        step("paper", "done", "paper/main.pdf")
+        return {"status": "done", "summary": "Demo pipeline run: fixed optimiser comparison, tables, figures and paper generated."}
+
+
+# =============================================================================== claude
+class ClaudeBackend:
+    """Headless Claude Code. `--safe-mode` keeps this machine's personal CLAUDE.md, skills, hooks and
+    MCP servers out of the research agent; permission prompts are auto-denied, so the allow-list
+    below is the whole capability set."""
+    name = "claude"
+    RUN_TOOLS = "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch"
+
+    def __init__(self, bin_path: str = "claude", model: str = "opus", fast_model: str = "sonnet", brand: str = "the platform"):
+        self.bin, self.model_name, self.fast_model, self.brand = bin_path, model, fast_model, brand
+        self.model = f"Claude ({model}) via Claude Code"
+
+    # ---- short structured calls
+    def _ask(self, prompt: str, timeout: int = 240) -> dict:
+        cmd = [self.bin, "-p", prompt, "--model", self.fast_model, "--output-format", "json", "--safe-mode",
+               "--permission-prompts", "none", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
+        try:
+            r = subprocess.run(guarded(cmd), capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env())
+        except subprocess.TimeoutExpired as e:
+            raise AgentError("the model took too long to answer") from e
+        if r.returncode != 0:
+            raise AgentError(f"claude exited {r.returncode}: {(r.stderr or r.stdout)[-300:]}")
+        try:
+            out = json.loads(r.stdout)
+        except ValueError as e:
+            raise AgentError("claude returned non-JSON output") from e
+        if out.get("is_error"):
+            raise AgentError(str(out.get("result"))[:300])
+        return _json_from(str(out.get("result") or ""))
+
+    def clarify(self, seed: str) -> dict:
+        prompt = (PROMPTS / "clarify.md").read_text().format(brand=self.brand, seed=seed.strip()[:4000], registry=knowledge.context_for(seed)[:9000])
+        return normalize_questions(self._ask(prompt))
+
+    def brief(self, seed: str, answers: dict, questions: dict | None = None) -> dict:
+        qa = []
+        for q in (questions or {}).get("questions", []):
+            qa.append(f"Q: {q['question']}\nA: {str(answers.get(q['id'], '(no answer)'))[:600]}")
+        if answers.get("notes"):
+            qa.append(f"Extra notes from the researcher: {str(answers['notes'])[:1500]}")
+        prompt = (PROMPTS / "brief.md").read_text().format(brand=self.brand, seed=seed.strip()[:4000], answers="\n\n".join(qa) or "(none)",
+                                                           registry=knowledge.context_for(seed)[:9000], max_total_minutes=45)
+        return normalize_brief(self._ask(prompt, timeout=300), seed)
+
+    # ---- the research run
+    def run_command(self, prompt: str) -> list[str]:
+        """The agent process, always behind the signal guard (see `guarded`)."""
+        return guarded([self.bin, "-p", prompt, "--model", self.model_name, "--output-format", "stream-json", "--verbose", "--safe-mode",
+                        "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--allowedTools", self.RUN_TOOLS,
+                        "--disallowedTools", "Agent", "--no-session-persistence"])
+
+    def run(self, ctx: RunContext) -> dict:
+        prompt = (PROMPTS / "quick_study.md").read_text().format(brand=ctx.brand, python=ctx.python, max_run_minutes=10, max_total_minutes=45)
+        if ctx.resume:
+            prompt += ("\n\nThis run was interrupted earlier. Read `rh status`, `git log --oneline | head -20` and the files already "
+                       "here, then continue from the first unfinished phase. Do not redo finished work.")
+            if ctx.note:
+                prompt += ("\n\nThe previous attempt ended with this result from the platform, which you must resolve before "
+                           f"finishing:\n{ctx.note[:1500]}")
+        cmd = self.run_command(prompt)
+        shim_dir = ctx.workspace.parent.parent.parent / "bin"
+        ensure_rh_shim(shim_dir, ctx.python)
+        env = _claude_env(harness_env({**ctx.env, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
+                                       "OPENBLAS_NUM_THREADS": "2", "VECLIB_MAXIMUM_THREADS": "2",
+                                       "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
+        # The transcript holds every tool result and host path the agent saw. It stays out of the
+        # workspace so it can never be committed, pushed or packed into the public source snapshot.
+        log = ctx.transcript or ctx.workspace.parent / f".{ctx.workspace.name}.agent.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        pidfile = log.with_suffix(".pid")
+        reap_previous(pidfile)                  # a server that died hard leaves its agent running: never two in one workspace
+        proc = subprocess.Popen(cmd, cwd=ctx.workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                start_new_session=True)
+        pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
+        started, final_text, seen_phase = time.time(), "", {}
+        killer = threading.Thread(target=_watchdog, args=(proc, ctx, started), daemon=True)
+        killer.start()
+        try:
+            with log.open("a") as lf:
+                for line in proc.stdout:  # type: ignore[union-attr]
+                    lf.write(line)
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    final_text = self._handle(ev, ctx, final_text)
+                    _phase_events(ctx, seen_phase)
+        finally:
+            proc.wait()
+            stop_group(proc.pid)                # background jobs the agent left running must not write during the checks
+            try:                                # only this run's own record: a newer server may have written its agent's
+                if pidfile.read_text().split()[0] == str(proc.pid):
+                    pidfile.unlink()
+            except (OSError, IndexError):
+                pass
+        if ctx.cancel.is_set():
+            raise Cancelled("cancelled")
+        if time.time() - started > ctx.timeout_s:
+            raise AgentError(f"the run exceeded its time limit of {ctx.timeout_s // 60} minutes")
+        _phase_events(ctx, seen_phase)
+        m = re.search(r"PIPELINE_RESULT:\s*(\{.*\})", final_text)
+        result = {"status": "done", "summary": ""}
+        if m:
+            try:
+                result = json.loads(m.group(1))
+            except ValueError:
+                pass
+        if proc.returncode != 0 and not m:
+            raise AgentError(f"the agent process exited with code {proc.returncode}")
+        if result.get("status") == "blocked":
+            raise AgentError("the agent reported it was blocked: " + str(result.get("summary", ""))[:500])
+        return result
+
+    @staticmethod
+    def _handle(ev: dict, ctx: RunContext, final_text: str) -> str:
+        t = ev.get("type")
+        if t == "assistant":
+            for block in (ev.get("message") or {}).get("content") or []:
+                if block.get("type") == "text" and block.get("text", "").strip():
+                    final_text = block["text"]
+                    ctx.emit("say", block["text"].strip()[:900], None)
+                elif block.get("type") == "tool_use":
+                    inp = block.get("input") or {}
+                    if block.get("name") == "Bash":
+                        ctx.emit("cmd", _tidy_command(str(inp.get("command", "")), ctx), None)
+                    elif block.get("name") in ("Write", "Edit"):
+                        p = str(inp.get("file_path", ""))
+                        ctx.emit("file", p.replace(str(ctx.workspace) + "/", ""), None)
+        elif t == "result":
+            final_text = str(ev.get("result") or final_text)
+            if ev.get("is_error"):
+                ctx.emit("error", str(ev.get("result"))[:500], None)
+        return final_text
+
+
+def _tidy_command(cmd: str, ctx: RunContext) -> str:
+    """One readable line for the activity log: workspace-relative paths, no heredoc bodies."""
+    cmd = cmd.replace(str(ctx.workspace) + "/", "").replace(str(ctx.workspace), ".").replace(ctx.python, "python")
+    cmd = re.sub(r"/(?:private/)?tmp/claude-\S+", "<log>", cmd)
+    first = cmd.strip().splitlines()[0] if cmd.strip() else ""
+    more = " ..." if len(cmd.strip().splitlines()) > 1 else ""
+    return (first[:240] + ("..." if len(first) > 240 else "") + more).strip()
+
+
+def _claude_env(extra: dict | None = None) -> dict:
+    """Environment for the model subprocess: no API key (subscription login), no repo tokens."""
+    env = {**os.environ, **(extra or {})}
+    for k in ("GH_TOKEN", "GITHUB_TOKEN", "RH_GITHUB_CLIENT_SECRET", "RH_SESSION_SECRET", "RH_DEV_CODE", "ANTHROPIC_API_KEY"):
+        env.pop(k, None)
+    return env
+
+
+def _descendants(pid: int) -> list[int]:
+    """Every process below `pid` right now (children that left the process group included)."""
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    kids: dict[int, list[int]] = {}
+    for line in out.splitlines():
+        try:
+            c, p = (int(x) for x in line.split())
+        except ValueError:
+            continue
+        kids.setdefault(p, []).append(c)
+    found, stack = [], [pid]
+    while stack:
+        for c in kids.get(stack.pop(), []):
+            found.append(c)
+            stack.append(c)
+    return found
+
+
+def _started_at(pid: int) -> str:
+    """Start time of a process as `ps` prints it: with the pid it identifies one process, even after pid reuse."""
+    try:
+        return subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def stop_tree(pid: int, grace: float = 5.0) -> None:
+    """Stop an agent this platform started, and everything below it: SIGTERM to its process group and
+    to each descendant by pid (some tools put children in their own group), then SIGKILL to what is left."""
+    tree: list[int] = []
+    for sig in (15, 9):
+        # read the tree again before each pass: children started meanwhile are included, and pids seen
+        # earlier stay on the list even after their parent died and they were re-parented
+        tree = list(dict.fromkeys(tree + _descendants(pid)))
+        for known in list(tree):
+            tree = list(dict.fromkeys(tree + _descendants(known)))
+        try:
+            os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+        for p in tree:
+            try:
+                os.kill(p, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        end = time.time() + grace
+        while time.time() < end:
+            if not any(_alive(p) for p in [pid, *tree]):
+                return
+            time.sleep(0.2)
+
+
+def stop_group(pgid: int, grace: float = 3.0) -> None:
+    """End whatever is left of an agent's process group after the agent itself has exited."""
+    for sig in (15, 9):
+        try:
+            os.killpg(pgid, sig)
+        except (ProcessLookupError, PermissionError):
+            return                              # nobody left in the group
+        end = time.time() + grace
+        while time.time() < end:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError):
+                return
+            time.sleep(0.2)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:                                    # a zombie still answers signal 0
+        st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return bool(st) and not st.startswith("Z")
+
+
+def reap_previous(pidfile: Path) -> bool:
+    """Stop the agent recorded in `pidfile` if that exact process (pid and start time) is still running."""
+    try:
+        pid_s, _, started = pidfile.read_text().strip().partition(" ")
+        pid = int(pid_s)
+    except OSError:
+        return False
+    except ValueError:                      # not a record this platform wrote
+        pidfile.unlink(missing_ok=True)
+        return False
+    hit = bool(started) and _started_at(pid) == started
+    if hit:
+        stop_tree(pid)
+    pidfile.unlink(missing_ok=True)
+    return hit
+
+
+def _watchdog(proc: subprocess.Popen, ctx: RunContext, started: float) -> None:
+    while proc.poll() is None:
+        if ctx.cancel.is_set() or time.time() - started > ctx.timeout_s:
+            stop_tree(proc.pid)
+            return
+        time.sleep(2)
+
+
+def _phase_events(ctx: RunContext, seen: dict) -> None:
+    """Turn state.json changes (written by `rh phase`) into phase events."""
+    p = ctx.workspace / "state.json"
+    try:
+        st = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return
+    for name, ph in (st.get("phases") or {}).items():
+        status = ph.get("status")
+        if status in ("in_progress", "done", "blocked") and seen.get(name) != status:
+            seen[name] = status
+            note = (ph.get("notes") or [{}])[-1].get("note", "") if status != "in_progress" else ""
+            ctx.emit("phase", f"{name}: {status}" + (f" ({note})" if note else ""), name)
+
+
+def make_backend(settings) -> MockBackend | ClaudeBackend:
+    if settings.agent_backend == "claude":
+        return ClaudeBackend(settings.claude_bin, settings.claude_model, settings.claude_fast_model, settings.brand)
+    return MockBackend()
+
+
+def default_python(settings) -> str:
+    return settings.python_bin or sys.executable

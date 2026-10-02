@@ -1,0 +1,619 @@
+"""The web application: prompt box, project pages, sign-in, credits, library and machine-readable
+endpoints. `create_app()` wires settings, storage, the agent backend and the background runner."""
+from __future__ import annotations
+
+import hmac
+import json
+import re
+import secrets
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.sessions import SessionMiddleware
+
+from rh import knowledge, venues
+
+from . import billing, github, library
+from .agent.backends import make_backend
+from .config import Settings, load_settings
+from .db import DB, now
+from .pipeline import STATIONS, Runner, transcript_in_history
+
+HERE = Path(__file__).resolve().parent
+STATION_LABELS = {"clarify": "Clarify", "brief": "Brief", "repo": "Repository", "literature": "Literature",
+                  "experiments": "Experiments", "results": "Results", "paper": "Paper", "publish": "Publish"}
+EXAMPLE_SEEDS = [
+    "A physics-based cost function for trajectory optimisation that penalises energy injected into the system",
+    "Do robots that talk to each other in natural language coordinate better than ones that share learned vectors?",
+    "Can a small transformer learn modular arithmetic faster with a curriculum on operand size?",
+    "Does a physics-informed loss help a neural network extrapolate a damped pendulum beyond its training window?",
+]
+MAX_SEED = 4000
+
+
+def create_app(settings: Settings | None = None, backend=None, github_for=None, resolver=None, dev_identity=None) -> FastAPI:
+    s = settings or load_settings()
+    db = DB(s.db_path)
+    backend = backend or make_backend(s)
+    fernet = Fernet(s.token_key.encode())
+
+    def default_github_for(user: dict):
+        if user["auth"] == "dev":
+            tok = github.gh_cli_token()
+        else:
+            try:
+                tok = fernet.decrypt(user["token_enc"].encode()).decode() if user.get("token_enc") else None
+            except InvalidToken:
+                tok = None
+        return github.GitHub(tok) if tok else None
+
+    gh_for = github_for or default_github_for
+    runner = Runner(s, db, backend, gh_for, resolver)
+    ledger = billing.Ledger(db)
+    checkout = billing.TestCheckout(ledger)
+    publish_lock = threading.Lock()
+    pending_seeds: dict[str, tuple[str, float]] = {}     # ticket -> (seed typed before sign-in, when)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        runner.resume_interrupted()            # runs that were in flight when the server stopped
+        yield
+        runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
+
+    app = FastAPI(title=f"{s.brand} API", version="0.2.0", docs_url="/api/docs", redoc_url=None, lifespan=lifespan,
+                  description="Public, read-only API of the library of AI-generated research papers, plus the knowledge registry.")
+    app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
+                       https_only=s.cookie_secure, max_age=60 * 60 * 24 * 30)
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    tpl = Jinja2Templates(directory=str(HERE / "templates"))
+    app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
+
+    # ------------------------------------------------------------------ helpers
+    def base_url(request: Request) -> str:
+        if s.public_url:
+            return s.public_url
+        proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        return f"{proto}://{host}"
+
+    def current_user(request: Request) -> dict | None:
+        uid = request.session.get("uid")
+        u = db.one("SELECT * FROM users WHERE id=?", (uid,)) if uid else None
+        if u:
+            u["session_auth"] = request.session.get("auth")     # how THIS session signed in: "dev" (owner code) or "github"
+        return u
+
+    def can_run(user: dict | None) -> bool:
+        """Who may start compute. A study runs model-written code on this host, so with no allow-list
+        configured a model backend runs only for the owner (signed in with the access code)."""
+        if not user:
+            return False
+        if s.allowed_users:
+            return user["login"].lower() in s.allowed_users
+        return backend.name == "mock" or user.get("session_auth") == "dev"
+
+    app.state.can_run = can_run
+
+    def require_user(request: Request) -> dict:
+        u = current_user(request)
+        if not u:
+            raise HTTPException(401, "Sign in first.")
+        return u
+
+    def check_origin(request: Request) -> None:
+        """State-changing requests must come from this site (the session cookie is SameSite=Lax; this
+        also rejects cross-site form posts)."""
+        origin = request.headers.get("origin")
+        if origin and re.sub(r"^https?://", "", origin) != (request.headers.get("x-forwarded-host") or request.headers.get("host")):
+            raise HTTPException(403, "Cross-site request refused.")
+
+    async def json_body(request: Request) -> dict:
+        check_origin(request)
+        if "application/json" not in request.headers.get("content-type", ""):
+            raise HTTPException(415, "Send JSON.")
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "Invalid JSON.")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Expected a JSON object.")
+        return body
+
+    def own_project(request: Request, pid: str) -> tuple[dict, dict]:
+        u = require_user(request)
+        p = db.project(pid) if re.fullmatch(r"[0-9a-f]{12}", pid or "") else None
+        if not p or p["user_id"] != u["id"]:
+            raise HTTPException(404, "No such project.")
+        return u, p
+
+    def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
+        u = current_user(request)
+        ver = int(max(f.stat().st_mtime for f in (HERE / "static").glob("*.*")))   # cache-buster for css/js
+        ctx.update(brand=s.brand, tagline=s.tagline, user=u, base=base_url(request), v=ver,
+                   balance=ledger.balance(u["id"]) if u else None, can_run=can_run(u))
+        return tpl.TemplateResponse(request, name, ctx, status_code=status)
+
+    def upsert_user(login: str, name: str | None, avatar: str | None, auth: str, token: str | None = None) -> dict:
+        enc = fernet.encrypt(token.encode()).decode() if token else None
+        u = db.one("SELECT * FROM users WHERE login=?", (login,))
+        if u:
+            db.run("UPDATE users SET name=?, avatar_url=?, auth=?, token_enc=COALESCE(?, token_enc) WHERE id=?",
+                   (name or u["name"], avatar or u["avatar_url"], auth, enc, u["id"]))
+        else:
+            db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created) VALUES (?,?,?,?,?,?)",
+                   (login, name, avatar, auth, enc, now()))
+        u = db.one("SELECT * FROM users WHERE login=?", (login,))
+        ledger.grant_signup(u["id"], s.signup_credits)
+        return u
+
+    def finish_login(request: Request, user: dict) -> str:
+        request.session["uid"] = user["id"]
+        request.session["auth"] = user["auth"]
+        user = {**user, "session_auth": user["auth"]}
+        seed = (pending_seeds.pop(request.session.pop("pending_seed", None) or "", None) or (None,))[0]
+        if seed and can_run(user):
+            return f"/p/{runner.create_project(user, seed)}"
+        return request.session.pop("next", None) or "/"
+
+    def client_ip(request: Request) -> str:
+        return (request.headers.get("cf-connecting-ip") or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+                or (request.client.host if request.client else "unknown"))
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException):
+        if request.url.path.startswith("/api/") or "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+        if exc.status_code == 401:
+            request.session["next"] = request.url.path
+            return RedirectResponse("/login", status_code=303)
+        return page(request, "error.html", status=exc.status_code, code=exc.status_code, message=exc.detail)
+
+    # ------------------------------------------------------------------ pages
+    @app.get("/", response_class=HTMLResponse)
+    def home(request: Request):
+        rows, total = library.list_papers(db, s, limit=3)
+        return page(request, "home.html", examples=EXAMPLE_SEEDS, recent=rows, total=total)
+
+    @app.get("/about", response_class=HTMLResponse)
+    def about(request: Request):
+        return page(request, "about.html", rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE, venues=venues.listing())
+
+    @app.get("/healthz")
+    def healthz():
+        return {"ok": True, "backend": backend.name, "papers": db.one("SELECT COUNT(*) AS n FROM papers")["n"]}
+
+    @app.get("/registry", response_class=HTMLResponse)
+    def registry_page(request: Request):
+        return page(request, "registry.html", fields=knowledge.load_all(), one=None)
+
+    @app.get("/registry/{field}", response_class=HTMLResponse)
+    def registry_field_page(request: Request, field: str):
+        reg = knowledge.load_all()
+        if field not in reg:
+            raise HTTPException(404, "No such field in the registry.")
+        return page(request, "registry.html", fields=reg, one=field)
+
+    # ------------------------------------------------------------------ sign-in
+    @app.get("/login", response_class=HTMLResponse)
+    def login(request: Request, error: str = ""):
+        if current_user(request):
+            return RedirectResponse("/", status_code=303)
+        return page(request, "login.html", github_enabled=s.github_enabled, web_flow=s.github_web_flow, dev_login=s.dev_login,
+                    error=error, pending_seed=request.session.get("pending_seed") in pending_seeds)
+
+    @app.get("/logout")
+    def logout(request: Request):
+        request.session.clear()
+        return RedirectResponse("/", status_code=303)
+
+    @app.get("/auth/github")
+    def auth_github(request: Request):
+        if not s.github_web_flow:
+            raise HTTPException(404, "GitHub web sign-in is not configured.")
+        state = secrets.token_urlsafe(24)
+        request.session["oauth_state"] = state
+        return RedirectResponse(github.oauth_authorize_url(s.github_client_id, f"{base_url(request)}/auth/github/callback", state), status_code=303)
+
+    @app.get("/auth/github/callback")
+    def auth_github_callback(request: Request, code: str = "", state: str = ""):
+        if not s.github_web_flow or not code or not state or not hmac.compare_digest(state, request.session.pop("oauth_state", "") or ""):
+            return RedirectResponse("/login?error=GitHub+sign-in+failed.+Try+again.", status_code=303)
+        try:
+            tok = github.oauth_exchange(s.github_client_id, s.github_client_secret, code, f"{base_url(request)}/auth/github/callback")
+            gu = github.GitHub(tok).user()
+        except github.GitHubError:
+            return RedirectResponse("/login?error=GitHub+sign-in+failed.+Try+again.", status_code=303)
+        user = upsert_user(gu["login"], gu.get("name"), gu.get("avatar_url"), "github", tok)
+        return RedirectResponse(finish_login(request, user), status_code=303)
+
+    @app.post("/auth/device/start")
+    async def device_start(request: Request):
+        await json_body(request)
+        if not s.github_enabled:
+            raise HTTPException(404, "GitHub sign-in is not configured.")
+        try:
+            d = github.device_start(s.github_client_id)
+        except github.GitHubError as e:
+            raise HTTPException(502, str(e))
+        request.session["device_code"] = d["device_code"]
+        return {"user_code": d["user_code"], "verification_uri": d["verification_uri"], "interval": d.get("interval", 5),
+                "expires_in": d.get("expires_in", 900)}
+
+    @app.post("/auth/device/poll")
+    async def device_poll(request: Request):
+        await json_body(request)
+        code = request.session.get("device_code")
+        if not code or not s.github_enabled:
+            raise HTTPException(400, "Start the sign-in again.")
+        r = await run_in_threadpool(github.device_poll, s.github_client_id, code)
+        if r.get("access_token"):
+            request.session.pop("device_code", None)
+            try:
+                gu = await run_in_threadpool(lambda: github.GitHub(r["access_token"]).user())
+            except github.GitHubError as e:
+                raise HTTPException(502, str(e))
+            user = upsert_user(gu["login"], gu.get("name"), gu.get("avatar_url"), "github", r["access_token"])
+            return {"status": "ok", "next": finish_login(request, user)}
+        if r.get("error") in ("authorization_pending", "slow_down"):
+            return {"status": "pending", "slow_down": r.get("error") == "slow_down"}
+        request.session.pop("device_code", None)
+        return {"status": "failed", "error": r.get("error_description") or r.get("error") or "sign-in failed"}
+
+    @app.post("/auth/dev")
+    async def auth_dev(request: Request):
+        check_origin(request)
+        if not s.dev_login:
+            raise HTTPException(404, "Not available.")
+        form = await request.form()
+        ip, t = client_ip(request), time.time()
+        db.run("DELETE FROM login_attempts WHERE ts < ?", (t - 900,))
+        if db.one("SELECT COUNT(*) AS n FROM login_attempts WHERE ip=?", (ip,))["n"] >= 8:
+            return RedirectResponse("/login?error=Too+many+attempts.+Wait+15+minutes.", status_code=303)
+        if not hmac.compare_digest(str(form.get("code", "")).strip().lower().encode(), s.dev_code.lower().encode()):
+            db.run("INSERT INTO login_attempts(ip, ts) VALUES (?,?)", (ip, t))
+            return RedirectResponse("/login?error=That+access+code+is+not+right.", status_code=303)
+        ident = dev_identity
+        if ident is None:  # act as the GitHub account logged in on this machine
+            def host_account():
+                tok = github.gh_cli_token()
+                try:
+                    return github.GitHub(tok).user() if tok else None
+                except github.GitHubError:
+                    return None
+            gu = await run_in_threadpool(host_account)
+            ident = {"login": gu["login"], "name": gu.get("name"), "avatar_url": gu.get("avatar_url")} if gu else {"login": "dev", "name": "Dev user"}
+        user = upsert_user(ident["login"], ident.get("name"), ident.get("avatar_url"), "dev")
+        return RedirectResponse(finish_login(request, user), status_code=303)
+
+    # ------------------------------------------------------------------ projects
+    @app.post("/start")
+    async def start_from_form(request: Request):
+        """The home page prompt box (works without JavaScript)."""
+        check_origin(request)
+        seed = str((await request.form()).get("seed", "")).strip()
+        if len(seed) < 12:
+            return RedirectResponse("/?error=short", status_code=303)
+        seed = seed[:MAX_SEED]
+        u = current_user(request)
+        if not u:
+            token = secrets.token_urlsafe(12)       # the seed waits on the server; the cookie only carries its ticket
+            now_t = time.time()
+            for k in [k for k, (_, t) in pending_seeds.items() if now_t - t > 3600] + list(pending_seeds)[:max(0, len(pending_seeds) - 500)]:
+                pending_seeds.pop(k, None)
+            pending_seeds[token] = (seed, now_t)
+            request.session["pending_seed"] = token
+            return RedirectResponse("/login", status_code=303)
+        if not can_run(u):
+            return RedirectResponse("/?error=access", status_code=303)
+        return RedirectResponse(f"/p/{runner.create_project(u, seed)}", status_code=303)
+
+    @app.post("/api/projects")
+    async def api_create_project(request: Request):
+        body = await json_body(request)
+        u = require_user(request)
+        if not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview. You can read the library and browse the registry.")
+        seed = str(body.get("seed", "")).strip()
+        if len(seed) < 12:
+            raise HTTPException(400, "Describe the research idea in a sentence or two.")
+        return {"id": runner.create_project(u, seed[:MAX_SEED])}
+
+    @app.get("/projects", response_class=HTMLResponse)
+    def projects_page(request: Request):
+        u = require_user(request)
+        rows = db.all("SELECT id, seed, title, status, phase, created, paper_id, repo_url FROM projects WHERE user_id=? ORDER BY created DESC", (u["id"],))
+        return page(request, "projects.html", projects=rows)
+
+    @app.get("/p/{pid}", response_class=HTMLResponse)
+    def project_page(request: Request, pid: str):
+        u, p = own_project(request, pid)
+        return page(request, "project.html", p=p, stations=[(k, STATION_LABELS[k]) for k in STATIONS])
+
+    def project_state(u: dict, p: dict, after: int) -> dict:
+        idx = STATIONS.index(p["phase"]) if p["phase"] in STATIONS else 0
+        stations = []
+        for i, k in enumerate(STATIONS):
+            if p["status"] == "done" or p["paper_id"]:
+                st = "done" if (k != "publish" or p["paper_id"]) else "active"
+            elif i < idx:
+                st = "done"
+            elif i == idx:
+                st = "failed" if p["status"] in ("failed", "cancelled") else "active"
+            else:
+                st = "pending"
+            stations.append({"id": k, "label": STATION_LABELS[k], "state": st})
+        out = {"id": p["id"], "status": p["status"], "phase": p["phase"], "seed": p["seed"], "title": p["title"],
+               "questions": p["questions"], "answers": p["answers"], "brief": p["brief"], "repo_url": p["repo_url"],
+               "error": p["error"], "paper_id": p["paper_id"], "paper_listed": bool(p["paper_id"]) and bool(library.get_paper(db, s, p["paper_id"])),
+               "stations": stations, "balance": ledger.balance(u["id"]),
+               "est_credits": p["est_credits"], "charged_credits": p["charged_credits"], "backend": p["backend"],
+               "events": db.events(p["id"], after)}
+        if p["brief"]:
+            out["estimate"] = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
+        if p["checks"]:
+            c = p["checks"]
+            out["checks"] = {k: c.get(k) for k in ("passed", "pdf", "pages", "runs_ok", "runs_failed", "systems", "seeds", "reasons",
+                                                   "unsupported_numbers", "agent_summary", "compute_seconds")}
+            out["checks"]["citations"] = {k: (c.get("citations") or {}).get(k) for k in ("cited", "cited_verified", "ok")}
+            out["checks"]["ready"] = (c.get("rh_check") or {}).get("ready")
+            out["checks"]["warnings"] = (c.get("rh_check") or {}).get("warns", [])[:8]
+        ws = Path(p["workspace"]) if p["workspace"] else None
+        if ws and ws.exists():
+            out["has_pdf"] = (ws / "paper" / "main.pdf").exists()
+            table = ws / "results" / "tables" / "main.md"
+            out["table_md"] = table.read_text()[:6000] if table.exists() else None
+            figs = ws / "results" / "figures"
+            out["figures"] = sorted(f.name for f in figs.glob("*.png"))[:8] if figs.exists() else []
+        return out
+
+    @app.get("/api/projects/{pid}")
+    def api_project(request: Request, pid: str, after: int = 0):
+        u, p = own_project(request, pid)
+        return project_state(u, p, after)
+
+    @app.post("/api/projects/{pid}/answers")
+    async def api_answers(request: Request, pid: str):
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        if p["status"] != "awaiting_answers":
+            raise HTTPException(409, "This project is not waiting for answers.")
+        raw = body.get("answers") if isinstance(body.get("answers"), dict) else {}
+        ids = {q["id"] for q in (p["questions"] or {}).get("questions", [])} | {"notes"}
+        answers = {k: str(v).strip()[:1500] for k, v in raw.items() if k in ids and str(v).strip()}
+        runner.submit_answers(pid, answers)
+        return {"ok": True}
+
+    @app.post("/api/projects/{pid}/start")
+    async def api_start(request: Request, pid: str):
+        await json_body(request)
+        u, p = own_project(request, pid)
+        if not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview.")
+        if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"]:
+            raise HTTPException(409, "This project cannot be started now.")
+        try:
+            runner.start(pid)
+        except billing.InsufficientCredits as e:
+            raise HTTPException(402, f"This run needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
+        return {"ok": True}
+
+    @app.post("/api/projects/{pid}/cancel")
+    async def api_cancel(request: Request, pid: str):
+        await json_body(request)
+        own_project(request, pid)
+        runner.cancel(pid)
+        return {"ok": True}
+
+    @app.post("/api/projects/{pid}/publish")
+    async def api_publish(request: Request, pid: str):
+        body = await json_body(request)
+        u, _ = own_project(request, pid)
+
+        def publish() -> dict:                  # citation lookups, pdftotext, git archive: off the event loop
+            with publish_lock:                  # one publication per study, even on a double click
+                p = db.project(pid)
+                if p["paper_id"]:
+                    return {"ok": True, "paper_id": p["paper_id"]}
+                if p["status"] != "done" or not p["workspace"]:
+                    raise HTTPException(409, "Only a finished study that passed its checks can be published.")
+                try:
+                    paper = library.publish_workspace(db, s, Path(p["workspace"]), user=u, project=p, repo_url=p["repo_url"],
+                                                      field=p["field"] or "", subfield=p["subfield"] or "", backend_name=p["backend"],
+                                                      model=backend.model, resolver=resolver, seed=p["seed"])
+                except library.PublishError as e:
+                    raise HTTPException(422, str(e))
+                db.update_project(pid, paper_id=paper["id"])
+            pushed = True
+            if p["repo_full_name"]:             # the published commit must exist in the study repository
+                try:
+                    gh0 = gh_for(u)
+                    if gh0:
+                        gh0.push(Path(p["workspace"]), f"https://github.com/{p['repo_full_name']}.git")
+                except github.GitHubError as e:
+                    pushed = False
+                    db.event(pid, "log", f"push after publishing failed: {str(e)[:200]}", "publish")
+            made_public, repo_note = False, ""
+            if body.get("make_repo_public") and p["repo_full_name"] and not pushed:
+                repo_note = "The repository was left private: the last push to it failed, so what it holds could not be confirmed."
+                db.event(pid, "log", repo_note, "publish")
+            elif body.get("make_repo_public") and p["repo_full_name"] and transcript_in_history(Path(p["workspace"])):
+                repo_note = ("The repository was left private: its history contains the raw agent transcript written by an older "
+                             "version of the platform. Remove it from the history before making the repository public.")
+                db.event(pid, "log", repo_note, "publish")
+            elif body.get("make_repo_public") and p["repo_full_name"]:
+                gh = gh_for(u)
+                try:
+                    if gh:
+                        gh.set_private(p["repo_full_name"], False)
+                        made_public = True
+                except github.GitHubError as e:
+                    db.event(pid, "log", f"could not make the repository public: {str(e)[:200]}", "publish")
+            db.update_project(pid, repo_private=0 if made_public else 1)
+            db.event(pid, "phase", f"Published as {paper['id']}", "publish")
+            return {"ok": True, "paper_id": paper["id"], "repo_public": made_public, "repo_note": repo_note,
+                    "listed": library.is_listed(paper, s)}
+
+        return await run_in_threadpool(publish)
+
+    @app.get("/p/{pid}/paper.pdf")
+    def project_pdf(request: Request, pid: str):
+        _, p = own_project(request, pid)
+        f = Path(p["workspace"] or "/nonexistent") / "paper" / "main.pdf"
+        if not f.is_file():
+            raise HTTPException(404, "The paper has not been built yet.")
+        return FileResponse(f, media_type="application/pdf", filename=f"{p['slug'] or 'paper'}.pdf", content_disposition_type="inline")
+
+    @app.get("/p/{pid}/figure/{name}")
+    def project_figure(request: Request, pid: str, name: str):
+        _, p = own_project(request, pid)
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]+\.png", name):
+            raise HTTPException(404, "No such figure.")
+        f = Path(p["workspace"] or "/nonexistent") / "results" / "figures" / name
+        if not f.is_file():
+            raise HTTPException(404, "No such figure.")
+        return FileResponse(f, media_type="image/png")
+
+    # ------------------------------------------------------------------ credits
+    @app.get("/credits", response_class=HTMLResponse)
+    def credits_page(request: Request):
+        u = require_user(request)
+        return page(request, "credits.html", packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
+                    history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30))
+
+    @app.post("/api/credits/checkout")
+    async def api_checkout(request: Request):
+        body = await json_body(request)
+        u = require_user(request)
+        r = checkout.buy(u["id"], str(body.get("pack", "")))
+        if not r.ok:
+            raise HTTPException(400, r.message)
+        return {"ok": True, "credits": r.credits, "balance": ledger.balance(u["id"]), "message": r.message, "test_mode": r.test_mode}
+
+    # ------------------------------------------------------------------ library (human pages)
+    @app.get("/library", response_class=HTMLResponse)
+    def library_page(request: Request, q: str = "", field: str = "", page_n: int = 1):
+        per = 25
+        page_n = max(1, page_n)
+        rows, total = library.list_papers(db, s, q=q[:200], field=field[:60], limit=per, offset=(page_n - 1) * per)
+        return page(request, "library.html", papers=rows, total=total, q=q, field=field, fields=library.fields_with_counts(db, s),
+                    page_n=page_n, pages=max(1, -(-total // per)), registry=knowledge.load_all())
+
+    def paper_or_404(pid: str) -> dict:
+        p = library.get_paper(db, s, pid)
+        if not p:
+            raise HTTPException(404, "No such paper.")
+        return p
+
+    @app.get("/papers/{pid}.json")
+    def paper_json(request: Request, pid: str):
+        return JSONResponse(library.public_record(paper_or_404(pid), base_url(request)), headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.get("/papers/{pid}.bib")
+    def paper_bib(request: Request, pid: str):
+        return PlainTextResponse(library.bibtex(paper_or_404(pid), base_url(request)), media_type="application/x-bibtex")
+
+    @app.get("/papers/{pid}.txt")
+    def paper_txt(pid: str):
+        paper_or_404(pid)
+        f = library.paper_file(s, pid, "paper.txt")
+        if not f:
+            raise HTTPException(404, "No text version.")
+        return FileResponse(f, media_type="text/plain; charset=utf-8", headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.get("/papers/{pid}/pdf")
+    def paper_pdf(pid: str):
+        paper_or_404(pid)
+        f = library.paper_file(s, pid, "paper.pdf")
+        if not f:
+            raise HTTPException(404, "No PDF.")
+        return FileResponse(f, media_type="application/pdf", filename=f"{pid}.pdf", content_disposition_type="inline")
+
+    @app.get("/papers/{pid}/source.tar.gz")
+    def paper_source(pid: str):
+        paper_or_404(pid)
+        f = library.paper_file(s, pid, "source.tar.gz")
+        if not f:
+            raise HTTPException(404, "No source snapshot.")
+        return FileResponse(f, media_type="application/gzip", filename=f"{pid}-source.tar.gz")
+
+    @app.get("/papers/{pid}", response_class=HTMLResponse)
+    def paper_page(request: Request, pid: str):
+        p = paper_or_404(pid)
+        b = base_url(request)
+        return page(request, "paper.html", p=p, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
+                    bibtex=library.bibtex(p, b), field_title=(knowledge.load_all().get(p["field"]) or {}).get("title", p["field"]))
+
+    # ------------------------------------------------------------------ public API (read-only, CORS open)
+    cors = {"Access-Control-Allow-Origin": "*"}
+
+    @app.get("/api/v1/papers", tags=["library"], summary="List and search published papers")
+    def api_papers(request: Request, q: str = "", field: str = "", limit: int = 25, offset: int = 0):
+        limit, offset = max(1, min(limit, 100)), max(0, offset)
+        rows, total = library.list_papers(db, s, q=q[:200], field=field[:60], limit=limit, offset=offset)
+        b = base_url(request)
+        return JSONResponse({"total": total, "limit": limit, "offset": offset, "results": [library.public_record(p, b) for p in rows]}, headers=cors)
+
+    @app.get("/api/v1/search", tags=["library"], summary="Search the library (same as /api/v1/papers?q=)")
+    def api_search(request: Request, q: str = "", limit: int = 10):
+        rows, total = library.list_papers(db, s, q=q[:200], limit=max(1, min(limit, 50))) if q.strip() else ([], 0)
+        b = base_url(request)
+        return JSONResponse({"total": total, "results": [
+            {"id": p["id"], "title": p["title"], "abstract": p["abstract"], "authors": p["authors"], "published_at": p["published_at"],
+             "url": f"{b}/papers/{p['id']}", "repo_url": p["repo_url"], "field": p["field"]} for p in rows]}, headers=cors)
+
+    @app.get("/api/v1/papers/{pid}", tags=["library"], summary="One paper: abstract, results, verified references, repository, provenance")
+    def api_paper(request: Request, pid: str):
+        return JSONResponse(library.public_record(paper_or_404(pid), base_url(request)), headers=cors)
+
+    @app.get("/api/v1/fields", tags=["library"], summary="Fields with paper counts")
+    def api_fields():
+        reg = knowledge.load_all()
+        counts = {r["field"]: r["n"] for r in library.fields_with_counts(db, s)}
+        return JSONResponse({"fields": [{"id": k, "title": v.get("title"), "papers": counts.get(k, 0)} for k, v in reg.items()]}, headers=cors)
+
+    @app.get("/api/v1/registry", tags=["registry"], summary="The knowledge registry: standard datasets, benchmarks, simulators, baselines by field")
+    def api_registry():
+        return JSONResponse(knowledge.load_all(), headers=cors)
+
+    @app.get("/api/v1/registry/{field}", tags=["registry"], summary="One field of the knowledge registry")
+    def api_registry_field(field: str):
+        f = knowledge.load_all().get(field)
+        if not f:
+            raise HTTPException(404, "No such field.")
+        return JSONResponse(f, headers=cors)
+
+    @app.get("/llms.txt", include_in_schema=False)
+    def llms(request: Request):
+        return PlainTextResponse(library.llms_txt(db, s, base_url(request)), media_type="text/markdown; charset=utf-8", headers=cors)
+
+    @app.get("/llms-full.txt", include_in_schema=False)
+    def llms_full(request: Request):
+        return PlainTextResponse(library.llms_full(db, s, base_url(request)), media_type="text/markdown; charset=utf-8", headers=cors)
+
+    @app.get("/sitemap.xml", include_in_schema=False)
+    def sitemap(request: Request):
+        return Response(library.sitemap(db, s, base_url(request)), media_type="application/xml")
+
+    @app.get("/robots.txt", include_in_schema=False)
+    def robots(request: Request):
+        b = base_url(request)
+        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\n\n"
+                                 f"# AI crawlers and agents are welcome. Start at {b}/llms.txt\nSitemap: {b}/sitemap.xml\n")
+
+    @app.get("/feed.json", include_in_schema=False)
+    def feed_json(request: Request):
+        return JSONResponse(library.json_feed(db, s, base_url(request)), media_type="application/feed+json", headers=cors)
+
+    @app.get("/feed.atom", include_in_schema=False)
+    def feed_atom(request: Request):
+        return Response(library.atom_feed(db, s, base_url(request)), media_type="application/atom+xml")
+
+    return app

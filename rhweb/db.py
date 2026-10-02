@@ -1,0 +1,151 @@
+"""SQLite storage. One connection per call (WAL mode), plain SQL, JSON columns as text."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  login TEXT UNIQUE NOT NULL,
+  name TEXT, avatar_url TEXT,
+  auth TEXT NOT NULL,              -- github | dev
+  token_enc TEXT,                  -- encrypted GitHub OAuth token (github auth only)
+  created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  seed TEXT NOT NULL,
+  title TEXT, slug TEXT, field TEXT, subfield TEXT,
+  status TEXT NOT NULL,            -- clarifying | awaiting_answers | briefing | awaiting_approval | queued | running | done | failed | cancelled
+  phase TEXT,                      -- current pipeline station while running
+  questions TEXT, answers TEXT, brief TEXT,
+  venue TEXT NOT NULL DEFAULT 'ieee-icra',
+  backend TEXT NOT NULL,
+  workspace TEXT, repo_full_name TEXT, repo_url TEXT, repo_private INTEGER DEFAULT 1,
+  est_credits INTEGER DEFAULT 0, charged_credits INTEGER DEFAULT 0,
+  attempts INTEGER DEFAULT 0,
+  checks TEXT,                     -- JSON: result of the final verification
+  error TEXT, paper_id TEXT,
+  created TEXT NOT NULL, updated TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS projects_user ON projects(user_id, created);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  ts TEXT NOT NULL, phase TEXT, kind TEXT NOT NULL, message TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_project ON events(project_id, id);
+CREATE TABLE IF NOT EXISTS ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  ts TEXT NOT NULL, delta INTEGER NOT NULL,
+  kind TEXT NOT NULL,              -- grant | purchase_test | hold | release | charge
+  project_id TEXT, note TEXT
+);
+CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id);
+CREATE TABLE IF NOT EXISTS papers (
+  id TEXT PRIMARY KEY,             -- lib-YYMM-NNNNN
+  project_id TEXT, user_id INTEGER,
+  title TEXT NOT NULL, abstract TEXT NOT NULL,
+  authors TEXT NOT NULL,           -- JSON list
+  field TEXT, subfield TEXT, keywords TEXT,
+  venue TEXT, license TEXT,
+  repo_url TEXT, commit_sha TEXT,
+  metrics TEXT, citations TEXT, provenance TEXT, ai TEXT,
+  limitations TEXT,
+  status TEXT NOT NULL DEFAULT 'published',
+  version INTEGER NOT NULL DEFAULT 1,
+  published_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS papers_field ON papers(field, published_at);
+CREATE TABLE IF NOT EXISTS paper_seq (yymm TEXT PRIMARY KEY, n INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT NOT NULL, ts REAL NOT NULL);
+"""
+JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai"}
+
+
+def now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+class DB:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.conn() as c:
+            c.executescript(SCHEMA)
+
+    @contextmanager
+    def conn(self):
+        c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA foreign_keys=ON")
+        try:
+            yield c
+        finally:
+            c.close()
+
+    @staticmethod
+    def _row(r: sqlite3.Row | None) -> dict | None:
+        if r is None:
+            return None
+        d = dict(r)
+        for k in JSON_COLS & d.keys():
+            if d[k] is not None:
+                try:
+                    d[k] = json.loads(d[k])
+                except ValueError:
+                    pass
+        return d
+
+    def one(self, sql: str, args: tuple = ()) -> dict | None:
+        with self.conn() as c:
+            return self._row(c.execute(sql, args).fetchone())
+
+    def all(self, sql: str, args: tuple = ()) -> list[dict]:
+        with self.conn() as c:
+            return [self._row(r) for r in c.execute(sql, args).fetchall()]
+
+    def run(self, sql: str, args: tuple = ()) -> int:
+        with self.conn() as c:
+            cur = c.execute(sql, args)
+            return cur.lastrowid or cur.rowcount
+
+    # ---------------------------------------------------------------- projects
+    def update_project(self, pid: str, **fields) -> None:
+        if not fields:
+            return
+        fields["updated"] = now()
+        sets, vals = [], []
+        for k, v in fields.items():
+            sets.append(f"{k}=?")
+            vals.append(json.dumps(v) if k in JSON_COLS and v is not None else v)
+        self.run(f"UPDATE projects SET {', '.join(sets)} WHERE id=?", (*vals, pid))
+
+    def project(self, pid: str) -> dict | None:
+        return self.one("SELECT * FROM projects WHERE id=?", (pid,))
+
+    def event(self, pid: str, kind: str, message: str, phase: str | None = None) -> None:
+        self.run("INSERT INTO events(project_id, ts, phase, kind, message) VALUES (?,?,?,?,?)",
+                 (pid, now(), phase, kind, message[:4000]))
+
+    def events(self, pid: str, after: int = 0, limit: int = 400) -> list[dict]:
+        return self.all("SELECT id, ts, phase, kind, message FROM events WHERE project_id=? AND id>? ORDER BY id LIMIT ?",
+                        (pid, after, limit))
+
+    # ---------------------------------------------------------------- paper ids
+    def next_paper_id(self) -> str:
+        yymm = time.strftime("%y%m", time.gmtime())
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT n FROM paper_seq WHERE yymm=?", (yymm,)).fetchone()
+            n = (row["n"] if row else 0) + 1
+            c.execute("INSERT INTO paper_seq(yymm, n) VALUES (?,?) ON CONFLICT(yymm) DO UPDATE SET n=excluded.n", (yymm, n))
+            c.execute("COMMIT")
+        return f"lib-{yymm}-{n:05d}"       # deliberately not the arXiv shape (YYMM.NNNNN): tools and readers must never confuse the two

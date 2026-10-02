@@ -10,11 +10,28 @@ from pathlib import Path
 
 import yaml
 
-import time
 
-from . import checks, figures, gitops, lit, paper, registry, state, tables, verdict
+from . import gitops, registry, state
 from .paths import HARNESS_ROOT
-from .paths import PROJECTS, TEMPLATES, ProjectPaths, find_project
+
+
+class _Lazy:
+    """Import an rh submodule on first use. pandas, scipy and matplotlib take seconds to import;
+    bookkeeping commands (`rh phase`, `rh run`, `rh git`, `rh lit`) must not pay for them."""
+
+    def __init__(self, name: str):
+        self._name, self._mod = name, None
+
+    def __getattr__(self, attr):
+        if self._mod is None:
+            import importlib
+            self._mod = importlib.import_module(f"rh.{self._name}")
+        return getattr(self._mod, attr)
+
+
+checks, citations, figures, knowledge, lit, paper, tables, venues, verdict = (
+    _Lazy(n) for n in ("checks", "citations", "figures", "knowledge", "lit", "paper", "tables", "venues", "verdict"))
+from .paths import PROJECTS, TEMPLATES, ProjectPaths, find_project, git_root
 
 
 def _pp(args) -> ProjectPaths:
@@ -50,19 +67,30 @@ def _ours(pp: ProjectPaths) -> str:
 # ------------------------------------------------------------------ init / state
 def cmd_init(a):
     slug = _slug(a.slug)
-    root = PROJECTS / slug
+    root = Path(a.path).expanduser().resolve() if a.path else PROJECTS / slug
     if root.exists() and (root / "state.json").exists():
         raise SystemExit(f"project {slug} already exists at {root}")
+    venue = venues.get(a.venue)  # fail early on an unknown venue
     pp = ProjectPaths(root)
     pp.ensure()
     paper.copy_tree_no_clobber(TEMPLATES / "project", root)
     st = state.new_state(slug, a.direction)
-    if a.auto:
+    st["profile"] = a.profile
+    st["venue"] = venue["id"]
+    if a.auto or a.profile == "quick":
         st["gates"] = []
     state.save(pp.state, st)
     ry = yaml.safe_load(pp.research_yaml.read_text())
     ry["slug"] = slug
     ry["direction"] = a.direction
+    ry["profile"] = a.profile
+    ry["venue"] = venue["id"]
+    if a.profile == "quick":
+        # a quick study is a first, small-scale look: CPU, minutes, honest about its reach
+        ry["compute"] = {"gpus": 0, "max_minutes_per_run": 10, "max_total_minutes": 45}
+        ry["ambition"]["target_tier"] = 2
+        ry["ambition"]["gpu_hour_budget"] = 2
+        ry["gates"] = []
     pp.research_yaml.write_text(yaml.safe_dump(ry, sort_keys=False, allow_unicode=True))
     print(f"created {root}")
     print(state.render(st))
@@ -248,6 +276,14 @@ def cmd_lit(a):
     if a.lit_cmd == "search":
         items = []
         srcs = a.source.split(",")
+        if "library" in srcs:  # the platform's own published papers come first
+            try:
+                own = lit.library_search(a.query, min(a.limit, 10))
+                items += own
+                if own:
+                    print(f"({len(own)} match(es) in the internal library)", file=sys.stderr)
+            except Exception as e:
+                print(f"(internal library not reachable: {e})", file=sys.stderr)
         if "arxiv" in srcs:
             try:
                 items += lit.arxiv_search(a.query, a.limit, a.since)
@@ -263,13 +299,20 @@ def cmd_lit(a):
                 items += lit.openalex_search(a.query, a.limit, a.since)
             except Exception as e:
                 print(f"(openalex failed: {e})", file=sys.stderr)
+        if "openreview" in srcs:
+            try:
+                items += lit.openreview_search(a.query, a.limit, a.since)
+            except Exception as e:
+                print(f"(openreview failed: {e})", file=sys.stderr)
         items = lit.dedup(items)
-        items.sort(key=lambda d: (-(d.get("citations") or 0), -(d.get("year") or 0)))
+        items.sort(key=lambda d: (d.get("source") != "library", -(d.get("citations") or 0), -(d.get("year") or 0)))
         n = lit.save_candidates(pp.literature / "candidates.jsonl", items, a.query)
         for it in items:
             cit = f"{it['citations']:>5}" if it.get("citations") is not None else "    ?"
+            # the id column holds what `rh lit cite` accepts: an arXiv id. A library paper has none (its id is shown in the venue column).
             ax = it.get("arxiv") or (it["id"] if it["source"] == "arxiv" else "")
-            print(f"{it.get('year')}  {cit}  {ax:<12} {it['title'][:90]}  [{it.get('venue','')[:25]}]")
+            venue = f"library {it['id']}, AI-generated" if it["source"] == "library" else (it.get("venue") or "")[:25]
+            print(f"{it.get('year')}  {cit}  {ax:<12} {(it.get('title') or '')[:90]}  [{venue}]")
         print(f"\n{n} candidates appended to {pp.literature / 'candidates.jsonl'}")
     elif a.lit_cmd == "citations":
         items = lit.s2_citations(a.arxiv_id, a.limit, a.since)
@@ -283,24 +326,42 @@ def cmd_lit(a):
             flag = " ARCHIVED" if it["archived"] else ""
             print(f"{it['stars']:>6}  pushed {it['pushed']}  {it['full_name']:<45} {it['language'] or '':<8} {it['license'] or '':<10}{flag}\n        {it['description'][:110]}")
     elif a.lit_cmd == "cite":
-        entries = []
+        entries, failed = [], 0
         for ident in a.ids:
             try:
                 b = lit.bibtex_for(ident)
                 if b:
                     entries.append(b)
+                else:
+                    failed += 1
+                    print(f"failed {ident}: no record found", file=sys.stderr)
             except Exception as e:
+                failed += 1
                 print(f"failed {ident}: {e}", file=sys.stderr)
-        added = lit.add_bib(pp.paper / "refs.bib", entries)
+        present: dict = {}
+        added = lit.add_bib(pp.paper / "refs.bib", entries, present) if entries else []
         print(f"added keys: {added}" if added else "nothing added (already present or failed)")
+        for ident, key in present.items():          # so nobody has to guess a key: generated keys can carry a suffix
+            print(f"already in the bibliography: {ident} is \\cite{{{key}}}")
+        if failed:
+            sys.exit(1)
+    elif a.lit_cmd == "verify":
+        report = citations.verify_paper(pp.paper)
+        print(citations.render(report))
+        print(f"\nwrote {pp.paper / 'citations.json'}")
+        sys.exit(0 if report["summary"]["ok"] else 1)
 
 
 # ------------------------------------------------------------------ paper / thesis / check
 def cmd_paper(a):
     pp = _pp(a)
     if a.paper_cmd == "init":
-        made = paper.paper_init(pp.paper)
-        print(f"created {len(made)} files under {pp.paper}")
+        st = state.load(pp.state) if pp.state.exists() else {}
+        venue = venues.get(a.venue or st.get("venue"))
+        made = paper.paper_init(pp.paper, venue["id"])
+        print(f"created {len(made)} files under {pp.paper} (venue template: {venue['id']})")
+    elif a.paper_cmd == "venues":
+        print(venues.render())
     elif a.paper_cmd == "sync":
         copied = paper.sync(pp.tables, pp.figures, pp.paper)
         print("\n".join(str(c) for c in copied) or "nothing to sync (no tables/figures yet)")
@@ -319,9 +380,21 @@ def cmd_thesis(a):
     print(f"created {len(made)} files under {pp.thesis}")
 
 
+def cmd_know(a):
+    if a.know_cmd == "list":
+        print(knowledge.render_list())
+    elif a.know_cmd == "show":
+        print(knowledge.render_field(a.field, a.subfield))
+    elif a.know_cmd == "route":
+        for score, fid, sid in knowledge.route(a.seed)[: a.top]:
+            print(f"{score:>5.1f}  {fid}{'/' + sid if sid else ''}")
+    elif a.know_cmd == "json":
+        print(json.dumps(knowledge.load_all(), indent=2))
+
+
 def cmd_check(a):
     pp = _pp(a)
-    fails, warns = checks.run(pp, min_seeds=a.min_seeds)
+    fails, warns = checks.run(pp, min_seeds=a.min_seeds, profile=a.profile)
     print(checks.render(fails, warns))
     sys.exit(1 if fails else 0)
 
@@ -503,8 +576,16 @@ def cmd_reopen(a):
 
 
 # ------------------------------------------------------------------ git
+def _git_cwd(a) -> Path:
+    """Standalone projects are their own repository; projects under projects/ live in the harness repo."""
+    try:
+        return git_root(find_project(getattr(a, "project", None)))
+    except SystemExit:
+        return HARNESS_ROOT
+
+
 def cmd_git(a):
-    cwd = HARNESS_ROOT
+    cwd = _git_cwd(a)
     if a.git_cmd == "init":
         info = gitops.init(cwd, remote=a.remote, create=a.create, private=not a.public)
         print(json.dumps(info, indent=2))
@@ -532,7 +613,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = p.add_subparsers(dest="cmd", required=True)
 
     s = sp.add_parser("init", help="create a project"); s.add_argument("slug"); s.add_argument("--direction", required=True)
-    s.add_argument("--auto", action="store_true", help="no user gates; orchestrator runs all phases unattended"); s.set_defaults(fn=cmd_init)
+    s.add_argument("--auto", action="store_true", help="no user gates; orchestrator runs all phases unattended")
+    s.add_argument("--path", help="create a standalone project in this directory (its own repository) instead of projects/<slug>")
+    s.add_argument("--profile", choices=["full", "quick"], default="full", help="quick: small-scale CPU study, no gates, relaxed baseline bookkeeping")
+    s.add_argument("--venue", default=None, help="paper template id (see `rh paper venues`); default ieee-icra"); s.set_defaults(fn=cmd_init)
     s = sp.add_parser("status", help="phase status + run summary"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_status)
     s = sp.add_parser("next", help="print next incomplete phase"); s.set_defaults(fn=cmd_next)
     s = sp.add_parser("phase", help="set phase status"); s.add_argument("phase", choices=state.PHASE_NAMES)
@@ -573,14 +657,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sp.add_parser("lit", help="literature / repo discovery"); ls = s.add_subparsers(dest="lit_cmd", required=True)
     q = ls.add_parser("search"); q.add_argument("query"); q.add_argument("--since", type=int); q.add_argument("--limit", type=int, default=25)
-    q.add_argument("--source", default="arxiv,s2,openalex", help="comma list of arxiv,s2,openalex")
+    q.add_argument("--source", default="library,arxiv,s2,openalex,openreview", help="comma list of library,arxiv,s2,openalex,openreview")
     q = ls.add_parser("citations"); q.add_argument("arxiv_id"); q.add_argument("--since", type=int); q.add_argument("--limit", type=int, default=50)
     q = ls.add_parser("repos"); q.add_argument("query"); q.add_argument("--since", type=int); q.add_argument("--limit", type=int, default=20); q.add_argument("--min-stars", type=int, default=5)
     q = ls.add_parser("cite"); q.add_argument("ids", nargs="+")
+    ls.add_parser("verify", help="check every refs.bib entry resolves to a real paper; writes paper/citations.json")
     s.set_defaults(fn=cmd_lit)
 
+    s = sp.add_parser("know", help="curated registry of standard datasets, benchmarks, simulators and baselines by field")
+    ks = s.add_subparsers(dest="know_cmd", required=True)
+    ks.add_parser("list"); ks.add_parser("json")
+    q = ks.add_parser("show"); q.add_argument("field"); q.add_argument("subfield", nargs="?")
+    q = ks.add_parser("route", help="rank fields/subfields for a research seed"); q.add_argument("seed"); q.add_argument("--top", type=int, default=5)
+    s.set_defaults(fn=cmd_know)
+
     s = sp.add_parser("baseline", help="scaffold a baseline directory"); s.add_argument("name"); s.add_argument("--repo"); s.add_argument("--paper"); s.add_argument("--year", type=int); s.set_defaults(fn=cmd_baseline)
-    s = sp.add_parser("paper", help="IEEE paper: init | sync | build"); s.add_argument("paper_cmd", choices=["init", "sync", "build"]); s.add_argument("--main", default="main.tex"); s.set_defaults(fn=cmd_paper)
+    s = sp.add_parser("paper", help="paper: init | sync | build | venues"); s.add_argument("paper_cmd", choices=["init", "sync", "build", "venues"]); s.add_argument("--main", default="main.tex")
+    s.add_argument("--venue", help="template id for init (default: the project's venue, else ieee-icra)"); s.set_defaults(fn=cmd_paper)
     s = sp.add_parser("thesis", help="scaffold thesis document"); s.set_defaults(fn=cmd_thesis)
     s = sp.add_parser("verdict", help="ambition-ladder tier from the registry; exit 0 if target reached else 2"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_verdict)
     s = sp.add_parser("iter", help="improve-phase iterations: new | close | list"); its = s.add_subparsers(dest="iter_cmd", required=True)
@@ -598,14 +691,21 @@ def build_parser() -> argparse.ArgumentParser:
     gs.add_parser("push"); gs.add_parser("status")
     q = gs.add_parser("guard"); q.add_argument("msg")
     s.set_defaults(fn=cmd_git)
-    s = sp.add_parser("check", help="integrity / readiness report"); s.add_argument("--min-seeds", type=int, default=3); s.set_defaults(fn=cmd_check)
+    s = sp.add_parser("check", help="integrity / readiness report"); s.add_argument("--min-seeds", type=int, default=3)
+    s.add_argument("--profile", choices=["full", "quick"], help="override the project's profile"); s.set_defaults(fn=cmd_check)
     return p
 
 
 def main(argv=None):
     p = build_parser()
     a = p.parse_args(argv)
-    a.fn(a)
+    try:
+        a.fn(a)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # the reader went away (`rh status | head`): not an error
+        import os
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
 if __name__ == "__main__":

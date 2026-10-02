@@ -1,0 +1,488 @@
+field: physics
+title: Machine learning for physics (statistical, quantum many-body, particle, nonlinear dynamics, cosmology)
+summary: >
+  ML-for-physics work uses learning either as a tool inside a physics calculation (variational wave functions,
+  generative samplers, simulation-based inference) or as a classifier / forecaster of physical data (phases of
+  matter, jets, chaotic trajectories, galaxy surveys). Results are judged against exact or controlled references
+  where they exist (exact diagonalisation, DMRG, Onsager solution, Monte Carlo truth labels) and by physics-specific
+  metrics such as relative energy error, background rejection at fixed signal efficiency, valid prediction time in
+  Lyapunov units, and calibrated posteriors on physical parameters.
+venues:
+  - {name: PRL, full: Physical Review Letters, template: journal}
+  - {name: PRX, full: Physical Review X, template: journal}
+  - {name: PRD, full: Physical Review D, template: journal}
+  - {name: PRE, full: Physical Review E, template: journal}
+  - {name: SciPost Physics, full: SciPost Physics, template: journal}
+  - {name: MLST, full: "Machine Learning: Science and Technology", template: journal}
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+keywords: [ising, lattice, phase transition, monte carlo, spin, quantum many-body, variational monte carlo,
+           neural quantum state, wave function, jet tagging, collider, particle physics, chaos, lorenz, dynamical system,
+           reservoir computing, cosmology, astrophysics, simulation-based inference, statistical physics]
+subfields:
+  - id: lattice-models-phase-transitions
+    name: Statistical physics, lattice models and phase transitions with ML
+    keywords: [ising model, potts, xy model, phase classification, critical temperature, monte carlo, normalizing flow sampler,
+               lattice field theory, autoregressive sampler, critical slowing down]
+    simulators:
+      - {name: ALPS, url: "https://alps.comp-phys.org", license: unknown, scale: cpu,
+         notes: "Algorithms and Libraries for Physics Simulations: classical and quantum Monte Carlo for lattice models."}
+      - {name: Grid, url: "https://github.com/paboyle/Grid", license: GPL-2.0, scale: cluster,
+         notes: "Data-parallel C++ lattice QCD library; reference HMC for lattice gauge theory comparisons."}
+      - {name: normflows, url: "https://github.com/VincentStimper/normalizing-flows", license: MIT, scale: cpu,
+         notes: "PyTorch normalizing-flow package usable for Boltzmann-distribution samplers; lattice Monte Carlo itself is usually written in NumPy."}
+    benchmarks:
+      - {name: 2D Ising phase classification, paper: "arxiv:1605.01735",
+         metrics: [tc_error, accuracy, critical_exponent_error], scale: cpu,
+         notes: "Task defined in 'Machine learning phases of matter': classify Monte Carlo spin configurations and locate Tc against the exact Onsager
+           value."}
+      - {name: ML-for-physicists Ising and SUSY sets, paper: "arxiv:1803.08823", url: "https://physics.bu.edu/~pankajm/MLnotebooks.html",
+         metrics: [accuracy], scale: cpu,
+         notes: "Notebooks and data of 'A high-bias, low-variance introduction to machine learning for physicists' (2D Ising configurations on a 40x40
+           lattice)."}
+      - {name: Lattice field theory flow sampling (phi^4 and U(1)), paper: "arxiv:2101.08176",
+         metrics: [effective_sample_size, autocorrelation_time, free_energy_error], scale: cpu,
+         notes: "Introduction to normalizing flows for lattice field theory: tutorial notebook defining the standard small-lattice sampling tasks."}
+    datasets:
+      - {name: Mehta et al. Ising configurations, paper: "arxiv:1803.08823", url: "https://physics.bu.edu/~pankajm/MLnotebooks.html",
+         size: "160k configurations of a 40x40 lattice", license: unknown, scale: cpu,
+         notes: "Ready-made Monte Carlo samples from the introduction to machine learning for physicists; otherwise generate with Metropolis / Wolff
+           updates."}
+    baselines:
+      - {name: Supervised phase classifier, paper: "arxiv:1605.01735", year: 2016,
+         notes: "Machine learning phases of matter (Carrasquilla and Melko): fully connected / CNN classifier trained deep in each phase."}
+      - {name: Learning by confusion, paper: "arxiv:1610.02048", year: 2016,
+         notes: "Learning phase transitions by confusion: sweep a trial critical point and look for the W-shaped accuracy curve."}
+      - {name: PCA order-parameter discovery, paper: "arxiv:1606.00318", year: 2016,
+         notes: "Discovering phase transitions with unsupervised learning (Wang): principal components recover the order parameter."}
+      - {name: Boltzmann-machine thermodynamics, paper: "arxiv:1606.02718", year: 2016,
+         notes: "Learning thermodynamics with Boltzmann machines (Torlai and Melko): RBMs trained on Ising samples reproduce observables."}
+      - {name: Variational autoregressive networks, paper: "arxiv:1809.10606", code: "https://github.com/wdphy16/stat-mech-van", year: 2018,
+         notes: "Solving statistical mechanics using variational autoregressive networks: exact sampling and variational free energy."}
+      - {name: Flow-based MCMC, paper: "arxiv:1904.12072", year: 2019,
+         notes: "Flow-based generative models for Markov chain Monte Carlo in lattice field theory (Albergo, Kanwar, Shanahan)."}
+      - {name: Gauge-equivariant flows, paper: "arxiv:2003.06413", year: 2020,
+         notes: "Equivariant flow-based sampling for lattice gauge theory; symmetry-preserving coupling layers."}
+      - {name: Boltzmann generators, paper: "arxiv:1812.01729", year: 2018,
+         notes: "Boltzmann generators: sampling equilibrium states of many-body systems with deep learning (flows + reweighting)."}
+      - {name: Self-learning Monte Carlo, paper: "arxiv:1610.03137", year: 2016,
+         notes: "Self-learning Monte Carlo method: fit an effective Hamiltonian to propose global updates."}
+      - {name: Wolff cluster algorithm, paper: "doi:10.1103/PhysRevLett.62.361", year: 1989,
+         notes: "Collective Monte Carlo updating for spin systems; the classical baseline any learned sampler must beat near criticality."}
+    metrics:
+      - {name: tc_error, higher_is_better: false, notes: "absolute error of the estimated critical temperature / coupling against the exact or best
+           Monte Carlo value"}
+      - {name: critical_exponent_error, higher_is_better: false, notes: "error of exponents (nu, beta, gamma) from finite-size scaling collapse"}
+      - {name: accuracy, higher_is_better: true, notes: "phase-label accuracy on held-out temperatures; report away from and near Tc separately"}
+      - {name: effective_sample_size, higher_is_better: true, notes: "ESS per sample of a learned proposal after reweighting, or Metropolis acceptance rate"}
+      - {name: autocorrelation_time, higher_is_better: false, notes: "integrated autocorrelation time of an observable (magnetisation, topological charge)"}
+      - {name: free_energy_error, higher_is_better: false, notes: "error in free energy / observables against exact transfer-matrix or long Monte
+           Carlo results"}
+    protocol_notes:
+      - "Use several lattice sizes and finite-size scaling; a single L does not locate a transition."
+      - "Train and test on independent Markov chains; discard thermalisation and decorrelate samples (state autocorrelation times)."
+      - "Compare learned samplers with cluster or HMC baselines at equal wall-clock including training cost, and report error bars from binning / bootstrap."
+      - "Check that learned samplers are unbiased (reweighting or Metropolis correction) and report mode-collapse diagnostics."
+    quick_study:
+      - name: 2D Ising Monte Carlo with a phase classifier
+        setup: >-
+          Generate spin configurations for L = 16, 24, 32 with a vectorised checkerboard Metropolis or Wolff sampler in
+          NumPy at 40 temperatures in [1.5, 3.5] (200 decorrelated samples each). Train logistic regression, an MLP and a
+          small CNN on temperatures far from Tc, read Tc from the 0.5 crossing of the output, and do a finite-size
+          scaling collapse. Compare with PCA and learning-by-confusion; measure Tc error against 2 / ln(1 + sqrt(2)).
+        packages: [numpy, scikit-learn, torch]
+        minutes: 10
+      - name: Autoregressive variational sampler versus Metropolis
+        setup: >-
+          On 8x8 and 12x12 Ising lattices train a small masked-convolution autoregressive network to minimise the
+          variational free energy at several temperatures. Compare free energy with the exact Kaufman finite-lattice
+          result, and effective sample size / magnetisation histograms with Metropolis and Wolff chains.
+        packages: [numpy, torch]
+        minutes: 15
+      - name: Flow-based sampling of 2D phi^4 theory
+        setup: >-
+          8x8 lattice phi^4 action in the symmetric and near-critical regime. Train a RealNVP flow with checkerboard
+          affine couplings by reverse KL, then use it as an independence Metropolis proposal. Measure acceptance, ESS and
+          the integrated autocorrelation time of the magnetisation against a local-update HMC baseline.
+        packages: [numpy, torch]
+        minutes: 15
+
+  - id: neural-quantum-states
+    name: Quantum many-body physics and variational neural wave functions
+    keywords: [neural quantum state, variational monte carlo, ground state, heisenberg, j1-j2, hubbard, dmrg, tensor network,
+               ferminet, stochastic reconfiguration, electronic structure]
+    simulators:
+      - {name: NetKet, paper: "arxiv:2112.10526", url: "https://www.netket.org", license: Apache-2.0, scale: cpu,
+         notes: "NetKet 3: machine learning toolbox for many-body quantum systems (JAX); VMC, stochastic reconfiguration, exact diagonalisation."}
+      - {name: QuSpin, paper: "arxiv:1610.03042", url: "https://github.com/QuSpin/QuSpin", license: BSD-3-Clause, scale: cpu,
+         notes: "QuSpin: Python package for exact diagonalisation and dynamics of quantum many-body systems; gives exact references for small systems."}
+      - {name: ITensor, paper: "arxiv:2007.14822", url: "https://itensor.org", license: Apache-2.0, scale: cpu,
+         notes: "The ITensor software library for tensor network calculations; DMRG reference energies for 1D and quasi-2D systems."}
+      - {name: TeNPy, paper: "arxiv:1805.00055", url: "https://github.com/tenpy/tenpy", license: Apache-2.0, scale: cpu,
+         notes: "Efficient numerical simulations with tensor networks: Tensor Network Python (TeNPy); pip-installable DMRG / TEBD."}
+      - {name: PySCF, url: "https://pyscf.org", license: Apache-2.0, scale: cpu,
+         notes: "Python quantum chemistry package; Hartree-Fock, CCSD(T) and FCI references for ab initio wave-function work."}
+      - {name: QuTiP, url: "https://qutip.org", license: BSD-3-Clause, scale: cpu,
+         notes: "Quantum Toolbox in Python for small open and closed quantum systems."}
+    benchmarks:
+      - {name: V-score variational benchmark, paper: "arxiv:2302.04919", url: "https://github.com/varbench/varbench",
+         metrics: [v_score, relative_energy_error], scale: cluster,
+         notes: "Variational benchmarks for quantum many-body problems: collected variational energies and variances for spin and fermion lattice
+           Hamiltonians."}
+      - {name: Square-lattice J1-J2 Heisenberg (10x10), paper: "arxiv:1903.06713",
+         metrics: [relative_energy_error, energy_variance], scale: gpu,
+         notes: "Study of the two-dimensional frustrated J1-J2 model with neural network quantum states; the standard hard test for NQS architectures."}
+      - {name: Ab initio atoms and small molecules, paper: "arxiv:1909.02487", url: "https://github.com/google-deepmind/ferminet",
+         metrics: [relative_energy_error], scale: gpu,
+         notes: "Systems of the FermiNet paper (first-row atoms, small molecules, bond dissociation) compared against CCSD(T) / exact energies."}
+    datasets:
+      - {name: varbench energies, paper: "arxiv:2302.04919", url: "https://github.com/varbench/varbench",
+         size: "hundreds of variational results over spin, Hubbard and t-J models", license: unknown, scale: cpu,
+         notes: "Reference table from the variational benchmarks for quantum many-body problems; small systems can be regenerated by exact diagonalisation."}
+    baselines:
+      - {name: RBM neural quantum state, paper: "arxiv:1606.02318", code: "https://github.com/netket/netket", year: 2016,
+         notes: "Solving the quantum many-body problem with artificial neural networks (Carleo and Troyer)."}
+      - {name: RNN wave functions, paper: "arxiv:2002.02973", code: "https://github.com/mhibatallah/RNNWavefunctions", year: 2020,
+         notes: "Recurrent neural network wave functions: autoregressive ansatz with exact sampling."}
+      - {name: Deep autoregressive NQS, paper: "arxiv:1902.04057", year: 2019,
+         notes: "Deep autoregressive models for the efficient variational simulation of many-body quantum systems."}
+      - {name: CNN quantum state for J1-J2, paper: "arxiv:1903.06713", year: 2019,
+         notes: "Study of the two-dimensional frustrated J1-J2 model with neural network quantum states (convolutional ansatz with symmetries)."}
+      - {name: Vision-transformer wave function, paper: "arxiv:2211.05504", year: 2022,
+         notes: "Transformer variational wave functions for frustrated quantum spin systems."}
+      - {name: MinSR, paper: "arxiv:2302.01941", year: 2023,
+         notes: "Empowering deep neural quantum states through efficient optimization: minimum-step stochastic reconfiguration for large networks."}
+      - {name: FermiNet, paper: "arxiv:1909.02487", code: "https://github.com/google-deepmind/ferminet", year: 2019,
+         notes: "Ab initio solution of the many-electron Schrodinger equation with deep neural networks."}
+      - {name: PauliNet, paper: "arxiv:1909.08423", code: "https://github.com/deepqmc/deepqmc", year: 2019,
+         notes: "Deep neural network solution of the electronic Schrodinger equation."}
+      - {name: Psiformer, paper: "arxiv:2211.13672", code: "https://github.com/google-deepmind/ferminet", year: 2022,
+         notes: "A self-attention ansatz for ab-initio quantum chemistry."}
+      - {name: DMRG, paper: "doi:10.1103/PhysRevLett.69.2863", code: "https://github.com/ITensor/ITensors.jl", year: 1992,
+         notes: "Density matrix formulation for quantum renormalization groups (White); run via ITensor or TeNPy; the reference method in 1D."}
+    metrics:
+      - {name: relative_energy_error, higher_is_better: false, notes: "(E_var - E_ref) / |E_ref| against exact diagonalisation, DMRG or QMC"}
+      - {name: v_score, higher_is_better: false, notes: "dimensionless combination of energy and energy variance used to compare methods without an
+           exact reference"}
+      - {name: energy_variance, higher_is_better: false, notes: "variance of the local energy; zero for an exact eigenstate"}
+      - {name: fidelity, higher_is_better: true, notes: "overlap with the exact ground state where the Hilbert space is enumerable"}
+      - {name: correlation_error, higher_is_better: false, notes: "error in spin-spin correlations / structure factor relative to the reference"}
+    protocol_notes:
+      - "Variational energies are upper bounds; report statistical error bars from the Monte Carlo estimate and the number of samples."
+      - "State symmetries imposed, parameter count, optimiser (SR / MinSR / Adam) and total optimisation cost."
+      - "Compare with exact diagonalisation on small clusters before larger sizes; use DMRG / QMC references where sign-problem free."
+      - "Energy alone can hide wrong physics; also report correlations or order parameters."
+    quick_study:
+      - name: RBM ground state of a spin chain versus exact diagonalisation
+        setup: >-
+          Transverse-field Ising and Heisenberg chains with N = 12 to 16 spins, periodic boundaries. Optimise an RBM
+          (hidden density 1 and 2) by stochastic reconfiguration in NetKet with 1000 samples for 300 steps; reference from
+          Lanczos (netket.exact or scipy eigsh). Measure relative energy error, energy variance and nearest-neighbour correlations.
+        packages: [netket, numpy, scipy]
+        minutes: 10
+      - name: Frustrated J1-J2 chain, architecture comparison
+        setup: >-
+          J1-J2 Heisenberg chain with N = 16, J2 / J1 in {0, 0.2, 0.5, 0.8}. Compare an RBM, a small translation-invariant
+          CNN and a 2-layer transformer ansatz at matched parameter count, with and without the Marshall sign rule.
+          Measure relative energy error versus exact diagonalisation as frustration grows.
+        packages: [netket, numpy, scipy]
+        minutes: 15
+      - name: From-scratch variational Monte Carlo in PyTorch
+        setup: >-
+          1D transverse-field Ising, N = 10, sweep the field through the critical point. Implement Metropolis sampling
+          and energy-gradient estimation for an MLP log-amplitude network; compare plain Adam with a natural-gradient
+          update on energy error and ground-state fidelity against scipy sparse exact diagonalisation.
+        packages: [numpy, scipy, torch]
+        minutes: 10
+
+  - id: jet-tagging
+    name: Particle physics ML (jet tagging, collider event classification, fast simulation)
+    keywords: [jet tagging, top tagging, quark gluon, lhc, collider, particle cloud, lorentz equivariant, anomaly detection,
+               calorimeter simulation, high energy physics]
+    simulators:
+      - {name: PYTHIA 8, paper: "arxiv:2203.11601", url: "https://pythia.org", license: GPL-2.0-or-later, scale: cpu,
+         notes: "A comprehensive guide to the physics and usage of PYTHIA 8.3; standard parton-shower / hadronisation event generator (pip wheel available)."}
+      - {name: Delphes, paper: "arxiv:1307.6346", url: "https://github.com/delphes/delphes", license: GPL-3.0, scale: cpu,
+         notes: "DELPHES 3: modular framework for fast simulation of a generic collider experiment."}
+      - {name: MadGraph5_aMC@NLO, paper: "arxiv:1405.0301", url: "https://launchpad.net/mg5amcnlo", license: unknown, scale: cpu,
+         notes: "Automated computation of tree-level and next-to-leading order differential cross sections, matched to parton showers; hard-process
+           generator."}
+      - {name: FastJet, paper: "arxiv:1111.6097", url: "https://fastjet.fr", license: GPL-2.0-or-later, scale: cpu,
+         notes: "FastJet user manual: jet clustering (anti-kT etc.) used in every tagging pipeline."}
+      - {name: EnergyFlow, paper: "arxiv:1810.05165", url: "https://energyflow.network", license: unknown, scale: cpu,
+         notes: "pip-installable package from the Energy Flow Networks work; downloads quark / gluon jet datasets and provides EFN / PFN architectures."}
+    benchmarks:
+      - {name: Top tagging landscape, paper: "arxiv:1902.09914", url: "https://zenodo.org/records/2603256",
+         metrics: [accuracy, auc, background_rejection], scale: gpu,
+         notes: "The machine learning landscape of top taggers: community comparison on a shared top-versus-QCD jet dataset."}
+      - {name: JetClass, paper: "arxiv:2202.03772", url: "https://github.com/jet-universe/particle_transformer",
+         metrics: [accuracy, auc, background_rejection], scale: cluster,
+         notes: "Ten-class jet dataset introduced with Particle Transformer for jet tagging; used for pre-training and large-scale comparison."}
+      - {name: Quark / gluon tagging, paper: "arxiv:1810.05165", url: "https://energyflow.network/docs/datasets/",
+         metrics: [accuracy, auc, background_rejection], scale: cpu,
+         notes: "Pythia quark and gluon jets distributed with Energy Flow Networks: deep sets for particle jets."}
+      - {name: LHC Olympics 2020, paper: "arxiv:2101.08320", url: "https://lhco2020.github.io/homepage/",
+         metrics: [significance_improvement, auc], scale: gpu,
+         notes: "The LHC Olympics 2020: community challenge for anomaly detection in high energy physics (resonant new-physics search)."}
+      - {name: JetNet, paper: "arxiv:2106.11535", url: "https://github.com/jet-net/JetNet",
+         metrics: [generative_distance], scale: gpu,
+         notes: "Particle cloud generation with message passing GANs; JetNet library standardises jet-generation datasets and metrics."}
+      - {name: CaloChallenge 2022, paper: "arxiv:2410.21611", url: "https://calochallenge.github.io/homepage/",
+         metrics: [generative_distance, auc], scale: gpu,
+         notes: "CaloChallenge 2022: community challenge for fast calorimeter simulation with generative models."}
+    datasets:
+      - {name: Top tagging reference dataset, paper: "doi:10.5281/zenodo.2603256", url: "https://zenodo.org/records/2603256",
+         size: "about 2M jets (1.2M train / 400k val / 400k test)", license: CC-BY-4.0, scale: gpu,
+         notes: "Top quark tagging reference dataset (Kasieczka, Plehn, Thompson, Russel); up to 200 constituents per jet."}
+      - {name: JetClass dataset, paper: "doi:10.5281/zenodo.6619768", url: "https://zenodo.org/records/6619768",
+         size: "100M training jets in 10 classes", license: CC-BY-4.0, scale: cluster,
+         notes: "JetClass: large-scale dataset for deep learning in jet physics."}
+      - {name: EnergyFlow quark / gluon jets, paper: "arxiv:1810.05165", url: "https://energyflow.network/docs/datasets/",
+         size: "2M jets in files of 100k", license: unknown, scale: cpu,
+         notes: "Loadable in pieces with energyflow.qg_jets.load; one file is enough for a laptop study."}
+      - {name: HIGGS, paper: "arxiv:1402.4735", url: "https://archive.ics.uci.edu/dataset/280/higgs",
+         size: "11M events, 28 features", license: CC-BY-4.0, scale: cpu,
+         notes: "Tabular signal-versus-background set from 'Searching for exotic particles in high-energy physics with deep learning'."}
+      - {name: CERN Open Data, url: "https://opendata.cern.ch", size: "petabytes of collision and simulated data", license: unknown, scale: cluster,
+         notes: "Official open-data portal of the LHC experiments (CMS, ATLAS, ALICE, LHCb); licences vary per record."}
+    baselines:
+      - {name: ParticleNet, paper: "arxiv:1902.08570", code: "https://github.com/hqucms/weaver-core", year: 2019,
+         notes: "ParticleNet: jet tagging via particle clouds (dynamic graph CNN)."}
+      - {name: Particle Transformer (ParT), paper: "arxiv:2202.03772", code: "https://github.com/jet-universe/particle_transformer", year: 2022,
+         notes: "Particle Transformer for jet tagging; attention with pairwise interaction features, commonly pre-trained on JetClass."}
+      - {name: EFN / PFN, paper: "arxiv:1810.05165", code: "https://github.com/thaler-lab/EnergyFlow", year: 2018,
+         notes: "Energy Flow Networks: deep sets for particle jets (IRC-safe EFN and general PFN)."}
+      - {name: LorentzNet, paper: "arxiv:2201.08187", code: "https://github.com/sdogsq/LorentzNet-release", year: 2022,
+         notes: "An efficient Lorentz equivariant graph neural network for jet tagging."}
+      - {name: PELICAN, paper: "arxiv:2211.00454", year: 2022,
+         notes: "PELICAN: permutation equivariant and Lorentz invariant or covariant aggregator network for particle physics."}
+      - {name: L-GATr, paper: "arxiv:2405.14806", code: "https://github.com/heidelberg-hepml/lorentz-gatr", year: 2024,
+         notes: "Lorentz-equivariant geometric algebra transformers for high-energy physics."}
+      - {name: OmniLearn, paper: "arxiv:2404.16091", code: "https://github.com/ViniciusMikuni/OmniLearn", year: 2024,
+         notes: "Solving key challenges in collider physics with foundation models (OmniLearn, a pretrained model for jet tasks)."}
+      - {name: N-subjettiness + BDT, paper: "arxiv:1011.2268", year: 2010,
+         notes: "Identifying boosted objects with N-subjettiness; high-level substructure observables fed to a boosted decision tree are the classical
+           baseline."}
+      - {name: Deep Sets, paper: "arxiv:1703.06114", year: 2017,
+         notes: "Deep Sets: the permutation-invariant architecture underlying particle-flow networks."}
+    metrics:
+      - {name: accuracy, higher_is_better: true, notes: "classification accuracy on balanced test sets"}
+      - {name: auc, higher_is_better: true, notes: "area under the ROC curve"}
+      - {name: background_rejection, higher_is_better: true, notes: "1 / false-positive rate at a fixed signal efficiency (commonly 30 or 50 percent)"}
+      - {name: significance_improvement, higher_is_better: true, notes: "signal efficiency divided by sqrt(background efficiency) for anomaly searches"}
+      - {name: generative_distance, higher_is_better: false, notes: "Wasserstein / Frechet-type distances on physics observables, or classifier AUC
+           between real and generated"}
+    protocol_notes:
+      - "Report background rejection at fixed signal efficiency with uncertainty over several trainings; AUC alone hides the operating region physicists use."
+      - "Use the official train / val / test splits of each dataset and state the number of constituents and input features used."
+      - "State pre-training data (e.g. JetClass) explicitly; fine-tuned and from-scratch results are not comparable."
+      - "Simulation dependence matters: results on Pythia-only samples may not transfer to other generators or to detector data."
+    quick_study:
+      - name: Quark versus gluon tagging on an EnergyFlow subset
+        setup: >-
+          Load 40k jets from one EnergyFlow quark / gluon file (energyflow.qg_jets.load, one 100k-jet file download).
+          Compare a Deep Sets / particle-flow network on constituents (pT, rapidity, phi) with gradient-boosted trees on
+          hand-built observables (multiplicity, jet mass, width, N-subjettiness ratios). Measure AUC and background
+          rejection at 50 percent signal efficiency over 3 seeds.
+        packages: [energyflow, numpy, scikit-learn, torch]
+        minutes: 15
+      - name: Toy two-prong versus one-prong jets and symmetry priors
+        setup: >-
+          Generate synthetic jets in NumPy with a simple recursive 1 -> 2 splitting model: QCD-like one-prong showers versus
+          boosted two-body decays, 30 constituents, 20k jets. Test whether adding permutation invariance, pairwise
+          invariant-mass features or infrared-safe pooling improves sample efficiency (train on 500 to 20k jets).
+        packages: [numpy, torch, scikit-learn]
+        minutes: 10
+      - name: Tabular signal versus background with a HIGGS subsample
+        setup: >-
+          Use the first 200k rows of the UCI HIGGS file (streamed partial download). Compare logistic regression,
+          gradient boosting and an MLP on the 21 low-level features, the 7 high-level features and both; measure AUC and
+          the gain from learned versus physicist-engineered features.
+        packages: [numpy, pandas, scikit-learn, torch]
+        minutes: 12
+
+  - id: chaos-forecasting
+    name: Dynamical systems and chaos forecasting
+    keywords: [chaos, lorenz, kuramoto-sivashinsky, reservoir computing, echo state network, lyapunov, attractor reconstruction,
+               koopman, dynamic mode decomposition, dynamical systems]
+    simulators:
+      - {name: dysts, paper: "arxiv:2110.05266", url: "https://github.com/GilpinLab/dysts", license: Apache-2.0, scale: cpu,
+         notes: "Chaos as an interpretable benchmark for forecasting and data-driven modelling: 130+ chaotic systems with known Lyapunov exponents."}
+      - {name: SciPy integrators, url: "https://scipy.org", license: BSD-3-Clause, scale: cpu,
+         notes: "solve_ivp (RK45 / DOP853 / LSODA) is the usual generator for Lorenz-63, Lorenz-96 and Rossler trajectories."}
+      - {name: ReservoirPy, url: "https://github.com/reservoirpy/reservoirpy", license: MIT, scale: cpu,
+         notes: "Echo-state-network library with standard chaotic dataset generators (Lorenz, Mackey-Glass, Kuramoto-Sivashinsky)."}
+      - {name: PyDMD, paper: "doi:10.21105/joss.00530", url: "https://github.com/PyDMD/PyDMD", license: MIT, scale: cpu,
+         notes: "PyDMD: Python dynamic mode decomposition; Koopman-style linear baselines."}
+    benchmarks:
+      - {name: dysts chaotic systems benchmark, paper: "arxiv:2110.05266", url: "https://github.com/GilpinLab/dysts",
+         metrics: [smape, valid_prediction_time], scale: cpu,
+         notes: "Forecasting benchmark over the full dysts collection defined in 'Chaos as an interpretable benchmark for forecasting and data-driven
+           modelling'."}
+      - {name: Long-horizon chaos forecasting study, paper: "arxiv:2303.08011",
+         metrics: [smape, valid_prediction_time, attractor_error], scale: gpu,
+         notes: "Model scale versus domain knowledge in statistical forecasting of chaotic systems: large comparison of ML forecasters on dysts."}
+      - {name: Kuramoto-Sivashinsky spatiotemporal forecasting, paper: "doi:10.1103/PhysRevLett.120.024102",
+         metrics: [valid_prediction_time], scale: cpu,
+         notes: "Setup of 'Model-free prediction of large spatiotemporally chaotic systems from data: a reservoir computing approach'."}
+      - {name: Zero-shot chaos forecasting, paper: "arxiv:2409.15771",
+         metrics: [smape, valid_prediction_time, attractor_error], scale: gpu,
+         notes: "Zero-shot forecasting of chaotic systems: evaluates pretrained time-series foundation models against custom-trained forecasters."}
+    datasets:
+      - {name: dysts trajectories, paper: "arxiv:2110.05266", url: "https://github.com/GilpinLab/dysts",
+         size: "130+ systems, generated or precomputed at several granularities", license: Apache-2.0, scale: cpu,
+         notes: "Precomputed train / test trajectories for the chaos forecasting benchmark; regenerate for other lengths or noise."}
+    baselines:
+      - {name: Echo state network, paper: "arxiv:1710.07313", code: "https://github.com/reservoirpy/reservoirpy", year: 2018,
+         notes: "Using machine learning to replicate chaotic attractors and calculate Lyapunov exponents from data (Pathak et al.); reservoir computing."}
+      - {name: Next-generation reservoir computing, paper: "arxiv:2106.07688", year: 2021,
+         notes: "Next generation reservoir computing: nonlinear vector autoregression with polynomial features."}
+      - {name: LSTM forecaster, paper: "arxiv:1802.07486", year: 2018,
+         notes: "Data-driven forecasting of high-dimensional chaotic systems with long short-term memory networks."}
+      - {name: Neural ODE, paper: "arxiv:1806.07366", code: "https://github.com/rtqichen/torchdiffeq", year: 2018,
+         notes: "Neural ordinary differential equations fitted to trajectories."}
+      - {name: SINDy, paper: "arxiv:1509.03580", code: "https://github.com/dynamicslab/pysindy", year: 2015,
+         notes: "Sparse identification of nonlinear dynamical systems; equation-discovery baseline when the state is fully observed."}
+      - {name: Dynamic mode decomposition, paper: "doi:10.21105/joss.00530", code: "https://github.com/PyDMD/PyDMD", year: 2018,
+         notes: "PyDMD implementation of dynamic mode decomposition variants (linear Koopman approximation)."}
+      - {name: Generalized teacher forcing, paper: "arxiv:2306.04406", year: 2023,
+         notes: "Generalized teacher forcing for learning chaotic dynamics; RNN training that controls exploding gradients on chaotic data."}
+      - {name: Invariant-measure regularisation, paper: "arxiv:2306.01187", year: 2023,
+         notes: "Training neural operators to preserve invariant measures of chaotic attractors."}
+      - {name: N-BEATS, paper: "arxiv:1905.10437", year: 2019,
+         notes: "N-BEATS: neural basis expansion analysis for interpretable time series forecasting; strong generic forecaster in the dysts comparisons."}
+      - {name: Panda, paper: "arxiv:2505.13755", year: 2025,
+         notes: "Panda: a pretrained forecast model for chaotic dynamics, trained on synthetic chaotic systems."}
+    metrics:
+      - {name: valid_prediction_time, higher_is_better: true, notes: "time (in Lyapunov times) until normalised error exceeds a threshold"}
+      - {name: smape, higher_is_better: false, notes: "symmetric mean absolute percentage error over a fixed horizon"}
+      - {name: attractor_error, higher_is_better: false, notes: "long-term statistics: correlation-dimension error, KL / Hellinger distance of the
+           invariant measure or power spectrum"}
+      - {name: lyapunov_error, higher_is_better: false, notes: "error of the largest Lyapunov exponent of the learned model"}
+    protocol_notes:
+      - "Express horizons in Lyapunov times and average over many initial conditions on the attractor."
+      - "Separate short-term accuracy (valid time) from long-term climate fidelity (invariant statistics); a model can win one and fail the other."
+      - "State sampling interval, observation noise and whether the full state is observed; partial observation changes the problem."
+      - "Tune every baseline's hyperparameters (reservoir spectral radius, ridge, delay) on validation trajectories, not test ones."
+    quick_study:
+      - name: Lorenz-63 forecasting with reservoir computing versus an MLP
+        setup: >-
+          Integrate Lorenz-63 with SciPy (dt = 0.02, 5000 training steps). Train an echo state network (300 nodes, ridge
+          readout), a next-generation reservoir (quadratic features, 2 delays) and a one-step MLP rolled out
+          autoregressively. Measure valid prediction time in Lyapunov times over 50 test initial conditions and the
+          error of the z-maximum return map as a climate statistic.
+        packages: [numpy, scipy, scikit-learn, torch]
+        minutes: 5
+      - name: Spatiotemporal chaos on Lorenz-96 or Kuramoto-Sivashinsky
+        setup: >-
+          Lorenz-96 with 40 variables (F = 8) or Kuramoto-Sivashinsky on 64 grid points (ETDRK4). Compare a single
+          reservoir, parallel local reservoirs and a 1D CNN one-step model; measure valid prediction time and the
+          time-averaged energy spectrum of 100-Lyapunov-time free runs.
+        packages: [numpy, scipy, torch]
+        minutes: 15
+      - name: Multi-system comparison on a dysts subset
+        setup: >-
+          Take 20 systems from dysts (1000 training points each at the default granularity). Compare next-generation
+          reservoir computing, an echo state network, a small N-BEATS-style MLP and a linear / DMD baseline under one
+          tuning budget. Report sMAPE and valid prediction time, and their correlation with each system's largest Lyapunov exponent.
+        packages: [dysts, numpy, scipy, scikit-learn, torch]
+        minutes: 20
+
+  - id: astro-cosmology
+    name: Astrophysics and cosmology ML (simulation-based inference, emulators, survey data)
+    keywords: [cosmology, galaxy, simulation-based inference, likelihood-free, n-body, power spectrum, emulator, galaxy morphology,
+               photometric redshift, light curve]
+    simulators:
+      - {name: CAMELS, paper: "arxiv:2010.00619", url: "https://www.camel-simulations.org", license: unknown, scale: cluster,
+         notes: "The CAMELS project: Cosmology and Astrophysics with MachinE Learning Simulations; thousands of hydrodynamic and N-body runs."}
+      - {name: Quijote, paper: "arxiv:1909.05273", url: "https://quijote-simulations.readthedocs.io", license: unknown, scale: cluster,
+         notes: "The Quijote simulations: 44,100 N-body simulations for quantifying information content and training ML models."}
+      - {name: CAMB, url: "https://camb.info", license: "LGPL-3.0 with additional terms", scale: cpu,
+         notes: "Boltzmann code for CMB and matter power spectra with a pip-installable Python wrapper."}
+      - {name: CLASS, paper: "arxiv:1104.2933", url: "https://github.com/lesgourg/class_public", license: unknown, scale: cpu,
+         notes: "The Cosmic Linear Anisotropy Solving System (CLASS) II: approximation schemes; alternative Boltzmann solver."}
+      - {name: sbi, paper: "arxiv:2007.09114", url: "https://github.com/sbi-dev/sbi", license: Apache-2.0, scale: cpu,
+         notes: "sbi: a toolkit for simulation-based inference (NPE, NLE, NRE) in PyTorch."}
+      - {name: Astropy, url: "https://www.astropy.org", license: BSD-3-Clause, scale: cpu,
+         notes: "Core astronomy Python package (cosmology calculators, units, FITS, coordinates)."}
+    benchmarks:
+      - {name: CAMELS Multifield Dataset, paper: "arxiv:2109.10915", url: "https://camels-multifield-dataset.readthedocs.io",
+         metrics: [parameter_r2, parameter_relative_error], scale: gpu,
+         notes: "The CAMELS Multifield Dataset: 2D maps and 3D grids of 13 fields for inferring cosmological and astrophysical parameters."}
+      - {name: sbibm, paper: "arxiv:2101.04653", url: "https://github.com/sbi-benchmark/sbibm",
+         metrics: [c2st], scale: cpu,
+         notes: "Benchmarking simulation-based inference: ten tasks with reference posteriors; small enough for CPU."}
+      - {name: Galaxy Zoo 2 morphology, paper: "arxiv:1308.3496", url: "https://data.galaxyzoo.org",
+         metrics: [accuracy], scale: gpu,
+         notes: "Galaxy Zoo 2: detailed morphological classifications for 304,122 galaxies from the Sloan Digital Sky Survey."}
+      - {name: PLAsTiCC, paper: "arxiv:1810.00001", url: "https://www.kaggle.com/c/PLAsTiCC-2018",
+         metrics: [weighted_log_loss], scale: cpu,
+         notes: "The Photometric LSST Astronomical Time-series Classification Challenge: simulated light curves of transients and variables."}
+      - {name: Multimodal Universe, paper: "arxiv:2412.02527", url: "https://github.com/MultimodalUniverse/MultimodalUniverse",
+         metrics: [accuracy, parameter_r2], scale: cluster,
+         notes: "The Multimodal Universe: 100 TB of astronomical images, spectra and time series in a common format with benchmark tasks."}
+    datasets:
+      - {name: Sloan Digital Sky Survey, url: "https://www.sdss.org", size: "millions of spectra and images", license: unknown, scale: cluster,
+         notes: "Public survey data releases; small catalogue subsets can be queried for laptop studies."}
+      - {name: Galaxy Zoo DECaLS, paper: "arxiv:2102.08414", url: "https://github.com/mwalmsley/zoobot",
+         size: "314k galaxies with volunteer and model labels", license: unknown, scale: gpu,
+         notes: "Galaxy Zoo DECaLS: detailed visual morphology measurements from volunteers and deep learning."}
+      - {name: CAMELS Multifield maps, paper: "arxiv:2109.10915", url: "https://camels-multifield-dataset.readthedocs.io",
+         size: "hundreds of thousands of 256x256 maps", license: unknown, scale: gpu,
+         notes: "Per-field map files of the CAMELS Multifield Dataset can be downloaded individually."}
+      - {name: Quijote summary statistics, paper: "arxiv:1909.05273", url: "https://quijote-simulations.readthedocs.io",
+         size: "power spectra, bispectra, halo catalogues for 44,100 runs", license: unknown, scale: gpu,
+         notes: "Precomputed statistics from the Quijote simulations avoid touching raw snapshots."}
+    baselines:
+      - {name: Neural posterior estimation, paper: "arxiv:1905.07488", code: "https://github.com/sbi-dev/sbi", year: 2019,
+         notes: "Automatic posterior transformation for likelihood-free inference (SNPE-C); default amortised posterior estimator."}
+      - {name: CNN field-level inference, paper: "arxiv:2109.09747", year: 2021,
+         notes: "Multifield cosmology with artificial intelligence: CNN moment networks on CAMELS maps."}
+      - {name: Scattering transform statistics, paper: "arxiv:2006.08561", year: 2020,
+         notes: "A new approach to observational cosmology using the scattering transform; strong non-learned summary statistic."}
+      - {name: CosmoPower emulator, paper: "arxiv:2106.03846", code: "https://github.com/alessiospuriomancini/cosmopower", year: 2021,
+         notes: "CosmoPower: emulating cosmological power spectra for accelerated Bayesian inference."}
+      - {name: Zoobot, paper: "arxiv:2102.08414", code: "https://github.com/mwalmsley/zoobot", year: 2021,
+         notes: "Bayesian CNN from Galaxy Zoo DECaLS; pretrained galaxy-morphology models for fine-tuning."}
+      - {name: AstroCLIP, paper: "arxiv:2310.03024", code: "https://github.com/PolymathicAI/AstroCLIP", year: 2023,
+         notes: "AstroCLIP: a cross-modal foundation model for galaxies (images and spectra)."}
+      - {name: CosmoFlow, paper: "arxiv:1808.04728", year: 2018,
+         notes: "CosmoFlow: using deep learning to learn the universe at scale (3D CNN parameter regression from N-body volumes)."}
+      - {name: TARP coverage test, paper: "arxiv:2302.03026", year: 2023,
+         notes: "Sampling-based accuracy testing of posterior estimators for general inference; standard calibration check for SBI posteriors."}
+    metrics:
+      - {name: parameter_r2, higher_is_better: true, notes: "R^2 between inferred and true cosmological / astrophysical parameters on held-out simulations"}
+      - {name: parameter_relative_error, higher_is_better: false, notes: "mean relative error of the posterior mean, with reduced chi-square of
+           predicted uncertainties"}
+      - {name: c2st, higher_is_better: false, notes: "classifier two-sample test accuracy between approximate and reference posterior (0.5 is perfect)"}
+      - {name: coverage_error, higher_is_better: false, notes: "deviation of expected coverage from nominal (SBC / TARP)"}
+      - {name: accuracy, higher_is_better: true, notes: "classification accuracy for morphology or object-type tasks"}
+      - {name: weighted_log_loss, higher_is_better: false, notes: "class-weighted log loss used by PLAsTiCC"}
+    protocol_notes:
+      - "Split by simulation, not by map or sub-volume, so that test parameters are unseen."
+      - "Always report posterior calibration (coverage) alongside accuracy; overconfident posteriors are the common failure."
+      - "Test robustness across simulation suites or subgrid models (e.g. train on one CAMELS suite, test on another)."
+      - "Compare learned summaries against the power spectrum and other classical statistics at equal simulation budget."
+    quick_study:
+      - name: Field-level inference on Gaussian random fields
+        setup: >-
+          Generate 4000 32x32 Gaussian random fields in NumPy with power spectrum P(k) = A k^(-n) plus noise, parameters
+          (A, n) drawn from a uniform prior. Compare parameter regression from the binned power spectrum (MLP), a CNN on the
+          field and neural posterior estimation with the sbi package. Measure R^2 and posterior coverage on 500 held-out fields.
+        packages: [numpy, torch, sbi]
+        minutes: 12
+      - name: Simulation-budget study on sbibm tasks
+        setup: >-
+          Re-implement two sbibm-style tasks: Gaussian linear (analytic posterior) and two moons (reference posterior by
+          rejection sampling with a very small tolerance). Compare rejection ABC, NPE and NLE from the sbi package at 1k and
+          10k simulations; measure C2ST against the reference posterior over 5 observations and 3 seeds.
+        packages: [sbi, torch, numpy, scikit-learn]
+        minutes: 20
+      - name: Matter power spectrum emulator
+        setup: >-
+          Use CAMB (pip package camb) or the Eisenstein-Hu fitting formula to compute 500 linear matter power spectra on a
+          Latin hypercube over (Omega_m, sigma_8, h, n_s). Train a PCA + Gaussian-process emulator and an MLP emulator;
+          measure maximum relative emulation error on 100 held-out cosmologies versus training-set size.
+        packages: [camb, numpy, scikit-learn, torch]
+        minutes: 10

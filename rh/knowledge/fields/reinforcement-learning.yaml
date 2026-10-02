@@ -1,0 +1,457 @@
+field: reinforcement-learning
+title: Reinforcement learning
+summary: >
+  Reinforcement learning studies agents that learn to act by trial and error or from logged experience. Work is
+  evaluated by episodic return or normalised scores on standard environment suites (Atari, DeepMind Control, MuJoCo,
+  Procgen, D4RL), at a fixed budget of environment steps, aggregated over many seeds with interval estimates because
+  results are highly variable.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: RLC, full: Reinforcement Learning Conference (Reinforcement Learning Journal), template: preprint}
+  - {name: TMLR, full: Transactions on Machine Learning Research, template: preprint}
+  - {name: CoRL, full: Conference on Robot Learning, template: corl}
+keywords: [reinforcement learning, deep rl, policy gradient, q-learning, actor-critic, world model, model-based,
+           offline rl, exploration, meta-rl, multi-task, sample efficiency, atari, mujoco]
+subfields:
+  - id: model-free
+    name: Model-free deep RL (discrete and continuous control)
+    keywords: [dqn, ppo, sac, td3, actor-critic, policy gradient, value-based, sample efficiency, replay ratio,
+               plasticity, continuous control, atari]
+    simulators:
+      - {name: Gymnasium, paper: "arxiv:2407.17032", url: "https://gymnasium.farama.org", license: MIT, scale: cpu,
+         notes: "Standard environment API with classic control, Box2D, toy text and MuJoCo (v5) tasks."}
+      - {name: Arcade Learning Environment, paper: "arxiv:1207.4708", url: "https://ale.farama.org", license: GPL-2.0,
+         scale: cpu, notes: "Atari 2600 emulator and evaluation platform for general agents (pip install ale-py)."}
+      - {name: MuJoCo, paper: "doi:10.1109/IROS.2012.6386109", url: "https://mujoco.org", license: Apache-2.0, scale: cpu,
+         notes: "Physics engine behind Gymnasium MuJoCo and the DeepMind Control Suite."}
+      - {name: DeepMind Control Suite, paper: "arxiv:1801.00690", url: "https://github.com/google-deepmind/dm_control",
+         license: Apache-2.0, scale: cpu, notes: "Continuous-control tasks with state or pixel observations."}
+      - {name: Procgen, paper: "arxiv:1912.01588", url: "https://github.com/openai/procgen", license: MIT, scale: cpu,
+         notes: "16 procedurally generated games; leveraging procedural generation to benchmark generalisation."}
+      - {name: EnvPool, paper: "arxiv:2206.10558", url: "https://github.com/sail-sg/envpool", license: Apache-2.0, scale: cpu,
+         notes: "Highly parallel C++ environment execution engine for Atari, MuJoCo and DMC."}
+    benchmarks:
+      - {name: "Atari 57 (ALE, sticky actions)", paper: "arxiv:1709.06009", url: "https://ale.farama.org",
+         metrics: [iqm_human_normalized_score, median_human_normalized_score], scale: cluster,
+         notes: "Revisiting the Arcade Learning Environment: evaluation protocols (sticky actions, 200M frames) for general agents."}
+      - {name: Atari 100k, paper: "arxiv:1903.00374", url: "https://github.com/google-research/rliable",
+         metrics: [iqm_human_normalized_score, optimality_gap], scale: gpu,
+         notes: "26 games at 100k agent steps, introduced in 'Model-Based Reinforcement Learning for Atari'; sample-efficiency standard."}
+      - {name: DeepMind Control Suite, paper: "arxiv:1801.00690", url: "https://github.com/google-deepmind/dm_control",
+         metrics: [episode_return], scale: gpu,
+         notes: "State-based and pixel-based continuous control at 500k-3M steps; dog and humanoid are the hard tasks."}
+      - {name: Gymnasium MuJoCo (v4/v5), paper: "arxiv:2407.17032", url: "https://gymnasium.farama.org/environments/mujoco/",
+         metrics: [episode_return], scale: cpu,
+         notes: "Gymnasium locomotion tasks (HalfCheetah, Hopper, Walker2d, Ant, Humanoid), usually 1M-3M steps."}
+      - {name: Procgen, paper: "arxiv:1912.01588", url: "https://github.com/openai/procgen",
+         metrics: [normalized_return, generalization_gap], scale: gpu,
+         notes: "Procedural generation benchmark: train on 200 levels, test on the full distribution, 25M steps per game (easy mode)."}
+      - {name: MinAtar, paper: "arxiv:1903.03176", url: "https://github.com/kenjyoung/MinAtar",
+         metrics: [episode_return], scale: cpu,
+         notes: "Atari-inspired testbed for thorough and reproducible experiments: five miniaturised games on a 10x10 grid."}
+      - {name: Craftax, paper: "arxiv:2402.16801", url: "https://github.com/MichaelTMatthews/Craftax",
+         metrics: [episode_return, normalized_return], scale: gpu,
+         notes: "Lightning-fast JAX benchmark for open-ended RL (Crafter + NetHack-like mechanics) at 1B steps."}
+      - {name: rliable evaluation protocol, paper: "arxiv:2108.13264", url: "https://github.com/google-research/rliable",
+         metrics: [iqm_human_normalized_score, optimality_gap], scale: cpu,
+         notes: "Deep RL at the Edge of the Statistical Precipice: IQM, performance profiles and stratified bootstrap intervals."}
+    datasets:
+      - {name: Open RL Benchmark, paper: "arxiv:2402.03046", url: "https://github.com/openrlbenchmark/openrlbenchmark",
+         size: "25k+ tracked training runs", license: MIT, scale: cpu,
+         notes: "Comprehensive tracked experiments (learning curves) for many algorithms and libraries; reuse as baselines."}
+      - {name: rliable score files, paper: "arxiv:2108.13264", url: "https://github.com/google-research/rliable",
+         size: "per-run scores for ALE 200M, Atari 100k, DMC and Procgen", license: Apache-2.0, scale: cpu,
+         notes: "Per-seed scores of standard agents released with 'Deep RL at the Edge of the Statistical Precipice'."}
+      - {name: DQN Replay Dataset, paper: "arxiv:1907.04543", url: "https://offline-rl.github.io",
+         size: "60 Atari games, 5 runs, 50M transitions each", license: unknown, scale: cluster,
+         notes: "Logged DQN replay from 'An Optimistic Perspective on Offline Reinforcement Learning'."}
+    baselines:
+      - {name: DQN, paper: "doi:10.1038/nature14236", code: "https://github.com/google/dopamine", year: 2015,
+         notes: "Human-level control through deep reinforcement learning; Dopamine has reference DQN/Rainbow/IQN agents."}
+      - {name: Rainbow, paper: "arxiv:1710.02298", code: "https://github.com/google/dopamine", year: 2017,
+         notes: "Combining improvements in deep RL (double, dueling, PER, n-step, distributional, noisy nets)."}
+      - {name: PPO, paper: "arxiv:1707.06347", code: "https://github.com/vwxyzjn/cleanrl", year: 2017,
+         notes: "Proximal Policy Optimization; CleanRL single-file implementations are the usual reference."}
+      - {name: SAC, paper: "arxiv:1801.01290", code: "https://github.com/DLR-RM/stable-baselines3", year: 2018,
+         notes: "Soft Actor-Critic: off-policy maximum entropy deep RL with a stochastic actor."}
+      - {name: TD3, paper: "arxiv:1802.09477", code: "https://github.com/sfujim/TD3", year: 2018,
+         notes: "Addressing function approximation error in actor-critic methods (twin critics, delayed updates)."}
+      - {name: IMPALA, paper: "arxiv:1802.01561", code: "https://github.com/google-deepmind/scalable_agent", year: 2018,
+         notes: "Scalable distributed deep RL with importance weighted actor-learner architectures (V-trace)."}
+      - {name: DrQ-v2, paper: "arxiv:2107.09645", code: "https://github.com/facebookresearch/drqv2", year: 2021,
+         notes: "Mastering visual continuous control: improved data-augmented reinforcement learning."}
+      - {name: BBF, paper: "arxiv:2305.19452", year: 2023,
+         code: "https://github.com/google-research/google-research/tree/master/bigger_better_faster",
+         notes: "Bigger, Better, Faster: human-level Atari with human-level efficiency (value-based, Atari 100k)."}
+      - {name: CrossQ, paper: "arxiv:1902.05605", code: "https://github.com/adityab/CrossQ", year: 2024,
+         notes: "Batch normalization in deep RL for greater sample efficiency and simplicity (no target networks, low UTD)."}
+      - {name: SimBa, paper: "arxiv:2410.09754", code: "https://github.com/SonyResearch/simba", year: 2024,
+         notes: "Simplicity bias for scaling up parameters in deep RL; architecture that lets SAC-style agents scale."}
+    metrics:
+      - {name: iqm_human_normalized_score, higher_is_better: true, notes: "interquartile mean over runs and games of (score-random)/(human-random)"}
+      - {name: median_human_normalized_score, higher_is_better: true, notes: "median over games; reported for continuity with older work"}
+      - {name: optimality_gap, higher_is_better: false, notes: "amount by which runs fall short of a target normalised score"}
+      - {name: episode_return, higher_is_better: true, notes: "undiscounted return averaged over evaluation episodes at a fixed step budget"}
+      - {name: normalized_return, higher_is_better: true, notes: "return min-max normalised per task with published constants"}
+      - {name: generalization_gap, higher_is_better: false, notes: "train-level return minus test-level return"}
+    protocol_notes:
+      - "Use >= 5 seeds (10 for Atari 100k), report IQM with stratified bootstrap 95 percent intervals via rliable, not best-seed curves."
+      - "Fix the environment-step budget and state frame skip, sticky actions, episode termination handling and evaluation frequency."
+      - "Tune baselines with the same budget as the proposed method and report hyperparameters; reuse published scores only at matching settings."
+      - "Report replay ratio / update-to-data ratio, network size and wall-clock time alongside sample efficiency."
+    quick_study:
+      - {name: "Seed variance and IQM on classic control",
+         setup: "stable-baselines3 PPO, A2C and DQN on gymnasium CartPole-v1 and Acrobot-v1 for 50k steps with 10 seeds each;
+           evaluate 20 episodes at the end; compute IQM, optimality gap and bootstrap intervals with rliable and show how
+           conclusions change between 3 and 10 seeds.",
+         packages: [gymnasium, stable-baselines3, rliable, numpy], minutes: 20}
+      - {name: "Overestimation: Q-learning vs double Q-learning",
+         setup: "numpy tabular agents on a small MDP with a noisy-reward branch (Sutton and Barto maximisation-bias example) and
+           on a 20-state random MDP; 1,000 runs; measure the estimated-minus-true value of the start state and the fraction of
+           suboptimal actions per episode.",
+         packages: [numpy], minutes: 2}
+      - {name: "Update-to-data ratio and resets in SAC",
+         setup: "single-file torch SAC on gymnasium Pendulum-v1 for 10k steps with update-to-data ratios 1, 4 and 16, with and
+           without periodic full network resets, 5 seeds; measure return against environment steps and critic loss scale.",
+         packages: [gymnasium, torch, numpy], minutes: 20}
+      - {name: "Target-network ablation on MinAtar Breakout",
+         setup: "small convolutional DQN on MinAtar Breakout (10x10 grid) for 200k frames with target-update periods of 1, 100
+           and 1,000 steps, 3 seeds; measure average return over the last 100 episodes.",
+         packages: [minatar, torch, numpy], minutes: 25}
+  - id: model-based
+    name: Model-based RL and world models
+    keywords: [world model, model-based, dreamer, muzero, planning, latent dynamics, td-mpc, dyna, imagination]
+    simulators:
+      - {name: Gymnasium, paper: "arxiv:2407.17032", url: "https://gymnasium.farama.org", license: MIT, scale: cpu,
+         notes: "Standard interface for RL environments: classic control and MuJoCo tasks for dynamics-model studies."}
+      - {name: Arcade Learning Environment, paper: "arxiv:1207.4708", url: "https://ale.farama.org", license: GPL-2.0,
+         scale: cpu, notes: "Atari 100k is the main world-model benchmark."}
+      - {name: DeepMind Control Suite, paper: "arxiv:1801.00690", url: "https://github.com/google-deepmind/dm_control",
+         license: Apache-2.0, scale: cpu, notes: "Proprioceptive and visual control tasks for Dreamer and TD-MPC style agents."}
+      - {name: Crafter, paper: "arxiv:2109.06780", url: "https://github.com/danijar/crafter", license: MIT, scale: cpu,
+         notes: "Open-world survival game from 'Benchmarking the Spectrum of Agent Capabilities'."}
+    benchmarks:
+      - {name: Atari 100k, paper: "arxiv:1903.00374", url: "https://github.com/google-research/rliable",
+         metrics: [iqm_human_normalized_score], scale: gpu,
+         notes: "From 'Model-Based Reinforcement Learning for Atari' (SimPLe): 26 games, 100k agent steps."}
+      - {name: DeepMind Control Suite, paper: "arxiv:1801.00690", url: "https://github.com/google-deepmind/dm_control",
+         metrics: [episode_return], scale: gpu, notes: "Proprio and vision suites as used by DreamerV3 and TD-MPC2."}
+      - {name: Crafter, paper: "arxiv:2109.06780", url: "https://github.com/danijar/crafter",
+         metrics: [crafter_score, episode_return], scale: gpu,
+         notes: "Benchmarking the Spectrum of Agent Capabilities: 22 achievements at 1M steps; score is a geometric mean of success rates."}
+      - {name: Meta-World (multi-task), paper: "arxiv:1910.10897", url: "https://github.com/Farama-Foundation/Metaworld",
+         metrics: [success_rate], scale: gpu, notes: "Used by TD-MPC2 for single-task and 80-task multi-task evaluation."}
+      - {name: MBRL benchmark (Wang et al.), paper: "arxiv:1907.02057", url: "http://www.cs.toronto.edu/~tingwuwang/mbrl.html",
+         metrics: [episode_return], scale: gpu,
+         notes: "Benchmarking Model-Based Reinforcement Learning: 11 MBRL algorithms on 18 Gym-style environments."}
+      - {name: MBRL-Lib, paper: "arxiv:2104.10159", url: "https://github.com/facebookresearch/mbrl-lib",
+         metrics: [episode_return], scale: gpu,
+         notes: "Modular library for model-based RL with PETS, MBPO and PlaNet reference results (archived but widely cited)."}
+    datasets:
+      - {name: TD-MPC2 multi-task dataset, paper: "arxiv:2310.16828", url: "https://github.com/nicklashansen/tdmpc2",
+         size: "replay data for 30 and 80 tasks", license: MIT, scale: cluster,
+         notes: "Replay buffers of single-task TD-MPC2 agents on DMControl and Meta-World for training multi-task world models."}
+      - {name: D4RL, paper: "arxiv:2004.07219", url: "https://github.com/Farama-Foundation/D4RL",
+         size: "about 1M transitions per task", license: "CC-BY-4.0 (data), Apache-2.0 (code)", scale: cpu,
+         notes: "Used for offline model-based RL (MOPO, COMBO) and learned-dynamics studies."}
+      - {name: rliable Atari 100k scores, paper: "arxiv:2108.13264", url: "https://github.com/google-research/rliable",
+         size: "per-run scores of published agents", license: Apache-2.0, scale: cpu,
+         notes: "Per-seed Atari 100k results from 'Deep RL at the Edge of the Statistical Precipice' for comparisons."}
+    baselines:
+      - {name: DreamerV3, paper: "arxiv:2301.04104", code: "https://github.com/danijar/dreamerv3", year: 2023,
+         notes: "Mastering diverse domains through world models with fixed hyperparameters."}
+      - {name: TD-MPC2, paper: "arxiv:2310.16828", code: "https://github.com/nicklashansen/tdmpc2", year: 2023,
+         notes: "Scalable, robust world models for continuous control; latent planning with a decoder-free model."}
+      - {name: MuZero, paper: "arxiv:1911.08265", code: "https://github.com/opendilab/LightZero", year: 2019,
+         notes: "Mastering Atari, Go, chess and shogi by planning with a learned model; LightZero is an open MCTS benchmark suite."}
+      - {name: EfficientZero, paper: "arxiv:2111.00210", code: "https://github.com/YeWR/EfficientZero", year: 2021,
+         notes: "Mastering Atari games with limited data; MuZero with self-supervised consistency."}
+      - {name: EfficientZero V2, paper: "arxiv:2403.00564", code: "https://github.com/Shengjiewang-Jason/EfficientZeroV2",
+         year: 2024, notes: "Mastering discrete and continuous control with limited data."}
+      - {name: MBPO, paper: "arxiv:1906.08253", code: "https://github.com/jannerm/mbpo", year: 2019,
+         notes: "When to trust your model: model-based policy optimization with short branched rollouts."}
+      - {name: PETS, paper: "arxiv:1805.12114", code: "https://github.com/kchua/handful-of-trials", year: 2018,
+         notes: "Deep RL in a handful of trials using probabilistic dynamics models (ensembles + CEM planning)."}
+      - {name: PlaNet, paper: "arxiv:1811.04551", code: "https://github.com/google-research/planet", year: 2018,
+         notes: "Learning latent dynamics for planning from pixels (recurrent state-space model)."}
+      - {name: IRIS, paper: "arxiv:2209.00588", code: "https://github.com/eloialonso/iris", year: 2022,
+         notes: "Transformers are sample-efficient world models; discrete autoencoder plus autoregressive transformer."}
+      - {name: DIAMOND, paper: "arxiv:2405.12399", code: "https://github.com/eloialonso/diamond", year: 2024,
+         notes: "Diffusion for world modeling: visual details matter in Atari."}
+    metrics:
+      - {name: iqm_human_normalized_score, higher_is_better: true, notes: "IQM of human-normalised scores over Atari 100k games and seeds"}
+      - {name: episode_return, higher_is_better: true, notes: "return at a fixed environment-step budget"}
+      - {name: success_rate, higher_is_better: true, notes: "fraction of successful episodes (Meta-World)"}
+      - {name: crafter_score, higher_is_better: true, notes: "geometric mean of achievement success rates in Crafter"}
+      - {name: model_error, higher_is_better: false, notes: "k-step open-loop prediction error of the learned dynamics"}
+    protocol_notes:
+      - "Count real environment steps only; state the imagined-rollout horizon and the ratio of model to real updates."
+      - "Compare against strong model-free baselines at the same step budget, and report wall-clock and parameter counts."
+      - "Atari 100k: 26 games, 5+ seeds, IQM and mean/median human-normalised scores; no per-game tuning."
+    quick_study:
+      - {name: "Dyna-Q planning steps and a changing maze",
+         setup: "numpy tabular Q-learning versus Dyna-Q with 5 and 50 planning steps and Dyna-Q+ on a 6x9 gridworld whose
+           wall moves after 1,000 steps (Sutton and Barto blocking/shortcut mazes), 30 runs; measure cumulative reward.",
+         packages: [numpy], minutes: 2}
+      - {name: "Ensemble size in a PETS-style agent",
+         setup: "gymnasium Pendulum-v1 and CartPole swing-up-like InvertedPendulum-v5; MLP dynamics ensembles of size 1, 3
+           and 5 trained on collected data, CEM planning with horizon 15 and 200 candidates, 10 episodes, 3 seeds; measure
+           return per episode and one-step versus 15-step model error.",
+         packages: [gymnasium, torch, numpy], minutes: 20}
+      - {name: "Compounding model error against rollout horizon",
+         setup: "collect 20k transitions from a random and a trained policy on gymnasium HalfCheetah-v5 or Pendulum-v1; fit
+           deterministic and Gaussian MLP models with one-step and 5-step training losses; measure open-loop prediction
+           error at horizons 1-50 on held-out trajectories.",
+         packages: [gymnasium, mujoco, torch, numpy], minutes: 10}
+  - id: offline-rl
+    name: Offline RL and offline-to-online
+    keywords: [offline rl, batch rl, conservative q-learning, behaviour regularisation, decision transformer, d4rl,
+               offline-to-online, off-policy evaluation, goal-conditioned]
+    benchmarks:
+      - {name: D4RL, paper: "arxiv:2004.07219", url: "https://github.com/Farama-Foundation/D4RL",
+         metrics: [d4rl_normalized_score], scale: gpu,
+         notes: "Datasets for deep data-driven RL: Gym-MuJoCo, AntMaze, Adroit, Kitchen; the long-standing default."}
+      - {name: OGBench, paper: "arxiv:2410.20092", url: "https://github.com/seohongpark/ogbench",
+         metrics: [success_rate], scale: gpu,
+         notes: "Benchmarking offline goal-conditioned RL: locomotion, manipulation and drawing tasks with harder stitching."}
+      - {name: RL Unplugged, paper: "arxiv:2006.13888", url: "https://github.com/google-deepmind/deepmind-research/tree/master/rl_unplugged",
+         metrics: [episode_return], scale: cluster,
+         notes: "Suite of benchmarks for offline RL across Atari, DM Control, DM Locomotion and real-world RL tasks."}
+      - {name: NeoRL, paper: "arxiv:2102.00714", url: "https://github.com/polixir/NeoRL",
+         metrics: [episode_return], scale: gpu,
+         notes: "Near real-world benchmark for offline RL with conservative behaviour data and limited dataset sizes."}
+      - {name: V-D4RL, paper: "arxiv:2206.04779", url: "https://github.com/conglu1997/v-d4rl",
+         metrics: [episode_return], scale: gpu,
+         notes: "Challenges and opportunities in offline RL from visual observations (pixel-based DMC datasets)."}
+      - {name: robomimic, paper: "arxiv:2108.03298", url: "https://robomimic.github.io",
+         metrics: [success_rate], scale: gpu,
+         notes: "Offline learning from human demonstrations for robot manipulation; shows the gap between BC and offline RL."}
+    datasets:
+      - {name: D4RL datasets, paper: "arxiv:2004.07219", url: "https://github.com/Farama-Foundation/D4RL",
+         size: "about 1M transitions per MuJoCo task", license: "CC-BY-4.0 (data), Apache-2.0 (code)", scale: cpu,
+         notes: "random / medium / medium-replay / medium-expert / expert splits per environment."}
+      - {name: Minari, url: "https://minari.farama.org", size: "hosted D4RL ports and new datasets", license: "various",
+         scale: cpu, notes: "Farama standard format and hosting for offline RL datasets; the maintained successor of D4RL loading."}
+      - {name: DQN Replay Dataset, paper: "arxiv:1907.04543", url: "https://offline-rl.github.io",
+         size: "60 Atari games, 5 runs, 50M transitions each", license: unknown, scale: cluster,
+         notes: "An optimistic perspective on offline RL; standard discrete-action offline data."}
+      - {name: OGBench datasets, paper: "arxiv:2410.20092", url: "https://github.com/seohongpark/ogbench",
+         size: "1M-100M+ transitions depending on task", license: MIT, scale: gpu,
+         notes: "Offline goal-conditioned RL datasets (navigate, stitch, explore, play), also with single-task reward variants."}
+    baselines:
+      - {name: CQL, paper: "arxiv:2006.04779", code: "https://github.com/aviralkumar2907/CQL", year: 2020,
+         notes: "Conservative Q-learning for offline RL; penalises Q-values of out-of-distribution actions."}
+      - {name: IQL, paper: "arxiv:2110.06169", code: "https://github.com/ikostrikov/implicit_q_learning", year: 2021,
+         notes: "Offline RL with implicit Q-learning (expectile regression, no out-of-sample action queries)."}
+      - {name: TD3+BC, paper: "arxiv:2106.06860", code: "https://github.com/sfujim/TD3_BC", year: 2021,
+         notes: "A minimalist approach to offline RL: TD3 with a behaviour-cloning term."}
+      - {name: BCQ, paper: "arxiv:1812.02900", code: "https://github.com/sfujim/BCQ", year: 2018,
+         notes: "Off-policy deep RL without exploration (batch-constrained Q-learning)."}
+      - {name: Decision Transformer, paper: "arxiv:2106.01345", code: "https://github.com/kzl/decision-transformer", year: 2021,
+         notes: "Reinforcement learning via sequence modeling (return-conditioned transformer)."}
+      - {name: ReBRAC, paper: "arxiv:2305.09836", code: "https://github.com/DT6A/ReBRAC", year: 2023,
+         notes: "Revisiting the minimalist approach to offline RL; a tuned TD3+BC variant that is a strong simple baseline."}
+      - {name: Diffusion-QL, paper: "arxiv:2208.06193", code: "https://github.com/Zhendong-Wang/Diffusion-Policies-for-Offline-RL",
+         year: 2022, notes: "Diffusion policies as an expressive policy class for offline RL."}
+      - {name: MOPO, paper: "arxiv:2005.13239", code: "https://github.com/tianheyu927/mopo", year: 2020,
+         notes: "Model-based offline policy optimization with uncertainty-penalised rewards."}
+      - {name: FQL, paper: "arxiv:2502.02538", code: "https://github.com/seohongpark/fql", year: 2025,
+         notes: "Flow Q-learning: a one-step flow policy trained with behaviour-regularised Q-learning."}
+      - {name: CORL library, paper: "arxiv:2210.07105", code: "https://github.com/corl-team/CORL", year: 2022,
+         notes: "Research-oriented deep offline RL library: single-file, benchmarked implementations of the baselines above."}
+    metrics:
+      - {name: d4rl_normalized_score, higher_is_better: true, notes: "100*(return-random)/(expert-random) with D4RL reference returns"}
+      - {name: success_rate, higher_is_better: true, notes: "goal-reaching success over evaluation episodes"}
+      - {name: episode_return, higher_is_better: true, notes: "online evaluation return of the offline-trained policy"}
+      - {name: online_regret, higher_is_better: false, notes: "offline-to-online: cumulative shortfall during fine-tuning"}
+    protocol_notes:
+      - "State the dataset version (D4RL -v0/-v2, Minari ids); numbers are not comparable across versions."
+      - "Hyperparameters must not be tuned per dataset with online rollouts unless every baseline gets the same budget; say how they were chosen."
+      - "Report the final-checkpoint score averaged over >= 5 seeds and >= 10 evaluation episodes (100 for AntMaze)."
+      - "Always include behaviour cloning and percentile BC as reference points."
+    quick_study:
+      - {name: "Behaviour-policy quality sweep on Pendulum",
+         setup: "gymnasium Pendulum-v1; log 20k transitions each from a random policy, a partially trained and a converged
+           SAC policy (stable-baselines3) and a 50/50 mixture; train BC, TD3+BC (alpha sweep) and a small IQL in torch for
+           5k gradient steps, 3 seeds; measure normalised return of each on each dataset.",
+         packages: [gymnasium, stable-baselines3, torch, numpy], minutes: 25}
+      - {name: "Pessimism in tabular offline RL",
+         setup: "numpy random MDPs (20 states, 4 actions) with datasets of 100-10,000 transitions from an epsilon-greedy
+           behaviour policy; compare value iteration on the empirical model with a count-based lower-confidence-bound penalty
+           and with behaviour cloning; measure suboptimality gap over 100 MDPs.",
+         packages: [numpy], minutes: 2}
+      - {name: "Discrete CQL versus DQN on narrow CartPole data",
+         setup: "gymnasium CartPole-v1; 10k transitions from a near-expert DQN with 5 percent random actions; train offline DQN
+           and DQN with the CQL regulariser (weights 0.1-10), 5 seeds; measure online return and the mean Q-value of unseen
+           actions.",
+         packages: [gymnasium, torch, numpy], minutes: 10}
+  - id: exploration
+    name: Exploration and intrinsic motivation
+    keywords: [exploration, intrinsic motivation, curiosity, count-based, random network distillation, sparse reward,
+               hard exploration, unsupervised rl, skill discovery]
+    simulators:
+      - {name: MiniGrid, paper: "arxiv:2306.13831", url: "https://minigrid.farama.org", license: "custom (see repository)",
+         scale: cpu, notes: "Minigrid and Miniworld: modular, fast grid-world environments for goal-oriented sparse-reward tasks."}
+      - {name: NetHack Learning Environment, paper: "arxiv:2006.13760", url: "https://github.com/NetHack-LE/nle",
+         license: "custom (see repository)", scale: cpu, notes: "Procedurally generated roguelike with very long horizons."}
+      - {name: MiniHack, paper: "arxiv:2109.13202", url: "https://github.com/NetHack-LE/minihack", license: Apache-2.0,
+         scale: cpu, notes: "MiniHack the Planet: sandbox for designing targeted NetHack-based exploration tasks."}
+      - {name: Arcade Learning Environment, paper: "arxiv:1207.4708", url: "https://ale.farama.org", license: GPL-2.0,
+         scale: cpu, notes: "Montezuma's Revenge, Pitfall, Private Eye, Venture, Gravitar and Solaris are the hard-exploration games."}
+    benchmarks:
+      - {name: Atari hard-exploration games, paper: "arxiv:1606.01868", url: "https://ale.farama.org",
+         metrics: [episode_return], scale: cluster,
+         notes: "Taxonomy from 'Unifying Count-Based Exploration and Intrinsic Motivation'; Montezuma's Revenge is the reference game."}
+      - {name: MiniGrid sparse-reward tasks, paper: "arxiv:2306.13831", url: "https://minigrid.farama.org",
+         metrics: [episode_return, success_rate], scale: cpu,
+         notes: "Minigrid KeyCorridor, MultiRoom and ObstructedMaze families used by RIDE, NovelD and E3B."}
+      - {name: bsuite, paper: "arxiv:1908.03568", url: "https://github.com/google-deepmind/bsuite",
+         metrics: [regret], scale: cpu,
+         notes: "Behaviour Suite for Reinforcement Learning; Deep Sea isolates deep exploration as problem size grows."}
+      - {name: NetHack / MiniHack, paper: "arxiv:2006.13760", url: "https://github.com/NetHack-LE/nle",
+         metrics: [episode_return], scale: gpu, notes: "The NetHack Learning Environment score and MiniHack navigation/skill tasks."}
+      - {name: Crafter, paper: "arxiv:2109.06780", url: "https://github.com/danijar/crafter",
+         metrics: [crafter_score], scale: gpu,
+         notes: "Benchmarking the spectrum of agent capabilities, with a reward-free unsupervised track."}
+      - {name: URLB, paper: "arxiv:2110.15191", url: "https://github.com/rll-research/url_benchmark",
+         metrics: [episode_return], scale: gpu,
+         notes: "Unsupervised Reinforcement Learning Benchmark: reward-free pre-training then fine-tuning on DMC tasks."}
+    datasets:
+      - {name: NetHack Learning Dataset, paper: "arxiv:2211.00539", url: "https://github.com/dungeonsdatasubmission/dungeonsdata-neurips2022",
+         size: "billions of human and bot transitions", license: unknown, scale: cluster,
+         notes: "Dungeons and Data: a large-scale NetHack dataset of human and symbolic-bot games."}
+      - {name: ExORL, paper: "arxiv:2201.13425", url: "https://github.com/denisyarats/exorl",
+         size: "exploratory DMC datasets from 9 unsupervised algorithms", license: MIT, scale: gpu,
+         notes: "Don't change the algorithm, change the data: exploratory data for offline RL collected by URLB agents."}
+    baselines:
+      - {name: RND, paper: "arxiv:1810.12894", code: "https://github.com/openai/random-network-distillation", year: 2018,
+         notes: "Exploration by random network distillation (prediction-error bonus)."}
+      - {name: ICM, paper: "arxiv:1705.05363", code: "https://github.com/pathak22/noreward-rl", year: 2017,
+         notes: "Curiosity-driven exploration by self-supervised prediction (inverse-dynamics features)."}
+      - {name: Pseudo-counts, paper: "arxiv:1606.01868", year: 2016,
+         notes: "Unifying count-based exploration and intrinsic motivation via density-model pseudo-counts."}
+      - {name: Go-Explore, paper: "arxiv:2004.12919", code: "https://github.com/uber-research/go-explore", year: 2021,
+         notes: "First return, then explore: archive of states, return to them, then explore."}
+      - {name: NGU, paper: "arxiv:2002.06038", year: 2020,
+         notes: "Never Give Up: learning directed exploration strategies with episodic and lifelong novelty."}
+      - {name: Bootstrapped DQN, paper: "arxiv:1602.04621", year: 2016,
+         notes: "Deep exploration via bootstrapped DQN (randomised value functions)."}
+      - {name: RIDE, paper: "arxiv:2002.12292", code: "https://github.com/facebookresearch/impact-driven-exploration", year: 2020,
+         notes: "Rewarding impact-driven exploration for procedurally-generated environments."}
+      - {name: E3B, paper: "arxiv:2210.05805", code: "https://github.com/facebookresearch/e3b", year: 2022,
+         notes: "Exploration via elliptical episodic bonuses for contextual MDPs."}
+      - {name: Plan2Explore, paper: "arxiv:2005.05960", code: "https://github.com/ramanans1/plan2explore", year: 2020,
+         notes: "Planning to explore via self-supervised world models (ensemble disagreement)."}
+      - {name: RLeXplore, paper: "arxiv:2405.19548", code: "https://github.com/RLE-Foundation/RLeXplore", year: 2024,
+         notes: "Accelerating research in intrinsically-motivated RL: unified implementations of eight intrinsic rewards."}
+    metrics:
+      - {name: episode_return, higher_is_better: true, notes: "extrinsic return only; intrinsic reward is never part of the reported score"}
+      - {name: success_rate, higher_is_better: true, notes: "fraction of episodes solving the sparse-reward task"}
+      - {name: regret, higher_is_better: false, notes: "cumulative shortfall against the optimal policy (bsuite)"}
+      - {name: crafter_score, higher_is_better: true, notes: "geometric mean of achievement success rates"}
+      - {name: state_coverage, higher_is_better: true, notes: "number of distinct states or rooms visited at a step budget"}
+    protocol_notes:
+      - "Report extrinsic return only and state how intrinsic and extrinsic rewards are combined and normalised."
+      - "Procedurally generated tasks need separate training and evaluation seeds; singleton MDPs and contextual MDPs behave differently."
+      - "Hard-exploration results are bimodal: show per-seed curves or the fraction of seeds that solve the task, with >= 5 seeds."
+    quick_study:
+      - {name: "Deep exploration scaling on Deep Sea",
+         setup: "bsuite Deep Sea (or a numpy re-implementation) with depth N = 5-30; compare epsilon-greedy DQN, bootstrapped DQN
+           with randomised prior functions and a count-based bonus, 5 seeds; measure episodes until the first optimal
+           episode as a function of N.",
+         packages: [bsuite, torch, numpy], minutes: 15}
+      - {name: "Count bonus versus RND in MiniGrid",
+         setup: "minigrid MiniGrid-DoorKey-8x8-v0 and MiniGrid-KeyCorridorS3R2-v0 with a small PPO in torch for 300k frames;
+           add a state-count bonus, an episodic-count bonus or an RND bonus, 3 seeds; measure success rate and distinct
+           states visited.",
+         packages: [minigrid, gymnasium, torch, numpy], minutes: 25}
+      - {name: "Optimism versus posterior sampling on RiverSwim",
+         setup: "numpy 6-state and 12-state RiverSwim chains; epsilon-greedy Q-learning, UCB-bonus Q-learning and posterior
+           sampling (PSRL) for 10k steps, 50 runs; measure cumulative regret.",
+         packages: [numpy], minutes: 2}
+  - id: meta-multitask
+    name: Meta-RL, multi-task RL and generalisation
+    keywords: [meta-rl, multi-task, in-context rl, generalisation, procedural generation, task embedding, gradient surgery,
+               fast adaptation, generalist agent]
+    simulators:
+      - {name: Meta-World, paper: "arxiv:1910.10897", url: "https://github.com/Farama-Foundation/Metaworld", license: MIT,
+         scale: cpu, notes: "50 Sawyer manipulation tasks with parametric variation."}
+      - {name: XLand-MiniGrid, paper: "arxiv:2312.12044", url: "https://github.com/dunnolab/xland-minigrid", license: Apache-2.0,
+         scale: gpu, notes: "Scalable meta-reinforcement learning environments in JAX with millions of generated tasks."}
+      - {name: Procgen, paper: "arxiv:1912.01588", url: "https://github.com/openai/procgen", license: MIT, scale: cpu,
+         notes: "Procedural generation to benchmark RL generalisation across levels."}
+      - {name: Kinetix, paper: "arxiv:2410.23208", url: "https://github.com/FLAIROx/Kinetix", license: MIT, scale: gpu,
+         notes: "Open-ended space of 2D physics-based control tasks for investigating general agents (JAX)."}
+    benchmarks:
+      - {name: "Meta-World (ML1/ML10/ML45, MT10/MT50)", paper: "arxiv:1910.10897", url: "https://meta-world.github.io",
+         metrics: [success_rate], scale: gpu,
+         notes: "Benchmark and evaluation for multi-task and meta RL; meta-test on held-out goals or tasks."}
+      - {name: Meta-World+, paper: "arxiv:2505.11289", url: "https://github.com/Farama-Foundation/Metaworld",
+         metrics: [success_rate], scale: gpu,
+         notes: "An improved, standardized RL benchmark: documents version differences that made past results incomparable."}
+      - {name: Procgen generalisation, paper: "arxiv:1912.01588", url: "https://github.com/openai/procgen",
+         metrics: [normalized_return, generalization_gap], scale: gpu,
+         notes: "Procedural generation benchmark: train on 200 levels, test on unseen levels (zero-shot generalisation)."}
+      - {name: XLand-MiniGrid, paper: "arxiv:2312.12044", url: "https://github.com/dunnolab/xland-minigrid",
+         metrics: [adaptation_return], scale: gpu, notes: "Meta-RL benchmarks with rule/goal trees of increasing difficulty."}
+      - {name: DMLab-30, paper: "arxiv:1802.01561", url: "https://github.com/google-deepmind/lab",
+         metrics: [normalized_return], scale: cluster,
+         notes: "30 first-person tasks introduced with IMPALA (importance weighted actor-learner architectures) for multi-task RL."}
+      - {name: CARL, paper: "arxiv:2110.02102", url: "https://github.com/automl/CARL",
+         metrics: [episode_return, generalization_gap], scale: cpu,
+         notes: "Contextual RL benchmark: classic control, Box2D and Brax tasks with configurable physical context."}
+    datasets:
+      - {name: XLand-100B, paper: "arxiv:2406.08973", url: "https://github.com/dunnolab/xland-minigrid-datasets",
+         size: "100B transitions, about 30k tasks", license: Apache-2.0, scale: cluster,
+         notes: "Large-scale multi-task dataset for in-context reinforcement learning with full learning histories."}
+      - {name: TD-MPC2 multi-task dataset, paper: "arxiv:2310.16828", url: "https://github.com/nicklashansen/tdmpc2",
+         size: "replay data for 30 and 80 tasks", license: MIT, scale: cluster,
+         notes: "DMControl and Meta-World replay buffers for training multi-task world models."}
+    baselines:
+      - {name: MAML, paper: "arxiv:1703.03400", code: "https://github.com/cbfinn/maml_rl", year: 2017,
+         notes: "Model-agnostic meta-learning for fast adaptation of deep networks (gradient-based meta-RL)."}
+      - {name: RL^2, paper: "arxiv:1611.02779", year: 2016,
+         notes: "RL2: fast reinforcement learning via slow reinforcement learning (recurrent in-context adaptation)."}
+      - {name: PEARL, paper: "arxiv:1903.08254", code: "https://github.com/katerakelly/oyster", year: 2019,
+         notes: "Efficient off-policy meta-RL via probabilistic context variables."}
+      - {name: VariBAD, paper: "arxiv:1910.08348", code: "https://github.com/lmzintgraf/varibad", year: 2019,
+         notes: "A very good method for Bayes-adaptive deep RL via meta-learning (variational belief)."}
+      - {name: PCGrad, paper: "arxiv:2001.06782", code: "https://github.com/tianheyu927/PCGrad", year: 2020,
+         notes: "Gradient surgery for multi-task learning (projecting conflicting gradients)."}
+      - {name: Soft Modularization, paper: "arxiv:2003.13661", code: "https://github.com/RchalYang/Soft-Module", year: 2020,
+         notes: "Multi-task reinforcement learning with soft modularization (routing network over shared modules)."}
+      - {name: PopArt, paper: "arxiv:1809.04474", year: 2018,
+         notes: "Multi-task deep RL with PopArt: adaptive return normalisation across tasks."}
+      - {name: Algorithm Distillation, paper: "arxiv:2210.14215", year: 2022,
+         notes: "In-context reinforcement learning with algorithm distillation over learning histories."}
+      - {name: AMAGO, paper: "arxiv:2310.09971", code: "https://github.com/UT-Austin-RPL/amago", year: 2023,
+         notes: "Scalable in-context reinforcement learning for adaptive agents (off-policy sequence models)."}
+      - {name: TD-MPC2, paper: "arxiv:2310.16828", code: "https://github.com/nicklashansen/tdmpc2", year: 2023,
+         notes: "Scalable, robust world models for continuous control; one agent for 80 tasks with task embeddings."}
+    metrics:
+      - {name: success_rate, higher_is_better: true, notes: "mean success over tasks (and over held-out tasks for meta-test)"}
+      - {name: adaptation_return, higher_is_better: true, notes: "return after K adaptation episodes or gradient steps on a new task"}
+      - {name: normalized_return, higher_is_better: true, notes: "per-task normalised return averaged over tasks"}
+      - {name: generalization_gap, higher_is_better: false, notes: "training-task minus held-out-task performance"}
+      - {name: episode_return, higher_is_better: true, notes: "return on a single task or context"}
+    protocol_notes:
+      - "Separate meta-train and meta-test tasks explicitly and report the adaptation budget (episodes, steps or context length)."
+      - "State the Meta-World version and reward function; results differ strongly across versions (see Meta-World+)."
+      - "Multi-task results: report per-task success as well as the mean, over >= 5 seeds, and include single-task upper bounds."
+    quick_study:
+      - {name: "In-context adaptation: RL^2 on Bernoulli bandits",
+         setup: "torch GRU policy trained with A2C on random 5-armed Bernoulli bandits (episodes of 100 pulls, 20k episodes);
+           compare with Thompson sampling, UCB1 and a memoryless policy on 1,000 held-out bandits; measure cumulative
+           regret and behaviour when arm-mean distributions shift at test time.",
+         packages: [torch, numpy], minutes: 10}
+      - {name: "MAML versus pre-train and fine-tune on 2D navigation",
+         setup: "numpy/torch 2D point-robot with goals sampled on a circle; first-order MAML and joint pre-training with a
+           small MLP policy and REINFORCE inner loop; measure return after 0, 1 and 3 adaptation steps on 50 held-out
+           goals, 3 seeds.",
+         packages: [torch, numpy], minutes: 15}
+      - {name: "Number of training levels and the generalisation gap",
+         setup: "minigrid MiniGrid-SimpleCrossingS9N1-v0 with PPO restricted to 10, 100 or 1,000 layout seeds for 300k frames;
+           evaluate on 200 unseen seeds; measure train and test success rate and their gap, 3 seeds.",
+         packages: [minigrid, gymnasium, torch, numpy], minutes: 25}

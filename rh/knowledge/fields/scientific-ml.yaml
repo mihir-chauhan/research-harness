@@ -1,0 +1,434 @@
+field: scientific-ml
+title: Scientific machine learning (neural PDE solvers, operator learning, equation discovery)
+summary: >
+  Scientific ML builds learned surrogates and solvers for physical systems: neural operators and PDE foundation
+  models trained on simulation data, physics-informed networks trained on the governing-equation residual,
+  differentiable simulators used inside training loops, and symbolic regression that recovers closed-form laws.
+  Results are evaluated against trusted numerical solvers (relative L2 / nRMSE, rollout stability, conservation
+  errors) and judged on the accuracy-versus-cost trade-off relative to a classical solver at matched resolution.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: JCP, full: Journal of Computational Physics, template: journal}
+  - {name: CMAME, full: Computer Methods in Applied Mechanics and Engineering, template: journal}
+  - {name: NMI, full: Nature Machine Intelligence, template: journal}
+keywords: [pde, neural operator, operator learning, pinn, physics-informed, physics-based loss, surrogate model,
+           differentiable simulation, differentiable physics, symbolic regression, equation discovery, sindy,
+           neural pde solver, fluid dynamics, scientific machine learning]
+subfields:
+  - id: operator-learning
+    name: Neural operators and learned PDE surrogates
+    keywords: [fno, deeponet, neural operator, pde surrogate, pde foundation model, autoregressive rollout, cfd surrogate]
+    simulators:
+      - {name: Dedalus, paper: "arxiv:1905.10388", url: "https://dedalus-project.org", license: GPL-3.0, scale: cpu,
+         notes: "Spectral PDE framework (Python); standard for generating reference fluid / wave data in 1D-3D."}
+      - {name: PhiFlow, url: "https://github.com/tum-pbs/PhiFlow", license: MIT, scale: cpu,
+         notes: "Differentiable fluid / PDE toolkit with NumPy, PyTorch and JAX backends; used to generate PDEArena-style data."}
+      - {name: JAX-CFD, paper: "arxiv:2102.01010", url: "https://github.com/google/jax-cfd", license: Apache-2.0, scale: gpu,
+         notes: "JAX finite-volume / spectral Navier-Stokes solvers from 'Machine learning accelerated computational fluid dynamics'."}
+      - {name: FEniCS, url: "https://fenicsproject.org", license: LGPL-3.0, scale: cpu,
+         notes: "Finite-element platform (DOLFINx); common ground-truth generator for elliptic and elasticity problems."}
+      - {name: py-pde, url: "https://github.com/zwicker-group/py-pde", license: MIT, scale: cpu,
+         notes: "pip-installable finite-difference PDE solver; convenient for small reference datasets on a laptop."}
+    benchmarks:
+      - {name: PDEBench, paper: "arxiv:2210.07182", url: "https://github.com/pdebench/PDEBench",
+         metrics: [nrmse, rmse, spectral_error], scale: gpu,
+         notes: "PDEBench: 1D-3D advection, Burgers, diffusion-reaction, Darcy, shallow water, compressible Navier-Stokes with FNO / U-Net / PINN baselines."}
+      - {name: PDEArena, paper: "arxiv:2209.15616", url: "https://github.com/pdearena/pdearena",
+         metrics: [rmse, rollout_error], scale: gpu,
+         notes: "From 'Towards Multi-spatiotemporal-scale Generalized PDE Modeling': Navier-Stokes, shallow water, Maxwell with many U-Net / FNO variants."}
+      - {name: The Well, paper: "arxiv:2412.00568", url: "https://github.com/PolymathicAI/the_well",
+         metrics: [nrmse, rollout_error], scale: cluster,
+         notes: "The Well: large collection of diverse physics simulations (fluids, MHD, active matter, astrophysics) for spatiotemporal surrogates."}
+      - {name: APEBench, paper: "arxiv:2411.00180", url: "https://github.com/tum-pbs/apebench",
+         metrics: [nrmse, rollout_error], scale: gpu,
+         notes: "APEBench: benchmark for autoregressive neural emulators of PDEs with a built-in differentiable spectral solver; small 1D cases run on CPU."}
+      - {name: LagrangeBench, paper: "arxiv:2309.16342", url: "https://github.com/tumaer/lagrangebench",
+         metrics: [rollout_error], scale: gpu,
+         notes: "LagrangeBench: Lagrangian (SPH particle) fluid mechanics benchmarking suite for graph-network simulators."}
+      - {name: CFDBench, paper: "arxiv:2310.05963", url: "https://github.com/luo-yining/CFDBench",
+         metrics: [nrmse, rmse], scale: gpu,
+         notes: "CFDBench: fluid dynamics benchmark testing generalisation over boundary conditions, physical properties and geometry."}
+    datasets:
+      - {name: FNO Burgers / Darcy / Navier-Stokes data, paper: "arxiv:2010.08895", url: "https://github.com/neuraloperator/neuraloperator",
+         size: "about 1k-10k samples per PDE", license: unknown, scale: gpu,
+         notes: "Datasets released with the Fourier Neural Operator paper; still the most copied small-scale operator-learning setup."}
+      - {name: PDEBench data, paper: "doi:10.18419/darus-2986", url: "https://github.com/pdebench/PDEBench",
+         size: "hundreds of GB in total; individual 1D files are a few GB", license: unknown, scale: gpu,
+         notes: "PDEBench datasets hosted on DaRUS; download only the PDEs needed."}
+      - {name: The Well datasets, paper: "arxiv:2412.00568", url: "https://polymathic-ai.org/the_well/",
+         size: "about 15 TB over 16 datasets", license: unknown, scale: cluster,
+         notes: "Streaming access via Hugging Face; individual datasets can be used alone."}
+      - {name: MeshGraphNets datasets, paper: "arxiv:2010.03409",
+         url: "https://github.com/google-deepmind/deepmind-research/tree/master/meshgraphnets",
+         size: "about 1k trajectories per task", license: unknown, scale: gpu,
+         notes: "CylinderFlow, Airfoil, DeformingPlate, FlagSimple from 'Learning Mesh-Based Simulation with Graph Networks'."}
+      - {name: AirfRANS, paper: "arxiv:2212.07564", url: "https://github.com/Extrality/AirfRANS",
+         size: "1000 RANS simulations", license: unknown, scale: gpu,
+         notes: "AirfRANS: high-fidelity 2D incompressible RANS over airfoils; standard irregular-geometry surrogate dataset."}
+      - {name: DrivAerNet++, paper: "arxiv:2406.09624", url: "https://github.com/Mohamedelrefaie/DrivAerNet",
+         size: "about 8k car designs with CFD", license: unknown, scale: cluster,
+         notes: "DrivAerNet++: large multimodal car aerodynamics dataset used by recent geometry-aware surrogates."}
+    baselines:
+      - {name: FNO, paper: "arxiv:2010.08895", code: "https://github.com/neuraloperator/neuraloperator", year: 2020,
+         notes: "Fourier Neural Operator for parametric PDEs; the default operator-learning baseline on regular grids."}
+      - {name: DeepONet, paper: "arxiv:1910.03193", code: "https://github.com/lululxvi/deepxde", year: 2019,
+         notes: "DeepONet: branch / trunk network for learning nonlinear operators; implemented in DeepXDE."}
+      - {name: U-Net, paper: "arxiv:1505.04597", code: "https://github.com/pdearena/pdearena", year: 2015,
+         notes: "U-Net convolutional baseline; modern U-Net variants are strong on PDEBench / PDEArena and must be included."}
+      - {name: CNO, paper: "arxiv:2302.01178", code: "https://github.com/camlab-ethz/ConvolutionalNeuralOperator", year: 2023,
+         notes: "Convolutional Neural Operators for robust and accurate learning of PDEs (alias-aware U-Net style operator)."}
+      - {name: Geo-FNO, paper: "arxiv:2207.05209", code: "https://github.com/neuraloperator/Geo-FNO", year: 2022,
+         notes: "Fourier Neural Operator with learned deformations for PDEs on general geometries."}
+      - {name: MeshGraphNets, paper: "arxiv:2010.03409",
+         code: "https://github.com/google-deepmind/deepmind-research/tree/master/meshgraphnets", year: 2020,
+         notes: "Learning mesh-based simulation with graph networks; default baseline on unstructured meshes."}
+      - {name: Transolver, paper: "arxiv:2402.02366", code: "https://github.com/thuml/Transolver", year: 2024,
+         notes: "Transolver: fast transformer solver for PDEs on general geometries via physics-attention over learned slices."}
+      - {name: MPP, paper: "arxiv:2310.02994", code: "https://github.com/PolymathicAI/multiple_physics_pretraining", year: 2023,
+         notes: "Multiple Physics Pretraining for physical surrogate models; early PDE foundation-model baseline."}
+      - {name: DPOT, paper: "arxiv:2403.03542", code: "https://github.com/HaoZhongkai/DPOT", year: 2024,
+         notes: "DPOT: auto-regressive denoising operator transformer for large-scale PDE pre-training."}
+      - {name: Poseidon, paper: "arxiv:2405.19101", code: "https://github.com/camlab-ethz/poseidon", year: 2024,
+         notes: "Poseidon: efficient foundation models for PDEs (multiscale operator transformer); evaluated by fine-tuning sample efficiency."}
+    metrics:
+      - {name: nrmse, higher_is_better: false, notes: "relative L2 error ||u_pred - u_ref|| / ||u_ref|| averaged over test samples"}
+      - {name: rmse, higher_is_better: false, notes: "root mean squared error in physical or normalised units"}
+      - {name: rollout_error, higher_is_better: false, notes: "error after a fixed number of autoregressive steps, or time until correlation drops
+           below a threshold"}
+      - {name: spectral_error, higher_is_better: false, notes: "error in low / mid / high Fourier bands (PDEBench fRMSE) or energy-spectrum mismatch"}
+      - {name: speedup, higher_is_better: true, notes: "wall-clock versus a numerical solver at matched accuracy, not matched resolution"}
+    protocol_notes:
+      - "Report relative L2 on held-out initial conditions / parameters, mean and std over >= 3 seeds, with parameter counts."
+      - "For time-dependent problems report multi-step rollout error, not only one-step error; state the training unroll length."
+      - "Resolution-transfer claims need evaluation at resolutions unseen in training; state whether data were downsampled."
+      - "Speed-up claims must compare with a solver tuned to the same accuracy; include data-generation and training cost."
+      - "Always include a tuned U-Net and FNO; recent benchmark papers show these remain competitive with newer architectures."
+    quick_study:
+      - name: 1D Burgers operator learning (FNO vs DeepONet vs MLP)
+        setup: >-
+          Generate 600 solutions of viscous 1D Burgers (nu = 0.01, periodic, 128 grid points) with a NumPy
+          pseudo-spectral ETDRK4 solver from Gaussian-random-field initial conditions. Learn the map u(x,0) -> u(x,1)
+          with a small FNO (4 layers, width 32, 16 modes), a DeepONet and an MLP in PyTorch on CPU (500 train / 100
+          test). Measure relative L2 at the training resolution and zero-shot at 256 points.
+        packages: [numpy, scipy, torch]
+        minutes: 10
+      - name: 2D Darcy flow surrogate on a 32x32 grid
+        setup: >-
+          Sample 1000 piecewise-constant permeability fields from a thresholded Gaussian random field, solve
+          -div(a grad u) = 1 with a SciPy sparse finite-difference solver, and compare a 2D FNO, a small U-Net and a
+          PCA + ridge-regression (POD) baseline on relative L2 for 800 / 200 train / test, plus error versus training-set
+          size (100, 200, 400, 800).
+        packages: [numpy, scipy, torch, scikit-learn]
+        minutes: 15
+      - name: Rollout stability on Kuramoto-Sivashinsky
+        setup: >-
+          Simulate 1D Kuramoto-Sivashinsky (L = 22, 64 points, ETDRK4) for 20 long trajectories. Train a one-step
+          1D CNN emulator with (a) one-step loss, (b) 4-step unrolled loss, (c) input-noise injection. Measure the time
+          until correlation with the reference falls below 0.8 (in Lyapunov times) and the long-run energy spectrum error.
+        packages: [numpy, scipy, torch]
+        minutes: 15
+
+  - id: physics-informed-networks
+    name: Physics-informed neural networks and physics-based losses
+    keywords: [pinn, physics-informed, pde residual loss, physics loss, collocation, inverse problem, loss balancing,
+               soft constraint, hard constraint, variational loss]
+    simulators:
+      - {name: DeepXDE, paper: "arxiv:1907.04502", url: "https://github.com/lululxvi/deepxde", license: LGPL-2.1, scale: cpu,
+         notes: "DeepXDE: deep learning library for solving differential equations; reference PINN / DeepONet implementation."}
+      - {name: PhysicsNeMo, url: "https://github.com/NVIDIA/physicsnemo", license: Apache-2.0, scale: gpu,
+         notes: "NVIDIA framework (formerly Modulus) for physics-informed and data-driven surrogates."}
+      - {name: JAX-PI, paper: "arxiv:2308.08468", url: "https://github.com/PredictiveIntelligenceLab/jaxpi", license: unknown, scale: gpu,
+         notes: "Reference code for 'An Expert's Guide to Training Physics-informed Neural Networks' with tuned PINN baselines."}
+      - {name: py-pde, url: "https://github.com/zwicker-group/py-pde", license: MIT, scale: cpu,
+         notes: "Finite-difference solver for producing reference solutions that PINN errors are measured against."}
+    benchmarks:
+      - {name: PINNacle, paper: "arxiv:2306.08827", url: "https://github.com/i207M/PINNacle",
+         metrics: [relative_l2, mse], scale: gpu,
+         notes: "PINNacle: comprehensive benchmark of physics-informed neural networks on 20+ PDEs (multi-scale, chaotic, high-dimensional, complex
+           geometry)."}
+      - {name: PINN failure-mode problems, paper: "arxiv:2109.01050", url: "https://github.com/a1k12/characterizing-pinns-failure-modes",
+         metrics: [relative_l2], scale: cpu,
+         notes: "From 'Characterizing possible failure modes in physics-informed neural networks': 1D convection, reaction and reaction-diffusion with
+           swept coefficients."}
+      - {name: PDEBench (PINN track), paper: "arxiv:2210.07182", url: "https://github.com/pdebench/PDEBench",
+         metrics: [relative_l2, mse], scale: gpu,
+         notes: "PDEBench ships DeepXDE-based PINN baselines, allowing PINN versus neural-operator comparisons on shared data."}
+      - {name: Expert's guide PINN suite, paper: "arxiv:2308.08468", url: "https://github.com/PredictiveIntelligenceLab/jaxpi",
+         metrics: [relative_l2], scale: gpu,
+         notes: "Allen-Cahn, advection, Stokes, Kuramoto-Sivashinsky, lid-driven cavity and Navier-Stokes cases from the expert's guide to training PINNs."}
+    datasets:
+      - {name: Raissi PINN reference data, paper: "arxiv:1711.10561", url: "https://github.com/maziarraissi/PINNs",
+         size: "a few MB (Burgers, Schrodinger, Allen-Cahn, KdV, cylinder wake)", license: unknown, scale: cpu,
+         notes: "Reference solutions released with the original physics-informed deep learning papers; the canonical PINN test set."}
+      - {name: PINNacle reference solutions, paper: "arxiv:2306.08827", url: "https://github.com/i207M/PINNacle",
+         size: "reference data for 20+ PDE cases", license: unknown, scale: cpu,
+         notes: "FEM / spectral reference solutions distributed with the PINNacle benchmark."}
+    baselines:
+      - {name: PINN, paper: "arxiv:1711.10561", code: "https://github.com/maziarraissi/PINNs", year: 2017,
+         notes: "Physics-informed deep learning (Raissi, Perdikaris, Karniadakis): MLP trained on PDE residual + boundary / initial losses."}
+      - {name: Learning-rate annealing, paper: "arxiv:2001.04536",
+         code: "https://github.com/PredictiveIntelligenceLab/GradientPathologiesPINNs", year: 2020,
+         notes: "Understanding and mitigating gradient pathologies in physics-informed neural networks; gradient-statistics loss weighting."}
+      - {name: NTK loss weighting, paper: "arxiv:2007.14527", year: 2020,
+         notes: "When and why PINNs fail to train: a neural tangent kernel perspective; NTK-based adaptive weights."}
+      - {name: Self-adaptive PINN, paper: "arxiv:2009.04544", code: "https://github.com/levimcclenny/SA-PINNs", year: 2020,
+         notes: "Self-adaptive physics-informed neural networks using a soft attention mechanism (trainable per-point weights)."}
+      - {name: Causal training, paper: "arxiv:2203.07404", year: 2022,
+         notes: "Respecting causality is all you need for training physics-informed neural networks; temporal causal weighting of the residual."}
+      - {name: Residual-based adaptive sampling, paper: "arxiv:2207.10289", code: "https://github.com/lu-group/pinn-sampling", year: 2022,
+         notes: "Comprehensive study of non-adaptive and residual-based adaptive sampling (RAR, RAD) for physics-informed neural networks."}
+      - {name: Fourier feature embedding, paper: "arxiv:2006.10739", year: 2020,
+         notes: "Fourier features let networks learn high frequency functions in low dimensional domains; standard input encoding against spectral bias."}
+      - {name: Deep Ritz, paper: "arxiv:1710.00211", year: 2017,
+         notes: "The Deep Ritz method: variational (energy) loss instead of the strong-form residual."}
+      - {name: PINO, paper: "arxiv:2111.03794", code: "https://github.com/neuraloperator/physics_informed", year: 2021,
+         notes: "Physics-informed neural operator for learning partial differential equations; combines data loss and PDE loss on an FNO."}
+      - {name: PirateNets, paper: "arxiv:2402.00326", code: "https://github.com/PredictiveIntelligenceLab/jaxpi", year: 2024,
+         notes: "PirateNets: physics-informed deep learning with residual adaptive networks; current strong PINN architecture."}
+    metrics:
+      - {name: relative_l2, higher_is_better: false, notes: "relative L2 error against a trusted numerical or analytic reference on a dense test grid"}
+      - {name: mse, higher_is_better: false, notes: "mean squared error against the reference solution"}
+      - {name: pde_residual, higher_is_better: false, notes: "mean squared PDE residual on held-out collocation points (diagnostic, not accuracy)"}
+      - {name: parameter_error, higher_is_better: false, notes: "relative error of recovered coefficients in inverse problems"}
+      - {name: time_to_accuracy, higher_is_better: false, notes: "wall-clock to reach a target error, compared with a classical solver"}
+    protocol_notes:
+      - "Error is always measured against an independent reference solution, never by the training residual alone."
+      - "Report mean and spread over >= 5 seeds; PINN training has high seed variance and occasional outright failures (report failure rate)."
+      - "Fix and state network size, collocation counts, optimiser schedule (Adam then L-BFGS is common) and loss weights for every method."
+      - "For new loss / cost functions compare against the tuned baselines of the expert's guide, not a vanilla PINN only."
+      - "Include a classical solver (finite difference / FEM) cost-accuracy point when claiming practical benefit."
+    quick_study:
+      - name: 1D Burgers PINN versus finite differences
+        setup: >-
+          Solve u_t + u u_x = (0.01/pi) u_xx on x in [-1,1], t in [0,1] with u(x,0) = -sin(pi x). Train a tanh MLP
+          (4x32) on 5000 collocation points with Adam then L-BFGS in PyTorch; reference from a fine finite-difference /
+          Cole-Hopf solution. Measure relative L2 over 5 seeds and compare loss variants (plain, learning-rate annealing,
+          causal weighting) and wall-clock against the finite-difference solver.
+        packages: [numpy, scipy, torch]
+        minutes: 10
+      - name: Convection-equation failure mode sweep
+        setup: >-
+          1D linear convection u_t + beta u_x = 0 with periodic boundary and analytic solution, beta in {1, 10, 20, 30, 40}.
+          Train the same MLP PINN at each beta and record relative L2 and failure rate over 5 seeds; then test a proposed
+          physics loss (curriculum over beta, causal weights, Fourier features, hard periodic constraint) on the same sweep.
+        packages: [numpy, torch]
+        minutes: 15
+      - name: Inverse heat-equation coefficient recovery
+        setup: >-
+          Generate u(x,t) for the 1D heat equation with diffusivity 0.1 by finite differences, sample 200 noisy
+          observations (1 to 10 percent noise), and jointly fit the solution network and the unknown diffusivity. Measure
+          parameter error versus noise level and compare with least-squares fitting through the finite-difference solver.
+        packages: [numpy, scipy, torch]
+        minutes: 8
+      - name: 2D Poisson with soft versus hard boundary constraints
+        setup: >-
+          Poisson equation on the unit square with a manufactured solution sin(pi x) sin(pi y) and a high-frequency
+          variant (k = 4). Compare strong-form residual loss with soft boundary penalty, hard-constraint ansatz and Deep
+          Ritz energy loss; measure relative L2 on a 101x101 grid versus training time, against a 5-point finite-difference solve.
+        packages: [numpy, scipy, torch]
+        minutes: 8
+
+  - id: differentiable-simulation
+    name: Differentiable simulation and hybrid solver-in-the-loop learning
+    keywords: [differentiable physics, solver in the loop, neural ode, hybrid solver, learned correction, adjoint,
+               inverse design, graph network simulator, hamiltonian neural network]
+    simulators:
+      - {name: PhiFlow, url: "https://github.com/tum-pbs/PhiFlow", license: MIT, scale: cpu,
+         notes: "Differentiable fluid simulation toolkit (PyTorch / JAX / TensorFlow backends); used by solver-in-the-loop work."}
+      - {name: JAX-CFD, paper: "arxiv:2102.01010", url: "https://github.com/google/jax-cfd", license: Apache-2.0, scale: gpu,
+         notes: "Differentiable CFD in JAX from 'Machine learning accelerated computational fluid dynamics'; Kolmogorov-flow reference setups."}
+      - {name: JAX MD, paper: "arxiv:1912.04232", url: "https://github.com/jax-md/jax-md", license: Apache-2.0, scale: cpu,
+         notes: "JAX MD: end-to-end differentiable, hardware accelerated molecular dynamics in pure Python."}
+      - {name: Brax, paper: "arxiv:2106.13281", url: "https://github.com/google/brax", license: Apache-2.0, scale: gpu,
+         notes: "Brax: differentiable physics engine for large scale rigid body simulation."}
+      - {name: DiffTaichi, paper: "arxiv:1910.00935", url: "https://github.com/taichi-dev/difftaichi", license: unknown, scale: cpu,
+         notes: "DiffTaichi: differentiable programming for physical simulation; ten differentiable simulators as examples."}
+      - {name: Warp, url: "https://github.com/NVIDIA/warp", license: Apache-2.0, scale: gpu,
+         notes: "NVIDIA Python framework for differentiable simulation kernels (CPU and CUDA)."}
+      - {name: Diffrax, paper: "arxiv:2202.02435", url: "https://github.com/patrick-kidger/diffrax", license: Apache-2.0, scale: cpu,
+         notes: "JAX differential-equation solvers with adjoints; described in Kidger's thesis 'On Neural Differential Equations'."}
+      - {name: torchdiffeq, paper: "arxiv:1806.07366", url: "https://github.com/rtqichen/torchdiffeq", license: MIT, scale: cpu,
+         notes: "PyTorch ODE solvers with adjoint backpropagation, released with Neural Ordinary Differential Equations."}
+    benchmarks:
+      - {name: APEBench, paper: "arxiv:2411.00180", url: "https://github.com/tum-pbs/apebench",
+         metrics: [rollout_error, nrmse], scale: gpu,
+         notes: "APEBench: autoregressive PDE emulator benchmark with differentiable reference solvers, covering unrolled and correction setups."}
+      - {name: LagrangeBench, paper: "arxiv:2309.16342", url: "https://github.com/tumaer/lagrangebench",
+         metrics: [rollout_error], scale: gpu,
+         notes: "LagrangeBench: Lagrangian fluid mechanics benchmarking suite with JAX graph-network simulators and SPH data."}
+      - {name: Solver-in-the-loop scenarios, paper: "arxiv:2007.00016", url: "https://github.com/tum-pbs/Solver-in-the-Loop",
+         metrics: [rollout_error], scale: gpu,
+         notes: "Solver-in-the-loop test cases (unsteady wake flow, buoyancy, forced advection-diffusion) for learned corrections of coarse solvers."}
+    datasets:
+      - {name: Learning-to-simulate particle datasets, paper: "arxiv:2002.09405",
+         url: "https://github.com/google-deepmind/deepmind-research/tree/master/learning_to_simulate",
+         size: "about 1k trajectories per material (WaterDrop, Sand, Goop, ...)", license: unknown, scale: gpu,
+         notes: "Datasets from 'Learning to Simulate Complex Physics with Graph Networks'."}
+      - {name: LagrangeBench datasets, paper: "arxiv:2309.16342", url: "https://github.com/tumaer/lagrangebench",
+         size: "seven 2D / 3D SPH datasets", license: unknown, scale: gpu,
+         notes: "Taylor-Green vortex, reverse Poiseuille, lid-driven cavity and dam break in the LagrangeBench suite."}
+      - {name: Kolmogorov flow (generated with JAX-CFD), paper: "arxiv:2102.01010", url: "https://github.com/google/jax-cfd",
+         size: "generated on demand", license: Apache-2.0, scale: gpu,
+         notes: "Kolmogorov-flow (2D forced turbulence) setup of 'Machine learning accelerated computational fluid dynamics'; regenerate rather than
+           download."}
+    baselines:
+      - {name: Solver-in-the-loop, paper: "arxiv:2007.00016", code: "https://github.com/tum-pbs/Solver-in-the-Loop", year: 2020,
+         notes: "Solver-in-the-loop: learning from differentiable physics to interact with iterative PDE solvers (unrolled correction training)."}
+      - {name: Learned interpolation / correction, paper: "arxiv:2102.01010", code: "https://github.com/google/jax-cfd", year: 2021,
+         notes: "Machine learning accelerated computational fluid dynamics: learned discretisations inside a coarse differentiable solver."}
+      - {name: Neural ODE, paper: "arxiv:1806.07366", code: "https://github.com/rtqichen/torchdiffeq", year: 2018,
+         notes: "Neural ordinary differential equations; continuous-time dynamics model trained through an ODE solver."}
+      - {name: GNS, paper: "arxiv:2002.09405",
+         code: "https://github.com/google-deepmind/deepmind-research/tree/master/learning_to_simulate", year: 2020,
+         notes: "Learning to simulate complex physics with graph networks; purely learned particle simulator baseline."}
+      - {name: Hamiltonian Neural Networks, paper: "arxiv:1906.01563", code: "https://github.com/greydanus/hamiltonian-nn", year: 2019,
+         notes: "Hamiltonian neural networks: learn an energy function and integrate its symplectic gradient."}
+      - {name: Lagrangian Neural Networks, paper: "arxiv:2003.04630", code: "https://github.com/MilesCranmer/lagrangian_nns", year: 2020,
+         notes: "Lagrangian neural networks: learn arbitrary Lagrangians without canonical coordinates."}
+      - {name: PDE-Refiner, paper: "arxiv:2308.05732", year: 2023,
+         notes: "PDE-Refiner: achieving accurate long rollouts with neural PDE solvers through iterative denoising refinement."}
+      - {name: Differentiable-physics control, paper: "arxiv:2001.07457", year: 2020,
+         notes: "Learning to control PDEs with differentiable physics; gradient-based planning through the simulator."}
+      - {name: Gradient-quality caveat, paper: "arxiv:2111.05803", year: 2021,
+         notes: "Gradients are not all you need: chaotic systems make backpropagated simulator gradients explode; compare with black-box estimators."}
+    metrics:
+      - {name: rollout_error, higher_is_better: false, notes: "error versus a high-resolution reference after long unrolls; or correlation / valid time"}
+      - {name: nrmse, higher_is_better: false, notes: "relative L2 error of the hybrid or learned simulator state"}
+      - {name: conservation_error, higher_is_better: false, notes: "drift of energy / mass / momentum over a trajectory"}
+      - {name: inverse_objective, higher_is_better: false, notes: "final control or design objective reached by gradient-based optimisation"}
+      - {name: cost_at_accuracy, higher_is_better: false, notes: "runtime of the hybrid solver versus a pure solver reaching equal accuracy"}
+    protocol_notes:
+      - "Compare hybrid solvers with the pure coarse solver, the pure learned model and a higher-resolution solver at equal runtime."
+      - "State the unroll length used in training and evaluate on much longer horizons than trained."
+      - "For inverse / control tasks compare simulator gradients against gradient-free baselines (CMA-ES, random search) at equal simulation budget."
+      - "Report physical invariants (energy, mass) in addition to state error."
+    quick_study:
+      - name: Learned correction of a coarse 1D Burgers solver
+        setup: >-
+          Write a differentiable finite-volume Burgers solver in PyTorch. Reference at 256 cells, coarse solver at 32
+          cells. Train a small CNN correction with one-step loss versus 8-step unrolled (solver-in-the-loop) loss on 200
+          initial conditions; measure the error of 200-step rollouts on 50 test conditions against the downsampled reference.
+        packages: [numpy, torch]
+        minutes: 12
+      - name: Energy drift of HNN versus MLP versus Neural ODE
+        setup: >-
+          Simulate a pendulum and a two-body system with SciPy solve_ivp (50 trajectories, noisy observations). Fit a
+          baseline MLP vector field, a Hamiltonian neural network and a Neural ODE; integrate each for 20x the training
+          horizon and measure state error and energy drift.
+        packages: [numpy, scipy, torch]
+        minutes: 8
+      - name: Parameter identification by backpropagation through a solver
+        setup: >-
+          Differentiable explicit heat / advection-diffusion solver on 64 cells for 200 steps in PyTorch. Recover the
+          diffusivity field and initial condition from sparse noisy observations by gradient descent through the solver;
+          compare with finite-difference gradients, a PINN inverse fit and Nelder-Mead on parameter error and runtime.
+        packages: [numpy, scipy, torch]
+        minutes: 8
+      - name: Gradient quality in a chaotic simulator
+        setup: >-
+          Differentiate a Lorenz-63 / double-pendulum integrator with respect to initial state and parameters for
+          horizons from 0.5 to 20 Lyapunov times. Measure gradient norm growth and the success of gradient descent versus
+          evolution strategies on a trajectory-matching objective.
+        packages: [numpy, torch]
+        minutes: 5
+
+  - id: equation-discovery
+    name: Symbolic regression and equation discovery
+    keywords: [symbolic regression, sindy, pysr, sparse regression, equation discovery, genetic programming,
+               interpretable model, governing equations]
+    simulators:
+      - {name: PySINDy, paper: "arxiv:2004.08424", url: "https://github.com/dynamicslab/pysindy", license: MIT, scale: cpu,
+         notes: "PySINDy: Python package for sparse identification of nonlinear dynamics from data; includes example systems and differentiation tools."}
+      - {name: dysts, paper: "arxiv:2110.05266", url: "https://github.com/GilpinLab/dysts", license: Apache-2.0, scale: cpu,
+         notes: "Library of 130+ chaotic ODE systems from 'Chaos as an interpretable benchmark for forecasting and data-driven modelling'."}
+      - {name: SymPy, url: "https://www.sympy.org", license: BSD-3-Clause, scale: cpu,
+         notes: "Computer algebra system used to check symbolic equivalence of recovered expressions."}
+    benchmarks:
+      - {name: SRBench, paper: "arxiv:2107.14351", url: "https://github.com/cavalab/srbench",
+         metrics: [r2, solution_rate, complexity], scale: cluster,
+         notes: "Contemporary symbolic regression methods and their relative performance: 252 problems (PMLB black-box, Feynman, Strogatz); subsets
+           run on CPU."}
+      - {name: Feynman Symbolic Regression Database, paper: "arxiv:1905.11481", url: "https://github.com/SJ001/AI-Feynman",
+         metrics: [solution_rate, r2], scale: cpu,
+         notes: "100 + 20 bonus physics equations released with AI Feynman: a physics-inspired method for symbolic regression."}
+      - {name: SRSD, paper: "arxiv:2206.10540", url: "https://github.com/omron-sinicx/srsd-benchmark",
+         metrics: [solution_rate, edit_distance], scale: cpu,
+         notes: "Rethinking symbolic regression datasets and benchmarks for scientific discovery: Feynman problems with realistic sampling ranges and
+           dummy variables."}
+      - {name: LLM-SRBench, paper: "arxiv:2504.10415", url: "https://github.com/deep-symbolic-mathematics/llm-srbench",
+         metrics: [solution_rate, r2], scale: gpu,
+         notes: "LLM-SRBench: benchmark for scientific equation discovery with large language models, designed to defeat memorisation."}
+      - {name: PDE-FIND canonical PDEs, paper: "arxiv:1609.06401", url: "https://github.com/snagcliffs/PDE-FIND",
+         metrics: [coefficient_error, solution_rate], scale: cpu,
+         notes: "Data-driven discovery of partial differential equations: Burgers, KdV, KS, reaction-diffusion and Navier-Stokes recovery tasks."}
+    datasets:
+      - {name: PMLB, paper: "arxiv:2012.00058", url: "https://github.com/EpistasisLab/pmlb",
+         size: "hundreds of tabular regression / classification sets", license: MIT, scale: cpu,
+         notes: "PMLB v1.0: open source dataset collection for benchmarking machine learning methods; pip-installable loader used by SRBench."}
+      - {name: Feynman equations data, paper: "arxiv:1905.11481", url: "https://github.com/SJ001/AI-Feynman",
+         size: "120 equations, up to 1e6 sampled rows each", license: unknown, scale: cpu,
+         notes: "Tabular samples per equation, linked from the AI Feynman repository; easy to regenerate from the formulas at smaller size."}
+      - {name: ODE-Strogatz repository, url: "https://github.com/lacava/ode-strogatz",
+         size: "14 two-state ODE problems", license: unknown, scale: cpu,
+         notes: "Dynamical-system regression targets used in SRBench ground-truth track."}
+      - {name: dysts chaotic systems, paper: "arxiv:2110.05266", url: "https://github.com/GilpinLab/dysts",
+         size: "130+ systems, generated on demand", license: Apache-2.0, scale: cpu,
+         notes: "Systems of the chaos benchmark for forecasting and data-driven modelling; known equations make it a test bed for SINDy-style discovery."}
+    baselines:
+      - {name: PySR, paper: "arxiv:2305.01582", code: "https://github.com/astroautomata/PySR", year: 2023,
+         notes: "Interpretable machine learning for science with PySR and SymbolicRegression.jl; multi-population evolutionary search (needs Julia)."}
+      - {name: SINDy, paper: "arxiv:1509.03580", code: "https://github.com/dynamicslab/pysindy", year: 2015,
+         notes: "Discovering governing equations from data: sparse identification of nonlinear dynamical systems."}
+      - {name: PDE-FIND, paper: "arxiv:1609.06401", code: "https://github.com/snagcliffs/PDE-FIND", year: 2016,
+         notes: "Data-driven discovery of partial differential equations by sparse regression on a library of derivatives."}
+      - {name: Ensemble-SINDy, paper: "arxiv:2111.10992", code: "https://github.com/dynamicslab/pysindy", year: 2021,
+         notes: "Ensemble-SINDy: robust sparse model discovery in the low-data, high-noise limit via bagging."}
+      - {name: AI Feynman, paper: "arxiv:1905.11481", code: "https://github.com/SJ001/AI-Feynman", year: 2019,
+         notes: "AI Feynman: physics-inspired symbolic regression using dimensional analysis, symmetry and separability detection."}
+      - {name: Deep Symbolic Regression, paper: "arxiv:1912.04871", code: "https://github.com/dso-org/deep-symbolic-optimization", year: 2019,
+         notes: "Deep symbolic regression: recovering mathematical expressions from data via risk-seeking policy gradients."}
+      - {name: gplearn, url: "https://github.com/trevorstephens/gplearn", year: 2015,
+         notes: "scikit-learn-style genetic programming symbolic regressor; the standard pip-only GP baseline."}
+      - {name: Operon, url: "https://github.com/heal-research/operon", year: 2020,
+         notes: "Fast C++ genetic programming framework (pyoperon bindings); consistently near the top of SRBench accuracy rankings."}
+      - {name: End-to-end transformer, paper: "arxiv:2204.10532", code: "https://github.com/facebookresearch/symbolicregression", year: 2022,
+         notes: "End-to-end symbolic regression with transformers: pretrained model predicting full expressions with constants."}
+      - {name: LLM-SR, paper: "arxiv:2404.18400", code: "https://github.com/deep-symbolic-mathematics/LLM-SR", year: 2024,
+         notes: "LLM-SR: scientific equation discovery via programming with large language models (LLM proposes equation skeletons, optimiser fits
+           constants)."}
+    metrics:
+      - {name: solution_rate, higher_is_better: true, notes: "fraction of problems where the recovered expression is symbolically equivalent to ground truth"}
+      - {name: r2, higher_is_better: true, notes: "test R^2; SRBench reports the fraction of problems with R^2 above a threshold"}
+      - {name: complexity, higher_is_better: false, notes: "expression size (node count); report with accuracy as a Pareto front"}
+      - {name: edit_distance, higher_is_better: false, notes: "normalised tree edit distance between predicted and true expression (SRSD)"}
+      - {name: coefficient_error, higher_is_better: false, notes: "relative error of recovered coefficients and correct-support rate (SINDy / PDE-FIND)"}
+    protocol_notes:
+      - "Report accuracy and complexity jointly; a symbolic model that is accurate but huge is not a discovery."
+      - "Sweep observation noise (SRBench uses several target-noise levels) and sample count; give each method the same time budget."
+      - "Check symbolic equivalence with SymPy simplification, not string match; state the equivalence criterion (constant offsets / factors)."
+      - "For LLM-based methods control for memorisation of textbook equations (use transformed or novel equations as in LLM-SRBench)."
+      - "For SINDy-style methods report sensitivity to the derivative estimator and the candidate library."
+    quick_study:
+      - name: SINDy on Lorenz-63 under noise
+        setup: >-
+          Simulate Lorenz-63 with SciPy for 10 time units at dt = 0.002, add Gaussian noise from 0 to 10 percent of the
+          signal std, and fit PySINDy with a degree-2 polynomial library using STLSQ, ensemble SINDy and a weak-form
+          variant. Measure correct-support rate and coefficient error over 20 noise seeds.
+        packages: [numpy, scipy, pysindy]
+        minutes: 5
+      - name: Feynman subset with genetic programming versus sparse regression
+        setup: >-
+          Regenerate 12 Feynman equations (2-4 variables, 1000 samples each, optional 1 percent noise). Compare gplearn,
+          polynomial-feature Lasso and a small MLP on test R^2, expression size and SymPy-checked exact recovery, with a
+          fixed 60-second budget per problem.
+        packages: [numpy, sympy, gplearn, scikit-learn]
+        minutes: 15
+      - name: PDE discovery for Burgers and KdV
+        setup: >-
+          Generate Burgers and Korteweg-de Vries solutions with a NumPy spectral solver on 256 x 200 space-time points.
+          Build a derivative library (u, u_x, u_xx, u_xxx and products) with finite differences versus spectral / smoothed
+          derivatives and run sequential thresholded ridge regression; measure term recovery and coefficient error at 0, 1, 5 percent noise.
+        packages: [numpy, scipy, scikit-learn]
+        minutes: 5

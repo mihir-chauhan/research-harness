@@ -1,0 +1,550 @@
+field: biology
+title: Machine learning for biology (proteins, genomics, single-cell, drug discovery)
+summary: >
+  Computational biology ML covers structure prediction and design of proteins, sequence models of proteins and DNA
+  used for fitness and variant-effect prediction, representation learning on single-cell omics, and prediction of
+  molecular properties and drug-target interactions. Evaluation is dominated by curated community benchmarks with
+  held-out families, time splits or scaffold splits (CASP / CAMEO, ProteinGym, scIB, Therapeutics Data Commons),
+  because random splits leak homology and inflate results; simple baselines are frequently competitive and must be shown.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: Nature Methods, full: Nature Methods, template: journal}
+  - {name: Nature Biotechnology, full: Nature Biotechnology, template: journal}
+  - {name: Bioinformatics, full: Bioinformatics (Oxford University Press), template: journal}
+  - {name: Cell Systems, full: Cell Systems, template: journal}
+  - {name: ISMB, full: "Intelligent Systems for Molecular Biology (proceedings published in Bioinformatics)", template: journal}
+keywords: [protein, protein structure, protein design, protein language model, fitness landscape, mutation effect, genomics,
+           dna, regulatory sequence, variant effect, single-cell, scrna-seq, perturbation, drug discovery, drug-target,
+           binding affinity, docking, admet, bioinformatics]
+subfields:
+  - id: protein-structure-design
+    name: Protein structure prediction and design
+    keywords: [alphafold, structure prediction, inverse folding, protein design, diffusion, docking, co-folding, backbone generation]
+    simulators:
+      - {name: OpenMM, url: "https://openmm.org", license: MIT and LGPL, scale: gpu,
+         notes: "Molecular dynamics toolkit used for relaxation of predicted structures and for physics-based validation."}
+      - {name: ColabFold, paper: "doi:10.1038/s41592-022-01488-1", url: "https://github.com/sokrypton/ColabFold", license: MIT, scale: gpu,
+         notes: "ColabFold: making protein folding accessible to all; fast MSA generation (MMseqs2) plus AlphaFold2 inference."}
+      - {name: PyRosetta, url: "https://www.pyrosetta.org", license: "free for academic / non-profit use, paid commercial licence", scale: cpu,
+         notes: "Python interface to Rosetta energy functions and design protocols; classical physics-based design baseline."}
+      - {name: Biotite, url: "https://www.biotite-python.org", license: BSD-3-Clause, scale: cpu,
+         notes: "pip-installable structure / sequence toolkit (PDB download and parsing, superposition, secondary structure)."}
+      - {name: Foldseek, url: "https://github.com/steineggerlab/foldseek", license: GPL-3.0, scale: cpu,
+         notes: "Fast structure search and clustering; used for novelty and diversity of designed backbones and for structure-based splits."}
+    benchmarks:
+      - {name: CASP, url: "https://predictioncenter.org", metrics: [gdt_ts, lddt, tm_score, dockq], scale: gpu,
+         notes: "Critical Assessment of Structure Prediction: biennial blind assessment (CASP14-CASP16); the reference test for structure prediction."}
+      - {name: CAMEO, url: "https://www.cameo3d.org", metrics: [lddt, tm_score], scale: gpu,
+         notes: "Continuous Automated Model EvaluatiOn on weekly pre-release PDB targets; common source of recent held-out test sets."}
+      - {name: CATH 4.2 inverse-folding split, url: "https://github.com/jingraham/neurips19-graph-protein-design",
+         metrics: [sequence_recovery, perplexity], scale: gpu,
+         notes: "Topology-level train / val / test split from 'Generative models for graph-based protein design' (NeurIPS 2019); standard for inverse
+           folding."}
+      - {name: PoseBusters, paper: "arxiv:2308.05777", url: "https://github.com/maabuu/posebusters",
+         metrics: [rmsd_success, pb_valid], scale: gpu,
+         notes: "PoseBusters: AI-based docking methods fail to generate physically valid poses or generalise to novel sequences; test set plus
+           validity checks."}
+      - {name: ProteinBench, paper: "arxiv:2409.06744", url: "https://proteinbench.github.io",
+         metrics: [designability, tm_score, sequence_recovery], scale: gpu,
+         notes: "ProteinBench: a holistic evaluation of protein foundation models across design and conformation-prediction tasks."}
+      - {name: PLINDER, paper: "doi:10.1101/2024.07.17.603955", url: "https://www.plinder.sh",
+         metrics: [rmsd_success, lddt], scale: cluster,
+         notes: "PLINDER: the protein-ligand interactions dataset and evaluation resource, with leakage-controlled splits."}
+    datasets:
+      - {name: Protein Data Bank, url: "https://www.rcsb.org", size: "over 200k experimental structures", license: CC0-1.0, scale: cluster,
+         notes: "Primary structure archive; use date cut-offs to define training and test sets."}
+      - {name: AlphaFold Protein Structure Database, paper: "doi:10.1093/nar/gkab1061", url: "https://alphafold.ebi.ac.uk",
+         size: "over 200M predicted structures", license: CC-BY-4.0, scale: cluster,
+         notes: "AlphaFold Protein Structure Database: predicted structures for the UniProt sequence space; used for distillation and structure tokens."}
+      - {name: CATH, url: "https://www.cathdb.info", size: "hundreds of thousands of classified domains", license: unknown, scale: gpu,
+         notes: "Hierarchical domain classification; basis of topology-level splits for design benchmarks."}
+      - {name: UniProt / UniRef, url: "https://www.uniprot.org", size: "hundreds of millions of sequences", license: CC-BY-4.0, scale: cluster,
+         notes: "Sequence database and clustered sets (UniRef50 / 90) used for MSAs and language-model pre-training."}
+      - {name: PDBbind, url: "https://www.pdbbind-plus.org.cn", size: "about 19k protein-ligand complexes with affinities (v2020)",
+         license: unknown, scale: gpu,
+         notes: "Protein-ligand complexes with measured binding data; the time split is the usual docking benchmark. Access requires registration."}
+    baselines:
+      - {name: AlphaFold2, paper: "doi:10.1038/s41586-021-03819-2", code: "https://github.com/google-deepmind/alphafold", year: 2021,
+         notes: "Highly accurate protein structure prediction with AlphaFold; MSA-based reference predictor."}
+      - {name: AlphaFold3, paper: "doi:10.1038/s41586-024-07487-w", code: "https://github.com/google-deepmind/alphafold3", year: 2024,
+         notes: "Accurate structure prediction of biomolecular interactions with AlphaFold 3; code open, weights on request for non-commercial use."}
+      - {name: ESMFold, paper: "doi:10.1126/science.ade2574", code: "https://github.com/facebookresearch/esm", year: 2023,
+         notes: "Evolutionary-scale prediction of atomic-level protein structure with a language model; single-sequence predictor."}
+      - {name: OpenFold, paper: "doi:10.1038/s41592-024-02272-z", code: "https://github.com/aqlaboratory/openfold", year: 2024,
+         notes: "OpenFold: retraining AlphaFold2 yields new insights into its learning mechanisms; trainable PyTorch reimplementation."}
+      - {name: Boltz-1, paper: "doi:10.1101/2024.11.19.624167", code: "https://github.com/jwohlwend/boltz", year: 2024,
+         notes: "Boltz-1: democratizing biomolecular interaction modeling; open co-folding model in the AlphaFold3 class."}
+      - {name: ProteinMPNN, paper: "doi:10.1126/science.add2187", code: "https://github.com/dauparas/ProteinMPNN", year: 2022,
+         notes: "Robust deep learning-based protein sequence design using ProteinMPNN; default inverse-folding baseline."}
+      - {name: ESM-IF1, paper: "doi:10.1101/2022.04.10.487779", code: "https://github.com/facebookresearch/esm", year: 2022,
+         notes: "Learning inverse folding from millions of predicted structures."}
+      - {name: RFdiffusion, paper: "doi:10.1038/s41586-023-06415-8", code: "https://github.com/RosettaCommons/RFdiffusion", year: 2023,
+         notes: "De novo design of protein structure and function with RFdiffusion; backbone-generation reference."}
+      - {name: FrameDiff, paper: "arxiv:2302.02277", code: "https://github.com/jasonkyuyim/se3_diffusion", year: 2023,
+         notes: "SE(3) diffusion model with application to protein backbone generation; small open baseline for backbone generation."}
+      - {name: DiffDock, paper: "arxiv:2210.01776", code: "https://github.com/gcorso/DiffDock", year: 2022,
+         notes: "DiffDock: diffusion steps, twists, and turns for molecular docking."}
+    metrics:
+      - {name: tm_score, higher_is_better: true, notes: "template modelling score in [0, 1]; above 0.5 usually means the same fold"}
+      - {name: lddt, higher_is_better: true, notes: "local distance difference test (superposition-free), on C-alpha or all atoms"}
+      - {name: gdt_ts, higher_is_better: true, notes: "global distance test, the CASP headline score"}
+      - {name: dockq, higher_is_better: true, notes: "interface quality score for complexes"}
+      - {name: rmsd_success, higher_is_better: true, notes: "fraction of ligand poses within 2 Angstrom RMSD of the crystal pose"}
+      - {name: pb_valid, higher_is_better: true, notes: "fraction of poses passing PoseBusters physical-validity checks"}
+      - {name: sequence_recovery, higher_is_better: true, notes: "native-residue recovery of inverse-folding models on held-out folds"}
+      - {name: perplexity, higher_is_better: false, notes: "per-residue perplexity of the designed-sequence model"}
+      - {name: designability, higher_is_better: true, notes: "fraction of generated backbones refolded (ProteinMPNN + ESMFold / AF2) within 2 Angstrom
+           scRMSD"}
+    protocol_notes:
+      - "Split by time (PDB release date) or by fold / sequence identity; random chain splits leak homologues."
+      - "For generative design report designability together with diversity and novelty (TM-score to PDB); one alone is gameable."
+      - "State MSA depth, template use, recycling count and number of seeds / samples per target."
+      - "For docking report both RMSD success and physical validity, split by similarity of the target to training data."
+      - "In-silico metrics are proxies; claims about function need experimental data or should be worded as computational."
+    quick_study:
+      - name: Tiny inverse-folding model on small PDB domains
+        setup: >-
+          Download about 300 small single-chain structures (under 150 residues) from RCSB with Biotite, split by CATH
+          topology or sequence clustering. Train a small k-nearest-neighbour graph network on C-alpha geometry to predict
+          residue identity; compare with amino-acid frequency and burial-based logistic-regression baselines.
+          Measure sequence recovery and perplexity on held-out folds.
+        packages: [biotite, numpy, torch, scikit-learn]
+        minutes: 20
+      - name: Distance-map to coordinates reconstruction
+        setup: >-
+          For 100 small PDB chains compute C-alpha distance matrices, corrupt them with noise and masking, and recover
+          3D coordinates by classical multidimensional scaling versus gradient descent on a distogram loss. Measure RMSD
+          after Kabsch superposition and a TM-score computed in NumPy as a function of noise level.
+        packages: [biotite, numpy, scipy, torch]
+        minutes: 10
+      - name: Lattice-protein design toy
+        setup: >-
+          Enumerate all self-avoiding conformations of 2D HP lattice chains of length 16, compute ground states for
+          sampled sequences, and train a sequence model to design sequences that fold uniquely to a target conformation.
+          Compare a conditional autoregressive model with simulated annealing on the fraction of designs whose ground state is the target.
+        packages: [numpy, torch]
+        minutes: 15
+
+  - id: protein-fitness-language-models
+    name: Protein language models and fitness / mutation-effect prediction
+    keywords: [protein language model, esm, fitness prediction, deep mutational scanning, zero-shot variant effect, directed evolution,
+               sequence design, low-n]
+    simulators:
+      - {name: FLEXS, paper: "arxiv:2010.02141", url: "https://github.com/samsinai/FLEXS", license: Apache-2.0, scale: cpu,
+         notes: "Fitness landscape exploration sandbox released with AdaLead: a simple and robust adaptive greedy search algorithm for sequence design."}
+      - {name: Ehrlich functions (holo-bench), paper: "arxiv:2407.00236", url: "https://github.com/prescient-design/holo-bench",
+         license: MIT, scale: cpu,
+         notes: "Closed-form test functions for biophysical sequence optimization algorithms; synthetic landscapes with motif and feasibility constraints."}
+    benchmarks:
+      - {name: ProteinGym, paper: "doi:10.1101/2023.12.07.570727", url: "https://proteingym.org",
+         metrics: [spearman, ndcg, auc, mcc], scale: gpu,
+         notes: "ProteinGym: large-scale benchmarks for protein fitness prediction and design (deep mutational scans and clinical variants; zero-shot
+           and supervised)."}
+      - {name: FLIP, paper: "doi:10.1101/2021.11.09.467890", url: "https://github.com/J-SNACKKB/FLIP",
+         metrics: [spearman], scale: gpu,
+         notes: "FLIP: benchmark tasks in fitness landscape inference for proteins (GB1, AAV, thermostability with extrapolation splits)."}
+      - {name: TAPE, paper: "arxiv:1906.08230", url: "https://github.com/songlab-cal/tape",
+         metrics: [spearman, accuracy], scale: gpu,
+         notes: "Evaluating protein transfer learning with TAPE: secondary structure, contact, remote homology, fluorescence, stability."}
+      - {name: PEER, paper: "arxiv:2206.02096", url: "https://github.com/DeepGraphLearning/PEER_Benchmark",
+         metrics: [spearman, accuracy], scale: gpu,
+         notes: "PEER: a comprehensive and multi-task benchmark for protein sequence understanding."}
+    datasets:
+      - {name: ProteinGym DMS substitutions, paper: "doi:10.1101/2023.12.07.570727", url: "https://github.com/OATML-Markslab/ProteinGym",
+         size: "217 assays, about 2.7M variants", license: MIT, scale: gpu,
+         notes: "Standardised deep mutational scanning assays behind the ProteinGym benchmarks; single assays are a few MB."}
+      - {name: GB1 four-site landscape, paper: "doi:10.7554/eLife.16965", url: "https://github.com/J-SNACKKB/FLIP",
+         size: "about 150k variants at 4 positions", license: unknown, scale: cpu,
+         notes: "Adaptation in protein fitness landscapes is facilitated by indirect paths (Wu et al.); near-complete combinatorial landscape."}
+      - {name: GFP fluorescence landscape, paper: "doi:10.1038/nature17995", size: "about 50k variants", license: unknown, scale: cpu,
+         notes: "Local fitness landscape of the green fluorescent protein (Sarkisyan et al.); used in TAPE and design benchmarks."}
+      - {name: AAV capsid library, paper: "doi:10.1038/s41587-020-00793-4", size: "hundreds of thousands of variants", license: unknown, scale: gpu,
+         notes: "Deep diversification of an AAV capsid protein by machine learning (Bryant et al.); used in FLIP."}
+      - {name: Mega-scale stability dataset, paper: "doi:10.1038/s41586-023-06328-6",
+         size: "about 780k folding-stability measurements", license: unknown, scale: gpu,
+         notes: "Mega-scale experimental analysis of protein folding stability in biology and design (Tsuboyama et al.)."}
+      - {name: MaveDB, url: "https://www.mavedb.org", size: "thousands of variant-effect score sets", license: unknown, scale: cpu,
+         notes: "Public repository of multiplexed assays of variant effect; each score set carries its own licence."}
+    baselines:
+      - {name: ESM-1v, paper: "doi:10.1101/2021.07.09.450648", code: "https://github.com/facebookresearch/esm", year: 2021,
+         notes: "Language models enable zero-shot prediction of the effects of mutations on protein function (masked-marginal scoring)."}
+      - {name: ESM-2, paper: "doi:10.1126/science.ade2574", code: "https://github.com/facebookresearch/esm", year: 2023,
+         notes: "Evolutionary-scale protein language model family (8M to 15B parameters) from the ESMFold paper; small checkpoints run on CPU."}
+      - {name: MSA Transformer, paper: "doi:10.1101/2021.02.12.430858", code: "https://github.com/facebookresearch/esm", year: 2021,
+         notes: "MSA Transformer: axial attention over multiple sequence alignments."}
+      - {name: Tranception, paper: "arxiv:2205.13760", code: "https://github.com/OATML-Markslab/Tranception", year: 2022,
+         notes: "Tranception: protein fitness prediction with autoregressive transformers and inference-time retrieval."}
+      - {name: EVE, paper: "doi:10.1038/s41586-021-04043-8", code: "https://github.com/OATML-Markslab/EVE", year: 2021,
+         notes: "Disease variant prediction with deep generative models of evolutionary data (family-specific VAE)."}
+      - {name: ProtTrans, paper: "arxiv:2007.06225", code: "https://github.com/agemagician/ProtTrans", year: 2020,
+         notes: "ProtTrans: towards cracking the language of life's code through self-supervised learning (ProtT5, ProtBert)."}
+      - {name: ProGen2, paper: "arxiv:2206.13517", code: "https://github.com/salesforce/progen", year: 2022,
+         notes: "ProGen2: exploring the boundaries of protein language models (autoregressive)."}
+      - {name: SaProt, paper: "doi:10.1101/2023.10.01.560349", code: "https://github.com/westlake-repl/SaProt", year: 2023,
+         notes: "SaProt: protein language modeling with structure-aware vocabulary (Foldseek 3Di tokens)."}
+      - {name: ESM3, paper: "doi:10.1126/science.ads0018", code: "https://github.com/Biohub/esm", year: 2025,
+         notes: "Simulating 500 million years of evolution with a language model; multimodal sequence-structure-function model."}
+      - {name: Augmented one-hot ridge regression, paper: "doi:10.1038/s41587-021-01146-5",
+         code: "https://github.com/chloechsu/combining-evolutionary-and-assay-labelled-data",
+         year: 2022,
+         notes: "Learning protein fitness models from evolutionary and assay-labeled data: one-hot ridge plus a density score is a strong low-N baseline."}
+    metrics:
+      - {name: spearman, higher_is_better: true, notes: "rank correlation between predicted and measured fitness, averaged per assay then per protein family"}
+      - {name: ndcg, higher_is_better: true, notes: "ranking quality of top variants (ProteinGym)"}
+      - {name: auc, higher_is_better: true, notes: "ROC-AUC against binarised fitness or clinical pathogenic / benign labels"}
+      - {name: mcc, higher_is_better: true, notes: "Matthews correlation on binarised fitness"}
+      - {name: accuracy, higher_is_better: true, notes: "per-residue or per-protein accuracy for TAPE / PEER classification tasks"}
+      - {name: top_k_recall, higher_is_better: true, notes: "fraction of the true top variants recovered in the predicted top k"}
+    protocol_notes:
+      - "Separate zero-shot (no labels) from supervised settings; in supervised settings use the benchmark's contiguous / modulo / extrapolation
+           splits, not random ones."
+      - "Aggregate per assay and then per protein so that large assays do not dominate."
+      - "Always include site-independent and one-hot linear baselines; they are close to large models on many assays."
+      - "State model size and whether MSAs or structures are used at inference."
+    quick_study:
+      - name: Low-N regression on the GB1 four-site landscape
+        setup: >-
+          Download the GB1 four-site data (about 150k variants, one CSV from the FLIP repository). Compare one-hot ridge,
+          one-hot with pairwise epistasis features, a Gaussian process and a small CNN trained on N = 48, 96, 384, 2000
+          random or single / double-mutant-only variants. Measure Spearman and top-100 recall on the remaining variants over 5 draws.
+        packages: [numpy, pandas, scikit-learn, torch]
+        minutes: 10
+      - name: Zero-shot scoring with a small ESM-2 on one deep mutational scan
+        setup: >-
+          Pick one ProteinGym assay of a protein under 300 residues. Score all single substitutions with ESM-2 8M
+          (esm2_t6_8M, masked-marginal log-odds, one forward pass per position on CPU) and compare with BLOSUM62 and a
+          position-frequency profile. Measure Spearman and how it changes with model size (8M versus 35M).
+        packages: [fair-esm, torch, numpy, pandas, scipy]
+        minutes: 15
+      - name: Sequence design on a synthetic landscape
+        setup: >-
+          Build an NK-style or Ehrlich-function landscape (length 32, 20 letters) in NumPy. Compare batched model-based
+          optimisation (ensemble regressor + upper-confidence-bound proposals) against an AdaLead-style greedy evolution
+          and random mutation, 10 rounds of 100 queries. Measure best and median fitness per round over 10 seeds.
+        packages: [numpy, scikit-learn, torch]
+        minutes: 10
+
+  - id: genomics-sequence-models
+    name: Genomic sequence models (regulatory genomics, DNA language models, variant effects)
+    keywords: [dna language model, enformer, regulatory genomics, promoter, enhancer, splice, variant effect, chromatin accessibility,
+               gene expression prediction, long-range]
+    simulators:
+      - {name: simDNA, url: "https://github.com/kundajelab/simdna", license: MIT, scale: cpu,
+         notes: "Generator of synthetic regulatory sequences with planted motifs; used to validate interpretation methods."}
+      - {name: msprime, url: "https://tskit.dev/msprime/docs/stable/intro.html", license: GPL-3.0-or-later, scale: cpu,
+         notes: "Coalescent simulator for population-genetic sequence data (pip-installable)."}
+    benchmarks:
+      - {name: Nucleotide Transformer downstream tasks, paper: "doi:10.1038/s41592-024-02523-z",
+         url: "https://github.com/instadeepai/nucleotide-transformer", metrics: [mcc, accuracy], scale: gpu,
+         notes: "Nucleotide Transformer: building and evaluating robust foundation models for human genomics; 18 curated classification tasks."}
+      - {name: Genomic Benchmarks, paper: "doi:10.1186/s12863-023-01123-8", url: "https://github.com/ML-Bioinfo-CEITEC/genomic_benchmarks",
+         metrics: [accuracy, mcc], scale: cpu,
+         notes: "Genomic benchmarks: a collection of datasets for genomic sequence classification (pip-installable loaders)."}
+      - {name: GUE, paper: "arxiv:2306.15006", url: "https://github.com/MAGICS-LAB/DNABERT_2",
+         metrics: [mcc, accuracy], scale: gpu,
+         notes: "Genome Understanding Evaluation introduced with DNABERT-2: efficient foundation model and benchmark for multi-species genome."}
+      - {name: BEND, paper: "arxiv:2311.12570", url: "https://github.com/frederikkemarin/BEND",
+         metrics: [auroc, auprc, mcc], scale: gpu,
+         notes: "BEND: benchmarking DNA language models on biologically meaningful tasks (gene finding, enhancer annotation, variant effects)."}
+      - {name: DART-Eval, paper: "arxiv:2412.05430", url: "https://github.com/kundajelab/DART-Eval",
+         metrics: [auroc, auprc, pearson_r], scale: gpu,
+         notes: "DART-Eval: a comprehensive DNA language model evaluation benchmark on regulatory DNA."}
+      - {name: Genomics Long-Range Benchmark, url: "https://huggingface.co/datasets/InstaDeepAI/genomics-long-range-benchmark",
+         metrics: [auroc, pearson_r], scale: gpu,
+         notes: "Tasks needing long context (eQTL / variant effect, CAGE, bulk expression) for DNA language models."}
+    datasets:
+      - {name: ENCODE, paper: "doi:10.1038/nature11247", url: "https://www.encodeproject.org",
+         size: "thousands of functional-genomics experiments", license: "unrestricted use (ENCODE data use policy)", scale: cluster,
+         notes: "An integrated encyclopedia of DNA elements in the human genome; source of chromatin and expression tracks used as training targets."}
+      - {name: Human reference genome GRCh38, url: "https://www.ncbi.nlm.nih.gov/grc/human", size: "about 3.1 Gb",
+         license: "no NCBI-imposed restrictions", scale: gpu,
+         notes: "Reference assembly used for pre-training DNA language models and extracting sequence windows."}
+      - {name: Basenji / Enformer training data, paper: "doi:10.1038/s41592-021-01252-x", url: "https://github.com/calico/basenji",
+         size: "thousands of human and mouse tracks over about 38k sequence windows", license: unknown, scale: cluster,
+         notes: "TFRecords used for effective gene expression prediction from sequence by integrating long-range interactions (Enformer)."}
+      - {name: gnomAD, url: "https://gnomad.broadinstitute.org", size: "hundreds of millions of variants", license: unknown, scale: cluster,
+         notes: "Population allele frequencies; used to build benign / constrained variant sets."}
+      - {name: ClinVar, url: "https://www.ncbi.nlm.nih.gov/clinvar/", size: "millions of submitted variant interpretations",
+         license: "no NCBI-imposed restrictions", scale: cpu,
+         notes: "Clinical variant labels used for pathogenicity evaluation; beware of circularity with predictors used in curation."}
+    baselines:
+      - {name: DeepSEA, paper: "doi:10.1038/nmeth.3547", year: 2015,
+         notes: "Predicting effects of noncoding variants with deep learning-based sequence model; the original CNN on chromatin profiles."}
+      - {name: Enformer, paper: "doi:10.1038/s41592-021-01252-x",
+         code: "https://github.com/google-deepmind/deepmind-research/tree/master/enformer", year: 2021,
+         notes: "Effective gene expression prediction from sequence by integrating long-range interactions."}
+      - {name: Borzoi, paper: "doi:10.1038/s41588-024-02053-6", code: "https://github.com/calico/borzoi", year: 2025,
+         notes: "Predicting RNA-seq coverage from DNA sequence as a unifying model of gene regulation."}
+      - {name: SpliceAI, paper: "doi:10.1016/j.cell.2018.12.015", code: "https://github.com/Illumina/SpliceAI", year: 2019,
+         notes: "Predicting splicing from primary sequence with deep learning."}
+      - {name: DNABERT-2, paper: "arxiv:2306.15006", code: "https://github.com/MAGICS-LAB/DNABERT_2", year: 2023,
+         notes: "DNABERT-2: efficient foundation model and benchmark for multi-species genome (BPE tokenisation)."}
+      - {name: Nucleotide Transformer, paper: "doi:10.1038/s41592-024-02523-z", code: "https://github.com/instadeepai/nucleotide-transformer", year: 2024,
+         notes: "Family of k-mer-tokenised masked DNA language models for human genomics, 50M to 2.5B parameters."}
+      - {name: HyenaDNA, paper: "arxiv:2306.15794", code: "https://github.com/HazyResearch/hyena-dna", year: 2023,
+         notes: "HyenaDNA: long-range genomic sequence modeling at single nucleotide resolution."}
+      - {name: Caduceus, paper: "arxiv:2403.03234", code: "https://github.com/kuleshov-group/caduceus", year: 2024,
+         notes: "Caduceus: bi-directional equivariant long-range DNA sequence modeling (reverse-complement equivariant Mamba)."}
+      - {name: Evo, paper: "doi:10.1126/science.ado9336", code: "https://github.com/evo-design/evo", year: 2024,
+         notes: "Sequence modeling and design from molecular to genome scale with Evo."}
+      - {name: AlphaGenome, paper: "doi:10.1101/2025.06.25.661532", code: "https://github.com/google-deepmind/alphagenome", year: 2025,
+         notes: "AlphaGenome: advancing regulatory variant effect prediction with a unified DNA sequence model; accessed through an API client."}
+    metrics:
+      - {name: mcc, higher_is_better: true, notes: "Matthews correlation coefficient, standard on the Nucleotide Transformer tasks and GUE"}
+      - {name: accuracy, higher_is_better: true, notes: "classification accuracy on balanced tasks"}
+      - {name: auroc, higher_is_better: true, notes: "area under ROC for element or variant classification"}
+      - {name: auprc, higher_is_better: true, notes: "area under precision-recall, preferred for imbalanced genome-wide tasks"}
+      - {name: pearson_r, higher_is_better: true, notes: "correlation between predicted and measured tracks / expression across positions or genes"}
+    protocol_notes:
+      - "Hold out whole chromosomes (or homology-aware splits); overlapping windows across train and test leak."
+      - "Compare DNA language models against supervised CNNs trained from scratch and k-mer baselines; recent benchmarks show these are hard to beat
+           on regulatory tasks."
+      - "State context length, tokenisation and whether reverse-complement averaging is used."
+      - "For variant-effect claims match variants for distance to TSS and allele frequency to avoid trivial separability."
+    quick_study:
+      - name: Planted-motif regulatory sequences
+        setup: >-
+          Simulate 20k sequences of length 200 with 2-3 planted transcription-factor motifs (position weight matrices) and a
+          grammar rule (e.g. two motifs within 20 bp) deciding the label. Compare k-mer logistic regression, a 2-layer CNN
+          and a small transformer; measure AUROC, sample efficiency (1k to 20k) and whether saliency recovers the planted positions.
+        packages: [numpy, torch, scikit-learn]
+        minutes: 10
+      - name: Small Genomic Benchmarks tasks
+        setup: >-
+          Load human_nontata_promoters (about 36k sequences of length 251) and human_enhancers_cohn (about 28k, length 500)
+          with the genomic-benchmarks package. Compare 6-mer counts + logistic regression, a CNN and a dilated CNN;
+          report accuracy and MCC on the official test split over 3 seeds.
+        packages: [genomic-benchmarks, numpy, torch, scikit-learn]
+        minutes: 20
+      - name: Reverse-complement symmetry ablation
+        setup: >-
+          On the planted-motif data or one Genomic Benchmarks task, train the same CNN with no symmetry handling, with
+          reverse-complement data augmentation, and with reverse-complement-equivariant (weight-tied) convolutions.
+          Measure accuracy versus training-set size and prediction consistency between a sequence and its reverse complement.
+        packages: [numpy, torch]
+        minutes: 12
+
+  - id: single-cell-omics
+    name: Single-cell omics (integration, annotation, perturbation prediction, foundation models)
+    keywords: [single-cell, scrna-seq, batch integration, cell type annotation, perturbation prediction, perturb-seq, cell atlas,
+               single-cell foundation model, gene expression]
+    simulators:
+      - {name: Splatter, paper: "doi:10.1186/s13059-017-1305-0", url: "https://github.com/Oshlack/splatter", license: GPL-3.0, scale: cpu,
+         notes: "Splatter: simulation of single-cell RNA sequencing data (R / Bioconductor); groups, batches and trajectories."}
+      - {name: SERGIO, paper: "doi:10.1016/j.cels.2020.08.003", url: "https://github.com/PayamDiba/SERGIO", license: GPL-3.0, scale: cpu,
+         notes: "SERGIO: a single-cell expression simulator guided by gene regulatory networks (Python)."}
+      - {name: Scanpy, paper: "doi:10.1186/s13059-017-1382-0", url: "https://github.com/scverse/scanpy", license: BSD-3-Clause, scale: cpu,
+         notes: "SCANPY: large-scale single-cell gene expression data analysis; standard preprocessing, clustering and small example datasets."}
+      - {name: scvi-tools, paper: "doi:10.1038/s41587-021-01206-w", url: "https://github.com/scverse/scvi-tools", license: BSD-3-Clause, scale: gpu,
+         notes: "A Python library for probabilistic analysis of single-cell omics data (scVI, scANVI, totalVI and others)."}
+    benchmarks:
+      - {name: scIB, paper: "doi:10.1038/s41592-021-01336-8", url: "https://github.com/theislab/scib",
+         metrics: [ari, nmi, asw, batch_mixing], scale: gpu,
+         notes: "Benchmarking atlas-level data integration in single-cell genomics; defines the batch-removal and bio-conservation metric suite."}
+      - {name: Open Problems in Single-Cell Analysis, url: "https://openproblems.bio",
+         metrics: [ari, asw, batch_mixing, pearson_delta], scale: gpu,
+         notes: "Living community benchmarks for integration, label projection, denoising, modality prediction and perturbation prediction."}
+      - {name: PerturBench, paper: "arxiv:2408.10609", url: "https://github.com/altoslabs/perturbench",
+         metrics: [pearson_delta, rank_metric], scale: gpu,
+         notes: "PerturBench: benchmarking machine learning models for cellular perturbation analysis."}
+      - {name: Linear-baseline perturbation study, paper: "doi:10.1038/s41592-025-02772-6",
+         metrics: [pearson_delta], scale: gpu,
+         notes: "Deep-learning-based gene perturbation effect prediction does not yet outperform simple linear baselines; defines the baselines to beat."}
+      - {name: Virtual Cell Challenge, url: "https://virtualcellchallenge.org",
+         metrics: [pearson_delta, de_overlap], scale: cluster,
+         notes: "Arc Institute challenge (2025) on predicting perturbation responses in held-out cell contexts."}
+    datasets:
+      - {name: CZ CELLxGENE Discover, url: "https://cellxgene.cziscience.com", size: "tens of millions of cells", license: CC-BY-4.0, scale: cluster,
+         notes: "Curated single-cell corpus with a Census API; pre-training source for single-cell foundation models."}
+      - {name: PBMC 3k, url: "https://scanpy.readthedocs.io/en/stable/generated/scanpy.datasets.pbmc3k.html",
+         size: "2,700 cells", license: unknown, scale: cpu,
+         notes: "10x Genomics peripheral blood cells bundled as scanpy.datasets.pbmc3k; the usual tutorial-scale dataset."}
+      - {name: Tabula Sapiens, paper: "doi:10.1126/science.abl4896", url: "https://tabula-sapiens.sf.czbiohub.org",
+         size: "about 500k cells across 24 organs", license: unknown, scale: gpu,
+         notes: "The Tabula Sapiens: a multiple-organ, single-cell transcriptomic atlas of humans."}
+      - {name: Norman 2019 Perturb-seq, paper: "doi:10.1126/science.aax4438", size: "about 100k K562 cells, single and paired gene activations",
+         license: unknown, scale: gpu,
+         notes: "Exploring genetic interaction manifolds constructed from rich single-cell phenotypes; the standard combinatorial-perturbation test."}
+      - {name: Replogle 2022 Perturb-seq, paper: "doi:10.1016/j.cell.2022.05.013", size: "genome-scale CRISPRi in K562 and RPE1, millions of cells",
+         license: unknown, scale: cluster,
+         notes: "Mapping information-rich genotype-phenotype landscapes with genome-scale Perturb-seq."}
+      - {name: scPerturb, paper: "doi:10.1038/s41592-023-02144-y", url: "https://projects.sanderlab.org/scperturb/",
+         size: "44 harmonised perturbation datasets", license: unknown, scale: gpu,
+         notes: "scPerturb: harmonized single-cell perturbation data."}
+      - {name: Tahoe-100M, paper: "doi:10.1101/2025.02.20.639398", size: "about 100M cells, 1,100 drug perturbations in 50 cell lines",
+         license: unknown, scale: cluster,
+         notes: "Tahoe-100M: a giga-scale single-cell perturbation atlas for context-dependent gene function and cellular modeling."}
+    baselines:
+      - {name: scVI, paper: "doi:10.1038/s41592-018-0229-2", code: "https://github.com/scverse/scvi-tools", year: 2018,
+         notes: "Deep generative modeling for single-cell transcriptomics; conditional VAE with count likelihood."}
+      - {name: Harmony, paper: "doi:10.1038/s41592-019-0619-0", code: "https://github.com/immunogenomics/harmony", year: 2019,
+         notes: "Fast, sensitive and accurate integration of single-cell data with Harmony (iterative clustering in PCA space)."}
+      - {name: Scanorama, paper: "doi:10.1038/s41587-019-0113-3", code: "https://github.com/brianhie/scanorama", year: 2019,
+         notes: "Efficient integration of heterogeneous single-cell transcriptomes using Scanorama."}
+      - {name: Seurat v3 anchors, paper: "doi:10.1016/j.cell.2019.05.031", code: "https://github.com/satijalab/seurat", year: 2019,
+         notes: "Comprehensive integration of single-cell data (CCA anchors); R reference pipeline."}
+      - {name: scGPT, paper: "doi:10.1038/s41592-024-02201-0", code: "https://github.com/bowang-lab/scGPT", year: 2024,
+         notes: "scGPT: toward building a foundation model for single-cell multi-omics using generative AI."}
+      - {name: Geneformer, paper: "doi:10.1038/s41586-023-06139-9", code: "https://huggingface.co/ctheodoris/Geneformer", year: 2023,
+         notes: "Transfer learning enables predictions in network biology; rank-value-encoded transformer."}
+      - {name: scFoundation, paper: "doi:10.1038/s41592-024-02305-7", code: "https://github.com/biomap-research/scFoundation", year: 2024,
+         notes: "Large-scale foundation model on single-cell transcriptomics."}
+      - {name: GEARS, paper: "doi:10.1038/s41587-023-01905-6", code: "https://github.com/snap-stanford/GEARS", year: 2023,
+         notes: "Predicting transcriptional outcomes of novel multigene perturbations with GEARS."}
+      - {name: CPA, paper: "doi:10.15252/msb.202211517", code: "https://github.com/theislab/cpa", year: 2023,
+         notes: "Predicting cellular responses to complex perturbations in high-throughput screens (compositional perturbation autoencoder)."}
+      - {name: Mean / additive / linear baselines, paper: "doi:10.1038/s41592-025-02772-6", year: 2025,
+         notes: "Mean of training perturbations, additive single-effect model and linear embedding model from the simple linear baselines study."}
+    metrics:
+      - {name: ari, higher_is_better: true, notes: "adjusted Rand index between clusters and reference cell-type labels"}
+      - {name: nmi, higher_is_better: true, notes: "normalised mutual information between clusters and labels"}
+      - {name: asw, higher_is_better: true, notes: "average silhouette width on cell-type labels (bio-conservation) or 1 - batch ASW (batch removal)"}
+      - {name: batch_mixing, higher_is_better: true, notes: "kBET acceptance, iLISI or graph connectivity as defined in scIB"}
+      - {name: pearson_delta, higher_is_better: true, notes: "Pearson correlation of predicted versus observed expression change relative to control,
+           often on top DE genes"}
+      - {name: de_overlap, higher_is_better: true, notes: "overlap of predicted and true differentially expressed gene sets"}
+      - {name: rank_metric, higher_is_better: true, notes: "rank of the true perturbation among candidates given the prediction (PerturBench)"}
+    protocol_notes:
+      - "Report bio-conservation and batch-removal scores separately as well as the scIB aggregate; one can be traded for the other."
+      - "For perturbation prediction always include the mean-of-training and additive baselines and evaluate on change from control, not raw expression."
+      - "Split by perturbation (unseen genes / combinations) or by cell context, and state which; random cell splits are uninformative."
+      - "Fix preprocessing (normalisation, highly-variable-gene count) across methods; results are sensitive to it."
+      - "Foundation-model comparisons need zero-shot as well as fine-tuned results against PCA / scVI on the same genes."
+    quick_study:
+      - name: Clustering and annotation on PBMC 3k
+        setup: >-
+          Load scanpy.datasets.pbmc3k and the processed version with reference labels. Compare PCA + Leiden, a small
+          negative-binomial VAE written in PyTorch and raw highly-variable-gene k-means on ARI / NMI against the labels,
+          and a logistic-regression annotator trained on a fraction of the cells (macro-F1 versus label fraction).
+        packages: [scanpy, numpy, scikit-learn, torch, leidenalg]
+        minutes: 8
+      - name: Batch integration on simulated counts
+        setup: >-
+          Simulate 3000 cells x 2000 genes with 5 cell types and 2-3 batches from a gamma-Poisson model with
+          multiplicative batch effects and unbalanced type composition (NumPy, Splatter-style). Compare no correction,
+          ComBat (scanpy), Harmony (harmonypy) and a batch-conditional VAE on label ASW, batch ASW, ARI and kNN batch mixing.
+        packages: [numpy, scanpy, harmonypy, scikit-learn, torch]
+        minutes: 12
+      - name: Perturbation-effect prediction against linear baselines
+        setup: >-
+          Generate responses to 100 single and 300 double gene perturbations from a sparse linear gene-regulatory model
+          with interaction terms (200 genes), or use a downloaded Norman 2019 pseudobulk table. Hold out 100 double
+          perturbations. Compare the mean baseline, the additive model, ridge on perturbation embeddings and a small MLP on
+          Pearson of expression change over the top 20 differentially expressed genes.
+        packages: [numpy, scikit-learn, torch]
+        minutes: 8
+
+  - id: drug-target-property-prediction
+    name: Drug-target interaction, docking and molecular property prediction for drug discovery
+    keywords: [drug-target interaction, binding affinity, virtual screening, docking, admet, toxicity, qsar, scaffold split,
+               therapeutics, small molecule]
+    simulators:
+      - {name: RDKit, url: "https://www.rdkit.org", license: BSD-3-Clause, scale: cpu,
+         notes: "Cheminformatics toolkit: fingerprints, descriptors, conformers, scaffold splitting."}
+      - {name: AutoDock Vina, paper: "doi:10.1002/jcc.21334", url: "https://github.com/ccsb-scripps/AutoDock-Vina", license: Apache-2.0, scale: cpu,
+         notes: "AutoDock Vina: improving the speed and accuracy of docking with a new scoring function; standard physics-based docking program."}
+      - {name: GNINA, paper: "doi:10.1186/s13321-021-00522-2", url: "https://github.com/gnina/gnina", license: Apache-2.0, scale: gpu,
+         notes: "GNINA 1.0: molecular docking with deep learning (CNN scoring on top of a Vina-style search)."}
+      - {name: DeepChem, url: "https://github.com/deepchem/deepchem", license: MIT, scale: cpu,
+         notes: "Library with MoleculeNet loaders, featurisers and splitters."}
+    benchmarks:
+      - {name: Therapeutics Data Commons, paper: "arxiv:2102.09548", url: "https://tdcommons.ai",
+         metrics: [roc_auc, pr_auc, mae, spearman, concordance_index], scale: cpu,
+         notes: "Therapeutics Data Commons: machine learning datasets and tasks for drug discovery and development; ADMET group leaderboard with
+           scaffold splits."}
+      - {name: MoleculeNet, paper: "arxiv:1703.00564", url: "https://deepchem.readthedocs.io/en/latest/api_reference/moleculenet.html",
+         metrics: [roc_auc, rmse, mae], scale: cpu,
+         notes: "MoleculeNet: a benchmark for molecular machine learning (BBBP, BACE, Tox21, ESOL, FreeSolv, Lipophilicity, HIV and others)."}
+      - {name: Davis / KIBA drug-target affinity, paper: "arxiv:1801.10193", url: "https://github.com/hkmztrk/DeepDTA",
+         metrics: [concordance_index, mse], scale: cpu,
+         notes: "Kinase binding-affinity regression setup popularised by DeepDTA: deep drug-target binding affinity prediction."}
+      - {name: CASF-2016, paper: "doi:10.1021/acs.jcim.8b00545", metrics: [pearson_r, rmse, enrichment_factor], scale: cpu,
+         notes: "Comparative assessment of scoring functions: the CASF-2016 update (scoring, ranking, docking, screening power on the PDBbind core set)."}
+      - {name: DUD-E, paper: "doi:10.1021/jm300687e", url: "https://dude.docking.org",
+         metrics: [roc_auc, enrichment_factor], scale: gpu,
+         notes: "Directory of useful decoys, enhanced (DUD-E): better ligands and decoys for better benchmarking; known decoy bias, so pair with LIT-PCBA."}
+      - {name: LIT-PCBA, paper: "doi:10.1021/acs.jcim.0c00155", metrics: [enrichment_factor, roc_auc], scale: gpu,
+         notes: "LIT-PCBA: an unbiased data set for machine learning and virtual screening built from confirmed PubChem bioassays."}
+      - {name: PoseBusters, paper: "arxiv:2308.05777", url: "https://github.com/maabuu/posebusters",
+         metrics: [docking_success], scale: gpu,
+         notes: "PoseBusters test suite: docking methods judged on pose accuracy and physical validity."}
+    datasets:
+      - {name: ChEMBL, url: "https://www.ebi.ac.uk/chembl/", size: "over 2M compounds, about 20M activities", license: CC-BY-SA-3.0, scale: gpu,
+         notes: "Manually curated bioactivity database; raw source for most QSAR datasets."}
+      - {name: BindingDB, url: "https://www.bindingdb.org", size: "millions of measured binding affinities", license: unknown, scale: gpu,
+         notes: "Public database of protein-ligand binding measurements."}
+      - {name: Davis kinase set, paper: "doi:10.1038/nbt.1990", url: "https://tdcommons.ai/multi_pred_tasks/dti/",
+         size: "about 30k inhibitor-kinase Kd measurements", license: unknown, scale: cpu,
+         notes: "Comprehensive analysis of kinase inhibitor selectivity; loadable through the PyTDC package."}
+      - {name: KIBA, paper: "doi:10.1021/ci400709d", url: "https://tdcommons.ai/multi_pred_tasks/dti/",
+         size: "about 118k drug-kinase pairs", license: unknown, scale: cpu,
+         notes: "Making sense of large-scale kinase inhibitor bioactivity data sets: a comparative and integrative analysis (KIBA score)."}
+      - {name: TDC ADMET group, paper: "arxiv:2102.09548", url: "https://tdcommons.ai/benchmark/admet_group/overview/",
+         size: "22 datasets, hundreds to about 13k molecules each", license: unknown, scale: cpu,
+         notes: "Therapeutics Data Commons ADMET benchmark group: fixed scaffold splits and metrics for 22 drug-property endpoints."}
+      - {name: MoleculeNet physical-chemistry sets, paper: "arxiv:1703.00564",
+         url: "https://deepchem.readthedocs.io/en/latest/api_reference/moleculenet.html",
+         size: "ESOL 1.1k, FreeSolv 642, Lipophilicity 4.2k molecules", license: unknown, scale: cpu,
+         notes: "Small CSV downloads suited to laptop studies."}
+    baselines:
+      - {name: ECFP + random forest, paper: "doi:10.1021/ci100050t", code: "https://github.com/rdkit/rdkit", year: 2010,
+         notes: "Extended-connectivity fingerprints with a tree ensemble; the QSAR baseline that deep models must beat under scaffold splits."}
+      - {name: XGBoost on descriptors, paper: "arxiv:1603.02754", code: "https://github.com/dmlc/xgboost", year: 2016,
+         notes: "XGBoost: a scalable tree boosting system; gradient-boosted trees on fingerprints / RDKit descriptors lead many ADMET tasks."}
+      - {name: Chemprop (D-MPNN), paper: "arxiv:1904.01561", code: "https://github.com/chemprop/chemprop", year: 2019,
+         notes: "Analyzing learned molecular representations for property prediction; directed message passing network."}
+      - {name: AttentiveFP, paper: "doi:10.1021/acs.jmedchem.9b00959", year: 2019,
+         notes: "Pushing the boundaries of molecular representation for drug discovery with the graph attention mechanism."}
+      - {name: DeepDTA, paper: "arxiv:1801.10193", code: "https://github.com/hkmztrk/DeepDTA", year: 2018,
+         notes: "DeepDTA: deep drug-target binding affinity prediction with 1D CNNs over SMILES and protein sequence."}
+      - {name: GraphDTA, paper: "doi:10.1093/bioinformatics/btaa921", code: "https://github.com/thinng/GraphDTA", year: 2020,
+         notes: "GraphDTA: predicting drug-target binding affinity with graph neural networks."}
+      - {name: ConPLex, paper: "doi:10.1073/pnas.2220778120", code: "https://github.com/samsledje/ConPLex", year: 2023,
+         notes: "Contrastive learning in protein language space predicts interactions between drugs and protein targets."}
+      - {name: AutoDock Vina, paper: "doi:10.1002/jcc.21334", code: "https://github.com/ccsb-scripps/AutoDock-Vina", year: 2010,
+         notes: "Classical search-and-score docking; mandatory comparator for learned docking."}
+      - {name: GNINA, paper: "doi:10.1186/s13321-021-00522-2", code: "https://github.com/gnina/gnina", year: 2021,
+         notes: "Molecular docking with deep learning (CNN rescoring); strong classical-hybrid docking baseline."}
+      - {name: DiffDock, paper: "arxiv:2210.01776", code: "https://github.com/gcorso/DiffDock", year: 2022,
+         notes: "DiffDock: diffusion generative model over ligand poses."}
+    metrics:
+      - {name: roc_auc, higher_is_better: true, notes: "area under ROC for classification endpoints"}
+      - {name: pr_auc, higher_is_better: true, notes: "area under precision-recall for imbalanced endpoints"}
+      - {name: rmse, higher_is_better: false, notes: "root mean squared error for regression endpoints (e.g. solubility in log units)"}
+      - {name: mae, higher_is_better: false, notes: "mean absolute error"}
+      - {name: mse, higher_is_better: false, notes: "mean squared error on affinity (pKd / KIBA score)"}
+      - {name: spearman, higher_is_better: true, notes: "rank correlation, used for clearance and similar endpoints"}
+      - {name: pearson_r, higher_is_better: true, notes: "linear correlation of predicted and measured affinity (CASF scoring power)"}
+      - {name: concordance_index, higher_is_better: true, notes: "probability that two random pairs are ranked correctly by predicted affinity"}
+      - {name: enrichment_factor, higher_is_better: true, notes: "enrichment of actives in the top 1 percent of a ranked screening library"}
+      - {name: docking_success, higher_is_better: true, notes: "fraction of top-1 poses within 2 Angstrom RMSD and physically valid"}
+    protocol_notes:
+      - "Use scaffold or time splits for molecules and cold-target / cold-drug splits for interaction tasks; report random-split numbers only as a contrast."
+      - "Run at least 5 seeds (TDC leaderboards require 5) and report mean and std."
+      - "Include fingerprint + tree-ensemble baselines; they frequently match or beat graph networks on small ADMET sets."
+      - "For structure-based claims control train-test protein similarity and ligand similarity; state the PDBbind version and split."
+      - "Decoy-based screening sets (DUD-E) have known biases that ligand-only models exploit; add a ligand-only control."
+    quick_study:
+      - name: Solubility and lipophilicity under random versus scaffold split
+        setup: >-
+          Download ESOL (1.1k), FreeSolv (642) and Lipophilicity (4.2k) CSVs. Compare Morgan-fingerprint random forest,
+          RDKit-descriptor gradient boosting and a small message-passing network in PyTorch under random and Bemis-Murcko
+          scaffold splits (5 seeds). Measure RMSE and the random-to-scaffold generalisation gap.
+        packages: [rdkit, numpy, pandas, scikit-learn, torch]
+        minutes: 15
+      - name: Cold-start drug-target affinity on Davis
+        setup: >-
+          Load the Davis kinase affinity set (about 30k drug-kinase pairs) through PyTDC. Compare fingerprint + protein 3-mer features with gradient
+          boosting against a small DeepDTA-style 1D CNN under random, cold-drug and cold-target splits. Measure concordance
+          index and MSE and the drop from random to cold splits.
+        packages: [PyTDC, rdkit, numpy, scikit-learn, torch]
+        minutes: 20
+      - name: Uncertainty and applicability domain on a small ADMET endpoint
+        setup: >-
+          Take one TDC ADMET dataset of under 2k molecules (e.g. Caco-2 permeability). Compare random-forest variance, deep
+          ensembles of small MLPs on fingerprints and a Gaussian process with a Tanimoto kernel on error-versus-uncertainty
+          calibration and on error as a function of nearest-training-neighbour similarity.
+        packages: [PyTDC, rdkit, numpy, scikit-learn, torch]
+        minutes: 10

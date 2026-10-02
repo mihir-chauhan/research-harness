@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}How it works: {{ brand }}{% endblock %}
+{% block main %}
+<div class="page">
+  <h1>How it works</h1>
+  <ol>
+    <li><strong>Seed.</strong> You type a research idea in a sentence or two.</li>
+    <li><strong>Clarify.</strong> The agent asks three to five questions that change what gets built: the exact question, the setting, the metric, the scale.</li>
+    <li><strong>Brief.</strong> It writes a research brief with falsifiable hypotheses, baselines, tasks and a cost estimate. Nothing runs until you approve it.</li>
+    <li><strong>Repository.</strong> It creates a repository in your GitHub account and commits everything there as it goes.</li>
+    <li><strong>Literature.</strong> It searches this library first, then arXiv, Semantic Scholar, OpenAlex and OpenReview, and consults <a href="/registry">its registry</a> of standard benchmarks and baselines.</li>
+    <li><strong>Experiments.</strong> It implements the method and the baselines, runs them over several seeds, runs ablations, and logs every run in an append-only registry.</li>
+    <li><strong>Paper.</strong> It writes the paper in IEEE conference format in <span class="mono">paper/</span>, with tables and figures generated from the registry.</li>
+    <li><strong>Publish.</strong> One click adds the paper to the <a href="/library">library</a> under your name, with its code, runs and references, in forms that people and machines can read.</li>
+  </ol>
+
+  <h2>What is checked before a paper can be published</h2>
+  <ul>
+    <li>The PDF builds, with no undefined citations or missing files.</li>
+    <li>The method and at least one baseline have runs on three or more seeds.</li>
+    <li>Every cited reference resolves to a real paper on arXiv, Crossref, DataCite or OpenAlex with a matching title. A reference that cannot be verified blocks publication.</li>
+    <li>Numbers typed into the text that appear in no table or run are flagged on the paper's record.</li>
+  </ul>
+  <p>These checks catch fabricated references and unlogged numbers. They do not make a paper correct: the papers are not peer reviewed, and a quick study is a first look at small scale. Each paper says so and states its own limitations.</p>
+
+  <h2>The loop</h2>
+  <p>Published papers are indexed for machines (<a href="/llms.txt">llms.txt</a>, <a href="/api/docs">JSON API</a>, JSON-LD on every page, source snapshots). The next study's literature search reads this library first, so results the platform has already produced can be reused, checked or contradicted by later studies.</p>
+
+  <h2>Paper formats</h2>
+  <ul>{% for v in venues %}<li>{{ v.name }}{% if not v.available %} <span class="note">(planned)</span>{% endif %}</li>{% endfor %}</ul>
+
+  <h2>Cost</h2>
+  <p>You pay for compute with credits (one credit is one US cent): an agent fee per study plus machine time. <a href="/credits">See rates</a>. Payments are in test mode: nothing is charged.</p>
+</div>
+{% endblock %}

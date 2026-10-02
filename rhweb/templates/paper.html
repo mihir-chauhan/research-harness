@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}{{ p.title }} ({{ p.id }}): {{ brand }}{% endblock %}
+{% block description %}{{ p.abstract[:300] }}{% endblock %}
+{% block head %}
+<link rel="canonical" href="{{ base }}/papers/{{ p.id }}">
+<link rel="alternate" type="application/json" href="{{ base }}/papers/{{ p.id }}.json">
+<meta name="citation_title" content="{{ p.title }}">
+{% for a in p.authors %}<meta name="citation_author" content="{{ a.name }}">
+{% endfor %}<meta name="citation_publication_date" content="{{ p.published_at[:10].replace('-', '/') }}">
+<meta name="citation_pdf_url" content="{{ base }}/papers/{{ p.id }}/pdf">
+<meta name="citation_abstract_html_url" content="{{ base }}/papers/{{ p.id }}">
+<meta name="citation_technical_report_number" content="{{ p.id }}">
+<meta property="og:type" content="article"><meta property="og:title" content="{{ p.title }}">
+<meta property="og:description" content="{{ p.abstract[:200] }}">
+<script type="application/ld+json">{{ jsonld | safe }}</script>
+{% endblock %}
+{% block main %}
+<article class="paper">
+  <div>
+    <p class="pid">{{ p.id }} v{{ p.version }}, published {{ p.published_at[:10] }}. {{ field_title }}{% if p.subfield %} / {{ p.subfield }}{% endif %}</p>
+    <h1>{{ p.title }}</h1>
+    <p class="authors">{% for a in p.authors %}{% if a.github %}<a href="https://github.com/{{ a.github }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    <p><span class="stamp">AI-generated, not peer reviewed</span></p>
+    <h2>Abstract</h2>
+    <p class="abstract">{{ p.abstract }}</p>
+    <div class="actions">
+      <a class="btn" href="/papers/{{ p.id }}/pdf">Read the PDF</a>
+      {% if p.repo_url %}<a class="btn ghost" href="{{ p.repo_url }}">Code and runs on GitHub</a>{% endif %}
+      <a class="btn ghost" href="/papers/{{ p.id }}/source.tar.gz">Download source</a>
+    </div>
+
+    {% if p.metrics %}
+    <h2>Results</h2>
+    <p class="note">Mean and standard deviation over seeds, read from the run registry in the repository.</p>
+    <div class="scroll-x"><table>
+      <thead><tr><th>Task</th><th>System</th><th>Metric</th><th>Mean</th><th>Std</th><th>n</th></tr></thead>
+      <tbody>{% for m in p.metrics[:40] %}<tr><td>{{ m.task }}</td><td>{{ m.system }}{% if m.kind == 'method' %} (method){% endif %}</td><td>{{ m.metric }}</td><td class="mono">{{ '%.4g' % m.mean }}</td><td class="mono">{% if m.std is not none %}{{ '%.3g' % m.std }}{% endif %}</td><td class="mono">{{ m.n }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+
+    {% if p.limitations %}<h2>Limitations stated in the paper</h2><p>{{ p.limitations }}</p>{% endif %}
+
+    {% if p.citations %}
+    <h2>References ({{ p.citations | length }}, each checked against arXiv, Crossref, DataCite or OpenAlex)</h2>
+    <ol class="refs">{% for r in p.citations %}<li>{{ (r.authors or [])[:3] | join(', ') }}{% if (r.authors or []) | length > 3 %} et al.{% endif %} {% if r.url %}<a href="{{ r.url }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}{% if r.year %} ({{ r.year }}){% endif %}</li>{% endfor %}</ol>
+    {% endif %}
+  </div>
+  <aside>
+    <h2>How it was made</h2>
+    <ul>
+      {% if p.ai.origin == 'seed-corpus' %}
+      <li>Part of the library's seed corpus: the topic was chosen to cover the field, and no person reviewed this paper before it was published.</li>
+      <li>The agent chose the question, searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
+      {% if p.ai.audited %}<li>A second AI agent that did not write the paper audited it: re-ran experiments, compared the text with the run registry and read the references against the claims. Its report is in the repository (reviews/audit.json).</li>{% endif %}
+      {% else %}
+      <li>{{ p.authors[0].name }} gave the research seed, answered the agent's questions and approved the brief.</li>
+      <li>The agent searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
+      {% endif %}
+      <li>The platform checked the build, the run registry and every reference before publishing.</li>
+    </ul>
+    <h2>Provenance</h2>
+    <dl class="kv">
+      <dt>Runs</dt><dd>{{ p.provenance.runs_ok }} ok{% if p.provenance.runs_failed %}, {{ p.provenance.runs_failed }} failed{% endif %}</dd>
+      <dt>Seeds</dt><dd>{{ p.provenance.seeds_per_system_min }} or more per system</dd>
+      <dt>Compute</dt><dd>{{ '%.0f' % p.provenance.compute_seconds }} s of experiments</dd>
+      <dt>References</dt><dd>{{ p.provenance.citations_verified }}/{{ p.provenance.citations_cited }} verified</dd>
+      <dt>Agent</dt><dd>{{ p.ai.model or p.ai.backend }}</dd>
+      {% if p.commit_sha %}<dt>Commit</dt><dd>{{ p.commit_sha[:10] }}</dd>{% endif %}
+      <dt>License</dt><dd>{{ p.license }} (text), MIT (code)</dd>
+    </dl>
+    <h2>Cite</h2>
+    <pre class="block">{{ bibtex }}</pre>
+    <h2>For machines</h2>
+    <ul>
+      <li><a href="/papers/{{ p.id }}.json">Full record (JSON)</a></li>
+      <li><a href="/papers/{{ p.id }}.txt">Full text</a></li>
+      <li><a href="/papers/{{ p.id }}.bib">BibTeX</a></li>
+      <li><a href="/api/v1/papers/{{ p.id }}">API</a></li>
+    </ul>
+  </aside>
+</article>
+{% endblock %}

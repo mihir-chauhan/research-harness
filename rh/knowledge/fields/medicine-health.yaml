@@ -1,0 +1,497 @@
+field: medicine-health
+title: Machine learning for medicine and health
+summary: >
+  Medical ML covers image analysis (classification, segmentation, foundation models for radiology, pathology,
+  ophthalmology), prediction from electronic health records and ICU time series, evaluation of language models on
+  medical question answering and clinical tasks, and physiological signal analysis (ECG, EEG, sleep). Results are
+  reported with discrimination and calibration metrics on patient-level splits, ideally with external validation on
+  another site; most clinically relevant datasets require data-use agreements, and leakage across patients or sites is
+  the main validity threat.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: MLHC, full: Machine Learning for Healthcare Conference (PMLR), template: icml}
+  - {name: CHIL, full: Conference on Health, Inference, and Learning (PMLR), template: icml}
+  - {name: IEEE TMI, full: IEEE Transactions on Medical Imaging, template: ieee-icra}
+  - {name: MedIA, full: Medical Image Analysis, template: journal}
+  - {name: Nature Medicine, full: Nature Medicine, template: journal}
+  - {name: npj Digital Medicine, full: npj Digital Medicine, template: journal}
+keywords: [medical imaging, radiology, pathology, segmentation, chest x-ray, electronic health records, ehr, icu, mimic,
+           clinical prediction, medical question answering, clinical llm, ecg, eeg, sleep staging, physiological signal,
+           healthcare, diagnosis]
+subfields:
+  - id: medical-imaging
+    name: Medical image classification, segmentation and imaging foundation models
+    keywords: [segmentation, nnu-net, chest x-ray, ct, mri, histopathology, dice, medical foundation model, domain shift]
+    simulators:
+      - {name: MONAI, paper: "arxiv:2211.02701", url: "https://github.com/Project-MONAI/MONAI", license: Apache-2.0, scale: gpu,
+         notes: "MONAI: an open-source framework for deep learning in healthcare; transforms, networks, losses and metrics for medical imaging."}
+      - {name: TorchIO, paper: "arxiv:2003.04696", url: "https://github.com/TorchIO-project/torchio", license: Apache-2.0, scale: cpu,
+         notes: "TorchIO: loading, preprocessing, augmentation and patch-based sampling of medical images, including simulated artefacts (motion, bias
+           field, ghosting)."}
+    benchmarks:
+      - {name: MedMNIST v2, paper: "arxiv:2110.14795", url: "https://medmnist.com",
+         metrics: [auroc, accuracy], scale: cpu,
+         notes: "MedMNIST v2: a large-scale lightweight benchmark for 2D and 3D biomedical image classification (18 small standardised datasets)."}
+      - {name: Medical Segmentation Decathlon, paper: "arxiv:2106.05735", url: "http://medicaldecathlon.com",
+         metrics: [dice, nsd], scale: gpu,
+         notes: "The Medical Segmentation Decathlon: ten CT / MRI segmentation tasks testing generalisation of one method across organs."}
+      - {name: BraTS, paper: "doi:10.1109/TMI.2014.2377694", url: "https://www.synapse.org/brats",
+         metrics: [dice, hd95], scale: gpu,
+         notes: "The multimodal brain tumor image segmentation benchmark (BRATS); annual challenge, data via Synapse registration."}
+      - {name: CheXpert, paper: "arxiv:1901.07031", url: "https://stanfordmlgroup.github.io/competitions/chexpert/",
+         metrics: [auroc], scale: gpu,
+         notes: "CheXpert: a large chest radiograph dataset with uncertainty labels and expert comparison; five competition pathologies."}
+      - {name: NIH ChestX-ray14, paper: "arxiv:1705.02315", url: "https://nihcc.app.box.com/v/ChestXray-NIHCC",
+         metrics: [auroc], scale: gpu,
+         notes: "ChestX-ray8: hospital-scale chest X-ray database and benchmarks on weakly-supervised classification and localisation (extended to 14
+           labels)."}
+      - {name: Camelyon17-WILDS, paper: "arxiv:2012.07421", url: "https://wilds.stanford.edu",
+         metrics: [accuracy], scale: gpu,
+         notes: "WILDS: a benchmark of in-the-wild distribution shifts; histopathology patches with hospital shift between train and test."}
+      - {name: AMOS, paper: "arxiv:2206.08023", url: "https://amos22.grand-challenge.org",
+         metrics: [dice, nsd], scale: gpu,
+         notes: "AMOS: a large-scale abdominal multi-organ benchmark for versatile medical image segmentation (CT and MRI, 15 organs)."}
+      - {name: KiTS19, paper: "arxiv:1904.00445", url: "https://github.com/neheller/kits19",
+         metrics: [dice], scale: gpu,
+         notes: "The KiTS19 challenge data: 300 kidney tumor cases with clinical context, CT semantic segmentations, and surgical outcomes."}
+      - {name: ISIC skin-lesion challenges, url: "https://challenge.isic-archive.com",
+         metrics: [auroc, balanced_accuracy], scale: gpu,
+         notes: "International Skin Imaging Collaboration challenges on dermoscopy classification and segmentation."}
+      - {name: nnU-Net Revisited benchmark, paper: "arxiv:2404.09556", url: "https://github.com/MIC-DKFZ/nnUNet",
+         metrics: [dice], scale: gpu,
+         notes: "nnU-Net Revisited: a call for rigorous validation in 3D medical image segmentation; a controlled comparison of CNN, transformer and
+           Mamba backbones."}
+    datasets:
+      - {name: MedMNIST, paper: "arxiv:2110.14795", url: "https://medmnist.com",
+         size: "about 708k 2D images and 10k 3D volumes, 28x28 up to 224x224", license: "Creative Commons (per dataset)", scale: cpu,
+         notes: "pip-installable; individual subsets are a few MB to a few hundred MB."}
+      - {name: CheXpert dataset, paper: "arxiv:1901.07031", url: "https://stanfordmlgroup.github.io/competitions/chexpert/",
+         size: "224,316 chest radiographs of 65,240 patients", license: unknown, scale: gpu,
+         notes: "Requires registration and acceptance of a research-use agreement."}
+      - {name: MIMIC-CXR, paper: "arxiv:1901.07042", url: "https://physionet.org/content/mimic-cxr/",
+         size: "377,110 images from 227,835 studies with reports", license: "PhysioNet Credentialed Health Data License 1.5.0", scale: cluster,
+         notes: "MIMIC-CXR-JPG: a large publicly available database of labeled chest radiographs; needs PhysioNet credentialing, training and a
+           data-use agreement."}
+      - {name: TotalSegmentator dataset, paper: "arxiv:2208.05868", url: "https://github.com/wasserth/TotalSegmentator",
+         size: "1,228 CT subjects with 100+ labelled structures", license: unknown, scale: gpu,
+         notes: "TotalSegmentator: robust segmentation of 104 anatomical structures in CT images; openly downloadable training data."}
+      - {name: Medical Segmentation Decathlon data, paper: "arxiv:2106.05735", url: "http://medicaldecathlon.com",
+         size: "about 2.6k 3D volumes over 10 tasks", license: CC-BY-SA-4.0, scale: gpu,
+         notes: "Open download; small tasks (heart, hippocampus, spleen) are tractable on one GPU."}
+      - {name: LIDC-IDRI, url: "https://www.cancerimagingarchive.net/collection/lidc-idri/",
+         size: "1,018 thoracic CT scans with nodule annotations from four radiologists", license: CC-BY-3.0, scale: gpu,
+         notes: "Lung nodule collection on The Cancer Imaging Archive; used for detection and annotator-variability studies."}
+      - {name: VinDr-CXR, paper: "arxiv:2012.15029", url: "https://physionet.org/content/vindr-cxr/",
+         size: "18,000 chest X-rays with radiologist bounding boxes", license: "PhysioNet Credentialed Health Data License 1.5.0", scale: gpu,
+         notes: "VinDr-CXR: an open dataset of chest X-rays with radiologist's annotations."}
+    baselines:
+      - {name: U-Net, paper: "arxiv:1505.04597", year: 2015,
+         notes: "U-Net: convolutional networks for biomedical image segmentation."}
+      - {name: nnU-Net, paper: "arxiv:1809.10486", code: "https://github.com/MIC-DKFZ/nnUNet", year: 2018,
+         notes: "nnU-Net: self-adapting framework for U-Net-based medical image segmentation; the baseline any segmentation claim must beat."}
+      - {name: TransUNet, paper: "arxiv:2102.04306", code: "https://github.com/Beckschen/TransUNet", year: 2021,
+         notes: "TransUNet: transformers make strong encoders for medical image segmentation."}
+      - {name: Swin UNETR, paper: "arxiv:2201.01266", code: "https://github.com/Project-MONAI/research-contributions", year: 2022,
+         notes: "Swin UNETR: Swin transformers for semantic segmentation of brain tumors in MRI images."}
+      - {name: MedNeXt, paper: "arxiv:2303.09975", code: "https://github.com/MIC-DKFZ/MedNeXt", year: 2023,
+         notes: "MedNeXt: transformer-driven scaling of ConvNets for medical image segmentation."}
+      - {name: MedSAM, paper: "arxiv:2304.12306", code: "https://github.com/bowang-lab/MedSAM", year: 2023,
+         notes: "Segment anything in medical images; promptable segmentation foundation model."}
+      - {name: CheXNet (DenseNet-121), paper: "arxiv:1711.05225", year: 2017,
+         notes: "CheXNet: radiologist-level pneumonia detection on chest X-rays with deep learning; ImageNet-pretrained DenseNet-121 remains the
+           standard classifier baseline."}
+      - {name: BiomedCLIP, paper: "arxiv:2303.00915", code: "https://huggingface.co/microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224", year: 2023,
+         notes: "BiomedCLIP: a multimodal biomedical foundation model pretrained from fifteen million scientific image-text pairs."}
+      - {name: RETFound, paper: "doi:10.1038/s41586-023-06555-x", code: "https://github.com/rmaphoh/RETFound", year: 2023,
+         notes: "A foundation model for generalizable disease detection from retinal images."}
+      - {name: UNI, paper: "doi:10.1038/s41591-024-02857-3", code: "https://github.com/mahmoodlab/UNI", year: 2024,
+         notes: "Towards a general-purpose foundation model for computational pathology; weights gated on Hugging Face."}
+    metrics:
+      - {name: dice, higher_is_better: true, notes: "Dice similarity coefficient per structure, averaged over cases"}
+      - {name: hd95, higher_is_better: false, notes: "95th-percentile Hausdorff distance in mm"}
+      - {name: nsd, higher_is_better: true, notes: "normalised surface Dice at a tolerance"}
+      - {name: auroc, higher_is_better: true, notes: "area under ROC per finding, macro-averaged"}
+      - {name: accuracy, higher_is_better: true, notes: "top-1 accuracy (balanced tasks only)"}
+      - {name: balanced_accuracy, higher_is_better: true, notes: "mean per-class recall for imbalanced multi-class diagnosis"}
+      - {name: ece, higher_is_better: false, notes: "expected calibration error of predicted probabilities"}
+    protocol_notes:
+      - "Split by patient (and ideally by site); slices or patches from one patient in both train and test invalidate results."
+      - "Compare segmentation methods against a properly configured nnU-Net using its 5-fold protocol; report per-structure Dice and a surface metric."
+      - "Report confidence intervals (bootstrap over patients) and external-site validation where claimed to generalise."
+      - "State pre-training data for foundation models and check overlap with evaluation sets."
+      - "Report subgroup performance (sex, age, scanner / site) when making fairness or robustness claims."
+    quick_study:
+      - name: Small-image classification on MedMNIST subsets
+        setup: >-
+          Load PneumoniaMNIST (5.9k images), BreastMNIST (780) and DermaMNIST (10k) at 28x28 with the medmnist package.
+          Compare logistic regression on pixels, a small CNN and a ResNet-18 adapted to 28x28 on AUROC and accuracy with
+          the official splits over 5 seeds; add label-fraction curves (10, 25, 100 percent of training data) and ECE.
+        packages: [medmnist, numpy, torch, torchvision, scikit-learn]
+        minutes: 15
+      - name: Segmentation robustness on synthetic phantoms
+        setup: >-
+          Generate 600 2D phantoms (64x64) of ellipses with varying intensity, Rician noise and smooth bias fields, with
+          ground-truth masks. Compare Otsu thresholding, a random-walker segmenter and a small U-Net trained with Dice
+          versus cross-entropy loss; measure Dice and HD95 in-distribution and under shifted noise / contrast.
+        packages: [numpy, scipy, scikit-image, torch]
+        minutes: 10
+      - name: Shortcut learning with a synthetic site marker
+        setup: >-
+          On PneumoniaMNIST add a small corner marker correlated with the label at 0.9 in training and 0.5 in test
+          (simulating a hospital token). Compare standard training, group-balanced sampling and marker-masking
+          augmentation on overall and worst-group AUROC.
+        packages: [medmnist, numpy, torch]
+        minutes: 10
+
+  - id: ehr-clinical-time-series
+    name: Electronic health records and clinical time series
+    keywords: [ehr, icu, mimic, mortality prediction, sepsis, irregular time series, missing data, length of stay, clinical risk score,
+               ehr foundation model]
+    simulators:
+      - {name: Synthea, paper: "doi:10.1093/jamia/ocx079", url: "https://github.com/synthetichealth/synthea", license: Apache-2.0, scale: cpu,
+         notes: "Synthea: an approach, method, and software mechanism for generating synthetic patients and the synthetic electronic health care record."}
+      - {name: PyHealth, url: "https://github.com/sunlabuiuc/PyHealth", license: MIT, scale: cpu,
+         notes: "Python toolkit with dataset processors (MIMIC, eICU, OMOP), task definitions and baseline models for healthcare prediction."}
+    benchmarks:
+      - {name: MIMIC-III benchmarks, paper: "arxiv:1703.07771", url: "https://github.com/YerevaNN/mimic3-benchmarks",
+         metrics: [auroc, auprc, mae, kappa], scale: cpu,
+         notes: "Multitask learning and benchmarking with clinical time series data: in-hospital mortality, decompensation, length of stay, phenotyping."}
+      - {name: MIMIC-Extract, paper: "arxiv:1907.08322", url: "https://github.com/MLforHealth/MIMIC_Extract",
+         metrics: [auroc, auprc], scale: cpu,
+         notes: "MIMIC-Extract: a data extraction, preprocessing, and representation pipeline for MIMIC-III."}
+      - {name: HiRID-ICU-Benchmark, paper: "arxiv:2111.08536", url: "https://github.com/ratschlab/HIRID-ICU-Benchmark",
+         metrics: [auroc, auprc, mae], scale: gpu,
+         notes: "HiRID-ICU-Benchmark: a comprehensive machine learning benchmark on high-resolution ICU data."}
+      - {name: YAIB, paper: "arxiv:2306.05109", url: "https://github.com/rvandewater/YAIB",
+         metrics: [auroc, auprc, mae], scale: gpu,
+         notes: "Yet another ICU benchmark: a flexible multi-center framework for clinical ML (MIMIC, eICU, HiRID, AUMCdb with harmonised cohorts)."}
+      - {name: EHRSHOT, paper: "arxiv:2307.02028", url: "https://github.com/som-shahlab/ehrshot-benchmark",
+         metrics: [auroc, auprc], scale: gpu,
+         notes: "EHRSHOT: an EHR benchmark for few-shot evaluation of foundation models (longitudinal Stanford records, 15 tasks)."}
+      - {name: PhysioNet / CinC Challenge 2012, url: "https://physionet.org/content/challenge-2012/",
+         metrics: [auroc, auprc], scale: cpu,
+         notes: "Predicting mortality of ICU patients from 48 hours of irregular multivariate time series; open access and a staple of
+           irregular-sampling papers."}
+      - {name: PhysioNet / CinC Challenge 2019 (sepsis), url: "https://physionet.org/content/challenge-2019/",
+         metrics: [auroc, utility_score], scale: cpu,
+         notes: "Early prediction of sepsis from clinical data: hourly records from about 40k ICU stays, open access."}
+    datasets:
+      - {name: MIMIC-IV, paper: "doi:10.1038/s41597-022-01899-x", url: "https://physionet.org/content/mimiciv/",
+         size: "hundreds of thousands of admissions (hospital + ICU), 2008-2019 and later",
+         license: "PhysioNet Credentialed Health Data License 1.5.0", scale: cpu,
+         notes: "MIMIC-IV, a freely accessible electronic health record dataset; requires credentialing, human-subjects training and a data-use agreement."}
+      - {name: MIMIC-III, paper: "doi:10.1038/sdata.2016.35", url: "https://physionet.org/content/mimiciii/",
+         size: "about 53k adult ICU admissions", license: "PhysioNet Credentialed Health Data License 1.5.0", scale: cpu,
+         notes: "MIMIC-III, a freely accessible critical care database; same access requirements as MIMIC-IV."}
+      - {name: eICU-CRD, paper: "doi:10.1038/sdata.2018.178", url: "https://physionet.org/content/eicu-crd/",
+         size: "over 200k ICU admissions from many US hospitals", license: "PhysioNet Credentialed Health Data License 1.5.0", scale: cpu,
+         notes: "The eICU Collaborative Research Database, a freely available multi-center database for critical care research; used for external
+           validation."}
+      - {name: HiRID, paper: "arxiv:2111.08536", url: "https://physionet.org/content/hirid/",
+         size: "about 34k ICU admissions at 2-minute resolution", license: "PhysioNet contributor-review licence (credentialing + project approval)",
+         scale: gpu,
+         notes: "High time-resolution ICU dataset from Bern University Hospital, described in the HiRID-ICU-Benchmark paper."}
+      - {name: MIMIC-IV demo, url: "https://physionet.org/content/mimic-iv-demo/", size: "100 patients", license: "ODbL-1.0 (open access)", scale: cpu,
+         notes: "Openly downloadable subset for building and testing pipelines without credentialing; too small for model claims."}
+      - {name: PhysioNet 2012 data, url: "https://physionet.org/content/challenge-2012/", size: "12,000 ICU stays in three sets of 4,000",
+         license: "ODC-By-1.0 (open access)", scale: cpu,
+         notes: "Small open dataset usable on a laptop for irregular time-series methods."}
+    baselines:
+      - {name: Logistic regression / GBDT on summary features, paper: "arxiv:1703.07771", code: "https://github.com/YerevaNN/mimic3-benchmarks", year: 2017,
+         notes: "Hand-engineered window statistics with linear models (and gradient boosting) from the clinical time series benchmark; often near deep
+           models."}
+      - {name: LightGBM, url: "https://github.com/lightgbm-org/LightGBM", year: 2017,
+         notes: "Gradient-boosted trees; strongest tabular baseline in HiRID-ICU-Benchmark and YAIB style comparisons."}
+      - {name: GRU-D, paper: "arxiv:1606.01865", year: 2016,
+         notes: "Recurrent neural networks for multivariate time series with missing values (decay mechanism for informative missingness)."}
+      - {name: RETAIN, paper: "arxiv:1608.05745", code: "https://github.com/mp2893/retain", year: 2016,
+         notes: "RETAIN: an interpretable predictive model for healthcare using reverse time attention mechanism."}
+      - {name: SeFT, paper: "arxiv:1909.12064", code: "https://github.com/BorgwardtLab/Set_Functions_for_Time_Series", year: 2019,
+         notes: "Set functions for time series: irregular observations treated as a set."}
+      - {name: Raindrop, paper: "arxiv:2110.05357", code: "https://github.com/mims-harvard/Raindrop", year: 2021,
+         notes: "Graph-guided network for irregularly sampled multivariate time series."}
+      - {name: STraTS, paper: "arxiv:2107.14293", code: "https://github.com/sindhura97/STraTS", year: 2021,
+         notes: "Self-supervised transformer for sparse and irregularly sampled multivariate clinical time-series."}
+      - {name: BEHRT, paper: "arxiv:1907.09538", code: "https://github.com/deepmedicine/BEHRT", year: 2019,
+         notes: "BEHRT: transformer for electronic health records (diagnosis-code sequences)."}
+      - {name: MOTOR, paper: "arxiv:2301.03150", year: 2023,
+         notes: "MOTOR: a time-to-event foundation model for structured medical records."}
+      - {name: ETHOS, paper: "doi:10.1038/s41746-024-01235-0", code: "https://github.com/ipolharvard/ethos-paper", year: 2024,
+         notes: "Zero shot health trajectory prediction using transformer: tokenised patient timelines generated autoregressively."}
+    metrics:
+      - {name: auroc, higher_is_better: true, notes: "area under ROC for binary outcomes"}
+      - {name: auprc, higher_is_better: true, notes: "area under precision-recall; essential for rare outcomes"}
+      - {name: mae, higher_is_better: false, notes: "mean absolute error for remaining length of stay"}
+      - {name: kappa, higher_is_better: true, notes: "linear-weighted Cohen's kappa for bucketed length of stay"}
+      - {name: utility_score, higher_is_better: true, notes: "time-dependent clinical utility defined by the 2019 sepsis challenge"}
+      - {name: calibration_error, higher_is_better: false, notes: "ECE / Brier score / calibration slope of predicted risk"}
+    protocol_notes:
+      - "Split by patient, never by admission or time window; for foundation models also separate pre-training patients from evaluation patients."
+      - "Define prediction time and label horizon explicitly and exclude post-prediction information (label leakage through orders, discharge codes)."
+      - "Report AUPRC and calibration together with AUROC, with bootstrap confidence intervals."
+      - "Include logistic regression and gradient boosting on engineered features; they are frequently competitive."
+      - "External validation on another hospital (e.g. train MIMIC, test eICU) is the accepted evidence of generalisation."
+      - "Credentialed data cannot be redistributed or sent to third-party APIs; plan compute accordingly."
+    quick_study:
+      - name: ICU mortality from irregular time series (PhysioNet 2012)
+        setup: >-
+          Download set-a of the PhysioNet 2012 challenge (4,000 stays, open access). Compare logistic regression and
+          gradient boosting on per-variable summary statistics against a GRU with mask and time-delta inputs (GRU-D
+          style) and a GRU on forward-filled values. Report AUROC, AUPRC and Brier score with 5-fold patient-level CV.
+        packages: [numpy, pandas, scikit-learn, torch]
+        minutes: 15
+      - name: Informative missingness on simulated patients
+        setup: >-
+          Simulate 5000 patients with latent severity driving both vital-sign trajectories and how often labs are
+          measured. Compare models that see values only, values + missingness masks, and masks only; quantify how much
+          predictive signal comes from the measurement process and how it shifts when the measurement policy changes at test time.
+        packages: [numpy, scikit-learn, torch]
+        minutes: 8
+      - name: Early sepsis prediction on a challenge subset
+        setup: >-
+          Use 5,000 stays from training set A of the PhysioNet 2019 sepsis challenge. Compare gradient boosting on
+          rolling-window features with a small LSTM for hourly prediction 6 hours ahead; evaluate AUROC, AUPRC and the
+          official utility score, with patient-level splits.
+        packages: [numpy, pandas, scikit-learn, torch]
+        minutes: 20
+
+  - id: medical-qa-clinical-llm
+    name: Medical question answering and clinical LLM evaluation
+    keywords: [medical qa, usmle, clinical llm, medqa, pubmedqa, medical vqa, report generation, clinical nlp, hallucination,
+               rubric evaluation]
+    benchmarks:
+      - {name: MedQA (USMLE), paper: "arxiv:2009.13081", url: "https://github.com/jind11/MedQA",
+         metrics: [accuracy], scale: gpu,
+         notes: "What disease does this patient have? A large-scale open domain question answering dataset from medical exams; the 4-option US test
+           set is the usual headline."}
+      - {name: PubMedQA, paper: "arxiv:1909.06146", url: "https://pubmedqa.github.io",
+         metrics: [accuracy, macro_f1], scale: cpu,
+         notes: "PubMedQA: a dataset for biomedical research question answering (yes / no / maybe from abstracts; 1k expert-labelled)."}
+      - {name: MedMCQA, paper: "arxiv:2203.14371", url: "https://github.com/medmcqa/medmcqa",
+         metrics: [accuracy], scale: gpu,
+         notes: "MedMCQA: a large-scale multi-subject multi-choice dataset for medical domain question answering (Indian medical entrance exams)."}
+      - {name: MultiMedQA, paper: "arxiv:2212.13138",
+         metrics: [accuracy, rubric_score], scale: gpu,
+         notes: "Suite assembled in 'Large language models encode clinical knowledge' (MedQA, MedMCQA, PubMedQA, LiveQA, MedicationQA, MMLU clinical
+           topics, HealthSearchQA)."}
+      - {name: MedHELM, paper: "arxiv:2505.23802", url: "https://github.com/stanford-crfm/helm",
+         metrics: [accuracy, rubric_score], scale: gpu,
+         notes: "MedHELM: holistic evaluation of large language models for medical tasks, organised by a clinician-validated task taxonomy."}
+      - {name: HealthBench, paper: "arxiv:2505.08775", url: "https://github.com/openai/simple-evals",
+         metrics: [rubric_score], scale: gpu,
+         notes: "HealthBench: evaluating large language models towards improved human health; 5,000 multi-turn conversations graded with
+           physician-written rubrics."}
+      - {name: MedCalc-Bench, paper: "arxiv:2406.12036", url: "https://github.com/ncbi-nlp/MedCalc-Bench",
+         metrics: [accuracy], scale: gpu,
+         notes: "MedCalc-Bench: evaluating large language models for medical calculations."}
+      - {name: AgentClinic, paper: "arxiv:2405.07960", url: "https://github.com/SamuelSchmidgall/AgentClinic",
+         metrics: [accuracy], scale: gpu,
+         notes: "AgentClinic: a multimodal agent benchmark to evaluate AI in simulated clinical environments (interactive history taking and test ordering)."}
+      - {name: MedXpertQA, paper: "arxiv:2501.18362", url: "https://github.com/TsinghuaC3I/MedXpertQA",
+         metrics: [accuracy], scale: gpu,
+         notes: "MedXpertQA: benchmarking expert-level medical reasoning and understanding (text and multimodal subsets)."}
+      - {name: VQA-RAD, paper: "doi:10.1038/sdata.2018.251",
+         metrics: [accuracy], scale: gpu,
+         notes: "A dataset of clinically generated visual questions and answers about radiology images."}
+    datasets:
+      - {name: MedQA data, paper: "arxiv:2009.13081", url: "https://github.com/jind11/MedQA",
+         size: "about 12.7k English USMLE-style questions plus Chinese sets", license: unknown, scale: cpu,
+         notes: "Includes a textbook corpus for retrieval-augmented baselines."}
+      - {name: PubMedQA data, paper: "arxiv:1909.06146", url: "https://github.com/pubmedqa/pubmedqa",
+         size: "1k expert-labelled, 61k unlabelled, 211k artificial instances", license: MIT, scale: cpu,
+         notes: "Small labelled set makes results noisy; use the official 500-question test split."}
+      - {name: MIMIC-IV-Note, url: "https://physionet.org/content/mimic-iv-note/",
+         size: "about 330k discharge summaries and 2.3M radiology reports", license: "PhysioNet Credentialed Health Data License 1.5.0", scale: gpu,
+         notes: "Deidentified free-text clinical notes; credentialed access, and notes must not be sent to external APIs without a compliant agreement."}
+      - {name: SLAKE, paper: "arxiv:2102.09542", url: "https://www.med-vqa.com/slake/",
+         size: "642 images, about 14k question-answer pairs (English and Chinese)", license: unknown, scale: gpu,
+         notes: "SLAKE: a semantically-labeled knowledge-enhanced dataset for medical visual question answering."}
+      - {name: PathVQA, paper: "arxiv:2003.10286", size: "about 5k pathology images, 32k questions", license: unknown, scale: gpu,
+         notes: "PathVQA: 30000+ questions for medical visual question answering."}
+      - {name: MedAlign, paper: "arxiv:2308.14089", url: "https://github.com/som-shahlab/medalign",
+         size: "983 clinician instructions over 276 longitudinal EHRs", license: "data-use agreement (Redivis application)", scale: gpu,
+         notes: "MedAlign: a clinician-generated dataset for instruction following with electronic medical records; evaluation only, no training allowed."}
+    baselines:
+      - {name: BioBERT, paper: "arxiv:1901.08746", code: "https://github.com/dmis-lab/biobert", year: 2019,
+         notes: "BioBERT: a pre-trained biomedical language representation model for biomedical text mining."}
+      - {name: PubMedBERT, paper: "arxiv:2007.15779", code: "https://huggingface.co/microsoft/BiomedNLP-BiomedBERT-base-uncased-abstract-fulltext",
+         year: 2020,
+         notes: "Domain-specific language model pretraining for biomedical natural language processing (introduces the BLURB benchmark)."}
+      - {name: Clinical BERT, paper: "arxiv:1904.03323", code: "https://github.com/EmilyAlsentzer/clinicalBERT", year: 2019,
+         notes: "Publicly available clinical BERT embeddings trained on MIMIC-III notes."}
+      - {name: Med-PaLM, paper: "arxiv:2212.13138", year: 2022,
+         notes: "Large language models encode clinical knowledge; instruction-prompt-tuned Flan-PaLM with a human evaluation framework."}
+      - {name: Med-PaLM 2, paper: "arxiv:2305.09617", year: 2023,
+         notes: "Towards expert-level medical question answering with large language models (ensemble refinement prompting)."}
+      - {name: GPT-4 zero-shot, paper: "arxiv:2303.13375", year: 2023,
+         notes: "Capabilities of GPT-4 on medical challenge problems; general-purpose model without specialised prompting."}
+      - {name: Medprompt, paper: "arxiv:2311.16452", code: "https://github.com/microsoft/promptbase", year: 2023,
+         notes: "Can generalist foundation models outcompete special-purpose tuning? Case study in medicine (kNN few-shot + CoT + choice-shuffle
+           ensembling)."}
+      - {name: Meditron, paper: "arxiv:2311.16079", code: "https://github.com/epfLLM/meditron", year: 2023,
+         notes: "MEDITRON-70B: scaling medical pretraining for large language models; open-weight medical LLM."}
+      - {name: LLaVA-Med, paper: "arxiv:2306.00890", code: "https://github.com/microsoft/LLaVA-Med", year: 2023,
+         notes: "LLaVA-Med: training a large language-and-vision assistant for biomedicine in one day."}
+      - {name: MedGemma, paper: "arxiv:2507.05201", code: "https://github.com/Google-Health/medgemma", year: 2025,
+         notes: "MedGemma technical report: open medical vision-language models built on Gemma 3."}
+    metrics:
+      - {name: accuracy, higher_is_better: true, notes: "multiple-choice or exact-match accuracy"}
+      - {name: macro_f1, higher_is_better: true, notes: "macro-averaged F1 for imbalanced label sets (PubMedQA)"}
+      - {name: rubric_score, higher_is_better: true, notes: "physician-rubric or LLM-judge score against explicit criteria (HealthBench, MedHELM);
+           report judge validation"}
+      - {name: consistency, higher_is_better: true, notes: "agreement of answers under option reordering / paraphrase"}
+      - {name: calibration_error, higher_is_better: false, notes: "ECE of stated or logit-derived confidence"}
+    protocol_notes:
+      - "Multiple-choice exam accuracy is saturating and weakly related to clinical usefulness; pair it with open-ended, rubric-graded or interactive
+           evaluation."
+      - "State the exact prompt, few-shot examples, sampling settings, number of runs and model version / date; closed models change over time."
+      - "Check for training-data contamination (public exam questions) and test robustness to option shuffling and paraphrase."
+      - "LLM-as-judge needs validation against clinician ratings on a subset; report inter-rater agreement."
+      - "Never send credentialed data (MIMIC notes) to non-compliant external APIs."
+    quick_study:
+      - name: PubMedQA with small models
+        setup: >-
+          Use the 1k expert-labelled PubMedQA instances (official 500 / 500 split). Compare TF-IDF + logistic regression,
+          frozen MiniLM sentence embeddings + logistic regression and zero-shot flan-t5-small / base on CPU, with and
+          without the abstract context. Report accuracy and macro-F1 with bootstrap confidence intervals.
+        packages: [datasets, transformers, sentence-transformers, scikit-learn, torch]
+        minutes: 20
+      - name: Option-order sensitivity of a small model on medical multiple choice
+        setup: >-
+          Sample 300 MedQA or MedMCQA questions. Score each answer option with flan-t5-base on CPU under 4 random
+          permutations of the options; measure accuracy, the fraction of questions answered consistently across
+          permutations and position bias, then test a debiasing step (permutation averaging).
+        packages: [datasets, transformers, torch, numpy]
+        minutes: 20
+      - name: Retrieval versus closed-book on exam questions
+        setup: >-
+          Build a BM25 index over a small medical text corpus (e.g. 20k PubMed abstracts or the MedQA textbook
+          snippets). For 300 questions compare closed-book flan-t5-base, the same with top-3 retrieved passages, and a
+          retrieval-only lexical-overlap heuristic; measure accuracy and how often retrieval contains the answer string.
+        packages: [datasets, rank-bm25, transformers, torch]
+        minutes: 25
+
+  - id: physiological-signals
+    name: Physiological signals (ECG, EEG, sleep)
+    keywords: [ecg, eeg, arrhythmia, sleep staging, bci, motor imagery, seizure detection, biosignal foundation model, wearable]
+    simulators:
+      - {name: NeuroKit2, paper: "doi:10.3758/s13428-020-01516-y", url: "https://github.com/neuropsychology/NeuroKit", license: MIT, scale: cpu,
+         notes: "NeuroKit2: a Python toolbox for neurophysiological signal processing; includes ECG, PPG, EDA, RSP and EMG simulators."}
+      - {name: MNE-Python, paper: "doi:10.3389/fnins.2013.00267", url: "https://mne.tools", license: BSD-3-Clause, scale: cpu,
+         notes: "MEG and EEG data analysis with MNE-Python; dataset fetchers (EEGBCI, Sleep-EDF), filtering, epoching and source simulation."}
+      - {name: MOABB, paper: "arxiv:1805.06427", url: "https://github.com/NeuroTechX/moabb", license: BSD-3-Clause, scale: cpu,
+         notes: "MOABB: trustworthy algorithm benchmarking for BCIs; uniform access to dozens of open EEG datasets with evaluation protocols."}
+      - {name: Braindecode, url: "https://braindecode.org", license: BSD-3-Clause, scale: cpu,
+         notes: "PyTorch library of EEG decoding models (EEGNet, ShallowFBCSPNet, Deep4) with data loaders."}
+      - {name: WFDB Python, url: "https://github.com/MIT-LCP/wfdb-python", license: MIT, scale: cpu,
+         notes: "Reader / downloader for PhysioNet waveform records and annotations."}
+    benchmarks:
+      - {name: PTB-XL benchmark, paper: "arxiv:2004.13701", url: "https://github.com/helme/ecg_ptbxl_benchmarking",
+         metrics: [macro_auroc], scale: gpu,
+         notes: "Deep learning for ECG analysis: benchmarks and insights from PTB-XL; diagnostic, form and rhythm label sets with fixed stratified folds."}
+      - {name: PhysioNet / CinC Challenge 2017, url: "https://physionet.org/content/challenge-2017/",
+         metrics: [macro_f1], scale: cpu,
+         notes: "AF classification from a short single-lead ECG recording; 8.5k open training recordings."}
+      - {name: PhysioNet / CinC Challenge 2020, paper: "doi:10.1088/1361-6579/abc960", url: "https://physionet.org/content/challenge-2020/",
+         metrics: [challenge_score, macro_auroc], scale: gpu,
+         notes: "Classification of 12-lead ECGs: the PhysioNet/Computing in Cardiology Challenge 2020; multi-database, multi-label."}
+      - {name: MOABB benchmark, paper: "arxiv:1805.06427", url: "https://github.com/NeuroTechX/moabb",
+         metrics: [accuracy, auroc], scale: cpu,
+         notes: "Within-session, cross-session and cross-subject evaluation of BCI pipelines over many datasets."}
+      - {name: BCI Competition IV 2a, url: "https://www.bbci.de/competition/iv/",
+         metrics: [accuracy, kappa], scale: cpu,
+         notes: "Four-class motor imagery from 9 subjects (22 channels); the classic EEG decoding benchmark."}
+      - {name: Sleep-EDF sleep staging, url: "https://physionet.org/content/sleep-edfx/",
+         metrics: [accuracy, macro_f1, kappa], scale: cpu,
+         notes: "Sleep-EDF Database Expanded: whole-night polysomnography with expert hypnograms; standard for 5-class staging."}
+      - {name: "TUH abnormal / event EEG (TUAB, TUEV)", paper: "doi:10.3389/fnins.2016.00196",
+         url: "https://isip.piconepress.com/projects/nedc/html/tuh_eeg/",
+         metrics: [balanced_accuracy, auroc], scale: gpu,
+         notes: "The Temple University Hospital EEG data corpus; standard downstream tasks for EEG foundation models. Access by registration."}
+    datasets:
+      - {name: PTB-XL, paper: "doi:10.1038/s41597-020-0495-6", url: "https://physionet.org/content/ptb-xl/",
+         size: "21,799 12-lead 10-second ECGs from 18,869 patients", license: CC-BY-4.0, scale: cpu,
+         notes: "PTB-XL, a large publicly available electrocardiography dataset; open access with recommended 10-fold split."}
+      - {name: MIT-BIH Arrhythmia Database, url: "https://physionet.org/content/mitdb/",
+         size: "48 half-hour two-lead recordings with beat annotations", license: "ODC-By-1.0 (open access)", scale: cpu,
+         notes: "Classic beat-classification dataset; use the inter-patient DS1 / DS2 split, not random beats."}
+      - {name: Sleep-EDF Expanded, url: "https://physionet.org/content/sleep-edfx/", size: "197 whole-night recordings",
+         license: "ODC-By-1.0 (open access)", scale: cpu,
+         notes: "Loadable per subject through mne.datasets.sleep_physionet."}
+      - {name: EEG Motor Movement / Imagery Dataset, url: "https://physionet.org/content/eegmmidb/",
+         size: "109 subjects, 64-channel EEG, 14 runs each", license: "ODC-By-1.0 (open access)", scale: cpu,
+         notes: "Loadable per subject and run through mne.datasets.eegbci; each run is a few MB."}
+      - {name: CHB-MIT Scalp EEG, url: "https://physionet.org/content/chbmit/", size: "long-term recordings from 23 paediatric cases with seizure
+           annotations",
+         license: "ODC-By-1.0 (open access)", scale: gpu,
+         notes: "Seizure detection benchmark; evaluate per patient with event-level metrics."}
+      - {name: TUH EEG Corpus, paper: "doi:10.3389/fnins.2016.00196", url: "https://isip.piconepress.com/projects/nedc/html/tuh_eeg/",
+         size: "tens of thousands of clinical EEG sessions", license: "signed request form required", scale: cluster,
+         notes: "Largest open clinical EEG corpus; pre-training source for LaBraM, BIOT and similar models."}
+    baselines:
+      - {name: Riemannian / CSP pipelines, paper: "arxiv:1805.06427", code: "https://github.com/pyRiemann/pyRiemann", year: 2018,
+         notes: "Covariance-based classifiers (tangent space, MDM) and CSP + LDA; classical pipelines of MOABB (trustworthy algorithm benchmarking for
+           BCIs)."}
+      - {name: EEGNet, paper: "arxiv:1611.08024", code: "https://github.com/vlawhern/arl-eegmodels", year: 2016,
+         notes: "EEGNet: a compact convolutional network for EEG-based brain-computer interfaces."}
+      - {name: ShallowConvNet / Deep4, paper: "arxiv:1703.05051", code: "https://github.com/braindecode/braindecode", year: 2017,
+         notes: "Deep learning with convolutional neural networks for EEG decoding and visualization."}
+      - {name: Stanford arrhythmia CNN, paper: "doi:10.1038/s41591-018-0268-3", code: "https://github.com/awni/ecg", year: 2019,
+         notes: "Cardiologist-level arrhythmia detection and classification in ambulatory electrocardiograms using a deep neural network."}
+      - {name: xresnet1d (PTB-XL benchmark), paper: "arxiv:2004.13701", code: "https://github.com/helme/ecg_ptbxl_benchmarking", year: 2020,
+         notes: "1D ResNet / Inception baselines from the deep learning for ECG analysis benchmark on PTB-XL."}
+      - {name: InceptionTime, paper: "arxiv:1909.04939", code: "https://github.com/hfawaz/InceptionTime", year: 2019,
+         notes: "InceptionTime: finding AlexNet for time series classification; strong generic 1D CNN on ECG."}
+      - {name: U-Sleep, paper: "doi:10.1038/s41746-021-00440-5", code: "https://github.com/perslev/U-Time", year: 2021,
+         notes: "U-Sleep: resilient high-frequency sleep staging trained across many cohorts."}
+      - {name: BIOT, paper: "arxiv:2305.10351", code: "https://github.com/ycq091044/BIOT", year: 2023,
+         notes: "BIOT: cross-data biosignal learning in the wild (biosignal transformer for EEG / ECG of varying formats)."}
+      - {name: LaBraM, paper: "arxiv:2405.18765", code: "https://github.com/935963004/LaBraM", year: 2024,
+         notes: "Large brain model for learning generic representations with tremendous EEG data in BCI."}
+      - {name: ECG-FM, paper: "arxiv:2408.05178", code: "https://github.com/bowang-lab/ECG-FM", year: 2024,
+         notes: "ECG-FM: an open electrocardiogram foundation model."}
+    metrics:
+      - {name: macro_auroc, higher_is_better: true, notes: "macro-averaged AUROC over labels (PTB-XL)"}
+      - {name: macro_f1, higher_is_better: true, notes: "macro-averaged F1 over classes"}
+      - {name: accuracy, higher_is_better: true, notes: "classification accuracy (report chance level for the class count)"}
+      - {name: balanced_accuracy, higher_is_better: true, notes: "mean per-class recall; standard for imbalanced EEG tasks"}
+      - {name: auroc, higher_is_better: true, notes: "area under ROC for binary paradigms (P300, abnormal EEG)"}
+      - {name: kappa, higher_is_better: true, notes: "Cohen's kappa (sleep staging, multi-class BCI)"}
+      - {name: challenge_score, higher_is_better: true, notes: "challenge-specific weighted score that credits clinically similar misclassifications"}
+    protocol_notes:
+      - "Split by subject / patient; beat-level or epoch-level random splits leak identity and inflate results."
+      - "State the evaluation regime for EEG (within-session, cross-session, cross-subject); results differ widely between them."
+      - "Report per-subject scores and their spread, not only the pooled mean, with statistical tests across subjects."
+      - "Compare deep models with classical pipelines (Riemannian geometry, CSP + LDA, hand-crafted features + trees)."
+      - "Foundation-model claims need linear-probe and fine-tune results and a from-scratch supervised baseline of similar size."
+    quick_study:
+      - name: Inter-patient versus random split on MIT-BIH beats
+        setup: >-
+          Download 20 MIT-BIH records with wfdb, segment beats around annotated R peaks and map to AAMI classes. Compare a
+          random forest on RR-interval + morphology features with a small 1D CNN under a random beat split and the
+          inter-patient DS1 / DS2 split; report macro-F1 and per-class sensitivity to show the leakage gap.
+        packages: [wfdb, numpy, scipy, scikit-learn, torch]
+        minutes: 15
+      - name: Motor imagery decoding on a few EEGBCI subjects
+        setup: >-
+          Fetch left / right hand imagery runs for 10 subjects with mne.datasets.eegbci (a few MB per run). Compare CSP +
+          LDA, tangent-space logistic regression (pyriemann) and EEGNet (braindecode or a 40-line PyTorch version)
+          within-subject (5-fold) and leave-one-subject-out; report accuracy per subject.
+        packages: [mne, pyriemann, numpy, scikit-learn, torch]
+        minutes: 15
+      - name: Arrhythmia detection on simulated ECG
+        setup: >-
+          Simulate 3000 10-second single-lead ECGs with NeuroKit2 at varying heart rate and noise, injecting irregular
+          RR sequences (AF-like) and ectopic beats into half. Compare heart-rate-variability features + gradient boosting
+          with a 1D CNN on raw signal as noise and sampling rate degrade; report AUROC versus signal-to-noise ratio.
+        packages: [neurokit2, numpy, scipy, scikit-learn, torch]
+        minutes: 10
+      - name: Sleep staging on a Sleep-EDF subset
+        setup: >-
+          Load 6 subjects from mne.datasets.sleep_physionet (one EEG channel, 30-second epochs). Compare band-power
+          features + random forest with a small 1D CNN, evaluated leave-one-subject-out; report accuracy, macro-F1 and
+          Cohen's kappa, and the confusion of N1 with wake / REM.
+        packages: [mne, numpy, scipy, scikit-learn, torch]
+        minutes: 20

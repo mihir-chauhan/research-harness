@@ -1,0 +1,387 @@
+field: generative-models
+title: Generative models
+summary: >
+  Generative modelling research builds models that sample images, audio and other signals: diffusion and flow
+  matching, autoregressive models over learned tokens, and audio/speech generation, together with the metrics used
+  to judge them. Results are reported as distribution-level scores (FID and relatives) on fixed reference sets,
+  prompt-following benchmarks and human preference studies, at a stated sampling cost.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: CVPR, full: IEEE/CVF Conference on Computer Vision and Pattern Recognition, template: cvpr}
+  - {name: ICCV, full: IEEE/CVF International Conference on Computer Vision, template: cvpr}
+  - {name: ICASSP, full: "IEEE International Conference on Acoustics, Speech and Signal Processing", template: preprint}
+  - {name: Interspeech, full: Annual Conference of the International Speech Communication Association, template: preprint}
+keywords: [generative model, diffusion, flow matching, score-based, text-to-image, autoregressive image generation,
+           tokenizer, vq-vae, text-to-speech, audio generation, neural codec, fid, sampling]
+subfields:
+  - id: diffusion-flow
+    name: Diffusion and flow matching for images
+    keywords: [diffusion, flow matching, rectified flow, score matching, classifier-free guidance, latent diffusion,
+               text-to-image, sampler, distillation, consistency model]
+    benchmarks:
+      - {name: ImageNet 256x256 class-conditional, paper: "arxiv:2105.05233", url: "https://github.com/openai/guided-diffusion",
+         metrics: [fid, inception_score, precision, recall], scale: cluster,
+         notes: "Protocol and reference batches from 'Diffusion Models Beat GANs on Image Synthesis'; FID-50k with and without guidance."}
+      - {name: ImageNet 512x512 class-conditional, paper: "arxiv:2312.02696", url: "https://github.com/NVlabs/edm2",
+         metrics: [fid], scale: cluster,
+         notes: "Analyzing and improving the training dynamics of diffusion models (EDM2); also reports FD-DINOv2."}
+      - {name: CIFAR-10 generation, paper: "arxiv:2206.00364", url: "https://github.com/NVlabs/edm",
+         metrics: [fid, nfe], scale: gpu,
+         notes: "Elucidating the design space of diffusion-based generative models; unconditional/conditional FID against sampling steps."}
+      - {name: FFHQ, paper: "arxiv:1812.04948", url: "https://github.com/NVlabs/ffhq-dataset",
+         metrics: [fid], scale: gpu, notes: "Faces introduced with the style-based generator architecture (StyleGAN); 64x64 to 1024x1024."}
+      - {name: MS-COCO zero-shot FID-30k, paper: "arxiv:1405.0312", url: "https://cocodataset.org",
+         metrics: [fid, clip_score], scale: gpu,
+         notes: "Text-to-image on 30k Microsoft COCO captions; legacy metric, weakly related to perceived quality for modern models."}
+      - {name: GenEval, paper: "arxiv:2310.11513", url: "https://github.com/djghosh13/geneval",
+         metrics: [geneval_score], scale: gpu,
+         notes: "An object-focused framework for evaluating text-to-image alignment (counting, colours, position, attributes)."}
+      - {name: T2I-CompBench, paper: "arxiv:2307.06350", url: "https://github.com/Karine-Huang/T2I-CompBench",
+         metrics: [compbench_score], scale: gpu,
+         notes: "A comprehensive benchmark for compositional text-to-image generation (extended as T2I-CompBench++)."}
+      - {name: DPG-Bench, paper: "arxiv:2403.05135", url: "https://github.com/TencentQQGYLab/ELLA",
+         metrics: [dpg_score], scale: gpu,
+         notes: "Dense prompt graph benchmark released with ELLA (equip diffusion models with LLM for enhanced semantic alignment)."}
+    datasets:
+      - {name: ImageNet-1k, paper: "arxiv:1409.0575", url: "https://www.image-net.org",
+         size: "1.28M training images, 1,000 classes", license: unknown, scale: cluster,
+         notes: "ImageNet Large Scale Visual Recognition Challenge data; class-conditional generation at 256 and 512 pixels."}
+      - {name: CIFAR-10, url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         size: "60k 32x32 images, 10 classes", license: unknown, scale: gpu, notes: "Small-scale generation benchmark; FID against the 50k training set."}
+      - {name: FFHQ, paper: "arxiv:1812.04948", url: "https://github.com/NVlabs/ffhq-dataset",
+         size: "70k face images at 1024x1024", license: "custom (see repository)", scale: gpu,
+         notes: "Flickr-Faces-HQ, released with the style-based generator architecture for GANs."}
+      - {name: CelebA-HQ, paper: "arxiv:1710.10196", url: "https://github.com/tkarras/progressive_growing_of_gans",
+         size: "30k face images at 1024x1024", license: unknown, scale: gpu,
+         notes: "Created for 'Progressive Growing of GANs for Improved Quality, Stability, and Variation'."}
+      - {name: LSUN, paper: "arxiv:1506.03365", url: "https://github.com/fyu/lsun",
+         size: "millions of images across 10 scene and 20 object categories", license: unknown, scale: cluster,
+         notes: "Large-scale image dataset built with humans in the loop; Bedroom, Church and Cat are the usual subsets."}
+      - {name: LAION-5B, paper: "arxiv:2210.08402", url: "https://laion.ai/blog/laion-5b/",
+         size: "5.85B image-text pairs (URLs)", license: unknown, scale: cluster,
+         notes: "Open large-scale dataset behind open text-to-image models; check the current Re-LAION release."}
+    baselines:
+      - {name: DDPM, paper: "arxiv:2006.11239", code: "https://github.com/hojonathanho/diffusion", year: 2020,
+         notes: "Denoising diffusion probabilistic models."}
+      - {name: ADM (guided diffusion), paper: "arxiv:2105.05233", code: "https://github.com/openai/guided-diffusion", year: 2021,
+         notes: "Diffusion models beat GANs on image synthesis; classifier guidance and the standard evaluation suite."}
+      - {name: Classifier-free guidance, paper: "arxiv:2207.12598", year: 2022,
+         notes: "Classifier-free diffusion guidance; every conditional result must state the guidance scale."}
+      - {name: Latent Diffusion (Stable Diffusion), paper: "arxiv:2112.10752", code: "https://github.com/CompVis/latent-diffusion",
+         year: 2021, notes: "High-resolution image synthesis with latent diffusion models."}
+      - {name: EDM, paper: "arxiv:2206.00364", code: "https://github.com/NVlabs/edm", year: 2022,
+         notes: "Elucidating the design space of diffusion-based generative models (preconditioning, Heun sampler)."}
+      - {name: DiT, paper: "arxiv:2212.09748", code: "https://github.com/facebookresearch/DiT", year: 2022,
+         notes: "Scalable diffusion models with transformers; the standard latent-transformer backbone."}
+      - {name: Flow Matching, paper: "arxiv:2210.02747", code: "https://github.com/facebookresearch/flow_matching", year: 2022,
+         notes: "Flow matching for generative modeling; simulation-free training of continuous normalising flows."}
+      - {name: SiT, paper: "arxiv:2401.08740", code: "https://github.com/willisma/SiT", year: 2024,
+         notes: "Exploring flow and diffusion-based generative models with scalable interpolant transformers."}
+      - {name: Consistency Models, paper: "arxiv:2303.01469", code: "https://github.com/openai/consistency_models", year: 2023,
+         notes: "One- and few-step generation by enforcing consistency along the probability-flow ODE."}
+      - {name: REPA, paper: "arxiv:2410.06940", code: "https://github.com/sihyun-yu/REPA", year: 2024,
+         notes: "Representation alignment for generation: training diffusion transformers is easier than you think."}
+    metrics:
+      - {name: fid, higher_is_better: false, notes: "Frechet Inception Distance on 50k samples against the standard reference statistics"}
+      - {name: inception_score, higher_is_better: true, notes: "Inception Score; reported for class-conditional ImageNet"}
+      - {name: precision, higher_is_better: true, notes: "improved precision (fidelity) in Inception feature space"}
+      - {name: recall, higher_is_better: true, notes: "improved recall (coverage/diversity) in Inception feature space"}
+      - {name: nfe, higher_is_better: false, notes: "number of network function evaluations per sample"}
+      - {name: clip_score, higher_is_better: true, notes: "CLIP image-text similarity for prompt alignment"}
+      - {name: geneval_score, higher_is_better: true, notes: "share of prompts whose objects, counts, colours and relations are detected as correct"}
+      - {name: compbench_score, higher_is_better: true, notes: "T2I-CompBench category scores (attribute binding, relations, numeracy)"}
+      - {name: dpg_score, higher_is_better: true, notes: "DPG-Bench score from question answering over dense prompts"}
+    protocol_notes:
+      - "FID needs 50k samples, the standard reference batch and the same Inception weights/resizing; say which code was used."
+      - "Report guidance scale, sampler, number of function evaluations, model size and training iterations/epochs with every FID."
+      - "Give results with and without guidance, and compare at matched compute (GFLOPs, parameters, epochs)."
+      - "Text-to-image claims need prompt-following benchmarks (GenEval, DPG-Bench) and ideally human preference, not only COCO FID."
+    quick_study:
+      - {name: "Diffusion versus flow matching versus rectified flow on 2D densities",
+         setup: "torch MLPs on 8-Gaussians, two-moons and checkerboard (scikit-learn / numpy samplers); train DDPM (epsilon
+           prediction), conditional flow matching and one reflow step for 5k iterations; sample with 1-128 Euler/Heun steps;
+           measure sliced Wasserstein distance and MMD against 10k reference points.",
+         packages: [torch, numpy, scikit-learn, scipy], minutes: 5}
+      - {name: "Guidance scale: fidelity against diversity",
+         setup: "class-conditional diffusion MLP on a labelled 2D mixture and on scikit-learn digits (8x8) with label dropout;
+           sweep classifier-free guidance scale 0-8; measure k-NN precision and recall, class accuracy of a held-out
+           classifier and Frechet distance in its feature space.",
+         packages: [torch, numpy, scikit-learn], minutes: 10}
+      - {name: "Noise schedule and prediction target on small images",
+         setup: "tiny U-Net diffusion on 14x14 downsampled MNIST (10k images) for 3k steps on CPU; compare linear and cosine
+           schedules with epsilon, x0 and v prediction; draw 2k samples with 50 DDIM steps; measure Frechet distance in the
+           features of a small MNIST classifier, 2 seeds.",
+         packages: [torch, torchvision, numpy, scipy], minutes: 25}
+  - id: autoregressive-tokenizers
+    name: Autoregressive and tokenizer-based generation
+    keywords: [autoregressive, visual tokenizer, vq-vae, vqgan, masked generative model, next-scale prediction,
+               codebook, discrete tokens, unified multimodal model]
+    benchmarks:
+      - {name: ImageNet 256x256 generation (gFID), paper: "arxiv:2105.05233", url: "https://github.com/openai/guided-diffusion",
+         metrics: [fid, inception_score, precision, recall], scale: cluster,
+         notes: "Same suite as diffusion models (reference batches from 'Diffusion Models Beat GANs'); main table of VAR, LlamaGen, MAR."}
+      - {name: ImageNet reconstruction (rFID), paper: "arxiv:2012.09841", url: "https://github.com/CompVis/taming-transformers",
+         metrics: [rfid, codebook_usage], scale: gpu,
+         notes: "Tokenizer reconstruction on the 50k validation images, as established by taming transformers (VQGAN)."}
+      - {name: UCF-101 class-conditional video generation, paper: "arxiv:1212.0402", url: "https://www.crcv.ucf.edu/data/UCF101.php",
+         metrics: [fvd], scale: cluster, notes: "UCF101 action clips; standard FVD benchmark for video tokenizers such as MAGVIT-v2."}
+      - {name: GenEval for autoregressive text-to-image, paper: "arxiv:2310.11513", url: "https://github.com/djghosh13/geneval",
+         metrics: [geneval_score], scale: gpu, notes: "Object-focused text-to-image alignment; reported by unified AR models."}
+    datasets:
+      - {name: ImageNet-1k, paper: "arxiv:1409.0575", url: "https://www.image-net.org",
+         size: "1.28M training images, 1,000 classes", license: unknown, scale: cluster,
+         notes: "ImageNet challenge data; trains both tokenizers and class-conditional generators."}
+      - {name: Open Images, paper: "arxiv:1811.00982", url: "https://storage.googleapis.com/openimages/web/index.html",
+         size: "about 9M images", license: unknown, scale: cluster,
+         notes: "The Open Images Dataset; used to train general-purpose tokenizers and autoencoders."}
+      - {name: UCF101, paper: "arxiv:1212.0402", url: "https://www.crcv.ucf.edu/data/UCF101.php",
+         size: "13,320 clips, 101 classes", license: unknown, scale: gpu, notes: "Human action clips for video tokenizer and generation evaluation."}
+      - {name: MS-COCO, paper: "arxiv:1405.0312", url: "https://cocodataset.org",
+         size: "330k images with captions", license: "CC-BY-4.0 (annotations); Flickr terms of use (images)", scale: gpu,
+         notes: "Microsoft COCO; tokenizer reconstruction and text-to-image evaluation."}
+    baselines:
+      - {name: VQ-VAE, paper: "arxiv:1711.00937", code: "https://github.com/google-deepmind/sonnet", year: 2017,
+         notes: "Neural discrete representation learning (vector-quantised autoencoder; reference code in Sonnet)."}
+      - {name: VQGAN, paper: "arxiv:2012.09841", code: "https://github.com/CompVis/taming-transformers", year: 2020,
+         notes: "Taming transformers for high-resolution image synthesis (perceptual + adversarial tokenizer, AR transformer)."}
+      - {name: MaskGIT, paper: "arxiv:2202.04200", code: "https://github.com/google-research/maskgit", year: 2022,
+         notes: "Masked generative image transformer with parallel iterative decoding."}
+      - {name: FSQ, paper: "arxiv:2309.15505", code: "https://github.com/lucidrains/vector-quantize-pytorch", year: 2023,
+         notes: "Finite scalar quantization: VQ-VAE made simple (no codebook collapse); vector-quantize-pytorch implements VQ variants."}
+      - {name: MAGVIT-v2, paper: "arxiv:2310.05737", year: 2023,
+         notes: "Language model beats diffusion: tokenizer is key to visual generation (lookup-free quantisation)."}
+      - {name: TiTok, paper: "arxiv:2406.07550", code: "https://github.com/bytedance/1d-tokenizer", year: 2024,
+         notes: "An image is worth 32 tokens for reconstruction and generation (1D tokenizer)."}
+      - {name: LlamaGen, paper: "arxiv:2406.06525", code: "https://github.com/FoundationVision/LlamaGen", year: 2024,
+         notes: "Autoregressive model beats diffusion: Llama for scalable image generation."}
+      - {name: VAR, paper: "arxiv:2404.02905", code: "https://github.com/FoundationVision/VAR", year: 2024,
+         notes: "Visual autoregressive modeling: scalable image generation via next-scale prediction."}
+      - {name: MAR, paper: "arxiv:2406.11838", code: "https://github.com/LTH14/mar", year: 2024,
+         notes: "Autoregressive image generation without vector quantization (per-token diffusion loss)."}
+      - {name: Chameleon, paper: "arxiv:2405.09818", code: "https://github.com/facebookresearch/chameleon", year: 2024,
+         notes: "Mixed-modal early-fusion foundation models; unified text and image tokens."}
+    metrics:
+      - {name: fid, higher_is_better: false, notes: "generation FID (gFID) with 50k samples against the ADM reference batch"}
+      - {name: rfid, higher_is_better: false, notes: "reconstruction FID of the tokenizer on the ImageNet validation set"}
+      - {name: inception_score, higher_is_better: true, notes: "Inception Score for class-conditional samples"}
+      - {name: precision, higher_is_better: true, notes: "fidelity of samples in feature space"}
+      - {name: recall, higher_is_better: true, notes: "diversity of samples in feature space"}
+      - {name: codebook_usage, higher_is_better: true, notes: "fraction of codes used (and code perplexity) over the evaluation set"}
+      - {name: fvd, higher_is_better: false, notes: "Frechet Video Distance for video generation"}
+      - {name: geneval_score, higher_is_better: true, notes: "prompt-alignment score for text-to-image"}
+    protocol_notes:
+      - "Report tokenizer and generator separately: rFID, codebook size, tokens per image, then gFID with and without guidance."
+      - "State sampling settings (temperature, top-k/top-p, guidance schedule, number of steps) and model size and training epochs."
+      - "Compare tokenizers at equal compression ratio and resolution; reconstruction and generation quality often trade off."
+    quick_study:
+      - {name: "Codebook collapse: VQ versus EMA with restarts versus FSQ",
+         setup: "small convolutional autoencoder on MNIST or a 10k CIFAR-10 subset with a 4x downsampled latent; compare plain
+           VQ with straight-through gradients, EMA codebooks with dead-code restarts and finite scalar quantisation at
+           matched codebook sizes 64-4,096; measure reconstruction MSE, code usage and code perplexity, 3 seeds.",
+         packages: [torch, torchvision, vector-quantize-pytorch, numpy], minutes: 15}
+      - {name: "Raster autoregression versus masked parallel decoding on MNIST tokens",
+         setup: "tokenise MNIST into 7x7 codes with the VQ model above; train a 2-layer GPT with raster order and a MaskGIT-style
+           masked transformer; sample 2k digits with 49 sequential steps versus 4-12 parallel steps; measure token NLL,
+           classifier accuracy on class-conditional samples and Frechet distance in classifier features.",
+         packages: [torch, torchvision, numpy, scipy], minutes: 25}
+      - {name: "Tokens per image against reconstruction quality",
+         setup: "same autoencoder with downsampling factors 2, 4 and 7 and codebook sizes 16-1,024 on MNIST / Fashion-MNIST;
+           measure bits per image against PSNR and against the accuracy of a classifier applied to reconstructions.",
+         packages: [torch, torchvision, numpy], minutes: 15}
+  - id: audio-speech
+    name: Audio and speech generation
+    keywords: [text-to-speech, tts, zero-shot voice cloning, neural codec, vocoder, text-to-audio, music generation,
+               speech synthesis, codec language model]
+    benchmarks:
+      - {name: LibriSpeech test-clean zero-shot TTS, paper: "arxiv:2301.02111", url: "https://www.openslr.org/12",
+         metrics: [wer, speaker_similarity, utmos], scale: gpu,
+         notes: "Continuation and cross-utterance protocol from the VALL-E paper (neural codec language models are zero-shot TTS)."}
+      - {name: Seed-TTS eval, paper: "arxiv:2406.02430", url: "https://github.com/BytedanceSpeech/seed-tts-eval",
+         metrics: [wer, speaker_similarity], scale: gpu,
+         notes: "English/Chinese test sets and scripts released with Seed-TTS (high-quality versatile speech generation models)."}
+      - {name: LJSpeech single-speaker TTS and vocoding, url: "https://keithito.com/LJ-Speech-Dataset/",
+         metrics: [mos, wer], scale: gpu, notes: "Classic single-speaker benchmark for acoustic models and vocoders."}
+      - {name: AudioCaps text-to-audio, paper: "doi:10.18653/v1/N19-1011", url: "https://audiocaps.github.io",
+         metrics: [fad, clap_score], scale: gpu,
+         notes: "AudioCaps test captions; FAD, KL and CLAP score as in AudioLDM-style evaluations."}
+      - {name: MusicCaps text-to-music, paper: "arxiv:2301.11325", url: "https://huggingface.co/datasets/google/MusicCaps",
+         metrics: [fad, clap_score], scale: gpu, notes: "Evaluation set released with MusicLM (generating music from text)."}
+      - {name: Codec-SUPERB, paper: "arxiv:2402.13071", url: "https://github.com/voidful/Codec-SUPERB",
+         metrics: [codec_quality, wer], scale: gpu,
+         notes: "An in-depth analysis of sound codec models: signal-level and downstream-task evaluation of neural codecs."}
+    datasets:
+      - {name: LibriSpeech, paper: "doi:10.1109/ICASSP.2015.7178964", url: "https://www.openslr.org/12",
+         size: "about 1,000 hours of read English speech", license: CC-BY-4.0, scale: gpu,
+         notes: "ASR corpus based on public domain audio books; test-clean is the standard TTS evaluation set."}
+      - {name: LibriTTS, paper: "arxiv:1904.02882", url: "https://www.openslr.org/60",
+         size: "585 hours, 24 kHz", license: CC-BY-4.0, scale: gpu, notes: "A corpus derived from LibriSpeech for text-to-speech."}
+      - {name: LJSpeech, url: "https://keithito.com/LJ-Speech-Dataset/",
+         size: "13,100 clips, about 24 hours, one speaker", license: "public domain", scale: gpu, notes: "Single-speaker read speech."}
+      - {name: VCTK, url: "https://datashare.ed.ac.uk/handle/10283/3443",
+         size: "110 English speakers", license: unknown, scale: gpu, notes: "CSTR multi-speaker corpus for voice cloning toolkits."}
+      - {name: Libri-Light, paper: "arxiv:1912.07875", url: "https://github.com/facebookresearch/libri-light",
+         size: "60k hours of unlabelled speech", license: "MIT (repository)", scale: cluster,
+         notes: "A benchmark for ASR with limited or no supervision; pre-training data for codec language models."}
+      - {name: Emilia, paper: "arxiv:2407.05361", url: "https://huggingface.co/datasets/amphion/Emilia-Dataset",
+         size: "101k hours, six languages", license: CC-BY-4.0, scale: cluster,
+         notes: "Extensive, multilingual and diverse in-the-wild speech dataset for large-scale speech generation."}
+      - {name: AudioSet, paper: "doi:10.1109/ICASSP.2017.7952261", url: "https://research.google.com/audioset/",
+         size: "about 2M 10-second clips, ontology of 632 classes", license: unknown, scale: cluster,
+         notes: "Ontology and human-labeled dataset for audio events; text-to-audio pre-training and FAD reference."}
+      - {name: MusicCaps, paper: "arxiv:2301.11325", url: "https://huggingface.co/datasets/google/MusicCaps",
+         size: "5.5k captioned 10-second music clips", license: CC-BY-SA-4.0, scale: gpu, notes: "Expert captions for music generation evaluation (MusicLM)."}
+      - {name: Speech Commands, paper: "arxiv:1804.03209", url: "https://huggingface.co/datasets/google/speech_commands",
+         size: "105k one-second utterances of 35 words (v2)", license: CC-BY-4.0, scale: cpu,
+         notes: "A dataset for limited-vocabulary speech recognition; its digit subset (SC09) is a small audio generation benchmark."}
+    baselines:
+      - {name: Tacotron 2, paper: "arxiv:1712.05884", code: "https://github.com/NVIDIA/tacotron2", year: 2017,
+         notes: "Natural TTS synthesis by conditioning WaveNet on mel spectrogram predictions."}
+      - {name: VITS, paper: "arxiv:2106.06103", code: "https://github.com/jaywalnut310/vits", year: 2021,
+         notes: "Conditional variational autoencoder with adversarial learning for end-to-end text-to-speech."}
+      - {name: HiFi-GAN, paper: "arxiv:2010.05646", code: "https://github.com/jik876/hifi-gan", year: 2020,
+         notes: "Generative adversarial networks for efficient and high fidelity speech synthesis (vocoder)."}
+      - {name: VALL-E, paper: "arxiv:2301.02111", url: "https://www.microsoft.com/en-us/research/project/vall-e-x/", year: 2023,
+         notes: "Neural codec language models are zero-shot text to speech synthesizers; no official code."}
+      - {name: F5-TTS, paper: "arxiv:2410.06885", code: "https://github.com/SWivid/F5-TTS", year: 2024,
+         notes: "A fairytaler that fakes fluent and faithful speech with flow matching; open non-autoregressive baseline."}
+      - {name: CosyVoice, paper: "arxiv:2407.05407", code: "https://github.com/QwenAudio/CosyVoice", year: 2024,
+         notes: "Scalable multilingual zero-shot text-to-speech synthesizer based on supervised semantic tokens."}
+      - {name: EnCodec, paper: "arxiv:2210.13438", code: "https://github.com/facebookresearch/encodec", year: 2022,
+         notes: "High fidelity neural audio compression with residual vector quantisation."}
+      - {name: Descript Audio Codec, paper: "arxiv:2306.06546", code: "https://github.com/descriptinc/descript-audio-codec", year: 2023,
+         notes: "High-fidelity audio compression with improved RVQGAN."}
+      - {name: AudioLDM, paper: "arxiv:2301.12503", code: "https://github.com/haoheliu/AudioLDM", year: 2023,
+         notes: "Text-to-audio generation with latent diffusion models."}
+      - {name: MusicGen, paper: "arxiv:2306.05284", code: "https://github.com/facebookresearch/audiocraft", year: 2023,
+         notes: "Simple and controllable music generation (single-stage codec language model in AudioCraft)."}
+    metrics:
+      - {name: mos, higher_is_better: true, notes: "mean opinion score from listeners (naturalness; SMOS/CMOS for similarity and comparison)"}
+      - {name: wer, higher_is_better: false, notes: "word error rate of an ASR model (e.g. Whisper) on the generated speech"}
+      - {name: speaker_similarity, higher_is_better: true, notes: "cosine similarity of speaker-verification embeddings to the prompt (SIM-o / SIM-r)"}
+      - {name: utmos, higher_is_better: true, notes: "predicted MOS from a learned quality model (UTMOS)"}
+      - {name: fad, higher_is_better: false, notes: "Frechet Audio Distance in an audio embedding space (state the embedding model)"}
+      - {name: clap_score, higher_is_better: true, notes: "CLAP audio-text similarity for prompt adherence"}
+      - {name: codec_quality, higher_is_better: true, notes: "signal-level reconstruction metrics (PESQ, STOI, mel distance) at a stated bitrate"}
+    protocol_notes:
+      - "Zero-shot TTS: state prompt length, the ASR model used for WER and the speaker-verification model used for similarity."
+      - "Subjective tests need the number of listeners, items, the rating protocol and confidence intervals."
+      - "Codecs must be compared at matched bitrate and sample rate; report tokens per second and codebooks."
+      - "FAD depends on the embedding model and the reference set; name both and use enough samples."
+    quick_study:
+      - {name: "Codec bitrate against intelligibility and signal quality",
+         setup: "encode and decode the 73 utterances of the hf-internal-testing/librispeech_asr_dummy set with the encodec
+           package (24 kHz model) at 1.5, 3, 6, 12 and 24 kbps on CPU; transcribe with whisper-tiny; measure WER, mel-
+           spectrogram distance and SI-SNR against the original audio.",
+         packages: [encodec, transformers, torch, torchaudio, datasets, jiwer], minutes: 15}
+      - {name: "Residual vector quantisation depth on spoken digits",
+         setup: "Free Spoken Digit Dataset (about 3,000 short 8 kHz recordings); small 1D convolutional autoencoder with residual
+           VQ of 1-8 codebooks of size 64-1,024; measure mel-spectrogram reconstruction error and digit accuracy of a
+           small classifier on reconstructions.",
+         packages: [torch, torchaudio, vector-quantize-pytorch, numpy], minutes: 20}
+      - {name: "Sample-size bias of Frechet Audio Distance",
+         setup: "embed spoken-digit clips with MFCC statistics (or a small pretrained audio encoder); compute the Frechet distance
+           between two disjoint halves of real data and between real and degraded copies (noise, low-pass) using 50-1,500
+           clips; measure the bias and variance of the estimate against sample size.",
+         packages: [torchaudio, numpy, scipy], minutes: 5}
+  - id: evaluation-metrics
+    name: Evaluation metrics for generative models
+    keywords: [fid, inception score, precision and recall, kid, human preference, clip score, metric validity,
+               memorisation, sample quality, diversity, compositional evaluation]
+    benchmarks:
+      - {name: ADM evaluation suite, paper: "arxiv:2105.05233", url: "https://github.com/openai/guided-diffusion/tree/main/evaluations",
+         metrics: [fid, inception_score, precision, recall], scale: gpu,
+         notes: "Reference batches and TensorFlow evaluator from 'Diffusion Models Beat GANs'; the de facto ImageNet protocol."}
+      - {name: clean-fid, paper: "arxiv:2104.11222", url: "https://github.com/GaParmar/clean-fid",
+         metrics: [fid, kid], scale: gpu,
+         notes: "On aliased resizing and surprising subtleties in GAN evaluation; fixes resizing and quantisation inconsistencies."}
+      - {name: DGM-Eval, paper: "arxiv:2306.04675", url: "https://github.com/layer6ai-labs/dgm-eval",
+         metrics: [fd_dinov2, human_agreement], scale: gpu,
+         notes: "Exposing flaws of generative model evaluation metrics and their unfair treatment of diffusion models; human study."}
+      - {name: GenEval, paper: "arxiv:2310.11513", url: "https://github.com/djghosh13/geneval",
+         metrics: [alignment_score], scale: gpu, notes: "Object-focused framework for evaluating text-to-image alignment with detectors."}
+      - {name: T2I-CompBench, paper: "arxiv:2307.06350", url: "https://github.com/Karine-Huang/T2I-CompBench",
+         metrics: [alignment_score], scale: gpu, notes: "Comprehensive benchmark for compositional text-to-image generation (T2I-CompBench++)."}
+      - {name: HPS v2, paper: "arxiv:2306.09341", url: "https://github.com/tgxs002/HPSv2",
+         metrics: [preference_score], scale: gpu,
+         notes: "Human Preference Score v2: a solid benchmark for evaluating human preferences of text-to-image synthesis."}
+      - {name: GenAI-Bench, paper: "arxiv:2406.13743", url: "https://github.com/linzhiqiu/t2v_metrics",
+         metrics: [alignment_score, human_agreement], scale: gpu,
+         notes: "Evaluating and improving compositional text-to-visual generation with human ratings; pairs with VQAScore."}
+      - {name: VBench, paper: "arxiv:2311.17982", url: "https://github.com/Vchitect/VBench",
+         metrics: [vbench_score], scale: gpu, notes: "Comprehensive benchmark suite for video generative models (16 dimensions)."}
+    datasets:
+      - {name: ADM ImageNet reference batches, paper: "arxiv:2105.05233",
+         url: "https://github.com/openai/guided-diffusion/tree/main/evaluations",
+         size: "reference statistics for ImageNet 64-512 and LSUN", license: unknown, scale: cpu,
+         notes: "Pre-computed batches used by nearly all ImageNet FID numbers (diffusion models beat GANs)."}
+      - {name: Pick-a-Pic, paper: "arxiv:2305.01569", url: "https://github.com/yuvalkirstain/PickScore",
+         size: "500k+ preference examples", license: unknown, scale: gpu,
+         notes: "An open dataset of user preferences for text-to-image generation; trains PickScore."}
+      - {name: HPD v2, paper: "arxiv:2306.09341", url: "https://github.com/tgxs002/HPSv2",
+         size: "798k human preference choices", license: unknown, scale: gpu, notes: "Human Preference Dataset v2 behind HPS v2."}
+      - {name: ImageRewardDB, paper: "arxiv:2304.05977", url: "https://github.com/zai-org/ImageReward",
+         size: "137k expert comparisons", license: unknown, scale: gpu,
+         notes: "ImageReward: learning and evaluating human preferences for text-to-image generation."}
+      - {name: PartiPrompts, paper: "arxiv:2206.10789", url: "https://github.com/google-research/parti",
+         size: "1,600+ prompts", license: Apache-2.0, scale: cpu,
+         notes: "Prompt set from 'Scaling Autoregressive Models for Content-Rich Text-to-Image Generation' (Parti)."}
+      - {name: DrawBench, paper: "arxiv:2205.11487", url: "https://imagen.research.google",
+         size: "200 prompts", license: unknown, scale: cpu,
+         notes: "Prompt set from Imagen (photorealistic text-to-image diffusion models with deep language understanding)."}
+    baselines:
+      - {name: FID, paper: "arxiv:1706.08500", code: "https://github.com/mseitzer/pytorch-fid", year: 2017,
+         notes: "GANs trained by a two time-scale update rule converge to a local Nash equilibrium (introduces Frechet Inception Distance)."}
+      - {name: Inception Score, paper: "arxiv:1606.03498", code: "https://github.com/openai/improved-gan", year: 2016,
+         notes: "Improved techniques for training GANs."}
+      - {name: KID, paper: "arxiv:1801.01401", code: "https://github.com/toshas/torch-fidelity", year: 2018,
+         notes: "Demystifying MMD GANs: unbiased kernel inception distance; torch-fidelity computes IS/FID/KID consistently."}
+      - {name: Improved precision and recall, paper: "arxiv:1904.06991",
+         code: "https://github.com/kynkaat/improved-precision-and-recall-metric", year: 2019,
+         notes: "Improved precision and recall metric for assessing generative models (k-NN manifolds)."}
+      - {name: Density and coverage, paper: "arxiv:2002.09797", code: "https://github.com/clovaai/generative-evaluation-prdc", year: 2020,
+         notes: "Reliable fidelity and diversity metrics for generative models; robust to outliers."}
+      - {name: CLIPScore, paper: "arxiv:2104.08718", code: "https://github.com/jmhessel/clipscore", year: 2021,
+         notes: "A reference-free evaluation metric for image captioning, reused for text-image alignment."}
+      - {name: CMMD, paper: "arxiv:2401.09603", code: "https://github.com/google-research/google-research/tree/master/cmmd", year: 2024,
+         notes: "Rethinking FID: towards a better evaluation metric for image generation (CLIP embeddings + MMD)."}
+      - {name: FD-DINOv2, paper: "arxiv:2306.04675", code: "https://github.com/layer6ai-labs/dgm-eval", year: 2023,
+         notes: "Frechet distance in DINOv2 feature space, proposed in 'Exposing flaws of generative model evaluation metrics'."}
+      - {name: FVD, paper: "arxiv:1812.01717", year: 2018,
+         code: "https://github.com/google-research/google-research/tree/master/frechet_video_distance",
+         notes: "Towards accurate generative models of video: a new metric and challenges (Frechet Video Distance)."}
+      - {name: VQAScore, paper: "arxiv:2404.01291", code: "https://github.com/linzhiqiu/t2v_metrics", year: 2024,
+         notes: "Evaluating text-to-visual generation with image-to-text generation; alignment via VQA answer likelihood."}
+    metrics:
+      - {name: fid, higher_is_better: false, notes: "Frechet distance between Gaussian fits of Inception features"}
+      - {name: kid, higher_is_better: false, notes: "unbiased MMD estimate with a polynomial kernel on Inception features"}
+      - {name: inception_score, higher_is_better: true, notes: "exp of mean KL between conditional and marginal label distributions"}
+      - {name: precision, higher_is_better: true, notes: "share of generated samples inside the real-data manifold"}
+      - {name: recall, higher_is_better: true, notes: "share of real samples inside the generated-data manifold"}
+      - {name: fd_dinov2, higher_is_better: false, notes: "Frechet distance in DINOv2 feature space"}
+      - {name: alignment_score, higher_is_better: true, notes: "text-image alignment from detectors, VQA models or CLIP"}
+      - {name: preference_score, higher_is_better: true, notes: "learned predictor of human preference (HPS v2, PickScore, ImageReward)"}
+      - {name: vbench_score, higher_is_better: true, notes: "aggregate of VBench video quality and consistency dimensions"}
+      - {name: human_agreement, higher_is_better: true, notes: "correlation or pairwise accuracy of a metric against human judgements"}
+    protocol_notes:
+      - "A new metric must be validated against human judgements and against controlled distortions with known ordering."
+      - "FID is biased by sample size and sensitive to resizing, image format and feature extractor; fix and report all of them."
+      - "Report fidelity and diversity separately (precision/recall or density/coverage) and check memorisation of training data."
+      - "Learned preference and alignment scorers can be gamed by fine-tuning on them; evaluate with scorers not used in training."
+    quick_study:
+      - {name: "Sample-size bias of FID versus KID",
+         setup: "numpy Gaussians in 64-512 dimensions with a known true Frechet distance; estimate FID and KID from 500-50k
+           samples (scipy.linalg.sqrtm), plus the 1/N extrapolation to infinite samples; measure bias and variance of each
+           estimator and how often two close models are mis-ranked.",
+         packages: [numpy, scipy], minutes: 5}
+      - {name: "Precision/recall versus density/coverage under mode dropping and outliers",
+         setup: "mixtures of Gaussians in 2 and 64 dimensions; generated sets with dropped modes, shrunk variance or 1 percent
+           outliers; compute the four metrics with the prdc package for k = 3-10 and 1k-10k samples; measure which
+           failure each metric detects.",
+         packages: [prdc, numpy, scikit-learn], minutes: 3}
+      - {name: "Do feature-space distances track controlled distortions?",
+         setup: "2k CIFAR-10 test images with increasing Gaussian blur, noise, JPEG compression and class dropping; compute
+           Frechet distance in pixel space and in torchvision ResNet-18 features against 2k clean images; measure rank
+           correlation with distortion level.",
+         packages: [torch, torchvision, numpy, scipy], minutes: 15}

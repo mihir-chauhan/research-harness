@@ -1,0 +1,578 @@
+field: ml-theory-optimization
+title: Machine learning theory, optimisation and reliability
+summary: >
+  This field studies why and how learning works: optimisers and schedules for deep networks, generalisation and
+  phenomena such as double descent and grokking, robustness under distribution shift, uncertainty and calibration,
+  continual learning and federated learning. Empirical claims are tested with controlled experiments on standard
+  small and medium benchmarks, many seeds, equal tuning budgets and metrics chosen to isolate the studied effect.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: COLT, full: Conference on Learning Theory, template: preprint}
+  - {name: AISTATS, full: International Conference on Artificial Intelligence and Statistics, template: preprint}
+  - {name: JMLR, full: Journal of Machine Learning Research, template: preprint}
+  - {name: TMLR, full: Transactions on Machine Learning Research, template: preprint}
+keywords: [optimisation, optimizer, learning rate schedule, generalisation, double descent, grokking, distribution shift,
+           robustness, calibration, uncertainty, conformal prediction, continual learning, catastrophic forgetting,
+           federated learning, sharpness]
+subfields:
+  - id: optimization
+    name: Optimisation for deep learning (optimisers and schedules)
+    keywords: [optimizer, adam, sgd, learning rate schedule, warmup, second-order, preconditioning, sharpness-aware,
+               training speed, hyperparameter tuning, edge of stability]
+    benchmarks:
+      - {name: AlgoPerf, paper: "arxiv:2306.07179", url: "https://github.com/mlcommons/algorithmic-efficiency",
+         metrics: [time_to_target], scale: cluster,
+         notes: "Benchmarking neural network training algorithms: time-to-result on fixed workloads with tuning rules (MLCommons)."}
+      - {name: DeepOBS, paper: "arxiv:1903.05499", url: "https://github.com/fsschneider/DeepOBS",
+         metrics: [final_test_metric, tuning_sensitivity], scale: gpu,
+         notes: "A deep learning optimizer benchmark suite with fixed test problems and tuned baselines."}
+      - {name: Crowded-valley optimizer benchmark, paper: "arxiv:2007.01547", url: "https://github.com/SirRob1997/Crowded-Valley---Results",
+         metrics: [final_test_metric], scale: cluster,
+         notes: "Descending through a crowded valley: benchmarking deep learning optimizers (15 optimizers, tuning budgets, schedules)."}
+      - {name: CIFAR-10 speedruns (airbench), paper: "arxiv:2404.00498", url: "https://github.com/KellerJordan/cifar10-airbench",
+         metrics: [time_to_target], scale: gpu,
+         notes: "Fast CIFAR-10 training to a fixed accuracy target on a single GPU; a cheap, low-variance test bed for training methods."}
+      - {name: NanoGPT speedrun, url: "https://github.com/KellerJordan/modded-nanogpt",
+         metrics: [time_to_target], scale: gpu,
+         notes: "Community speedrun to a fixed validation loss on FineWeb with a GPT-2-small-sized model; where Muon was introduced."}
+      - {name: ImageNet ResNet-50 large-batch training, paper: "arxiv:1706.02677", url: "https://www.image-net.org",
+         metrics: [final_test_metric], scale: cluster,
+         notes: "Accurate, large minibatch SGD: training ImageNet in 1 hour; linear scaling rule and warmup reference setting."}
+      - {name: LIBSVM convex problems, url: "https://www.csie.ntu.edu.tw/~cjlin/libsvmtools/datasets/",
+         metrics: [objective_gap], scale: cpu,
+         notes: "Logistic regression / SVM objectives on a9a, w8a, rcv1, covtype; standard for convex and variance-reduced methods."}
+    datasets:
+      - {name: CIFAR-10 / CIFAR-100, url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         size: "60k 32x32 images each", license: unknown, scale: gpu, notes: "Default small-scale vision workload for optimiser studies."}
+      - {name: ImageNet-1k, paper: "arxiv:1409.0575", url: "https://www.image-net.org",
+         size: "1.28M training images, 1,000 classes", license: unknown, scale: cluster,
+         notes: "ImageNet challenge data; ResNet-50 and ViT workloads in AlgoPerf-style comparisons."}
+      - {name: WikiText-103, paper: "arxiv:1609.07843", url: "https://huggingface.co/datasets/Salesforce/wikitext",
+         size: "103M tokens", license: unknown, scale: gpu,
+         notes: "From 'Pointer Sentinel Mixture Models'; medium-scale language-modelling workload."}
+      - {name: Tiny Shakespeare (nanoGPT), url: "https://github.com/karpathy/nanoGPT",
+         size: "about 1 MB of text", license: "MIT (repository)", scale: cpu,
+         notes: "Character-level language modelling example that trains on a laptop."}
+      - {name: LIBSVM datasets, url: "https://www.csie.ntu.edu.tw/~cjlin/libsvmtools/datasets/",
+         size: "dozens of classification and regression sets", license: unknown, scale: cpu,
+         notes: "Sparse classification data for convex optimisation experiments."}
+    baselines:
+      - {name: SGD with momentum, url: "https://proceedings.mlr.press/v28/sutskever13.html", year: 2013,
+         notes: "On the importance of initialization and momentum in deep learning; Nesterov/heavy-ball SGD reference."}
+      - {name: Adam, paper: "arxiv:1412.6980", year: 2014, notes: "A method for stochastic optimization; adaptive moment estimation."}
+      - {name: AdamW, paper: "arxiv:1711.05101", year: 2017,
+         notes: "Decoupled weight decay regularization; the default optimiser for transformers."}
+      - {name: Cosine schedule with warm restarts, paper: "arxiv:1608.03983", year: 2016,
+         notes: "SGDR: stochastic gradient descent with warm restarts; cosine decay (with linear warmup) is the default schedule."}
+      - {name: Lion, paper: "arxiv:2302.06675", year: 2023,
+         notes: "Symbolic discovery of optimization algorithms; sign-momentum optimiser."}
+      - {name: Shampoo, paper: "arxiv:1802.09568", year: 2018,
+         code: "https://github.com/google-research/google-research/tree/master/scalable_shampoo",
+         notes: "Preconditioned stochastic tensor optimization (Kronecker-factored full-matrix preconditioning)."}
+      - {name: SOAP, paper: "arxiv:2409.11321", code: "https://github.com/nikhilvyas/SOAP", year: 2024,
+         notes: "Improving and stabilizing Shampoo using Adam (Adam in Shampoo's eigenbasis)."}
+      - {name: SAM, paper: "arxiv:2010.01412", code: "https://github.com/google-research/sam", year: 2020,
+         notes: "Sharpness-aware minimization for efficiently improving generalization."}
+      - {name: Schedule-Free, paper: "arxiv:2405.15682", code: "https://github.com/facebookresearch/schedule_free", year: 2024,
+         notes: "The road less scheduled: schedule-free SGD and AdamW without a learning-rate schedule."}
+      - {name: Muon, paper: "arxiv:2502.16982", code: "https://github.com/KellerJordan/Muon", year: 2024,
+         notes: "Orthogonalised-momentum optimiser for hidden layers; the cited paper ('Muon is scalable for LLM training') studies it at scale."}
+    metrics:
+      - {name: time_to_target, higher_is_better: false, notes: "steps or wall-clock time to reach a fixed validation target"}
+      - {name: final_test_metric, higher_is_better: true, notes: "test accuracy (or negative loss) at a fixed budget of steps/epochs"}
+      - {name: objective_gap, higher_is_better: false, notes: "f(x_k) - f* against iterations, gradient evaluations or time"}
+      - {name: tuning_sensitivity, higher_is_better: false, notes: "performance spread across the hyperparameter search space"}
+      - {name: sharpness, higher_is_better: false, notes: "largest Hessian eigenvalue (or SAM-style worst-case loss increase)"}
+    protocol_notes:
+      - "Give every optimiser the same tuning budget and search-space design and report it; untuned baselines invalidate comparisons."
+      - "Compare at equal steps and at equal wall-clock (extra gradient or preconditioner cost counts); report >= 3-5 seeds."
+      - "State learning-rate schedule, warmup, weight decay, batch size and whether results are best-of-search or held-out tuned."
+      - "Report both training loss and validation metric; faster optimisation and better generalisation are different claims."
+    quick_study:
+      - {name: "Optimiser comparison under an equal tuning budget",
+         setup: "Fashion-MNIST with a small CNN for 3 epochs on CPU; SGD+momentum, AdamW, Lion (a few lines of torch) and
+           Schedule-Free AdamW; 8 random-search trials each over learning rate and weight decay, then 3 seeds at the best
+           setting; report test accuracy of the best setting and the distribution over trials.",
+         packages: [torch, torchvision, schedulefree, numpy], minutes: 30}
+      - {name: "Edge of stability in full-batch gradient descent",
+         setup: "tanh MLP on a 5k CIFAR-10 subset trained with full-batch gradient descent at 3 step sizes; estimate the top
+           Hessian eigenvalue by power iteration every 20 steps; measure whether sharpness rises to and hovers at 2/step
+           size while the loss decreases non-monotonically.",
+         packages: [torch, torchvision, numpy], minutes: 15}
+      - {name: "Learning-rate schedules on a character-level transformer",
+         setup: "2-layer, 128-dimensional GPT on Tiny Shakespeare (characters) for 1,500 steps on CPU; constant, linear-warmup +
+           cosine, step decay and schedule-free AdamW at 3 peak learning rates, 3 seeds; measure validation loss and
+           sensitivity to the peak learning rate.",
+         packages: [torch, numpy], minutes: 25}
+      - {name: "First-order methods on convex logistic regression",
+         setup: "L2-regularised logistic regression on LIBSVM a9a and w8a (scikit-learn load_svmlight_file); gradient descent,
+           Nesterov acceleration, SGD, SVRG, Adam and L-BFGS (scipy); measure objective gap against gradient evaluations
+           with the optimum from a tight L-BFGS solve.",
+         packages: [numpy, scipy, scikit-learn], minutes: 5}
+  - id: generalization
+    name: Generalisation, double descent and grokking
+    keywords: [generalisation, double descent, grokking, overparameterisation, implicit bias, flat minima, sharpness,
+               benign overfitting, neural tangent kernel, generalisation bound, label noise]
+    benchmarks:
+      - {name: Deep double descent protocol, paper: "arxiv:1912.02292", url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         metrics: [test_error], scale: gpu,
+         notes: "Where bigger models and more data hurt: ResNet-18 width and epoch sweeps on CIFAR-10/100 with 0-20 percent label noise."}
+      - {name: Modular arithmetic grokking, paper: "arxiv:2201.02177", url: "https://github.com/openai/grok",
+         metrics: [test_accuracy, steps_to_generalize], scale: cpu,
+         notes: "Generalization beyond overfitting on small algorithmic datasets; delayed generalisation in small transformers."}
+      - {name: PGDL, paper: "arxiv:2012.07976", url: "https://github.com/google-research/google-research/tree/master/pgdl",
+         metrics: [rank_correlation], scale: gpu,
+         notes: "NeurIPS 2020 competition on predicting generalization in deep learning from trained models and training data."}
+      - {name: Generalisation-measure study, paper: "arxiv:1912.02178", url: "https://arxiv.org/abs/1912.02178",
+         metrics: [rank_correlation], scale: cluster,
+         notes: "Fantastic generalization measures and where to find them: 40+ complexity measures over thousands of trained models."}
+      - {name: Random-label fitting test, paper: "arxiv:1611.03530", url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         metrics: [generalization_gap], scale: gpu,
+         notes: "Understanding deep learning requires rethinking generalization: fit CIFAR-10 with partially or fully random labels."}
+      - {name: CIFAR-N, paper: "arxiv:2110.12088", url: "https://github.com/UCSC-REAL/cifar-10-100n",
+         metrics: [test_accuracy], scale: gpu,
+         notes: "Learning with noisy labels revisited: real human annotation noise for the CIFAR-10/100 training sets."}
+    datasets:
+      - {name: CIFAR-10 / CIFAR-100, url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         size: "60k 32x32 images each", license: unknown, scale: gpu, notes: "Main test bed for double descent and label-noise studies."}
+      - {name: MNIST, url: "https://huggingface.co/datasets/ylecun/mnist",
+         size: "70k 28x28 digit images", license: unknown, scale: cpu, notes: "Small enough for full width/sample-size sweeps on CPU."}
+      - {name: SVHN, url: "http://ufldl.stanford.edu/housenumbers/",
+         size: "about 600k digit images including the extra set", license: unknown, scale: gpu,
+         notes: "Street View House Numbers; used in generalisation-measure studies with CIFAR-10."}
+      - {name: CIFAR-10N / CIFAR-100N, paper: "arxiv:2110.12088", url: "https://github.com/UCSC-REAL/cifar-10-100n",
+         size: "human noisy labels for the 50k CIFAR training images", license: unknown, scale: gpu,
+         notes: "Learning with noisy labels revisited: a study using real-world human annotations."}
+    baselines:
+      - {name: Deep double descent, paper: "arxiv:1912.02292", year: 2019,
+         notes: "Where bigger models and more data hurt; the empirical reference (effective model complexity)."}
+      - {name: Interpolation and the classical bias-variance trade-off, paper: "arxiv:1812.11118", year: 2018,
+         notes: "Reconciling modern machine learning practice and the bias-variance trade-off (Belkin et al.)."}
+      - {name: Neural Tangent Kernel, paper: "arxiv:1806.07572", code: "https://github.com/google/neural-tangents", year: 2018,
+         notes: "Convergence and generalization in neural networks; infinite-width kernel baseline (neural-tangents library)."}
+      - {name: Non-vacuous PAC-Bayes bounds, paper: "arxiv:1703.11008", code: "https://github.com/gkdziugaite/pacbayes-opt", year: 2017,
+         notes: "Computing nonvacuous generalization bounds for deep (stochastic) neural networks with many more parameters than data."}
+      - {name: Large-batch sharp minima, paper: "arxiv:1609.04836", year: 2016,
+         notes: "On large-batch training for deep learning: generalization gap and sharp minima."}
+      - {name: SAM, paper: "arxiv:2010.01412", code: "https://github.com/google-research/sam", year: 2020,
+         notes: "Sharpness-aware minimization; the standard flatness-seeking training baseline."}
+      - {name: mixup, paper: "arxiv:1710.09412", code: "https://github.com/facebookresearch/mixup-cifar10", year: 2017,
+         notes: "Beyond empirical risk minimization; data-dependent regularisation baseline."}
+      - {name: Stochastic Weight Averaging, paper: "arxiv:1803.05407", code: "https://github.com/timgaripov/swa", year: 2018,
+         notes: "Averaging weights leads to wider optima and better generalization."}
+      - {name: Lottery Ticket Hypothesis, paper: "arxiv:1803.03635", code: "https://github.com/facebookresearch/open_lth", year: 2018,
+         notes: "Finding sparse, trainable neural networks by iterative magnitude pruning and rewinding."}
+      - {name: Omnigrok, paper: "arxiv:2210.01117", code: "https://github.com/KindXiaoming/Omnigrok", year: 2022,
+         notes: "Grokking beyond algorithmic data; links grokking to weight norm and initialisation scale."}
+    metrics:
+      - {name: test_error, higher_is_better: false, notes: "test error as a function of width, epochs or sample size"}
+      - {name: test_accuracy, higher_is_better: true, notes: "held-out accuracy"}
+      - {name: generalization_gap, higher_is_better: false, notes: "test loss/error minus training loss/error"}
+      - {name: rank_correlation, higher_is_better: true, notes: "Kendall tau between a complexity measure and the observed generalisation gap"}
+      - {name: steps_to_generalize, higher_is_better: false, notes: "optimisation steps between fitting the training set and reaching high test accuracy"}
+    protocol_notes:
+      - "Sweep the control variable (width, epochs, samples, noise) densely and show the full curve with several seeds, not two points."
+      - "Train to convergence without early stopping when studying interpolation, and state label noise and augmentation exactly."
+      - "For generalisation measures report rank correlations under controlled hyperparameter variation, not on one architecture family only."
+      - "Separate optimisation effects from generalisation effects by also reporting training loss."
+    quick_study:
+      - {name: "Double descent in random-features regression",
+         setup: "numpy ReLU random-features regression on a noisy linear or single-index teacher with 200 training points in 50
+           dimensions; sweep the number of features from 10 to 5,000 with ridge 0 to 1e-1 and label noise 0-0.5, 20
+           trials; measure test error against features/samples.",
+         packages: [numpy, scipy], minutes: 2}
+      - {name: "Model-wise double descent with label noise on MNIST",
+         setup: "two-layer MLP of width 2-2,000 trained to near-zero training error (Adam, 200 epochs) on a 4k MNIST subset with
+           0, 10 and 20 percent label noise, 3 seeds; measure test error and training error against width.",
+         packages: [torch, torchvision, numpy], minutes: 25}
+      - {name: "Grokking on modular addition: weight decay and data fraction",
+         setup: "one-layer transformer or MLP with learned embeddings on (a + b) mod 59 trained full-batch with AdamW; training
+           fractions 0.3-0.7 and weight decay 0-1, 3 seeds, up to 20k steps; measure steps to 99 percent training and
+           test accuracy and the weight norm trajectory.",
+         packages: [torch, numpy], minutes: 25}
+      - {name: "Do sharpness measures predict the generalisation gap?",
+         setup: "train 40 small MLPs on a 5k Fashion-MNIST subset to full training accuracy while varying learning rate, batch
+           size, weight decay and width; compute worst-case (SAM-style) sharpness, path norm and parameter norm; measure
+           Kendall tau between each measure and the test-train gap.",
+         packages: [torch, torchvision, scipy, numpy], minutes: 30}
+  - id: robustness-shift
+    name: Robustness and distribution shift
+    keywords: [distribution shift, out-of-distribution, domain generalisation, spurious correlation, adversarial robustness,
+               corruption robustness, test-time adaptation, worst-group accuracy, ood detection, subpopulation shift]
+    benchmarks:
+      - {name: WILDS, paper: "arxiv:2012.07421", url: "https://wilds.stanford.edu",
+         metrics: [ood_accuracy, worst_group_accuracy], scale: gpu,
+         notes: "A benchmark of in-the-wild distribution shifts: 10 datasets with domain and subpopulation shifts and fixed splits."}
+      - {name: DomainBed, paper: "arxiv:2007.01434", url: "https://github.com/facebookresearch/DomainBed",
+         metrics: [ood_accuracy], scale: gpu,
+         notes: "In search of lost domain generalization: PACS, VLCS, OfficeHome, TerraIncognita, DomainNet with fixed model-selection rules."}
+      - {name: ImageNet-C / CIFAR-10-C, paper: "arxiv:1903.12261", url: "https://github.com/hendrycks/robustness",
+         metrics: [mean_corruption_error], scale: gpu,
+         notes: "Benchmarking neural network robustness to common corruptions and perturbations."}
+      - {name: ImageNet natural-shift suite, paper: "arxiv:2006.16241", url: "https://github.com/hendrycks/imagenet-r",
+         metrics: [ood_accuracy], scale: gpu,
+         notes: "ImageNet-R from 'The Many Faces of Robustness', reported together with ImageNet-V2, -A and -Sketch."}
+      - {name: RobustBench, paper: "arxiv:2010.09670", url: "https://robustbench.github.io",
+         metrics: [robust_accuracy], scale: gpu,
+         notes: "A standardized adversarial robustness benchmark evaluated with AutoAttack under fixed Linf and L2 threat models."}
+      - {name: Waterbirds and CelebA spurious correlations, paper: "arxiv:1911.08731", url: "https://github.com/kohpangwei/group_DRO",
+         metrics: [worst_group_accuracy], scale: gpu,
+         notes: "Distributionally robust neural networks for group shifts; the standard worst-group benchmarks."}
+      - {name: SubpopBench, paper: "arxiv:2302.12254", url: "https://github.com/YyzHarry/SubpopBench",
+         metrics: [worst_group_accuracy], scale: gpu,
+         notes: "Change is hard: a closer look at subpopulation shift across many datasets and algorithms."}
+      - {name: OpenOOD, paper: "arxiv:2210.07242", url: "https://github.com/Jingkang50/OpenOOD",
+         metrics: [auroc], scale: gpu, notes: "Benchmarking generalized out-of-distribution detection with unified near- and far-OOD splits."}
+      - {name: Colored MNIST, paper: "arxiv:1907.02893", url: "https://github.com/facebookresearch/InvariantRiskMinimization",
+         metrics: [ood_accuracy], scale: cpu,
+         notes: "Synthetic spurious-colour task from 'Invariant Risk Minimization'; runs on CPU in seconds."}
+    datasets:
+      - {name: WILDS datasets, paper: "arxiv:2012.07421", url: "https://wilds.stanford.edu",
+         size: "10 datasets (e.g. Camelyon17, iWildCam, FMoW, CivilComments)", license: "various", scale: gpu,
+         notes: "In-the-wild distribution shifts; pip install wilds."}
+      - {name: PACS, paper: "arxiv:1710.03077", url: "https://domaingeneralization.github.io",
+         size: "9,991 images, 7 classes, 4 domains", license: unknown, scale: gpu,
+         notes: "Deeper, broader and artier domain generalization (photo, art, cartoon, sketch)."}
+      - {name: DomainNet, paper: "arxiv:1812.01754", url: "https://ai.bu.edu/M3SDA/",
+         size: "about 0.6M images, 345 classes, 6 domains", license: unknown, scale: gpu,
+         notes: "Moment matching for multi-source domain adaptation."}
+      - {name: Waterbirds, paper: "arxiv:1911.08731", url: "https://github.com/kohpangwei/group_DRO",
+         size: "11.8k bird images on land/water backgrounds", license: unknown, scale: gpu,
+         notes: "Constructed for group shifts in distributionally robust neural networks (group DRO)."}
+      - {name: CIFAR-10-C, paper: "arxiv:1903.12261", url: "https://github.com/hendrycks/robustness",
+         size: "CIFAR-10 test set under 15 corruptions at 5 severities", license: Apache-2.0, scale: cpu,
+         notes: "Common corruptions and perturbations benchmark; small enough for quick robustness checks."}
+      - {name: CIFAR-10.1, paper: "arxiv:1806.00451", url: "https://github.com/modestyachts/CIFAR-10.1",
+         size: "2,000 new test images", license: MIT, scale: cpu, notes: "Do CIFAR-10 classifiers generalize to CIFAR-10? A re-collected test set."}
+    baselines:
+      - {name: ERM (tuned), paper: "arxiv:2007.01434", code: "https://github.com/facebookresearch/DomainBed", year: 2020,
+         notes: "In search of lost domain generalization: carefully tuned empirical risk minimisation is the baseline to beat."}
+      - {name: IRM, paper: "arxiv:1907.02893", code: "https://github.com/facebookresearch/InvariantRiskMinimization", year: 2019,
+         notes: "Invariant risk minimization."}
+      - {name: Group DRO, paper: "arxiv:1911.08731", code: "https://github.com/kohpangwei/group_DRO", year: 2019,
+         notes: "Distributionally robust neural networks for group shifts: on the importance of regularization."}
+      - {name: Deep CORAL, paper: "arxiv:1607.01719", code: "https://github.com/VisionLearningGroup/CORAL", year: 2016,
+         notes: "Correlation alignment for deep domain adaptation."}
+      - {name: AugMix, paper: "arxiv:1912.02781", code: "https://github.com/google-research/augmix", year: 2019,
+         notes: "A simple data processing method to improve robustness and uncertainty."}
+      - {name: PGD adversarial training, paper: "arxiv:1706.06083", code: "https://github.com/MadryLab/robustness", year: 2017,
+         notes: "Towards deep learning models resistant to adversarial attacks."}
+      - {name: TRADES, paper: "arxiv:1901.08573", code: "https://github.com/yaodongyu/TRADES", year: 2019,
+         notes: "Theoretically principled trade-off between robustness and accuracy."}
+      - {name: Tent, paper: "arxiv:2006.10726", code: "https://github.com/DequanWang/tent", year: 2020,
+         notes: "Fully test-time adaptation by entropy minimization."}
+      - {name: Deep Feature Reweighting, paper: "arxiv:2204.02937", year: 2022,
+         code: "https://github.com/PolinaKirichenko/deep_feature_reweighting",
+         notes: "Last layer re-training is sufficient for robustness to spurious correlations."}
+      - {name: WiSE-FT, paper: "arxiv:2109.01903", code: "https://github.com/mlfoundations/wise-ft", year: 2021,
+         notes: "Robust fine-tuning of zero-shot models by weight-space ensembling."}
+    metrics:
+      - {name: ood_accuracy, higher_is_better: true, notes: "accuracy on the shifted test distribution, reported with in-distribution accuracy"}
+      - {name: worst_group_accuracy, higher_is_better: true, notes: "minimum accuracy over predefined groups"}
+      - {name: mean_corruption_error, higher_is_better: false, notes: "error averaged over corruption types and severities"}
+      - {name: robust_accuracy, higher_is_better: true, notes: "accuracy under a stated attack and budget (e.g. AutoAttack, Linf 8/255)"}
+      - {name: auroc, higher_is_better: true, notes: "area under ROC for separating in- from out-of-distribution inputs (with FPR at 95 percent TPR)"}
+    protocol_notes:
+      - "State the model-selection rule (which validation data, in- or out-of-distribution); it changes rankings in domain generalisation."
+      - "Always report in-distribution accuracy alongside shifted accuracy, and compare against tuned ERM with the same backbone."
+      - "Adversarial robustness must be evaluated with strong adaptive attacks (AutoAttack) under a stated threat model."
+      - "Do not use group labels or target data in training or tuning unless every baseline does; say what was used."
+    quick_study:
+      - {name: "ERM versus IRM versus group DRO on Colored MNIST",
+         setup: "Colored MNIST as in the IRM paper (two training environments with colour-label correlation 0.8/0.9, test 0.1,
+           25 percent label noise); MLP trained with ERM, IRMv1 (penalty sweep) and group DRO for 500 full-batch steps,
+           10 seeds; measure train and test accuracy and sensitivity to the penalty weight and model selection.",
+         packages: [torch, torchvision, numpy], minutes: 5}
+      - {name: "Reweighting, subsampling and last-layer retraining under spurious correlation",
+         setup: "numpy/scikit-learn synthetic data with a core feature and a spurious feature agreeing with the label in 95 percent
+           of training points; overparameterised random-features logistic regression with ERM, group reweighting, group
+           subsampling and last-layer retraining on a small balanced set; measure worst-group accuracy.",
+         packages: [numpy, scikit-learn], minutes: 3}
+      - {name: "Standard versus adversarial training on MNIST",
+         setup: "small CNN on a 10k MNIST subset trained normally and with 7-step PGD adversarial training (Linf 0.1-0.3) on
+           CPU; evaluate clean accuracy and accuracy under FGSM and 20-step PGD with random restarts; 2 seeds.",
+         packages: [torch, torchvision, numpy], minutes: 25}
+      - {name: "Test-time normalisation adaptation under corruption",
+         setup: "train a small BatchNorm CNN on a 10k CIFAR-10 subset (CPU, 5 epochs); evaluate on 2k test images with Gaussian
+           noise, blur and contrast corruptions (torchvision transforms) using source statistics, test-batch statistics
+           and entropy minimisation of BN parameters; measure error per corruption.",
+         packages: [torch, torchvision, numpy], minutes: 20}
+  - id: uncertainty-calibration
+    name: Uncertainty estimation and calibration
+    keywords: [uncertainty, calibration, expected calibration error, deep ensembles, bayesian deep learning,
+               conformal prediction, temperature scaling, selective prediction, out-of-distribution detection]
+    benchmarks:
+      - {name: Uncertainty under dataset shift, paper: "arxiv:1906.02530",
+         url: "https://github.com/google-research/google-research/tree/master/uq_benchmark_2019",
+         metrics: [ece, nll, brier_score], scale: gpu,
+         notes: "Can you trust your model's uncertainty? CIFAR-10-C and ImageNet-C calibration across shift intensities."}
+      - {name: UCI regression benchmarks, paper: "arxiv:1502.05336", url: "https://archive.ics.uci.edu",
+         metrics: [nll], scale: cpu,
+         notes: "Protocol from probabilistic backpropagation for scalable learning of Bayesian neural networks: 20 random splits, RMSE and NLL."}
+      - {name: Uncertainty Baselines, paper: "arxiv:2106.04015", url: "https://github.com/google/uncertainty-baselines",
+         metrics: [ece, nll, auroc], scale: gpu,
+         notes: "Benchmarks for uncertainty and robustness in deep learning with tuned implementations on CIFAR, ImageNet and others."}
+      - {name: OpenOOD, paper: "arxiv:2210.07242", url: "https://github.com/Jingkang50/OpenOOD",
+         metrics: [auroc], scale: gpu, notes: "Benchmarking generalized out-of-distribution detection."}
+      - {name: Conformal classification on ImageNet, paper: "arxiv:2009.14193", url: "https://github.com/aangelopoulos/conformal_classification",
+         metrics: [coverage, set_size], scale: gpu,
+         notes: "Uncertainty sets for image classifiers using conformal prediction (RAPS); coverage and set size over random splits."}
+      - {name: Shifts, paper: "arxiv:2107.07455", url: "https://github.com/Shifts-Project/shifts",
+         metrics: [nll, auroc], scale: gpu,
+         notes: "A dataset of real distributional shift across multiple large-scale tasks (weather, translation, motion prediction)."}
+      - {name: LLM uncertainty (semantic entropy), paper: "arxiv:2302.09664", url: "https://github.com/jlko/semantic_uncertainty",
+         metrics: [auroc], scale: gpu,
+         notes: "Semantic uncertainty: linguistic invariances for uncertainty estimation in natural language generation (QA correctness AUROC)."}
+    datasets:
+      - {name: CIFAR-10-C / CIFAR-100-C, paper: "arxiv:1903.12261", url: "https://github.com/hendrycks/robustness",
+         size: "test sets under 15 corruptions at 5 severities", license: Apache-2.0, scale: cpu,
+         notes: "Common corruptions and perturbations; the shifted evaluation data for calibration studies."}
+      - {name: UCI Machine Learning Repository, url: "https://archive.ics.uci.edu",
+         size: "small tabular regression sets (Boston, Concrete, Energy, Kin8nm, ...)", license: "various", scale: cpu,
+         notes: "Standard tabular data for Bayesian neural network and conformal regression comparisons."}
+      - {name: SVHN, url: "http://ufldl.stanford.edu/housenumbers/",
+         size: "about 600k digit images including the extra set", license: unknown, scale: gpu,
+         notes: "Usual out-of-distribution set for CIFAR-trained models."}
+    baselines:
+      - {name: Temperature scaling, paper: "arxiv:1706.04599", code: "https://github.com/gpleiss/temperature_scaling", year: 2017,
+         notes: "On calibration of modern neural networks; single-parameter post-hoc calibration."}
+      - {name: Deep Ensembles, paper: "arxiv:1612.01474", year: 2017,
+         notes: "Simple and scalable predictive uncertainty estimation using deep ensembles; the baseline that is hard to beat."}
+      - {name: MC Dropout, paper: "arxiv:1506.02142", year: 2016,
+         notes: "Dropout as a Bayesian approximation: representing model uncertainty in deep learning."}
+      - {name: SWAG, paper: "arxiv:1902.02476", code: "https://github.com/wjmaddox/swa_gaussian", year: 2019,
+         notes: "A simple baseline for Bayesian uncertainty in deep learning (Gaussian over SGD iterates)."}
+      - {name: Laplace approximation, paper: "arxiv:2106.14806", code: "https://github.com/aleximmer/Laplace", year: 2021,
+         notes: "Laplace Redux: effortless Bayesian deep learning (last-layer and KFAC Laplace)."}
+      - {name: Split conformal prediction, paper: "arxiv:2107.07511", code: "https://github.com/aangelopoulos/conformal-prediction",
+         year: 2021, notes: "A gentle introduction to conformal prediction and distribution-free uncertainty quantification."}
+      - {name: Conformalized quantile regression, paper: "arxiv:1905.03222", code: "https://github.com/yromano/cqr", year: 2019,
+         notes: "Adaptive prediction intervals with finite-sample coverage."}
+      - {name: RAPS, paper: "arxiv:2009.14193", code: "https://github.com/aangelopoulos/conformal_classification", year: 2020,
+         notes: "Uncertainty sets for image classifiers using conformal prediction (regularised adaptive prediction sets)."}
+      - {name: SNGP, paper: "arxiv:2006.10108", code: "https://github.com/google/uncertainty-baselines", year: 2020,
+         notes: "Simple and principled uncertainty estimation with deterministic deep learning via distance awareness."}
+      - {name: Semantic entropy, paper: "arxiv:2302.09664", code: "https://github.com/jlko/semantic_uncertainty", year: 2023,
+         notes: "Semantic uncertainty for language generation: entropy over meaning clusters of sampled answers."}
+    metrics:
+      - {name: ece, higher_is_better: false, notes: "expected calibration error (state binning: 15 equal-width bins is common)"}
+      - {name: nll, higher_is_better: false, notes: "negative log-likelihood on held-out data"}
+      - {name: brier_score, higher_is_better: false, notes: "mean squared error of predicted probabilities"}
+      - {name: coverage, higher_is_better: true, notes: "empirical coverage of prediction sets/intervals against the nominal level"}
+      - {name: set_size, higher_is_better: false, notes: "average prediction-set size or interval width at the target coverage"}
+      - {name: auroc, higher_is_better: true, notes: "AUROC for detecting errors or out-of-distribution inputs from the uncertainty score"}
+    protocol_notes:
+      - "Report proper scoring rules (NLL, Brier) with ECE; ECE alone depends on binning and can be gamed."
+      - "Evaluate in distribution and under shift, and always include deep ensembles and temperature scaling as baselines."
+      - "Conformal results need many random calibration/test splits and the coverage distribution, not one split."
+      - "Keep accuracy fixed or report it: calibration gains that come with accuracy loss are a different trade-off."
+    quick_study:
+      - {name: "Calibration under rotation shift: temperature scaling, MC dropout, ensembles",
+         setup: "MLP or small CNN on Fashion-MNIST (20k training images, CPU); compare a single model, temperature scaling on a
+           validation split, MC dropout with 20 samples and a 5-member ensemble on test images rotated by 0-60 degrees;
+           measure accuracy, ECE, NLL and Brier score per rotation.",
+         packages: [torch, torchvision, numpy], minutes: 20}
+      - {name: "Split conformal classification: coverage and set size",
+         setup: "scikit-learn digits and covertype (20k subsample) with logistic regression and random forest; split conformal
+           with the LAC and APS scores at 90 percent coverage over 200 random calibration/test splits, and under label
+           shift; measure coverage distribution, set size and class-conditional coverage.",
+         packages: [scikit-learn, numpy], minutes: 5}
+      - {name: "Regression intervals: ensembles versus conformalised quantile regression",
+         setup: "California housing (scikit-learn) with 5 Gaussian-likelihood MLPs as a deep ensemble, gradient-boosting quantile
+           regression, and its conformalised version; 20 random splits; measure coverage at 90 percent, interval width
+           and NLL where defined.",
+         packages: [scikit-learn, torch, numpy], minutes: 10}
+  - id: continual-learning
+    name: Continual learning
+    keywords: [continual learning, lifelong learning, catastrophic forgetting, class-incremental, experience replay,
+               regularisation, plasticity, stability-plasticity, task-incremental]
+    benchmarks:
+      - {name: Split / Permuted MNIST (three scenarios), paper: "arxiv:1904.07734", url: "https://github.com/GMvandeVen/continual-learning",
+         metrics: [average_accuracy, forgetting], scale: cpu,
+         notes: "Three scenarios for continual learning: task-, domain- and class-incremental protocols on the same data."}
+      - {name: Split CIFAR-100, paper: "arxiv:1611.07725", url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         metrics: [average_accuracy, forgetting], scale: gpu,
+         notes: "Class-incremental CIFAR-100 in 10 or 20 steps as set up by iCaRL (incremental classifier and representation learning)."}
+      - {name: CORe50, paper: "arxiv:1705.03550", url: "https://vlomonaco.github.io/core50/",
+         metrics: [average_accuracy], scale: gpu, notes: "A new dataset and benchmark for continuous object recognition (video sessions)."}
+      - {name: Split ImageNet-R (pre-trained models), paper: "arxiv:2112.08654", url: "https://github.com/google-research/l2p",
+         metrics: [average_accuracy, forgetting], scale: gpu,
+         notes: "Class-incremental benchmark for pre-trained ViTs introduced with Learning to Prompt for continual learning."}
+      - {name: CLEAR, paper: "arxiv:2201.06289", url: "https://clear-benchmark.github.io",
+         metrics: [average_accuracy, forward_transfer], scale: gpu,
+         notes: "Continual learning on real-world imagery with natural temporal evolution of visual concepts."}
+      - {name: Continual World, paper: "arxiv:2105.10919", url: "https://github.com/awarelab/continual_world",
+         metrics: [average_accuracy, forward_transfer, forgetting], scale: gpu,
+         notes: "A robotic benchmark for continual reinforcement learning (sequences of Meta-World tasks)."}
+      - {name: Loss-of-plasticity benchmarks, paper: "doi:10.1038/s41586-024-07711-7", url: "https://github.com/shibhansh/loss-of-plasticity",
+         metrics: [plasticity], scale: gpu,
+         notes: "Loss of plasticity in deep continual learning: Continual ImageNet, class-incremental CIFAR-100 and online permuted MNIST."}
+      - {name: Avalanche, paper: "arxiv:2104.00405", url: "https://github.com/ContinualAI/avalanche",
+         metrics: [average_accuracy, forgetting, backward_transfer], scale: gpu,
+         notes: "An end-to-end library for continual learning with benchmark generators, strategies and metrics."}
+      - {name: Mammoth, paper: "arxiv:2004.07211", url: "https://github.com/aimagelab/mammoth",
+         metrics: [average_accuracy, forgetting], scale: gpu,
+         notes: "Framework released with 'Dark Experience for General Continual Learning'; many replay and regularisation baselines."}
+    datasets:
+      - {name: MNIST, url: "https://huggingface.co/datasets/ylecun/mnist",
+         size: "70k 28x28 digit images", license: unknown, scale: cpu, notes: "Split and permuted variants are the CPU-scale standard."}
+      - {name: CIFAR-100, url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         size: "60k 32x32 images, 100 classes", license: unknown, scale: gpu, notes: "Split into 10 or 20 class-incremental tasks."}
+      - {name: Tiny ImageNet, url: "https://huggingface.co/datasets/zh-plus/tiny-imagenet",
+         size: "100k training images, 200 classes, 64x64", license: unknown, scale: gpu, notes: "Usually split into 10 tasks of 20 classes."}
+      - {name: CORe50, paper: "arxiv:1705.03550", url: "https://vlomonaco.github.io/core50/",
+         size: "164,866 images of 50 objects in 11 sessions", license: unknown, scale: gpu,
+         notes: "Dataset and benchmark for continuous object recognition."}
+      - {name: ImageNet-R, paper: "arxiv:2006.16241", url: "https://github.com/hendrycks/imagenet-r",
+         size: "30k images of 200 classes", license: MIT, scale: gpu,
+         notes: "Renditions from 'The Many Faces of Robustness'; split into tasks for pre-trained-model continual learning."}
+    baselines:
+      - {name: Fine-tuning and joint training bounds, paper: "arxiv:1904.07734", code: "https://github.com/GMvandeVen/continual-learning",
+         year: 2019, notes: "Three scenarios for continual learning: naive sequential training (lower) and joint training (upper) references."}
+      - {name: EWC, paper: "arxiv:1612.00796", year: 2017,
+         notes: "Overcoming catastrophic forgetting in neural networks (elastic weight consolidation)."}
+      - {name: Synaptic Intelligence, paper: "arxiv:1703.04200", code: "https://github.com/ganguli-lab/pathint", year: 2017,
+         notes: "Continual learning through synaptic intelligence."}
+      - {name: Learning without Forgetting, paper: "arxiv:1606.09282", year: 2016,
+         notes: "Distillation from the previous model on new-task data."}
+      - {name: iCaRL, paper: "arxiv:1611.07725", code: "https://github.com/srebuffi/iCaRL", year: 2017,
+         notes: "Incremental classifier and representation learning (exemplars + nearest-mean classifier)."}
+      - {name: A-GEM, paper: "arxiv:1812.00420", code: "https://github.com/facebookresearch/agem", year: 2018,
+         notes: "Efficient lifelong learning with A-GEM (averaged gradient episodic memory)."}
+      - {name: Experience Replay, paper: "arxiv:1902.10486", year: 2019,
+         notes: "On tiny episodic memories in continual learning; plain replay is a very strong baseline."}
+      - {name: DER++, paper: "arxiv:2004.07211", code: "https://github.com/aimagelab/mammoth", year: 2020,
+         notes: "Dark experience for general continual learning: replay of logits plus labels."}
+      - {name: L2P, paper: "arxiv:2112.08654", code: "https://github.com/google-research/l2p", year: 2022,
+         notes: "Learning to prompt for continual learning with a frozen pre-trained ViT."}
+      - {name: Continual backpropagation, paper: "doi:10.1038/s41586-024-07711-7", code: "https://github.com/shibhansh/loss-of-plasticity",
+         year: 2024, notes: "Loss of plasticity in deep continual learning; selective re-initialisation of low-utility units."}
+    metrics:
+      - {name: average_accuracy, higher_is_better: true, notes: "mean accuracy over all tasks seen so far, after the final task"}
+      - {name: forgetting, higher_is_better: false, notes: "average drop from each task's best accuracy to its final accuracy"}
+      - {name: backward_transfer, higher_is_better: true, notes: "effect of learning later tasks on earlier ones (negative = forgetting)"}
+      - {name: forward_transfer, higher_is_better: true, notes: "effect of earlier tasks on learning later ones"}
+      - {name: plasticity, higher_is_better: true, notes: "performance on each new task as a function of the number of tasks seen"}
+    protocol_notes:
+      - "State the scenario (task-, domain- or class-incremental), task order, memory budget and whether task identity is given at test time."
+      - "Report joint training and naive fine-tuning bounds and plain experience replay at the same memory size."
+      - "Average over several class orders and seeds; say whether a pre-trained backbone is used (it changes the problem)."
+      - "Hyperparameters must not be tuned on the full task sequence's test data; describe the tuning protocol."
+    quick_study:
+      - {name: "Scenarios and memory size on Split MNIST",
+         setup: "5-task Split MNIST with a 2-layer MLP in task-incremental and class-incremental settings; naive fine-tuning,
+           EWC, experience replay with 10-1,000 stored samples and joint training, 5 seeds; measure average accuracy and
+           forgetting.",
+         packages: [torch, torchvision, numpy], minutes: 10}
+      - {name: "Regularisation versus replay on Permuted MNIST",
+         setup: "10 permuted-MNIST tasks with a 2-layer MLP, one epoch per task; EWC and synaptic intelligence with a
+           regularisation-strength sweep against replay with 200 samples per task; measure average accuracy, forgetting and
+           accuracy on the last task.",
+         packages: [torch, torchvision, numpy], minutes: 15}
+      - {name: "Loss of plasticity on a long task stream",
+         setup: "online permuted MNIST or random-label MNIST with 100 short tasks and a ReLU MLP; plain SGD/Adam against L2
+           regularisation, shrink-and-perturb and re-initialising dormant units; measure accuracy reached on each new task,
+           fraction of dead units and weight norm over the stream.",
+         packages: [torch, torchvision, numpy], minutes: 25}
+  - id: federated-learning
+    name: Federated learning
+    keywords: [federated learning, fedavg, non-iid, client drift, communication efficiency, personalisation,
+               differential privacy, cross-device, cross-silo, heterogeneity]
+    simulators:
+      - {name: Flower, paper: "arxiv:2007.14390", url: "https://flower.ai", license: Apache-2.0, scale: cpu,
+         notes: "A friendly federated learning research framework with a simulation engine (pip install flwr)."}
+      - {name: TensorFlow Federated, url: "https://www.tensorflow.org/federated", license: Apache-2.0, scale: gpu,
+         notes: "Google's framework for federated computations; hosts the federated EMNIST, Shakespeare and StackOverflow datasets."}
+      - {name: FedML, paper: "arxiv:2007.13518", url: "https://github.com/FedML-AI/FedML", license: Apache-2.0, scale: gpu,
+         notes: "A research library and benchmark for federated machine learning."}
+      - {name: pfl-research, paper: "arxiv:2404.06430", url: "https://github.com/apple/pfl-research", license: Apache-2.0, scale: gpu,
+         notes: "Simulation framework for accelerating research in private federated learning."}
+    benchmarks:
+      - {name: LEAF, paper: "arxiv:1812.01097", url: "https://leaf.cmu.edu",
+         metrics: [test_accuracy, client_accuracy_spread], scale: gpu,
+         notes: "A benchmark for federated settings: FEMNIST, Shakespeare, Sent140, CelebA and Reddit with natural client partitions."}
+      - {name: Dirichlet-partitioned CIFAR, paper: "arxiv:1909.06335", url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         metrics: [test_accuracy, rounds_to_target], scale: gpu,
+         notes: "Measuring the effects of non-identical data distribution for federated visual classification (Dirichlet alpha partitions)."}
+      - {name: NIID-Bench, paper: "arxiv:2102.02079", url: "https://github.com/Xtra-Computing/NIID-Bench",
+         metrics: [test_accuracy], scale: gpu, notes: "Federated learning on non-IID data silos: an experimental study with partitioning strategies."}
+      - {name: FedScale, paper: "arxiv:2105.11367", url: "https://github.com/SymbioticLab/FedScale",
+         metrics: [test_accuracy, rounds_to_target], scale: cluster,
+         notes: "Benchmarking model and system performance of federated learning at scale with realistic client traces."}
+      - {name: FLamby, paper: "arxiv:2210.04620", url: "https://github.com/owkin/FLamby",
+         metrics: [test_accuracy], scale: gpu,
+         notes: "Datasets and benchmarks for cross-silo federated learning in realistic healthcare settings."}
+      - {name: pFL-Bench, paper: "arxiv:2206.03655", url: "https://github.com/alibaba/FederatedScope",
+         metrics: [test_accuracy, client_accuracy_spread], scale: gpu,
+         notes: "A comprehensive benchmark for personalized federated learning, built on FederatedScope."}
+      - {name: Federated EMNIST / StackOverflow (adaptive optimisation), paper: "arxiv:2003.00295", url: "https://github.com/google-research/federated",
+         metrics: [test_accuracy], scale: gpu,
+         notes: "Tasks and tuned baselines from 'Adaptive Federated Optimization' on TensorFlow Federated datasets."}
+      - {name: OpenFedLLM, paper: "arxiv:2402.06954", url: "https://github.com/rui-ye/OpenFedLLM",
+         metrics: [test_accuracy], scale: gpu,
+         notes: "Training large language models on decentralized private data via federated learning (instruction tuning with LoRA)."}
+    datasets:
+      - {name: FEMNIST, paper: "arxiv:1812.01097", url: "https://github.com/TalwalkarLab/leaf",
+         size: "805,263 samples from 3,550 writers", license: BSD-2-Clause, scale: gpu,
+         notes: "LEAF benchmark for federated settings: Extended MNIST partitioned by writer."}
+      - {name: Shakespeare (LEAF), paper: "arxiv:1812.01097", url: "https://github.com/TalwalkarLab/leaf",
+         size: "1,129 speaking roles as clients", license: BSD-2-Clause, scale: gpu,
+         notes: "LEAF benchmark for federated settings: next-character prediction partitioned by role."}
+      - {name: EMNIST, paper: "arxiv:1702.05373", url: "https://www.nist.gov/itl/products-and-services/emnist-dataset",
+         size: "814k handwritten characters, 62 classes", license: unknown, scale: gpu,
+         notes: "An extension of MNIST to handwritten letters; source data of FEMNIST."}
+      - {name: Fed-ISIC2019 and other FLamby sets, paper: "arxiv:2210.04620", url: "https://github.com/owkin/FLamby",
+         size: "7 healthcare datasets with natural silos", license: "various", scale: gpu,
+         notes: "Cross-silo datasets for realistic healthcare federated learning (FLamby)."}
+      - {name: CIFAR-10 / CIFAR-100, url: "https://www.cs.toronto.edu/~kriz/cifar.html",
+         size: "60k 32x32 images each", license: unknown, scale: gpu, notes: "Partitioned synthetically (Dirichlet or shards) across clients."}
+    baselines:
+      - {name: FedAvg, paper: "arxiv:1602.05629", year: 2016,
+         notes: "Communication-efficient learning of deep networks from decentralized data."}
+      - {name: FedAvgM, paper: "arxiv:1909.06335", year: 2019,
+         notes: "Server momentum, from 'Measuring the effects of non-identical data distribution for federated visual classification'."}
+      - {name: FedProx, paper: "arxiv:1812.06127", code: "https://github.com/litian96/FedProx", year: 2018,
+         notes: "Federated optimization in heterogeneous networks (proximal term)."}
+      - {name: SCAFFOLD, paper: "arxiv:1910.06378", year: 2019,
+         notes: "Stochastic controlled averaging for federated learning (control variates against client drift)."}
+      - {name: FedOpt (FedAdam / FedYogi), paper: "arxiv:2003.00295", code: "https://github.com/google-research/federated", year: 2020,
+         notes: "Adaptive federated optimization with server-side adaptive optimisers."}
+      - {name: FedNova, paper: "arxiv:2007.07481", code: "https://github.com/JYWa/FedNova", year: 2020,
+         notes: "Tackling the objective inconsistency problem in heterogeneous federated optimization."}
+      - {name: MOON, paper: "arxiv:2103.16257", code: "https://github.com/Xtra-Computing/MOON", year: 2021,
+         notes: "Model-contrastive federated learning."}
+      - {name: FedDyn, paper: "arxiv:2111.04263", code: "https://github.com/alpemreacar/FedDyn", year: 2021,
+         notes: "Federated learning based on dynamic regularization."}
+      - {name: Ditto, paper: "arxiv:2012.04221", code: "https://github.com/litian96/ditto", year: 2020,
+         notes: "Fair and robust federated learning through personalization."}
+      - {name: DP-FedAvg, paper: "arxiv:1710.06963", year: 2017,
+         notes: "Learning differentially private recurrent language models (user-level DP with clipping and noise)."}
+    metrics:
+      - {name: test_accuracy, higher_is_better: true, notes: "global (or mean per-client) test accuracy after a fixed number of rounds"}
+      - {name: rounds_to_target, higher_is_better: false, notes: "communication rounds to reach a target accuracy"}
+      - {name: communication_cost, higher_is_better: false, notes: "total bytes or parameters uploaded and downloaded"}
+      - {name: client_accuracy_spread, higher_is_better: false, notes: "variance or worst decile of per-client accuracy (fairness)"}
+      - {name: privacy_epsilon, higher_is_better: false, notes: "differential-privacy budget at a stated delta"}
+    protocol_notes:
+      - "State number of clients, participation rate, local epochs/steps, partition method and its heterogeneity parameter."
+      - "Tune client and server learning rates for every method; compare at equal rounds and equal communication."
+      - "Report centralised training and local-only training as reference points, over >= 3 seeds and partitions."
+      - "Privacy claims need the accounting method, clipping norm, noise multiplier and sampling rate."
+    quick_study:
+      - {name: "FedAvg, FedProx and SCAFFOLD under label skew",
+         setup: "pure torch simulation on Fashion-MNIST split across 50 clients with Dirichlet alpha 0.05, 0.5 and 100; 10
+           percent participation, 5 local epochs, 40 rounds, small MLP; measure global test accuracy per round and
+           rounds to a fixed target, 3 seeds.",
+         packages: [torch, torchvision, numpy], minutes: 30}
+      - {name: "Client drift on heterogeneous quadratics",
+         setup: "numpy clients with quadratic objectives whose minimisers and curvatures differ by a controlled amount; FedAvg
+           with 1-50 local steps, FedProx and SCAFFOLD; measure distance to the global optimum per round and the fixed
+           point reached by FedAvg.",
+         packages: [numpy], minutes: 2}
+      - {name: "Privacy-utility trade-off of DP-FedAvg",
+         setup: "multinomial logistic regression on scikit-learn digits split across 100 clients; FedAvg with per-client update
+           clipping and Gaussian noise multipliers 0-2, 100 rounds, 10 percent sampling; measure accuracy against the noise
+           multiplier and clipping norm (report epsilon with an accountant if opacus is installed).",
+         packages: [numpy, scikit-learn], minutes: 5}

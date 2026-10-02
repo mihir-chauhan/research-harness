@@ -1,0 +1,81 @@
+# Running the platform
+
+## On one machine (what runs today)
+
+```
+uv sync --extra web --extra dev          # once
+scripts/serve.sh start                   # server on 127.0.0.1:8787 + free Cloudflare quick tunnel
+scripts/serve.sh url                     # the public https://<random>.trycloudflare.com address
+scripts/serve.sh stop
+```
+
+Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one `KEY=VALUE` per line:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `RH_AGENT` | `claude` (headless Claude Code) or `mock` (no model, fixed demo experiment) | `mock` |
+| `RH_ALLOWED_USERS` | comma list of GitHub logins allowed to start studies. Empty: with a model backend only the owner (signed in with the access code) may; with `mock`, anyone signed in | empty |
+| `RH_COOKIE_SECURE` | `1` sends the session cookie over https only; set it when the site is reached through https (the tunnel) | `0` |
+| `RH_ALLOW_UNGUARDED` | `1` lets the model backend run on a host with no signal guard; only inside a container or VM | unset |
+| `RH_PYTHON` | interpreter with the scientific stack, used for experiments and `rh` | the server's own |
+| `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `Ansatz`, `Research has changed.` |
+| `RH_GITHUB_CLIENT_ID`, `RH_GITHUB_CLIENT_SECRET` | GitHub OAuth app (see below) | unset: access-code sign-in only |
+| `RH_DEV_LOGIN` | `0` disables the owner's access-code sign-in | `1` |
+| `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |
+| `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
+| `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
+| `RH_SIGNUP_CREDITS` | credits granted to a new account | `500` |
+
+Runtime data (`platform.db`, `workspaces/`, `library/`, `secrets.json`, logs) stays in the data
+directory and is not in git. `rhweb code` prints the owner's access code.
+
+The quick tunnel needs no Cloudflare account, and its address changes whenever the tunnel process
+restarts. For a stable address: buy a domain, add it to a (free) Cloudflare account, create a named
+tunnel (`cloudflared tunnel create`), and set `RH_PUBLIC_URL`.
+
+## GitHub sign-in (one-time, done by the owner in a browser)
+
+GitHub does not let OAuth apps be created from the command line. Steps:
+
+1. Open https://github.com/settings/applications/new
+2. Application name: the product name. Homepage URL: the public URL. Authorization callback URL:
+   `<public URL>/auth/github/callback`.
+3. Tick **Enable Device Flow**. Click **Register application**.
+4. Copy the **Client ID** into `platform.env` as `RH_GITHUB_CLIENT_ID=...` and restart.
+5. Optional, for the one-click redirect flow: **Generate a new client secret** and add it as
+   `RH_GITHUB_CLIENT_SECRET=...`. The callback URL must then match the public URL exactly, so this
+   only makes sense once the address is stable.
+
+With only the Client ID, sign-in uses GitHub's device flow (the site shows a code, the user enters
+it at github.com/login/device). That works behind a tunnel whose address changes. The app asks for
+the `repo` scope because it creates a repository per study and pushes to it.
+
+## Who can do what
+
+- Anyone can read the library, the registry and the API.
+- Signed-in users on the allow-list can start studies. A study executes model-written code on the
+  host, so on a single machine the allow-list must stay limited to people who are trusted with a
+  shell on it.
+- The agent's environment carries no GitHub token and no platform secrets, and the platform does
+  the pushing (its own git calls never run the repository's hooks). This is not confinement: the
+  agent runs as the host user, so until runs are containerised (#2) it could read files that user
+  can read, including this server's `data/secrets.json`.
+  The agent runs Claude Code in `--safe-mode` (none of the host user's CLAUDE.md, skills, hooks or
+  MCP servers) with a fixed tool allow-list.
+- Process guard. `--safe-mode` also means no host hooks check the agent's shell commands, so the
+  platform supplies its own boundary for signals: every study agent is started inside
+  `sandbox-exec` with `(deny signal)(allow signal (target same-sandbox))`. The kernel then refuses a
+  signal from the agent, or from anything it starts, to any process outside that study (other
+  studies included). `pkill` and `killall` on the agent's PATH are stand-ins that refuse and explain.
+  This exists because a study once ran `pkill -f "cat"` and stopped every program of the user whose
+  command line contained "cat". On a host without `sandbox-exec` (Linux) the Claude backend refuses
+  to start a study unless `RH_ALLOW_UNGUARDED=1` is set; set it only inside a container or VM that
+  is itself the boundary. The guard covers signals only: files and network are not confined (#2).
+
+## Before opening compute to the public
+
+- Run each study in a container or VM with no access to the host (and a network egress policy),
+  one per run, with CPU, memory and time limits. `ClaudeBackend.run` is the only place to change.
+- Put real GPU capacity behind `COMPUTE_RATES` (a queue per hardware type).
+- Replace `TestCheckout` with a payment processor (see BILLING.md).
+- Move SQLite to Postgres and the library directory to object storage if there is more than one server.

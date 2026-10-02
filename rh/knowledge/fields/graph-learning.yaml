@@ -1,0 +1,448 @@
+field: graph-learning
+title: Graph representation learning
+summary: >
+  Graph learning studies neural networks on relational data: message-passing networks and graph transformers for
+  node, edge and graph prediction, their expressivity and long-range behaviour, link prediction and knowledge-graph
+  completion, and learned heuristics for combinatorial problems on graphs. Evaluation relies on shared benchmark
+  suites with fixed splits (OGB, LRGB, TUDataset, heterophilous graphs); because differences between models are often
+  smaller than tuning and seed effects, credible work reports many seeds and re-tunes classic GNN baselines.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: LoG, full: Learning on Graphs Conference (PMLR), template: icml}
+  - {name: KDD, full: ACM SIGKDD Conference on Knowledge Discovery and Data Mining, template: neurips}
+  - {name: TMLR, full: Transactions on Machine Learning Research, template: journal}
+keywords: [graph neural network, gnn, message passing, graph transformer, node classification, graph classification,
+           link prediction, knowledge graph, heterophily, oversquashing, oversmoothing, long-range, expressivity,
+           combinatorial optimization, positional encoding]
+subfields:
+  - id: node-graph-property-prediction
+    name: Node and graph property prediction with message-passing networks
+    keywords: [node classification, graph classification, graph regression, ogb, tudataset, planetoid, gcn, gin, scalability]
+    simulators:
+      - {name: PyTorch Geometric, paper: "arxiv:1903.02428", url: "https://github.com/pyg-team/pytorch_geometric", license: MIT, scale: cpu,
+         notes: "Fast graph representation learning with PyTorch Geometric; dataset loaders, layers and synthetic graph generators."}
+      - {name: DGL, paper: "arxiv:1909.01315", url: "https://github.com/dmlc/dgl", license: Apache-2.0, scale: cpu,
+         notes: "Deep Graph Library: a graph-centric, highly-performant package for graph neural networks."}
+      - {name: NetworkX, url: "https://networkx.org", license: BSD-3-Clause, scale: cpu,
+         notes: "Random graph generators (Erdos-Renyi, Barabasi-Albert, stochastic block models) for controlled synthetic studies."}
+      - {name: GraphWorld, paper: "arxiv:2203.00112", url: "https://github.com/google-research/graphworld", license: Apache-2.0, scale: cluster,
+         notes: "GraphWorld: fake graphs bring real insights for GNNs; samples synthetic benchmark graphs across a space of statistics."}
+    benchmarks:
+      - {name: Open Graph Benchmark, paper: "arxiv:2005.00687", url: "https://ogb.stanford.edu",
+         metrics: [accuracy, roc_auc, average_precision, mae], scale: gpu,
+         notes: "Open Graph Benchmark: datasets for machine learning on graphs; node (ogbn-), link (ogbl-) and graph (ogbg-) tasks with realistic
+           splits and evaluators."}
+      - {name: TUDataset, paper: "arxiv:2007.08663", url: "https://chrsmrrs.github.io/datasets/",
+         metrics: [accuracy], scale: cpu,
+         notes: "TUDataset: a collection of benchmark datasets for learning with graphs (MUTAG, PROTEINS, NCI1, IMDB, ...), evaluated with 10-fold
+           cross-validation."}
+      - {name: Planetoid citation graphs, paper: "arxiv:1603.08861", url: "https://github.com/kimiyoung/planetoid",
+         metrics: [accuracy], scale: cpu,
+         notes: "Revisiting semi-supervised learning with graph embeddings: Cora, CiteSeer and PubMed with the public 20-labels-per-class split."}
+      - {name: Benchmarking GNNs, paper: "arxiv:2003.00982", url: "https://github.com/graphdeeplearning/benchmarking-gnns",
+         metrics: [mae, accuracy], scale: gpu,
+         notes: "Benchmarking graph neural networks: ZINC-12k, MNIST / CIFAR10 superpixels, PATTERN / CLUSTER, CSL under parameter budgets."}
+      - {name: Shchur et al. evaluation protocol, paper: "arxiv:1811.05868", url: "https://github.com/shchur/gnn-benchmark",
+         metrics: [accuracy], scale: cpu,
+         notes: "Pitfalls of graph neural network evaluation: random splits and Amazon / Coauthor datasets showing that rankings change with the split."}
+      - {name: Fair graph-classification comparison, paper: "arxiv:1912.09893", url: "https://github.com/diningphil/gnn-comparison",
+         metrics: [accuracy], scale: gpu,
+         notes: "A fair comparison of graph neural networks for graph classification; rigorous model selection and structure-agnostic baselines on TU
+           datasets."}
+      - {name: GraphLand, paper: "arxiv:2409.14500", url: "https://github.com/yandex-research/graphland",
+         metrics: [accuracy, average_precision, r2], scale: gpu,
+         notes: "GraphLand: evaluating graph machine learning models on diverse industrial data (tabular node features, temporal splits)."}
+      - {name: RelBench, paper: "arxiv:2407.20060", url: "https://relbench.stanford.edu",
+         metrics: [roc_auc, mae], scale: gpu,
+         notes: "RelBench: a benchmark for deep learning on relational databases (relational deep learning via heterogeneous temporal graphs)."}
+    datasets:
+      - {name: Cora / CiteSeer / PubMed, paper: "arxiv:1603.08861", url: "https://github.com/kimiyoung/planetoid",
+         size: "2.7k / 3.3k / 19.7k nodes", license: unknown, scale: cpu,
+         notes: "Citation graphs of 'Revisiting semi-supervised learning with graph embeddings'; downloads of a few MB through PyG or DGL."}
+      - {name: ogbn-arxiv, paper: "arxiv:2005.00687", url: "https://ogb.stanford.edu/docs/nodeprop/",
+         size: "about 169k nodes, 1.2M edges", license: unknown, scale: cpu,
+         notes: "Open Graph Benchmark dataset: paper subject-area prediction with a time-based split; trainable full-batch on CPU."}
+      - {name: ogbn-products, paper: "arxiv:2005.00687", url: "https://ogb.stanford.edu/docs/nodeprop/",
+         size: "about 2.4M nodes, 62M edges", license: unknown, scale: gpu,
+         notes: "Open Graph Benchmark dataset: co-purchase graph with a sales-rank split; standard for scalable / sampled training."}
+      - {name: ogbg-molhiv, paper: "arxiv:2005.00687", url: "https://ogb.stanford.edu/docs/graphprop/",
+         size: "about 41k molecular graphs", license: unknown, scale: cpu,
+         notes: "Open Graph Benchmark dataset: binary molecular graph classification with scaffold split (ROC-AUC)."}
+      - {name: ZINC-12k, paper: "arxiv:2003.00982", url: "https://github.com/graphdeeplearning/benchmarking-gnns",
+         size: "12k molecular graphs", license: unknown, scale: cpu,
+         notes: "Subset defined in 'Benchmarking graph neural networks': constrained-solubility regression with 100k / 500k parameter budgets."}
+      - {name: TU graph-classification sets, paper: "arxiv:2007.08663", url: "https://chrsmrrs.github.io/datasets/",
+         size: "hundreds to a few thousand graphs each", license: unknown, scale: cpu,
+         notes: "MUTAG (188 graphs), PROTEINS (1,113), NCI1 (4,110), IMDB-BINARY (1,000) are the most used."}
+      - {name: Reddit, paper: "arxiv:1706.02216", url: "https://snap.stanford.edu/graphsage/",
+         size: "about 233k nodes, 114M edges", license: unknown, scale: gpu,
+         notes: "Post-community prediction graph introduced with GraphSAGE (inductive representation learning on large graphs)."}
+    baselines:
+      - {name: GCN, paper: "arxiv:1609.02907", code: "https://github.com/tkipf/pygcn", year: 2016,
+         notes: "Semi-supervised classification with graph convolutional networks."}
+      - {name: GraphSAGE, paper: "arxiv:1706.02216", code: "https://github.com/williamleif/GraphSAGE", year: 2017,
+         notes: "Inductive representation learning on large graphs (neighbour sampling)."}
+      - {name: GAT, paper: "arxiv:1710.10903", code: "https://github.com/PetarV-/GAT", year: 2017,
+         notes: "Graph attention networks."}
+      - {name: GIN, paper: "arxiv:1810.00826", code: "https://github.com/weihua916/powerful-gnns", year: 2018,
+         notes: "How powerful are graph neural networks? Sum-aggregation network matching the 1-WL test."}
+      - {name: GatedGCN, paper: "arxiv:1711.07553", year: 2017,
+         notes: "Residual gated graph ConvNets; the strong MPNN in the Benchmarking GNNs and GraphGPS studies."}
+      - {name: SGC, paper: "arxiv:1902.07153", code: "https://github.com/Tiiiger/SGC", year: 2019,
+         notes: "Simplifying graph convolutional networks: logistic regression on propagated features."}
+      - {name: APPNP, paper: "arxiv:1810.05997", code: "https://github.com/gasteigerjo/ppnp", year: 2018,
+         notes: "Predict then propagate: graph neural networks meet personalized PageRank."}
+      - {name: PNA, paper: "arxiv:2004.05718", code: "https://github.com/lukecavabarrett/pna", year: 2020,
+         notes: "Principal neighbourhood aggregation for graph nets."}
+      - {name: Correct and Smooth, paper: "arxiv:2010.13993", code: "https://github.com/CUAI/CorrectAndSmooth", year: 2020,
+         notes: "Combining label propagation and simple models out-performs graph neural networks; MLP + label propagation baseline."}
+      - {name: Tuned classic GNNs, paper: "arxiv:2406.08993", code: "https://github.com/LUOyk1999/tunedGNN", year: 2024,
+         notes: "Classic GNNs are strong baselines: reassessing GNNs for node classification (GCN / SAGE / GAT with dropout, normalisation, residuals)."}
+    metrics:
+      - {name: accuracy, higher_is_better: true, notes: "node or graph classification accuracy"}
+      - {name: roc_auc, higher_is_better: true, notes: "area under ROC (ogbg-molhiv, ogbn-proteins, binary heterophilous sets)"}
+      - {name: average_precision, higher_is_better: true, notes: "average precision for multi-label imbalanced tasks (ogbg-molpcba)"}
+      - {name: mae, higher_is_better: false, notes: "mean absolute error for graph regression (ZINC, PCQM4Mv2)"}
+      - {name: r2, higher_is_better: true, notes: "coefficient of determination for node regression (GraphLand)"}
+    protocol_notes:
+      - "Use official splits and evaluators (OGB) and report mean and std over at least 10 seeds; on small citation graphs also over random splits."
+      - "Tune baselines with the same budget, including dropout, normalisation, residual connections and depth; untuned GCN / GAT numbers copied from
+           old papers are not acceptable."
+      - "TU datasets: 10-fold CV with an inner validation split for model selection; report structure-agnostic baselines."
+      - "State parameter budgets where the benchmark defines them (ZINC 100k / 500k)."
+      - "Include MLP and label-propagation baselines to show that graph structure is being used."
+    quick_study:
+      - name: Citation-graph node classification with honest baselines
+        setup: >-
+          Cora, CiteSeer and PubMed through PyTorch Geometric. Compare an MLP, label propagation, SGC, GCN and GAT on the
+          public split and on 10 random 20-per-class splits, with a small shared hyperparameter grid; report mean and std
+          accuracy over 10 seeds per split and test whether rankings are stable.
+        packages: [torch, torch_geometric, numpy, scikit-learn]
+        minutes: 10
+      - name: When does message passing help (contextual stochastic block model)
+        setup: >-
+          Generate 2-class contextual SBM graphs (1000 nodes) with NetworkX / NumPy, sweeping edge homophily from 0 to 1
+          and feature signal-to-noise. Compare an MLP, GCN, GraphSAGE with separate ego / neighbour weights and a spectral
+          baseline; map accuracy over the homophily x feature-signal plane.
+        packages: [torch, torch_geometric, networkx, numpy]
+        minutes: 10
+      - name: Graph classification on small TU datasets
+        setup: >-
+          MUTAG, PROTEINS and IMDB-BINARY with 10-fold cross-validation. Compare GIN, GCN with mean pooling, a
+          Weisfeiler-Lehman subtree kernel + SVM (implemented with NetworkX hashing) and a structure-agnostic baseline
+          (sum of node features + MLP). Report fold-mean accuracy and std.
+        packages: [torch, torch_geometric, networkx, scikit-learn]
+        minutes: 15
+
+  - id: long-range-heterophily-transformers
+    name: Long-range dependencies, heterophily, expressivity and graph transformers
+    keywords: [graph transformer, long-range, oversquashing, heterophily, positional encoding, expressivity, weisfeiler-lehman,
+               graph rewiring, graphgps]
+    simulators:
+      - {name: Tree-NeighborsMatch generator, paper: "arxiv:2006.05205", url: "https://github.com/tech-srl/bottleneck", license: MIT, scale: cpu,
+         notes: "Synthetic task from 'On the bottleneck of graph neural networks and its practical implications' with a controllable problem radius."}
+      - {name: GraphGPS / GraphGym framework, paper: "arxiv:2205.12454", url: "https://github.com/rampasek/GraphGPS", license: MIT, scale: gpu,
+         notes: "Code of the recipe for a general, powerful, scalable graph transformer: configurable MPNN + attention hybrids with encodings."}
+    benchmarks:
+      - {name: Long Range Graph Benchmark, paper: "arxiv:2206.08164", url: "https://github.com/vijaydwivedi75/lrgb",
+         metrics: [average_precision, mae, macro_f1, mrr], scale: gpu,
+         notes: "Long Range Graph Benchmark: Peptides-func, Peptides-struct, PascalVOC-SP, COCO-SP and PCQM-Contact."}
+      - {name: LRGB reassessment, paper: "arxiv:2309.00367", url: "https://github.com/toenshoff/LRGB",
+         metrics: [average_precision, mae, macro_f1], scale: gpu,
+         notes: "Where did the gap go? Reassessing the Long-Range Graph Benchmark: tuned MPNNs close most of the gap to graph transformers."}
+      - {name: Heterophilous graphs (Platonov et al.), paper: "arxiv:2302.11640", url: "https://github.com/yandex-research/heterophilous-graphs",
+         metrics: [accuracy, roc_auc], scale: cpu,
+         notes: "A critical look at the evaluation of GNNs under heterophily: roman-empire, amazon-ratings, minesweeper, tolokers, questions."}
+      - {name: Large non-homophilous graphs, paper: "arxiv:2110.14446", url: "https://github.com/CUAI/Non-Homophily-Large-Scale",
+         metrics: [accuracy, roc_auc], scale: gpu,
+         notes: "Large scale learning on non-homophilous graphs: new benchmarks and strong simple methods (LINKX; arXiv-year, snap-patents, pokec, ...)."}
+      - {name: BREC, paper: "arxiv:2304.07702", url: "https://github.com/GraphPKU/BREC",
+         metrics: [distinguish_rate], scale: gpu,
+         notes: "An empirical study of realized GNN expressiveness (BREC dataset): 400 pairs of non-isomorphic graphs of graded difficulty."}
+      - {name: Tree-NeighborsMatch, paper: "arxiv:2006.05205", url: "https://github.com/tech-srl/bottleneck",
+         metrics: [accuracy], scale: cpu,
+         notes: "Synthetic test from 'On the bottleneck of graph neural networks and its practical implications': training accuracy versus tree depth."}
+      - {name: PCQM4Mv2, paper: "arxiv:2103.09430", url: "https://ogb.stanford.edu/docs/lsc/pcqm4mv2/",
+         metrics: [mae], scale: cluster,
+         notes: "OGB-LSC quantum-chemistry regression on which graph transformers are usually ranked."}
+    datasets:
+      - {name: Peptides-func / Peptides-struct, paper: "arxiv:2206.08164", url: "https://github.com/vijaydwivedi75/lrgb",
+         size: "15.5k peptide graphs, about 150 nodes each", license: unknown, scale: gpu,
+         notes: "Long Range Graph Benchmark graph-level classification and regression tasks; feasible on CPU with small models and patience."}
+      - {name: Heterophilous node datasets, paper: "arxiv:2302.11640", url: "https://github.com/yandex-research/heterophilous-graphs",
+         size: "10k to 49k nodes each", license: unknown, scale: cpu,
+         notes: "From the critical look at the evaluation of GNNs under heterophily: five datasets replacing the leaky squirrel / chameleon."}
+      - {name: Geom-GCN heterophily datasets, paper: "arxiv:2002.05287", url: "https://github.com/bingzhewei/geom-gcn",
+         size: "183 to 7.6k nodes (Texas, Wisconsin, Cornell, Actor, Squirrel, Chameleon)", license: unknown, scale: cpu,
+         notes: "Geom-GCN: geometric graph convolutional networks; widely used but tiny or leaky (duplicated nodes), so treat as legacy."}
+      - {name: PascalVOC-SP / COCO-SP, paper: "arxiv:2206.08164", url: "https://github.com/vijaydwivedi75/lrgb",
+         size: "11.4k / 123k superpixel graphs", license: unknown, scale: gpu,
+         notes: "Long Range Graph Benchmark node classification on superpixel graphs, scored with macro-F1."}
+    baselines:
+      - {name: Tuned GCN / GatedGCN, paper: "arxiv:2309.00367", code: "https://github.com/toenshoff/LRGB", year: 2023,
+         notes: "Carefully tuned message-passing baselines from the LRGB reassessment; must be included before claiming a long-range gain."}
+      - {name: Graphormer, paper: "arxiv:2106.05234", code: "https://github.com/microsoft/Graphormer", year: 2021,
+         notes: "Do transformers really perform bad for graph representation? Centrality and shortest-path encodings in a global transformer."}
+      - {name: SAN, paper: "arxiv:2106.03893", code: "https://github.com/DevinKreuzer/SAN", year: 2021,
+         notes: "Rethinking graph transformers with spectral attention (learned Laplacian positional encodings)."}
+      - {name: GraphGPS, paper: "arxiv:2205.12454", code: "https://github.com/rampasek/GraphGPS", year: 2022,
+         notes: "Recipe for a general, powerful, scalable graph transformer: local MPNN + global attention + positional encodings."}
+      - {name: Exphormer, paper: "arxiv:2303.06147", code: "https://github.com/hamed1375/Exphormer", year: 2023,
+         notes: "Exphormer: sparse transformers for graphs (expander-graph attention)."}
+      - {name: GRIT, paper: "arxiv:2305.17589", code: "https://github.com/LiamMa/GRIT", year: 2023,
+         notes: "Graph inductive biases in transformers without message passing (relative random-walk encodings)."}
+      - {name: SGFormer, paper: "arxiv:2306.10759", code: "https://github.com/qitianwu/SGFormer", year: 2023,
+         notes: "SGFormer: simplifying and empowering transformers for large-graph representations."}
+      - {name: Polynormer, paper: "arxiv:2403.01232", code: "https://github.com/cornell-zhang/Polynormer", year: 2024,
+         notes: "Polynormer: polynomial-expressive graph transformer in linear time."}
+      - {name: H2GCN, paper: "arxiv:2006.11468", code: "https://github.com/GemsLab/H2GCN", year: 2020,
+         notes: "Beyond homophily in graph neural networks: current limitations and effective designs (ego / neighbour separation, higher-order
+           neighbourhoods)."}
+      - {name: GPR-GNN, paper: "arxiv:2006.07988", code: "https://github.com/jianhao2016/GPRGNN", year: 2020,
+         notes: "Adaptive universal generalized PageRank graph neural network; learns signed propagation weights."}
+    metrics:
+      - {name: average_precision, higher_is_better: true, notes: "unweighted mean average precision (Peptides-func)"}
+      - {name: mae, higher_is_better: false, notes: "mean absolute error (Peptides-struct, ZINC, PCQM4Mv2)"}
+      - {name: macro_f1, higher_is_better: true, notes: "macro F1 on superpixel node classification"}
+      - {name: mrr, higher_is_better: true, notes: "mean reciprocal rank (PCQM-Contact link task)"}
+      - {name: accuracy, higher_is_better: true, notes: "node classification accuracy"}
+      - {name: roc_auc, higher_is_better: true, notes: "area under ROC for binary heterophilous datasets (minesweeper, tolokers, questions)"}
+      - {name: distinguish_rate, higher_is_better: true, notes: "number of BREC graph pairs separated under the reliable pairwise comparison"}
+    protocol_notes:
+      - "Respect LRGB's 500k parameter budget and report 4+ seeds; compare with the tuned MPNN numbers of the reassessment paper."
+      - "Avoid the original squirrel / chameleon splits (train-test duplicates); use the filtered versions or the newer heterophilous datasets."
+      - "State positional / structural encodings (LapPE, RWSE) and whether a virtual node is used; these often explain the gain."
+      - "Claims about long-range ability need evidence beyond a leaderboard number (synthetic distance-controlled task, ablation of receptive field)."
+      - "Report runtime and memory; quadratic attention limits applicability."
+    quick_study:
+      - name: Over-squashing on Tree-NeighborsMatch
+        setup: >-
+          Generate the Tree-NeighborsMatch task for depths 2 to 5. Train GCN, GIN and GAT with depth + 1 layers, the same
+          models with a fully-adjacent last layer, and a small transformer over nodes with random-walk encodings.
+          Report training accuracy versus depth (the bottleneck shows as failure to fit).
+        packages: [torch, torch_geometric, numpy]
+        minutes: 15
+      - name: Heterophily with simple design changes
+        setup: >-
+          minesweeper (10k nodes) and tolokers (11.8k nodes) from the heterophilous benchmark via PyTorch Geometric.
+          Compare an MLP, GCN, GraphSAGE, GAT and their variants with ego-neighbour separation and residual connections
+          over the 10 provided splits; report ROC-AUC mean and std.
+        packages: [torch, torch_geometric, numpy, scikit-learn]
+        minutes: 15
+      - name: Positional encodings on a synthetic distance task
+        setup: >-
+          Ring and grid graphs of 20 to 100 nodes where the label depends on two marked nodes at controlled distance.
+          Compare a k-layer GIN, GIN + Laplacian eigenvector encodings, GIN + random-walk encodings and a global attention
+          layer; report accuracy as a function of the distance between the marked nodes relative to k.
+        packages: [torch, torch_geometric, networkx, numpy]
+        minutes: 10
+      - name: Expressivity on circular skip-link graphs
+        setup: >-
+          Build the CSL dataset (150 4-regular graphs in 10 isomorphism classes) with NetworkX. Compare GIN without
+          encodings (cannot exceed chance), GIN with random-walk structural encodings and with random node features,
+          using 5-fold cross-validation accuracy.
+        packages: [torch, torch_geometric, networkx]
+        minutes: 5
+
+  - id: link-prediction-knowledge-graphs
+    name: Link prediction and knowledge-graph completion
+    keywords: [link prediction, knowledge graph embedding, knowledge graph completion, inductive link prediction, negative sampling,
+               subgraph gnn, temporal graph]
+    simulators:
+      - {name: PyKEEN, paper: "arxiv:2007.14175", url: "https://github.com/pykeen/pykeen", license: MIT, scale: cpu,
+         notes: "PyKEEN 1.0: a Python library for training and evaluating knowledge graph embeddings; bundles small and large benchmark datasets."}
+      - {name: LibKGE, url: "https://github.com/uma-pi1/kge", license: MIT, scale: gpu,
+         notes: "Reproducible knowledge-graph-embedding framework with tuned configurations for classic models."}
+    benchmarks:
+      - {name: FB15k-237, paper: "doi:10.18653/v1/W15-4007",
+         metrics: [mrr, hits_at_k], scale: gpu,
+         notes: "Observed versus latent features for knowledge base and text inference; Freebase subset with inverse relations removed."}
+      - {name: WN18RR, paper: "arxiv:1707.01476", url: "https://github.com/TimDettmers/ConvE",
+         metrics: [mrr, hits_at_k], scale: gpu,
+         notes: "WordNet subset without inverse-relation leakage, introduced in 'Convolutional 2D knowledge graph embeddings'."}
+      - {name: OGB link property prediction, paper: "arxiv:2005.00687", url: "https://ogb.stanford.edu/docs/linkprop/",
+         metrics: [hits_at_k, mrr], scale: gpu,
+         notes: "Open Graph Benchmark link datasets (ogbl-collab, ogbl-ppa, ogbl-ddi, ogbl-citation2, ogbl-wikikg2) with realistic splits."}
+      - {name: HeaRT, paper: "arxiv:2306.10453", url: "https://github.com/Juanhui28/HeaRT",
+         metrics: [mrr, hits_at_k], scale: gpu,
+         notes: "Evaluating graph neural networks for link prediction: current pitfalls and new benchmarking (heuristic-related hard negatives)."}
+      - {name: CoDEx, paper: "arxiv:2009.07810", url: "https://github.com/tsafavi/codex",
+         metrics: [mrr, hits_at_k], scale: gpu,
+         notes: "CoDEx: a comprehensive knowledge graph completion benchmark (S / M / L sizes, hard negatives for triple classification)."}
+      - {name: Inductive KG completion (GraIL splits), paper: "arxiv:1911.06962", url: "https://github.com/kkteru/grail",
+         metrics: [hits_at_k, mrr], scale: gpu,
+         notes: "Inductive relation prediction by subgraph reasoning; train and test graphs have disjoint entities."}
+      - {name: Temporal Graph Benchmark, paper: "arxiv:2307.01026", url: "https://tgb.complexdatalab.com",
+         metrics: [mrr], scale: gpu,
+         notes: "Temporal graph benchmark for machine learning on temporal graphs; dynamic link and node property prediction."}
+    datasets:
+      - {name: FB15k-237 data, paper: "doi:10.18653/v1/W15-4007", url: "https://github.com/pykeen/pykeen",
+         size: "14.5k entities, 237 relations, about 310k triples", license: unknown, scale: gpu,
+         notes: "From 'Observed versus latent features for knowledge base and text inference'; bundled in PyKEEN and PyG loaders."}
+      - {name: WN18RR data, paper: "arxiv:1707.01476", url: "https://github.com/TimDettmers/ConvE",
+         size: "about 41k entities, 11 relations, 93k triples", license: unknown, scale: gpu,
+         notes: "Introduced with convolutional 2D knowledge graph embeddings (ConvE); sparse, hierarchical graph."}
+      - {name: Wikidata5M, paper: "arxiv:1911.06136", url: "https://deepgraphlearning.github.io/project/wikidata5m",
+         size: "about 5M entities, 20M triples with text descriptions", license: unknown, scale: cluster,
+         notes: "Introduced with KEPLER: a unified model for knowledge embedding and pre-trained language representation; transductive and inductive splits."}
+      - {name: ogbl-collab, paper: "arxiv:2005.00687", url: "https://ogb.stanford.edu/docs/linkprop/",
+         size: "about 235k nodes, 1.3M edges", license: unknown, scale: gpu,
+         notes: "Open Graph Benchmark dataset: author collaboration graph with a time split (Hits@50)."}
+      - {name: "Small PyKEEN datasets (Nations, Kinships, UMLS)", paper: "arxiv:2007.14175", url: "https://github.com/pykeen/pykeen",
+         size: "14 to 135 entities, up to about 10k triples", license: unknown, scale: cpu,
+         notes: "Tiny knowledge graphs shipped with the PyKEEN library; train in seconds on CPU."}
+    baselines:
+      - {name: Neighbourhood heuristics, paper: "doi:10.1002/asi.20591", year: 2007,
+         notes: "The link-prediction problem for social networks: common neighbours, Adamic-Adar, Katz; remain competitive on several OGB link datasets."}
+      - {name: Graph autoencoder, paper: "arxiv:1611.07308", code: "https://github.com/tkipf/gae", year: 2016,
+         notes: "Variational graph auto-encoders; GCN encoder with inner-product decoder."}
+      - {name: TransE, url: "https://papers.nips.cc/paper_files/paper/2013/hash/1cecc7a77928ca8133fa24680a88d2f9-Abstract.html", year: 2013,
+         notes: "Translating embeddings for modeling multi-relational data (NeurIPS 2013)."}
+      - {name: ComplEx, paper: "arxiv:1606.06357", code: "https://github.com/ttrouill/complex", year: 2016,
+         notes: "Complex embeddings for simple link prediction."}
+      - {name: RotatE, paper: "arxiv:1902.10197", code: "https://github.com/DeepGraphLearning/KnowledgeGraphEmbedding", year: 2019,
+         notes: "RotatE: knowledge graph embedding by relational rotation in complex space (with self-adversarial negative sampling)."}
+      - {name: ConvE, paper: "arxiv:1707.01476", code: "https://github.com/TimDettmers/ConvE", year: 2017,
+         notes: "Convolutional 2D knowledge graph embeddings."}
+      - {name: SEAL, paper: "arxiv:1802.09691", code: "https://github.com/facebookresearch/SEAL_OGB", year: 2018,
+         notes: "Link prediction based on graph neural networks (enclosing-subgraph classification with labelling trick)."}
+      - {name: NBFNet, paper: "arxiv:2106.06935", code: "https://github.com/DeepGraphLearning/NBFNet", year: 2021,
+         notes: "Neural Bellman-Ford networks: a general graph neural network framework for link prediction (path-based, inductive)."}
+      - {name: NCN / NCNC, paper: "arxiv:2302.00890", code: "https://github.com/GraphPKU/NeuralCommonNeighbor", year: 2023,
+         notes: "Neural common neighbor with completion for link prediction."}
+      - {name: ULTRA, paper: "arxiv:2310.04562", code: "https://github.com/DeepGraphLearning/ULTRA", year: 2023,
+         notes: "Towards foundation models for knowledge graph reasoning; zero-shot inductive inference on unseen graphs."}
+    metrics:
+      - {name: mrr, higher_is_better: true, notes: "filtered mean reciprocal rank over head and tail prediction"}
+      - {name: hits_at_k, higher_is_better: true, notes: "fraction of true links ranked in the top k (k = 1, 3, 10 for KGs; dataset-specific k for OGB)"}
+      - {name: auc, higher_is_better: true, notes: "area under ROC against sampled negatives; easy to saturate, avoid as sole metric"}
+    protocol_notes:
+      - "Use filtered ranking against all entities (or the benchmark's fixed negatives); sampled-negative AUC overstates performance."
+      - "Report the tie-handling policy (realistic / random rank); optimistic ranks inflate scores for models with constant outputs."
+      - "Old embedding baselines improve a lot with modern training (reciprocal relations, large batch, tuned regularisation); re-tune or cite tuned numbers."
+      - "Avoid FB15k and WN18 (inverse-relation leakage); use FB15k-237 and WN18RR."
+      - "For inductive claims state whether new entities, new relations or both appear at test time."
+    quick_study:
+      - name: Knowledge-graph embeddings on tiny PyKEEN datasets
+        setup: >-
+          Train TransE, DistMult, ComplEx and RotatE on Nations, Kinships and UMLS with PyKEEN (embedding dim 50, a few
+          hundred epochs on CPU). Report filtered MRR and Hits@10 over 5 seeds and ablate reciprocal relations and the
+          number of negatives per positive.
+        packages: [pykeen, torch, numpy]
+        minutes: 15
+      - name: Heuristics versus GNN link predictors on citation graphs
+        setup: >-
+          Cora and CiteSeer with an 85 / 5 / 10 edge split. Compare common neighbours, Adamic-Adar, resource allocation, a
+          feature-only MLP, a graph autoencoder and a GCN with common-neighbour features. Evaluate with Hits@100 and MRR
+          against random negatives and against harder heuristic-selected negatives (HeaRT style).
+        packages: [torch, torch_geometric, networkx, numpy, scikit-learn]
+        minutes: 10
+      - name: Rule-structured synthetic knowledge graph, transductive versus inductive
+        setup: >-
+          Generate a family-tree knowledge graph (500 people, relations parent / sibling / grandparent / uncle derived by
+          rules). Train TransE and a small path-based model (2-hop relational message passing) and test on held-out
+          triples of the same graph and on a freshly generated graph with new entities; report MRR in both settings.
+        packages: [numpy, torch, networkx]
+        minutes: 12
+
+  - id: combinatorial-optimisation-gnn
+    name: Combinatorial optimisation on graphs with GNNs
+    keywords: [maximum independent set, max-cut, graph colouring, unsupervised combinatorial optimisation, learning to branch,
+               mixed integer programming, neural solver]
+    simulators:
+      - {name: OR-Tools, url: "https://github.com/google/or-tools", license: Apache-2.0, scale: cpu,
+         notes: "Google optimisation suite (CP-SAT, routing, linear / integer solvers); pip-installable exact reference for small instances."}
+      - {name: SCIP, url: "https://github.com/scipopt/scip", license: Apache-2.0, scale: cpu,
+         notes: "Open-source mixed-integer programming solver (PySCIPOpt bindings); host solver for learning-to-branch research."}
+      - {name: Gurobi, url: "https://www.gurobi.com", license: "commercial (free academic licence)", scale: cpu,
+         notes: "Commercial MIP solver commonly used to produce optimal or best-known reference solutions."}
+      - {name: KaMIS, url: "https://github.com/KarlsruheMIS/KaMIS", license: MIT, scale: cpu,
+         notes: "Karlsruhe maximum independent set solvers (ReduMIS and others); strong classical heuristic reference."}
+      - {name: Ecole, paper: "arxiv:2011.06069", url: "https://github.com/ds4dm/ecole", license: BSD-3-Clause, scale: cpu,
+         notes: "Ecole: a gym-like library for machine learning in combinatorial optimization solvers, built on SCIP, with instance generators."}
+    benchmarks:
+      - {name: MIS benchmark framework, paper: "arxiv:2201.10494", url: "https://github.com/MaxiBoether/mis-benchmark-framework",
+         metrics: [solution_size, runtime], scale: gpu,
+         notes: "What's wrong with deep learning in tree search for combinatorial optimization: open benchmark suite for maximum independent set solvers."}
+      - {name: Gset Max-Cut instances, url: "https://web.stanford.edu/~yyye/yyye/Gset/",
+         metrics: [cut_value, approximation_ratio], scale: cpu,
+         notes: "Classic graph collection (800 to 20,000 nodes) with best-known cut values."}
+      - {name: ML4CO competition, paper: "arxiv:2203.02433", url: "https://github.com/ds4dm/ml4co-competition",
+         metrics: [primal_dual_integral], scale: cluster,
+         notes: "The machine learning for combinatorial optimization competition (ML4CO): results and insights; primal, dual and configuration tasks
+           in SCIP."}
+      - {name: Distributional MIPLIB, paper: "arxiv:2406.06954", url: "https://sites.google.com/usc.edu/distributional-miplib/home",
+         metrics: [primal_dual_integral, runtime], scale: cluster,
+         notes: "Distributional MIPLIB: a multi-domain library for advancing ML-guided MILP methods."}
+      - {name: MIPLIB 2017, url: "https://miplib.zib.de",
+         metrics: [runtime, optimality_gap], scale: cluster,
+         notes: "Standard heterogeneous mixed-integer programming library; out-of-distribution test for learned solver components."}
+      - {name: Greedy-versus-GNN critique instances, paper: "arxiv:2206.13211",
+         metrics: [solution_size, approximation_ratio], scale: cpu,
+         notes: "Modern graph neural networks do worse than classical greedy algorithms in solving combinatorial optimization problems like maximum
+           independent set (random regular graphs)."}
+    datasets:
+      - {name: Gset, url: "https://web.stanford.edu/~yyye/yyye/Gset/", size: "71 graphs", license: unknown, scale: cpu,
+         notes: "Random, planar and toroidal graphs generated with rudy for Max-Cut studies."}
+      - {name: SATLIB, url: "https://www.cs.ubc.ca/~hoos/SATLIB/benchm.html", size: "thousands of CNF instances", license: unknown, scale: cpu,
+         notes: "Uniform random 3-SAT and structured instances; reduced to MIS graphs in tree-search papers."}
+      - {name: MIPLIB 2017 collection, url: "https://miplib.zib.de", size: "1,065 instances, 240 in the benchmark set", license: unknown, scale: cluster,
+         notes: "Real-world mixed-integer programs with known status and best objective values."}
+      - {name: Ecole synthetic MILP generators, paper: "arxiv:2011.06069", url: "https://github.com/ds4dm/ecole",
+         size: "generated on demand", license: BSD-3-Clause, scale: cpu,
+         notes: "Set cover, combinatorial auction, capacitated facility location and independent set generators used since Gasse et al."}
+    baselines:
+      - {name: Greedy and local-search heuristics, paper: "arxiv:2206.13211", year: 2022,
+         notes: "Degree-based greedy for MIS and simple local search; the critique paper shows these beat several published GNN solvers."}
+      - {name: Erdos Goes Neural, paper: "arxiv:2006.10643", code: "https://github.com/Stalence/erdos_neu", year: 2020,
+         notes: "Erdos goes neural: an unsupervised learning framework for combinatorial optimization on graphs (probabilistic-method loss)."}
+      - {name: PI-GNN, paper: "arxiv:2107.01188", code: "https://github.com/amazon-science/co-with-gnns-example", year: 2021,
+         notes: "Combinatorial optimization with physics-inspired graph neural networks (QUBO relaxation loss, per-instance training)."}
+      - {name: Guided tree search, paper: "arxiv:1810.10659", code: "https://github.com/isl-org/NPHard", year: 2018,
+         notes: "Combinatorial optimization with graph convolutional networks and guided tree search."}
+      - {name: S2V-DQN, paper: "arxiv:1704.01665", year: 2017,
+         notes: "Learning combinatorial optimization algorithms over graphs (reinforcement learning with structure2vec)."}
+      - {name: Learning to branch (GCNN), paper: "arxiv:1906.01629", code: "https://github.com/ds4dm/learn2branch", year: 2019,
+         notes: "Exact combinatorial optimization with graph convolutional neural networks; imitation of strong branching on bipartite MILP graphs."}
+      - {name: DIFUSCO, paper: "arxiv:2302.08224", code: "https://github.com/Edward-Sun/DIFUSCO", year: 2023,
+         notes: "DIFUSCO: graph-based diffusion solvers for combinatorial optimization (TSP and MIS)."}
+      - {name: DiffUCO, paper: "arxiv:2406.01661", code: "https://github.com/ml-jku/DIffUCO", year: 2024,
+         notes: "A diffusion model framework for unsupervised neural combinatorial optimization."}
+      - {name: ANYCSP, paper: "arxiv:2208.10227", code: "https://github.com/toenshoff/ANYCSP", year: 2022,
+         notes: "One model, any CSP: graph neural networks as fast global search heuristics for constraint satisfaction."}
+    metrics:
+      - {name: approximation_ratio, higher_is_better: true, notes: "objective divided by optimal or best-known value (for maximisation)"}
+      - {name: solution_size, higher_is_better: true, notes: "independent-set size (or cut value) found within the time limit"}
+      - {name: cut_value, higher_is_better: true, notes: "Max-Cut objective, compared with best-known values"}
+      - {name: optimality_gap, higher_is_better: false, notes: "relative gap to the optimum or best bound"}
+      - {name: runtime, higher_is_better: false, notes: "wall-clock including model inference and any post-processing / search"}
+      - {name: primal_dual_integral, higher_is_better: false, notes: "integral of the primal-dual gap over solving time (ML4CO)"}
+    protocol_notes:
+      - "Compare against strong classical solvers (KaMIS, Gurobi, simple greedy + local search) at equal wall-clock time on the same hardware."
+      - "Separate the learned component from decoding / tree search; report results with and without the post-processing."
+      - "Test generalisation to larger and differently distributed instances than those trained on."
+      - "Report training cost for per-distribution models and whether per-instance optimisation is used at test time."
+    quick_study:
+      - name: Unsupervised GNN for maximum independent set versus greedy
+        setup: >-
+          Generate Erdos-Renyi, Barabasi-Albert and 3-regular graphs with 100 to 300 nodes (NetworkX). Train a
+          physics-inspired GNN with the relaxed QUBO loss per instance and a shared amortised version; decode by rounding
+          + repair. Compare with min-degree greedy, NetworkX's approximation routine and the optimum from OR-Tools CP-SAT;
+          report approximation ratio and time.
+        packages: [networkx, torch, torch_geometric, ortools, numpy]
+        minutes: 15
+      - name: Max-Cut on random regular graphs
+        setup: >-
+          100 random 3-regular graphs of 200 nodes. Compare a relaxation-loss GNN, simulated annealing, greedy +
+          1-flip local search and a spectral rounding baseline at matched runtime; report mean cut value relative to the
+          best found by long simulated annealing.
+        packages: [networkx, numpy, scipy, torch]
+        minutes: 10
+      - name: Size generalisation of an amortised solver
+        setup: >-
+          Train the amortised MIS network on 100-node graphs from one random-graph family; evaluate on 200, 500 and
+          1000 nodes and on other families. Measure approximation ratio against greedy as the instance distribution shifts.
+        packages: [networkx, torch, torch_geometric, numpy]
+        minutes: 12

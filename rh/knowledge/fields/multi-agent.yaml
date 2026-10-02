@@ -1,0 +1,380 @@
+field: multi-agent
+title: Multi-agent learning and systems
+summary: >
+  Multi-agent research studies several learning agents that cooperate, communicate or compete: cooperative
+  multi-agent RL, emergent communication, systems of LLM agents, and game-theoretic learning including zero-shot
+  coordination with unseen partners. Evaluation uses team return or win rate on shared benchmark suites, cross-play
+  with held-out partners, exploitability in games, and for LLM systems task accuracy at a stated token cost.
+venues:
+  - {name: NeurIPS, full: Conference on Neural Information Processing Systems, template: neurips}
+  - {name: ICML, full: International Conference on Machine Learning, template: icml}
+  - {name: ICLR, full: International Conference on Learning Representations, template: iclr}
+  - {name: AAMAS, full: International Conference on Autonomous Agents and Multiagent Systems, template: preprint}
+  - {name: AAAI, full: AAAI Conference on Artificial Intelligence, template: preprint}
+  - {name: ACL, full: Annual Meeting of the Association for Computational Linguistics, template: acl}
+keywords: [multi-agent, marl, cooperative, centralised training, decentralised execution, emergent communication,
+           llm agents, multi-agent debate, zero-shot coordination, game theory, self-play, ad hoc teamwork]
+subfields:
+  - id: cooperative-marl
+    name: Cooperative multi-agent reinforcement learning
+    keywords: [cooperative marl, ctde, value decomposition, qmix, mappo, credit assignment, parameter sharing, smac,
+               dec-pomdp]
+    simulators:
+      - {name: PettingZoo, paper: "arxiv:2009.14471", url: "https://pettingzoo.farama.org", license: MIT, scale: cpu,
+         notes: "Standard multi-agent environment API (Gym for multi-agent RL) with Atari, Butterfly, classic and SISL suites."}
+      - {name: SMAC, paper: "arxiv:1902.04043", url: "https://github.com/oxwhirl/smac", license: MIT, scale: gpu,
+         notes: "The StarCraft Multi-Agent Challenge: decentralised micromanagement built on StarCraft II."}
+      - {name: SMACv2, paper: "arxiv:2212.07489", url: "https://github.com/oxwhirl/smacv2", license: MIT, scale: gpu,
+         notes: "Improved benchmark with randomised unit types and start positions so open-loop policies fail."}
+      - {name: Google Research Football, paper: "arxiv:1907.11180", url: "https://github.com/google-research/football",
+         license: Apache-2.0, scale: gpu, notes: "Physics-based football environment with academy scenarios (repository archived)."}
+      - {name: JaxMARL, paper: "arxiv:2311.10090", url: "https://github.com/bold-lab-ai/JaxMARL", license: Apache-2.0, scale: gpu,
+         notes: "Multi-agent RL environments and algorithms in JAX: MPE, SMAX, Overcooked, Hanabi, MABrax and more."}
+      - {name: VMAS, paper: "arxiv:2207.03530", url: "https://github.com/proroklab/VectorizedMultiAgentSimulator",
+         license: GPL-3.0, scale: cpu, notes: "Vectorized multi-agent simulator for collective robot learning in PyTorch."}
+      - {name: Multi-Agent MuJoCo (MaMuJoCo), paper: "arxiv:2003.06709", url: "https://robotics.farama.org/envs/MaMuJoCo/",
+         license: MIT, scale: cpu,
+         notes: "Factorised MuJoCo robots introduced with FACMAC (factored multi-agent centralised policy gradients); now in Gymnasium-Robotics."}
+    benchmarks:
+      - {name: SMAC, paper: "arxiv:1902.04043", url: "https://github.com/oxwhirl/smac",
+         metrics: [win_rate], scale: gpu, notes: "Easy, hard and super-hard maps; saturated by tuned baselines, so prefer SMACv2."}
+      - {name: SMACv2, paper: "arxiv:2212.07489", url: "https://github.com/oxwhirl/smacv2",
+         metrics: [win_rate], scale: gpu, notes: "Procedurally generated Terran, Protoss and Zerg scenarios (5v5 to 20v23)."}
+      - {name: Google Research Football academy, paper: "arxiv:1907.11180", url: "https://github.com/google-research/football",
+         metrics: [win_rate, episode_return], scale: gpu, notes: "Academy scenarios such as 3 vs 1 with keeper and counterattack."}
+      - {name: Multi-Agent Particle Environments (MPE), paper: "arxiv:1706.02275", url: "https://github.com/Farama-Foundation/MPE2",
+         metrics: [episode_return], scale: cpu,
+         notes: "Spread, speaker-listener, reference and tag tasks from the multi-agent actor-critic (MADDPG) paper; CPU-friendly."}
+      - {name: Level-Based Foraging and RWARE, paper: "arxiv:2006.07869", url: "https://github.com/uoe-agents/epymarl",
+         metrics: [episode_return], scale: cpu,
+         notes: "Sparse-reward grid tasks from 'Benchmarking Multi-Agent Deep RL Algorithms in Cooperative Tasks' (EPyMARL)."}
+      - {name: Multi-Agent MuJoCo, paper: "arxiv:2003.06709", url: "https://robotics.farama.org/envs/MaMuJoCo/",
+         metrics: [episode_return], scale: cpu, notes: "Continuous cooperative control with factored agents (FACMAC benchmark)."}
+      - {name: JaxMARL suite, paper: "arxiv:2311.10090", url: "https://github.com/bold-lab-ai/JaxMARL",
+         metrics: [win_rate, episode_return], scale: gpu, notes: "SMAX and other JAX environments with baseline results at large step counts."}
+      - {name: BenchMARL, paper: "arxiv:2312.01472", url: "https://github.com/facebookresearch/BenchMARL",
+         metrics: [iqm_normalized_return, episode_return], scale: gpu,
+         notes: "Benchmarking multi-agent RL: standardised training and reporting across algorithms, models and tasks."}
+      - {name: Cooperative MARL evaluation protocol, paper: "arxiv:2209.10485", url: "https://github.com/instadeepai/marl-eval",
+         metrics: [iqm_normalized_return], scale: cpu,
+         notes: "Towards a standardised performance evaluation protocol for cooperative MARL; marl-eval implements it."}
+    datasets:
+      - {name: OG-MARL, paper: "arxiv:2302.00521", url: "https://github.com/instadeepai/og-marl",
+         size: "Good / Medium / Poor datasets across SMAC, MaMuJoCo and other environments", license: Apache-2.0, scale: gpu,
+         notes: "Off-the-Grid MARL: datasets with baselines for offline multi-agent reinforcement learning."}
+      - {name: Offline SMAC dataset (MADT), paper: "arxiv:2112.02845",
+         url: "https://github.com/ReinholdM/Offline-Pre-trained-Multi-Agent-Decision-Transformer",
+         size: "SMAC trajectories of varying quality", license: unknown, scale: gpu,
+         notes: "Released with 'Offline Pre-trained Multi-Agent Decision Transformer'."}
+    baselines:
+      - {name: IPPO, paper: "arxiv:2011.09533", year: 2020,
+         notes: "Is independent learning all you need in the StarCraft Multi-Agent Challenge? Independent PPO baseline."}
+      - {name: VDN, paper: "arxiv:1706.05296", code: "https://github.com/oxwhirl/pymarl", year: 2017,
+         notes: "Value-decomposition networks for cooperative multi-agent learning (additive mixing)."}
+      - {name: QMIX, paper: "arxiv:1803.11485", code: "https://github.com/oxwhirl/pymarl", year: 2018,
+         notes: "Monotonic value function factorisation for deep multi-agent RL; PyMARL is the reference code."}
+      - {name: Fine-tuned QMIX (pymarl2), paper: "arxiv:2102.03479", code: "https://github.com/hijkzzz/pymarl2", year: 2021,
+         notes: "Rethinking the implementation tricks and monotonicity constraint in cooperative MARL; tuned QMIX is hard to beat."}
+      - {name: MAPPO, paper: "arxiv:2103.01955", code: "https://github.com/marlbenchmark/on-policy", year: 2021,
+         notes: "The surprising effectiveness of PPO in cooperative multi-agent games (centralised value function)."}
+      - {name: MADDPG, paper: "arxiv:1706.02275", code: "https://github.com/openai/maddpg", year: 2017,
+         notes: "Multi-agent actor-critic for mixed cooperative-competitive environments."}
+      - {name: COMA, paper: "arxiv:1705.08926", code: "https://github.com/oxwhirl/pymarl", year: 2017,
+         notes: "Counterfactual multi-agent policy gradients for credit assignment."}
+      - {name: QPLEX, paper: "arxiv:2008.01062", code: "https://github.com/wjh720/QPLEX", year: 2020,
+         notes: "Duplex dueling multi-agent Q-learning with a full IGM-consistent factorisation."}
+      - {name: HAPPO / HARL, paper: "arxiv:2109.11251", code: "https://github.com/PKU-MARL/HARL", year: 2021,
+         notes: "Trust region policy optimisation in multi-agent RL with sequential updates for heterogeneous agents."}
+      - {name: Multi-Agent Transformer, paper: "arxiv:2205.14953", code: "https://github.com/PKU-MARL/Multi-Agent-Transformer",
+         year: 2022, notes: "Multi-agent reinforcement learning is a sequence modeling problem (MAT)."}
+    metrics:
+      - {name: win_rate, higher_is_better: true, notes: "fraction of evaluation episodes won (SMAC, football)"}
+      - {name: episode_return, higher_is_better: true, notes: "mean team return over evaluation episodes"}
+      - {name: iqm_normalized_return, higher_is_better: true, notes: "interquartile mean of min-max normalised returns across tasks and seeds"}
+      - {name: steps_to_threshold, higher_is_better: false, notes: "environment steps needed to reach a target win rate or return"}
+    protocol_notes:
+      - "Follow the standardised protocol: 10 seeds, fixed step budget, evaluation every fixed interval with 32 episodes, IQM with bootstrap intervals."
+      - "Tune and report hyperparameters for baselines too; implementation tricks (n-step returns, optimiser, parallel envs) change rankings."
+      - "State the SMAC/StarCraft II version, what agents observe, and whether parameters are shared between agents."
+      - "Report independent learners (IPPO / IQL) and a fully centralised agent as lower and upper reference points."
+    quick_study:
+      - {name: "Value factorisation on non-monotonic matrix games",
+         setup: "torch implementations of independent Q-learning, VDN and QMIX on the 3x3 climbing, penalty and non-monotonic
+           payoff matrices used in the QTRAN and QMIX papers, with uniform data and with epsilon-greedy data, 20 seeds;
+           measure the reconstructed joint Q-table and how often the greedy joint action is optimal.",
+         packages: [torch, numpy], minutes: 3}
+      - {name: "Parameter sharing in MPE simple_spread",
+         setup: "PettingZoo/MPE2 simple_spread_v3 with 3 agents; independent PPO with shared versus separate networks and with
+           or without an agent-id input, 200k environment steps, 3 seeds; measure mean episode return and collisions.",
+         packages: [pettingzoo, mpe2, torch, numpy], minutes: 25}
+      - {name: "Independent versus decomposed Q-learning on Level-Based Foraging",
+         setup: "lbforaging Foraging-8x8-2p-2f-coop-v3 with IQL and VDN (small MLPs, replay buffer, 300k steps), 3 seeds;
+           measure episode return against steps and the share of episodes where both agents load food together.",
+         packages: [lbforaging, gymnasium, torch, numpy], minutes: 25}
+  - id: emergent-communication
+    name: Emergent communication and learned communication protocols
+    keywords: [emergent communication, referential game, signalling game, learned communication, compositionality,
+               differentiable communication, message passing, bandwidth, language emergence]
+    simulators:
+      - {name: EGG, paper: "arxiv:1907.00852", url: "https://github.com/facebookresearch/EGG", license: MIT, scale: cpu,
+         notes: "Toolkit for research on Emergence of lanGuage in Games: Gumbel-softmax and REINFORCE channels (archived, still standard)."}
+      - {name: PettingZoo MPE communication tasks, paper: "arxiv:2009.14471", url: "https://github.com/Farama-Foundation/MPE2",
+         license: MIT, scale: cpu, notes: "simple_speaker_listener and simple_reference; maintained in MPE2, API from PettingZoo."}
+      - {name: ma-gym, url: "https://github.com/koulanurag/ma-gym", license: Apache-2.0, scale: cpu,
+         notes: "Gym-style Traffic Junction, Predator-Prey, Switch and other small multi-agent grid tasks."}
+    benchmarks:
+      - {name: Lewis signalling / referential games (EGG), paper: "arxiv:1907.00852", url: "https://github.com/facebookresearch/EGG",
+         metrics: [communication_accuracy, topographic_similarity], scale: cpu,
+         notes: "Sender-receiver reconstruction and discrimination games; the EGG zoo contains the standard setups."}
+      - {name: Compositional generalisation in attribute-value games, paper: "arxiv:2004.09124",
+         url: "https://github.com/facebookresearch/EGG/tree/main/egg/zoo/compo_vs_generalization",
+         metrics: [communication_accuracy, topographic_similarity], scale: cpu,
+         notes: "Compositionality and generalization in emergent languages: held-out attribute combinations."}
+      - {name: MPE speaker-listener and reference, paper: "arxiv:1703.04908", url: "https://github.com/Farama-Foundation/MPE2",
+         metrics: [episode_return], scale: cpu,
+         notes: "Grounded tasks from 'Emergence of Grounded Compositional Language in Multi-Agent Populations'."}
+      - {name: Traffic Junction and Predator-Prey, paper: "arxiv:1812.09755", url: "https://github.com/IC3Net/IC3Net",
+         metrics: [success_rate, episode_return], scale: cpu,
+         notes: "Cooperative and competitive multiagent tasks used by CommNet, IC3Net (learning when to communicate at scale) and TarMAC."}
+      - {name: Switch riddle and MNIST games, paper: "arxiv:1605.06676", url: "https://github.com/iassael/learning-to-communicate",
+         metrics: [episode_return], scale: cpu,
+         notes: "Tasks from 'Learning to Communicate with Deep Multi-Agent Reinforcement Learning' (RIAL/DIAL)."}
+      - {name: Hanabi, paper: "arxiv:1902.00506", url: "https://github.com/google-deepmind/hanabi-learning-environment",
+         metrics: [episode_return], scale: gpu,
+         notes: "The Hanabi Challenge: implicit communication through actions under a limited hint channel."}
+    datasets:
+      - {name: ImageNet (ILSVRC), paper: "arxiv:1409.0575", url: "https://www.image-net.org",
+         size: "1.28M training images, 1,000 classes", license: "custom (research, registration)", scale: gpu,
+         notes: "Image source for referential games with pre-trained visual features."}
+      - {name: MS COCO, paper: "arxiv:1405.0312", url: "https://cocodataset.org",
+         size: "330k images", license: "CC-BY-4.0 (annotations); Flickr terms (images)", scale: gpu,
+         notes: "Common Objects in Context; natural-image referential games and caption-grounded communication."}
+      - {name: ShapeWorld, paper: "arxiv:1704.04517", url: "https://github.com/AlexKuhnle/ShapeWorld",
+         size: "procedurally generated", license: MIT, scale: cpu,
+         notes: "Test methodology for multimodal language understanding; synthetic abstract scenes with controllable attributes."}
+    baselines:
+      - {name: RIAL / DIAL, paper: "arxiv:1605.06676", code: "https://github.com/iassael/learning-to-communicate", year: 2016,
+         notes: "Learning to communicate with deep multi-agent RL: reinforced and differentiable inter-agent learning."}
+      - {name: CommNet, paper: "arxiv:1605.07736", year: 2016,
+         notes: "Learning multiagent communication with backpropagation (mean-pooled continuous messages)."}
+      - {name: IC3Net, paper: "arxiv:1812.09755", code: "https://github.com/IC3Net/IC3Net", year: 2019,
+         notes: "Learning when to communicate at scale in multiagent cooperative and competitive tasks (gated messages)."}
+      - {name: TarMAC, paper: "arxiv:1810.11187", year: 2019, notes: "Targeted multi-agent communication with signature-based attention."}
+      - {name: ATOC, paper: "arxiv:1805.07733", year: 2018,
+         notes: "Learning attentional communication for multi-agent cooperation (dynamic communication groups)."}
+      - {name: NDQ, paper: "arxiv:1910.05366", code: "https://github.com/TonghanWang/NDQ", year: 2020,
+         notes: "Learning nearly decomposable value functions via communication minimization."}
+      - {name: Referential game with REINFORCE, paper: "arxiv:1612.07182", year: 2017,
+         notes: "Multi-agent cooperation and the emergence of (natural) language (Lazaridou et al.)."}
+      - {name: Gumbel-softmax sequence messages, paper: "arxiv:1705.11192", year: 2017,
+         notes: "Emergence of language with multi-agent games: learning to communicate with sequences of symbols."}
+      - {name: Social influence, paper: "arxiv:1810.08647", year: 2019,
+         notes: "Social influence as intrinsic motivation for multi-agent deep RL; causal influence of messages."}
+      - {name: DGN, paper: "arxiv:1810.09202", code: "https://github.com/PKU-RL/DGN", year: 2020,
+         notes: "Graph convolutional reinforcement learning; communication as attention over neighbouring agents."}
+    metrics:
+      - {name: communication_accuracy, higher_is_better: true, notes: "receiver accuracy at reconstructing or identifying the target"}
+      - {name: topographic_similarity, higher_is_better: true, notes: "Spearman correlation between input distances and message distances"}
+      - {name: episode_return, higher_is_better: true, notes: "team return on the grounded task"}
+      - {name: success_rate, higher_is_better: true, notes: "fraction of successful episodes (e.g. no collision in Traffic Junction)"}
+      - {name: bits_per_message, higher_is_better: false, notes: "channel usage: message entropy or bandwidth per step"}
+      - {name: positive_listening, higher_is_better: true, notes: "causal effect of messages on the listener's actions"}
+    protocol_notes:
+      - "Always include a no-communication ablation and a full-observability upper bound; many gains vanish against tuned baselines."
+      - "Check that messages matter: shuffle or zero them at test time and report positive signalling / positive listening."
+      - "Report generalisation to held-out attribute combinations and results over >= 10 seeds, since outcomes are often bimodal."
+      - "State channel capacity (vocabulary size, message length, continuous dimension) and any bandwidth or noise constraints."
+    quick_study:
+      - {name: "Channel capacity and compositionality in a Lewis game",
+         setup: "torch sender and receiver GRUs on a reconstruction game with 4 attributes x 4 values, 10 percent of combinations
+           held out; train with Gumbel-softmax and with REINFORCE for vocabulary sizes 5-50 and message lengths 2-6,
+           10 seeds; measure train and held-out accuracy and topographic similarity.",
+         packages: [torch, numpy, scipy], minutes: 15}
+      - {name: "DIAL versus RIAL on the switch riddle",
+         setup: "re-implementation of the 3- and 4-prisoner switch riddle with a 1-bit channel; recurrent Q-networks trained
+           with differentiable (DIAL, noisy sigmoid channel) and reinforced (RIAL) communication, 5 seeds; measure
+           normalised return against training episodes and with the channel disabled.",
+         packages: [torch, numpy], minutes: 15}
+      - {name: "Message bandwidth and noise in speaker-listener",
+         setup: "MPE2 simple_speaker_listener_v4 with a learned discrete message of 2-16 symbols and bit-flip noise 0-30 percent,
+           shared-critic actor-critic for 200k steps, 3 seeds; measure episode return and mutual information between
+           message and goal landmark.",
+         packages: [pettingzoo, mpe2, torch, numpy], minutes: 25}
+  - id: llm-multi-agent
+    name: LLM-based multi-agent systems
+    keywords: [llm agents, multi-agent debate, agent orchestration, role-playing agents, agentic workflow, collaboration,
+               agent communication, autogen, social simulation]
+    benchmarks:
+      - {name: GAIA, paper: "arxiv:2311.12983", url: "https://huggingface.co/gaia-benchmark",
+         metrics: [task_success], scale: cpu,
+         notes: "Benchmark for general AI assistants: real-world questions needing tools, browsing and multi-step reasoning."}
+      - {name: SWE-bench, paper: "arxiv:2310.06770", url: "https://www.swebench.com",
+         metrics: [resolved_rate], scale: cpu,
+         notes: "Can language models resolve real-world GitHub issues? Used to compare multi-agent software engineering systems."}
+      - {name: HumanEval, paper: "arxiv:2107.03374", url: "https://github.com/openai/human-eval",
+         metrics: [pass_at_1], scale: cpu,
+         notes: "From 'Evaluating Large Language Models Trained on Code'; reported by MetaGPT, AgentVerse and workflow-search papers."}
+      - {name: GSM8K, paper: "arxiv:2110.14168", url: "https://github.com/openai/grade-school-math",
+         metrics: [accuracy], scale: cpu,
+         notes: "Training verifiers to solve math word problems; the standard arithmetic test for debate and aggregation methods."}
+      - {name: MMLU, paper: "arxiv:2009.03300", url: "https://github.com/hendrycks/test",
+         metrics: [accuracy], scale: cpu, notes: "Measuring massive multitask language understanding; multiple-choice knowledge."}
+      - {name: AgentBench, paper: "arxiv:2308.03688", url: "https://github.com/THUDM/AgentBench",
+         metrics: [task_success], scale: cpu, notes: "Evaluating LLMs as agents across eight interactive environments."}
+      - {name: MultiAgentBench, paper: "arxiv:2503.01935", url: "https://github.com/MultiagentBench/MARBLE",
+         metrics: [task_success, coordination_score], scale: cpu,
+         notes: "Evaluating the collaboration and competition of LLM agents with milestone-based scores (MARBLE framework)."}
+      - {name: SOTOPIA, paper: "arxiv:2310.11667", url: "https://github.com/sotopia-lab/sotopia",
+         metrics: [social_goal_score], scale: cpu,
+         notes: "Interactive evaluation for social intelligence in language agents (goal completion, believability, norms)."}
+      - {name: GovSim, paper: "arxiv:2404.16698", url: "https://github.com/giorgiopiatti/GovSim",
+         metrics: [survival_rate], scale: cpu,
+         notes: "Cooperate or collapse: emergence of sustainable cooperation in a society of LLM agents (commons dilemmas)."}
+    datasets:
+      - {name: GSM8K, paper: "arxiv:2110.14168", url: "https://github.com/openai/grade-school-math",
+         size: "8.5k problems (1,319 test)", license: unknown, scale: cpu, notes: "Grade-school math word problems with worked solutions."}
+      - {name: MMLU, paper: "arxiv:2009.03300", url: "https://github.com/hendrycks/test",
+         size: "15,908 questions, 57 subjects", license: MIT, scale: cpu, notes: "Multiple-choice questions; studies usually subsample."}
+      - {name: HumanEval, paper: "arxiv:2107.03374", url: "https://github.com/openai/human-eval",
+         size: "164 problems", license: MIT, scale: cpu, notes: "Hand-written Python problems with unit tests for evaluating code language models."}
+      - {name: GAIA, paper: "arxiv:2311.12983", url: "https://huggingface.co/gaia-benchmark",
+         size: "466 questions", license: unknown, scale: cpu, notes: "Validation answers public, test answers held out by a leaderboard."}
+      - {name: MAST data, paper: "arxiv:2503.13657", url: "https://github.com/multi-agent-systems-failure-taxonomy/MAST",
+         size: "annotated multi-agent execution traces", license: unknown, scale: cpu,
+         notes: "From 'Why Do Multi-Agent LLM Systems Fail?': failure taxonomy with annotated traces of popular frameworks."}
+    baselines:
+      - {name: Chain-of-thought (single agent), paper: "arxiv:2201.11903", year: 2022,
+         notes: "Chain-of-thought prompting elicits reasoning in large language models; the single-agent reference point."}
+      - {name: Self-consistency, paper: "arxiv:2203.11171", year: 2022,
+         notes: "Self-consistency improves chain of thought reasoning: sample-and-vote, the equal-budget baseline for debate."}
+      - {name: Multiagent debate, paper: "arxiv:2305.14325", code: "https://github.com/composable-models/llm_multiagent_debate",
+         year: 2023, notes: "Improving factuality and reasoning in language models through multiagent debate (Du et al.)."}
+      - {name: AutoGen, paper: "arxiv:2308.08155", code: "https://github.com/microsoft/autogen", year: 2023,
+         notes: "Enabling next-gen LLM applications via multi-agent conversation; widely used orchestration framework."}
+      - {name: CAMEL, paper: "arxiv:2303.17760", code: "https://github.com/camel-ai/camel", year: 2023,
+         notes: "Communicative agents for 'mind' exploration of large language model society (role-playing)."}
+      - {name: MetaGPT, paper: "arxiv:2308.00352", code: "https://github.com/FoundationAgents/MetaGPT", year: 2023,
+         notes: "Meta programming for a multi-agent collaborative framework with standard operating procedures."}
+      - {name: ChatDev, paper: "arxiv:2307.07924", code: "https://github.com/OpenBMB/ChatDev", year: 2023,
+         notes: "Communicative agents for software development (chat-chain of role agents)."}
+      - {name: Mixture-of-Agents, paper: "arxiv:2406.04692", code: "https://github.com/togethercomputer/MoA", year: 2024,
+         notes: "Mixture-of-Agents enhances large language model capabilities via layered proposer/aggregator models."}
+      - {name: ADAS, paper: "arxiv:2408.08435", code: "https://github.com/ShengranHu/ADAS", year: 2024,
+         notes: "Automated design of agentic systems: a meta agent programs new agents in code."}
+      - {name: AFlow, paper: "arxiv:2410.10762", code: "https://github.com/FoundationAgents/AFlow", year: 2024,
+         notes: "Automating agentic workflow generation with Monte Carlo tree search over code-represented workflows."}
+    metrics:
+      - {name: accuracy, higher_is_better: true, notes: "exact-match or multiple-choice accuracy"}
+      - {name: task_success, higher_is_better: true, notes: "fraction of tasks completed according to the benchmark checker"}
+      - {name: resolved_rate, higher_is_better: true, notes: "SWE-bench: share of issues whose hidden tests pass after the patch"}
+      - {name: pass_at_1, higher_is_better: true, notes: "share of problems solved by the first generated program"}
+      - {name: coordination_score, higher_is_better: true, notes: "benchmark-specific collaboration quality (milestones, communication)"}
+      - {name: social_goal_score, higher_is_better: true, notes: "SOTOPIA-Eval goal-completion dimension scored by an LLM judge"}
+      - {name: survival_rate, higher_is_better: true, notes: "GovSim: share of runs in which the shared resource is sustained"}
+      - {name: token_cost, higher_is_better: false, notes: "total input and output tokens (or dollar cost / LLM calls) per task"}
+    protocol_notes:
+      - "Compare against single-agent baselines at an equal token or call budget (chain-of-thought, self-consistency with as many samples)."
+      - "Name exact model versions, temperature and prompts; run each configuration several times because outputs are stochastic."
+      - "Report cost (tokens, calls, wall-clock) next to accuracy, and keep the base model fixed across compared systems."
+      - "LLM-judged metrics need the judge model named and a human-agreement check on a sample."
+    quick_study:
+      - {name: "Voting versus debate with simulated noisy agents",
+         setup: "numpy agents that answer 4-way multiple-choice items correctly with probability p and pairwise error correlation
+           rho; compare majority voting with iterative debate rules (switch to the majority, or to the most confident agent)
+           for 3-15 agents and 1-4 rounds over 10k simulated items; measure group accuracy and messages exchanged.",
+         packages: [numpy], minutes: 2}
+      - {name: "Debate versus self-consistency at equal token budget with a small local model",
+         setup: "transformers on CPU with a small instruct model (SmolLM2-360M-Instruct or Qwen2.5-0.5B-Instruct) on 30 GSM8K test
+           problems capped at 80 new tokens; single answer, 6-sample self-consistency and 3 agents x 2 debate rounds;
+           measure accuracy, generated tokens and how often debate flips correct answers to wrong ones.",
+         packages: [transformers, torch, datasets, numpy], minutes: 30}
+      - {name: "Communication topology and error propagation",
+         setup: "networkx graphs (complete, ring, star, random regular) of 8-32 simulated agents holding noisy estimates, a fraction
+           of them confidently wrong; update by neighbour averaging, majority and confidence weighting for 10 rounds;
+           measure final error and the share of runs captured by the wrong agents, 1,000 trials.",
+         packages: [numpy, networkx], minutes: 2}
+  - id: game-theory-zsc
+    name: Game-theoretic learning and zero-shot coordination
+    keywords: [zero-shot coordination, ad hoc teamwork, cross-play, self-play, nash equilibrium, exploitability, hanabi,
+               overcooked, human-ai coordination, population training, counterfactual regret]
+    simulators:
+      - {name: OpenSpiel, paper: "arxiv:1908.09453", url: "https://github.com/google-deepmind/open_spiel", license: Apache-2.0,
+         scale: cpu, notes: "A framework for reinforcement learning in games: dozens of games plus CFR, PSRO, NFSP implementations."}
+      - {name: Hanabi Learning Environment, paper: "arxiv:1902.00506", url: "https://github.com/google-deepmind/hanabi-learning-environment",
+         license: Apache-2.0, scale: cpu, notes: "The Hanabi Challenge environment (archived; JaxMARL has a fast JAX port)."}
+      - {name: Overcooked-AI, paper: "arxiv:1910.05789", url: "https://github.com/HumanCompatibleAI/overcooked_ai", license: MIT,
+         scale: cpu, notes: "Cooperative cooking environment from 'On the Utility of Learning about Humans for Human-AI Coordination'."}
+      - {name: Melting Pot, paper: "arxiv:2107.06857", url: "https://github.com/google-deepmind/meltingpot", license: Apache-2.0,
+         scale: gpu, notes: "Scalable evaluation for multi-agent RL: social-dilemma substrates with held-out background populations."}
+      - {name: JaxMARL, paper: "arxiv:2311.10090", url: "https://github.com/bold-lab-ai/JaxMARL", license: Apache-2.0, scale: gpu,
+         notes: "JAX Hanabi and Overcooked for fast population and cross-play experiments."}
+    benchmarks:
+      - {name: "Hanabi (self-play, cross-play, ad hoc)", paper: "arxiv:1902.00506",
+         url: "https://github.com/google-deepmind/hanabi-learning-environment",
+         metrics: [self_play_score, cross_play_score], scale: gpu,
+         notes: "Scores out of 25; zero-shot coordination is measured by cross-play between independently trained agents."}
+      - {name: Overcooked-AI layouts, paper: "arxiv:1910.05789", url: "https://github.com/HumanCompatibleAI/overcooked_ai",
+         metrics: [cross_play_score, human_ai_score], scale: cpu,
+         notes: "Human-AI coordination on five layouts (Cramped Room, Asymmetric Advantages, Coordination Ring, Forced Coordination, Counter Circuit)."}
+      - {name: Melting Pot 2.0, paper: "arxiv:2211.13746", url: "https://github.com/google-deepmind/meltingpot",
+         metrics: [focal_return], scale: gpu, notes: "Test scenarios pairing focal agents with held-out background populations."}
+      - {name: OpenSpiel poker and matrix games, paper: "arxiv:1908.09453", url: "https://github.com/google-deepmind/open_spiel",
+         metrics: [exploitability], scale: cpu, notes: "Kuhn and Leduc poker, Liar's Dice and Goofspiel for equilibrium-finding methods."}
+      - {name: Overcooked Generalisation Challenge, paper: "arxiv:2406.17949", url: "https://github.com/bold-lab-ai/JaxMARL",
+         metrics: [cross_play_score], scale: gpu,
+         notes: "Zero-shot cooperation with new partners on new, procedurally generated layouts (built on the JaxMARL Overcooked)."}
+      - {name: ZSC-Eval, paper: "arxiv:2310.05208", url: "https://github.com/sjtu-marl/ZSC-Eval",
+         metrics: [cross_play_score], scale: gpu,
+         notes: "Evaluation toolkit and benchmark for multi-agent zero-shot coordination with generated evaluation partners."}
+    datasets:
+      - {name: Overcooked human-human trajectories, paper: "arxiv:1910.05789", url: "https://github.com/HumanCompatibleAI/overcooked_ai",
+         size: "human-human games on the five classic layouts", license: MIT, scale: cpu,
+         notes: "Used to train behaviour-cloned human proxy partners (human-AI coordination data shipped with the repository)."}
+    baselines:
+      - {name: Other-Play, paper: "arxiv:2003.02979", year: 2020,
+         notes: "'Other-Play' for zero-shot coordination: exploit known symmetries to avoid arbitrary conventions."}
+      - {name: SAD, paper: "arxiv:1912.02288", code: "https://github.com/facebookresearch/hanabi_SAD", year: 2019,
+         notes: "Simplified action decoder for deep multi-agent RL; strong Hanabi self-play baseline."}
+      - {name: Off-Belief Learning, paper: "arxiv:2103.04000", code: "https://github.com/facebookresearch/off-belief-learning",
+         year: 2021, notes: "Grounded policies that do not rely on arbitrary conventions; strong cross-play in Hanabi."}
+      - {name: Fictitious Co-Play, paper: "arxiv:2110.08176", year: 2021,
+         notes: "Collaborating with humans without human data: best response to a population of self-play checkpoints."}
+      - {name: Maximum Entropy Population (MEP), paper: "arxiv:2112.11701", year: 2021,
+         notes: "Maximum entropy population-based training for zero-shot human-AI coordination."}
+      - {name: PSRO, paper: "arxiv:1711.00832", code: "https://github.com/google-deepmind/open_spiel", year: 2017,
+         notes: "A unified game-theoretic approach to multiagent RL (policy-space response oracles)."}
+      - {name: CFR, url: "https://papers.nips.cc/paper_files/paper/2007/hash/08d98638c6fcd194a4b1e6992063e944-Abstract.html",
+         code: "https://github.com/google-deepmind/open_spiel", year: 2007,
+         notes: "Regret minimization in games with incomplete information (counterfactual regret minimisation)."}
+      - {name: Deep CFR, paper: "arxiv:1811.00164", year: 2019,
+         notes: "Deep counterfactual regret minimization with neural function approximation."}
+      - {name: NFSP, paper: "arxiv:1603.01121", code: "https://github.com/google-deepmind/open_spiel", year: 2016,
+         notes: "Deep reinforcement learning from self-play in imperfect-information games (neural fictitious self-play)."}
+      - {name: LOLA, paper: "arxiv:1709.04326", year: 2018,
+         notes: "Learning with opponent-learning awareness; shaping other learners in general-sum games."}
+    metrics:
+      - {name: self_play_score, higher_is_better: true, notes: "return when an agent plays with copies of itself"}
+      - {name: cross_play_score, higher_is_better: true, notes: "return when paired with independently trained or held-out partners"}
+      - {name: human_ai_score, higher_is_better: true, notes: "return with real humans or behaviour-cloned human proxies"}
+      - {name: exploitability, higher_is_better: false, notes: "NashConv: how much a best responder gains against the policy"}
+      - {name: focal_return, higher_is_better: true, notes: "Melting Pot per-capita return of focal agents, normalised per scenario"}
+    protocol_notes:
+      - "Zero-shot coordination claims need cross-play between independent training runs (different seeds), not only self-play."
+      - "Keep evaluation partners held out from training populations; report the full cross-play matrix where possible."
+      - "For equilibrium finding, report exploitability against iterations or wall-clock on standard small games before scaling up."
+      - "Human-AI results with proxies must say how the proxy was trained; real human studies need participant counts."
+    quick_study:
+      - {name: "CFR variants and fictitious play on small poker games",
+         setup: "open_spiel Python API on Kuhn and Leduc poker; run CFR, CFR+ and extensive-form fictitious play for 1,000
+           iterations; measure exploitability (NashConv) against iterations and wall-clock time.",
+         packages: [open_spiel, numpy], minutes: 5}
+      - {name: "Self-play versus other-play in the lever game",
+         setup: "numpy/torch two-player lever game from the Other-Play paper (nine symmetric levers paying 1.0, one distinct
+           lever paying 0.9); train 20 independent policy-gradient pairs with and without permutation of the symmetric
+           levers; measure self-play and cross-play payoff.",
+         packages: [numpy, torch], minutes: 2}
+      - {name: "Opponent shaping in the iterated prisoner's dilemma",
+         setup: "torch exact-value iterated prisoner's dilemma with 5-parameter policies; naive gradient learners versus
+           LOLA learners (first-order opponent-learning term) for 500 updates, 50 seeds; measure average payoff and
+           probability of tit-for-tat-like policies.",
+         packages: [torch, numpy], minutes: 3}

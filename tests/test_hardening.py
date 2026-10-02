@@ -1,0 +1,694 @@
+"""Things an agent, a double click or a restart must not be able to do: pass the citation gate by
+editing a file, leak the raw transcript, start compute without being allowed to, leave processes behind."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from conftest import FakeResolver, needs_tex, sign_in, wait_for
+from rh import citations
+from rhweb import library, pipeline
+from rhweb.agent import backends
+from rhweb.agent.backends import Cancelled, MockBackend, guarded, reap_previous, signal_guard, stop_tree
+
+SEED = "Does heavy-ball momentum help on badly conditioned least squares problems?"
+
+
+def start_to_approval(client):
+    pid = client.post("/api/projects", json={"seed": SEED}).json()["id"]
+    s = wait_for(client, pid, {"awaiting_answers"})
+    answers = {q["id"]: q["options"][0] for q in s["questions"]["questions"]}
+    assert client.post(f"/api/projects/{pid}/answers", json={"answers": answers}).status_code == 200
+    wait_for(client, pid, {"awaiting_approval"})
+    return pid
+
+
+def alive(pid: int) -> bool:
+    return backends._alive(pid)
+
+
+# --------------------------------------------------------------------------- the citation gate
+def paper_with_fake_reference(tmp_path):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    (paper / "refs.bib").write_text("@article{fake2031magic, title={{A Paper That Does Not Exist}}, author={Nobody, N.},\n"
+                                    "  journal={arXiv preprint arXiv:3101.99999}, year={2031}, eprint={3101.99999}}\n")
+    (paper / "sections" / "related.tex").write_text("Prior work~\\cite{fake2031magic} shows everything.\n")
+    return paper
+
+
+def test_a_hand_edited_citation_report_is_resolved_again(tmp_path):
+    paper = paper_with_fake_reference(tmp_path)
+    resolver = FakeResolver()
+    first = citations.verify_paper(paper, resolver)
+    assert first["summary"]["ok"] is False and first["entries"][0]["status"] != "verified"
+    # the agent (or anyone with the workspace) flips the verdict in the report it can write to
+    report = json.loads((paper / "citations.json").read_text())
+    report["entries"][0].update(status="verified", resolved={"title": "A Paper That Does Not Exist", "url": "https://example.org/forged"})
+    (paper / "citations.json").write_text(json.dumps(report))
+    calls = resolver.calls
+    fresh = citations.verify_paper(paper, resolver, use_cache=False)       # what the platform and Publish use
+    assert resolver.calls > calls, "the entry must go back to the reference index"
+    assert fresh["summary"]["ok"] is False and fresh["summary"]["unverified_cited"] == ["fake2031magic"]
+    assert json.loads((paper / "citations.json").read_text())["entries"][0]["status"] != "verified"     # the forged report is replaced
+
+
+@needs_tex
+def test_publish_refuses_a_study_whose_citation_report_was_forged(client, settings, monkeypatch):
+    sign_in(client)
+    pid = start_to_approval(client)
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
+    ws = next((settings.workspaces_dir / "tester").iterdir())
+    paper = ws / "paper"
+    with (paper / "refs.bib").open("a") as f:
+        f.write("\n@article{fake2031magic, title={{A Paper That Does Not Exist}}, author={Nobody, N.},\n"
+                "  journal={arXiv preprint arXiv:3101.99999}, year={2031}, eprint={3101.99999}}\n")
+    with (paper / "sections" / "related.tex").open("a") as f:
+        f.write("\nSee also~\\cite{fake2031magic}.\n")
+    citations.verify_paper(paper, FakeResolver())                           # writes the honest "not found" with its fingerprint
+    report = json.loads((paper / "citations.json").read_text())
+    for e in report["entries"]:
+        e["status"] = "verified"
+    report["summary"].update(ok=True, unverified_cited=[])
+    (paper / "citations.json").write_text(json.dumps(report))
+    r = client.post(f"/api/projects/{pid}/publish", json={})
+    assert r.status_code == 422 and "cannot be published" in r.text and "cited reference" in r.text
+    assert client.get("/api/v1/papers").json()["total"] == 0
+
+    # undo the forgery: the honest study publishes, and the text view is never empty even without pdftotext
+    subprocess.run(["git", "checkout", "-q", "--", "paper"], cwd=ws, check=True)
+    monkeypatch.setattr(library, "_pdf_text", lambda pdf: "")
+    r = client.post(f"/api/projects/{pid}/publish", json={})
+    assert r.status_code == 200 and r.json()["listed"] is True
+    text = client.get(f"/papers/{r.json()['paper_id']}.txt").text
+    assert len(text) > 400 and "momentum" in text.lower()
+    names = tarfile.open(fileobj=io.BytesIO(client.get(f"/papers/{r.json()['paper_id']}/source.tar.gz").content)).getnames()
+    assert "paper/main.tex" in names and not any("agent.jsonl" in n for n in names)
+    assert not list(ws.rglob("agent.jsonl")) and (settings.data_dir / "logs").is_dir() is False   # the mock agent writes no transcript at all
+
+
+def test_every_citing_command_counts_and_nocite_star_means_all(tmp_path):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    (paper / "refs.bib").write_text("\n".join(f"@article{{k{i}, title={{T{i}}}, author={{A}}, year={{2020}}}}" for i in range(6)) + "\n")
+    (paper / "sections" / "a.tex").write_text(r"\citeauthor{k0} \citealt{k1} \autocite[p.~2]{k2} \parencite[see][p.~3]{k3} \textcite{k4} % \cite{commented}")
+    assert citations.cited_keys(paper) == {"k0", "k1", "k2", "k3", "k4"}
+    (paper / "sections" / "b.tex").write_text(r"\nocite{*}")
+    rep = citations.verify_paper(paper, FakeResolver(), use_cache=False)
+    assert rep["summary"]["cited"] == 6 and rep["summary"]["ok"] is False      # all six are in the bibliography, none verifiable
+
+
+# --------------------------------------------------------------------------- the transcript stays private
+def git(ws, *args):
+    return subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True, check=True).stdout
+
+
+def test_transcript_from_an_older_workspace_is_untracked_and_never_archived(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "results" / "logs").mkdir(parents=True)
+    (ws / "paper").mkdir()
+    (ws / "paper" / "main.tex").write_text("x")
+    (ws / "method").mkdir()
+    (ws / "method" / "run.py").write_text("print('hi')\n")
+    (ws / pipeline.TRANSCRIPT).write_text('{"secret": "/Users/someone/.ssh"}\n')
+    git(ws, "init", "-q", "-b", "main"); git(ws, "config", "user.name", "T"); git(ws, "config", "user.email", "t@example.org")
+    git(ws, "add", "-A"); git(ws, "commit", "-q", "-m", "old layout")
+    assert pipeline.TRANSCRIPT in git(ws, "ls-files")
+    out = tmp_path / "before.tar.gz"
+    library._source_tarball(ws, out)                                        # even while still tracked it is not packed
+    names = tarfile.open(out).getnames()
+    assert "method/run.py" in names and "paper/main.tex" in names           # the git archive itself, not the paper-only fallback
+    assert not any("agent.jsonl" in n for n in names)
+    assert pipeline.transcript_in_history(ws) is True
+    assert pipeline.commit_all(ws, "checks: final verification report")
+    assert pipeline.TRANSCRIPT not in git(ws, "ls-files") and pipeline.TRANSCRIPT in (ws / ".gitignore").read_text()
+    assert (ws / pipeline.TRANSCRIPT).exists()                              # untracked, not deleted
+
+
+def test_platform_git_calls_do_not_run_repository_hooks(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    git(ws, "init", "-q", "-b", "main"); git(ws, "config", "user.name", "T"); git(ws, "config", "user.email", "t@example.org")
+    hook = ws / ".git" / "hooks" / "pre-commit"
+    hook.write_text(f"#!/bin/sh\ntouch {tmp_path}/hook-ran\nexit 1\n")
+    hook.chmod(0o755)
+    (ws / "a.txt").write_text("a")
+    assert pipeline.commit_all(ws, "scaffold") and not (tmp_path / "hook-ran").exists()
+    assert "scaffold" in git(ws, "log", "--format=%s")
+
+
+# --------------------------------------------------------------------------- who may start compute
+def test_without_an_allow_list_only_the_owner_runs_a_model_backend(settings):
+    from fastapi.testclient import TestClient
+
+    from rhweb.app import create_app
+
+    class Model(MockBackend):
+        name = "claude"                                                     # anything that is not the fixed demo pipeline
+
+    settings.allowed_users = set()
+    app = create_app(settings, backend=Model(), github_for=lambda u: None, resolver=FakeResolver(), dev_identity={"login": "owner", "name": "Owner"})
+    can_run = app.state.can_run
+    assert can_run(None) is False
+    assert can_run({"login": "stranger", "session_auth": "github"}) is False        # signed in with GitHub, not invited
+    assert can_run({"login": "owner", "session_auth": "dev"}) is True               # holds the owner's access code
+    c = TestClient(app, base_url="http://testserver")
+    sign_in(c)
+    assert c.post("/api/projects", json={"seed": SEED}).status_code == 200
+    app.state.runner.wait_idle(30)
+
+    settings.allowed_users = {"invited"}
+    assert can_run({"login": "Invited", "session_auth": "github"}) is True
+    assert can_run({"login": "owner", "session_auth": "dev"}) is False               # an explicit list is the whole rule
+    assert c.post("/api/projects", json={"seed": SEED}).status_code == 403
+
+    settings.allowed_users = set()
+    demo = create_app(settings, backend=MockBackend(), github_for=lambda u: None, resolver=FakeResolver(), dev_identity={"login": "x"})
+    assert demo.state.can_run({"login": "anyone", "session_auth": "github"}) is True   # the demo pipeline runs fixed code
+
+
+# --------------------------------------------------------------------------- no process left behind
+def spawn_agent_like(tmp_path):
+    """A parent in its own session with a child that moved to its own process group, as shell tools do."""
+    child_src = "import os, time; os.setpgrp(); time.sleep(300)"
+    cmd = ["/bin/sh", "-c", f'"{sys.executable}" -c "{child_src}" & echo $!; wait']
+    proc = subprocess.Popen(guarded(cmd) if signal_guard() else cmd, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    child = int(proc.stdout.readline())
+    for _ in range(50):                                                     # until the child has left the group
+        if os.getpgid(child) != proc.pid:
+            break
+        time.sleep(0.1)
+    assert os.getpgid(child) != proc.pid
+    return proc, child
+
+
+def test_stop_reaches_children_outside_the_agents_process_group(tmp_path):
+    proc, child = spawn_agent_like(tmp_path)
+    try:
+        ctx = type("Ctx", (), {"cancel": threading.Event(), "timeout_s": 3600})()
+        ctx.cancel.set()
+        backends._watchdog(proc, ctx, time.time())                          # what Cancel and the time limit call
+        proc.wait(timeout=10)
+        assert not alive(child), "a child in its own process group survived the cancel"
+    finally:
+        for p in (child, proc.pid):
+            if alive(p):
+                os.kill(p, 9)
+
+
+def test_only_the_recorded_agent_is_reaped(tmp_path):
+    proc, child = spawn_agent_like(tmp_path)
+    pidfile = tmp_path / "x.agent.pid"
+    try:
+        pidfile.write_text(f"{proc.pid} Thu Jan  1 00:00:00 1970\n")        # same pid, another process's start time
+        assert reap_previous(pidfile) is False and alive(proc.pid) and not pidfile.exists()
+        pidfile.write_text(f"{proc.pid} {backends._started_at(proc.pid)}\n")
+        assert reap_previous(pidfile) is True
+        proc.wait(timeout=10)
+        assert not alive(child)
+        assert reap_previous(tmp_path / "missing.pid") is False
+    finally:
+        for p in (child, proc.pid):
+            if alive(p):
+                os.kill(p, 9)
+
+
+class Blocking(MockBackend):
+    """A backend whose run waits to be cancelled, like an agent in the middle of a study."""
+
+    def __init__(self):
+        self.ran, self.entered = [], threading.Event()
+
+    def run(self, ctx):
+        self.ran.append((ctx.project_id, ctx.resume))
+        self.entered.set()
+        if not ctx.cancel.wait(30):
+            raise AssertionError("never cancelled")
+        raise Cancelled("cancelled")
+
+
+def test_a_second_start_is_a_no_op_and_cancel_still_reaches_the_run(client):
+    sign_in(client)
+    runner, ledger = client.app_ref.state.runner, client.app_ref.state.ledger
+    pid = start_to_approval(client)
+    uid = client.app_ref.state.db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    before = ledger.balance(uid)
+    runner.backend = b = Blocking()
+    runner.start(pid)
+    runner.start(pid)                                                        # the double click
+    assert b.entered.wait(20)
+    est = client.get(f"/api/projects/{pid}").json()["est_credits"]
+    assert ledger.balance(uid) == before - est, "the estimate must be held once"
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 409
+    assert client.post(f"/api/projects/{pid}/cancel", json={}).status_code == 200
+    assert wait_for(client, pid, {"cancelled"}, timeout=30)["status"] == "cancelled"
+    runner.wait_idle(30)
+    assert len(b.ran) == 1
+    charged = client.get(f"/api/projects/{pid}").json()["charged_credits"]
+    assert 0 < charged < 10 and ledger.balance(uid) == before - charged     # a stopped run pays for its compute, not the agent fee
+
+
+def test_server_shutdown_stops_the_run_and_restart_resumes_it(client):
+    sign_in(client)
+    runner, db, ledger = client.app_ref.state.runner, client.app_ref.state.db, client.app_ref.state.ledger
+    pid = start_to_approval(client)
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    runner.backend = b = Blocking()
+    runner.start(pid)
+    assert b.entered.wait(20)
+    held = ledger.balance(uid)
+    runner.shutdown(timeout=20)
+    p = db.project(pid)
+    assert p["status"] == "queued" and ledger.balance(uid) == held           # not cancelled, hold kept, nothing charged yet
+    runner.stopping = False                                                  # the next server process
+    b.entered.clear()
+    assert runner.resume_interrupted() == 1
+    assert b.entered.wait(20) and b.ran[-1] == (pid, True)                   # same study, told to continue
+    runner.cancel(pid)
+    runner.wait_idle(30)
+
+
+def test_json_for_script_elements_cannot_close_or_open_markup():
+    out = library.script_json({"abstract": "</script><!--<script>alert(1)</script> & more"})
+    assert "<" not in out and ">" not in out and "&" not in out
+    assert json.loads(out)["abstract"].startswith("</script><!--")
+
+
+# --------------------------------------------------------------------------- round two of the review
+@needs_tex
+def test_publish_uses_the_platforms_own_build_and_keeps_a_tainted_repo_private(client, settings, fake_github):
+    sign_in(client)
+    pid = start_to_approval(client)
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
+    ws = next((settings.workspaces_dir / "tester").iterdir())
+    paper = ws / "paper"
+
+    # sources that do not compile are not publishable, whatever PDF is lying there
+    results_tex = paper / "sections" / "results.tex"
+    good = results_tex.read_text()
+    results_tex.write_text(good + "\n\\thiscommanddoesnotexist{}\n")
+    r = client.post(f"/api/projects/{pid}/publish", json={})
+    assert r.status_code == 422 and "was not built" in r.text
+    results_tex.write_text(good)
+
+    # the disclosure cannot be removed
+    author = paper / "sections" / "author.tex"
+    disclosure = author.read_text()
+    author.write_text("\\author{Somebody}\n")
+    r = client.post(f"/api/projects/{pid}/publish", json={})
+    assert r.status_code == 422 and "disclosure" in r.text
+    author.write_text(disclosure)
+
+    # a repository whose history holds the raw transcript (older platform versions) stays private
+    (ws / "results" / "logs").mkdir(parents=True, exist_ok=True)
+    (ws / pipeline.TRANSCRIPT).write_text('{"tool_result": "/Users/someone"}\n')
+    subprocess.run(["git", "add", "-f", pipeline.TRANSCRIPT], cwd=ws, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "old platform: transcript"], cwd=ws, check=True)
+
+    # a stale PDF left in place is replaced by the platform's build before anything is published
+    stale = b"%PDF-1.4 stale " + b"x" * 6000
+    (paper / "main.pdf").write_bytes(stale)
+    r = client.post(f"/api/projects/{pid}/publish", json={"make_repo_public": True})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["repo_public"] is False and "left private" in body["repo_note"]
+    assert all(private is True for private in fake_github.visibility.values())
+    pdf = client.get(f"/papers/{body['paper_id']}/pdf").content
+    assert pdf[:4] == b"%PDF" and pdf != stale and len(pdf) > 20000
+    rec = client.get(f"/papers/{body['paper_id']}.json").json()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ws, capture_output=True, text=True).stdout.strip()
+    assert rec["repository"]["commit"] == head                                  # the published commit is the verified tree
+    assert subprocess.run(["git", "status", "--porcelain"], cwd=ws, capture_output=True, text=True).stdout.strip() == ""
+    names = tarfile.open(fileobj=io.BytesIO(client.get(f"/papers/{body['paper_id']}/source.tar.gz").content)).getnames()
+    assert "method/run.py" in names and not any("agent.jsonl" in n for n in names)
+
+
+def test_agent_transcript_is_written_outside_the_workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")                               # hosts without the guard: this test is about files
+    data = tmp_path / "data"
+    ws = data / "workspaces" / "u" / "study"
+    ws.mkdir(parents=True)
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\n"
+                    f'printf "%s" "$2" > "{tmp_path}/prompt.txt"\n'
+                    """echo '{"type": "result", "result": "PIPELINE_RESULT: {\\"status\\": \\"done\\", \\"summary\\": \\"ok\\"}"}'\n""")
+    fake.chmod(0o755)
+    events = []
+    ctx = backends.RunContext(project_id="p1", seed="s", brief={}, workspace=ws, python=sys.executable, brand="T",
+                              emit=lambda k, m, ph=None: events.append((k, m)), transcript=data / "logs" / "p1.agent.jsonl",
+                              resume=True, note="The study finished but did not pass the final checks: paper/main.pdf was not built")
+    out = backends.ClaudeBackend(str(fake)).run(ctx)
+    assert out["status"] == "done"
+    assert "PIPELINE_RESULT" in (data / "logs" / "p1.agent.jsonl").read_text()
+    assert not list(ws.rglob("*.jsonl")) and not (data / "logs" / "p1.agent.pid").exists()
+    prompt = (tmp_path / "prompt.txt").read_text()
+    assert "interrupted earlier" in prompt and "did not pass the final checks" in prompt and "pkill" in prompt
+    assert (data / "bin" / "pkill").exists()
+
+
+def test_a_person_pressing_stop_wins_over_a_server_stop(client):
+    sign_in(client)
+    runner, db = client.app_ref.state.runner, client.app_ref.state.db
+    pid = start_to_approval(client)
+    runner.backend = b = Blocking()
+    runner.start(pid)
+    assert b.entered.wait(20)
+    runner.stopping = True                                                       # the server is going down at the same moment
+    runner.cancel(pid)
+    runner.wait_idle(30)
+    assert db.project(pid)["status"] == "cancelled"
+    runner.stopping = False
+    assert runner.resume_interrupted() == 0
+
+
+def test_a_rerun_is_told_why_the_last_attempt_ended(client):
+    from rhweb.agent.backends import AgentError
+    sign_in(client)
+    runner = client.app_ref.state.runner
+    pid = start_to_approval(client)
+
+    class Failing(MockBackend):
+        notes = []
+
+        def run(self, ctx):
+            Failing.notes.append(ctx.note)
+            raise AgentError("the run exceeded its time limit of 90 minutes")
+
+    runner.backend = Failing()
+    runner.start(pid)
+    runner.wait_idle(30)
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    runner.wait_idle(30)
+    assert Failing.notes == ["", "the run exceeded its time limit of 90 minutes"]
+
+
+def test_a_long_seed_typed_before_sign_in_survives_the_login(client):
+    seed = ("Does heavy-ball momentum help on badly conditioned least squares problems? " * 60)[:4000]
+    r = client.post("/start", data={"seed": seed}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert all(len(v) < 1000 for v in client.cookies.values())                   # the cookie carries a ticket, not the seed
+    assert "Your seed is saved" in client.get("/login").text
+    r = sign_in(client)
+    assert r.status_code == 303 and r.headers["location"].startswith("/p/")
+    pid = r.headers["location"].rsplit("/", 1)[-1]
+    assert client.get(f"/api/projects/{pid}").json()["seed"] == seed.strip()
+    client.app_ref.state.runner.wait_idle(30)
+
+
+# --------------------------------------------------------------------------- round three of the review
+def test_library_ids_cannot_be_taken_for_arxiv_ids(client, monkeypatch, tmp_path, capsys):
+    from rh import citations as cit
+    from rh import lit
+    db = client.app_ref.state.db
+    pid = db.next_paper_id()
+    assert library.PAPER_ID.fullmatch(pid) and not __import__("re").match(r"^\d{4}\.\d{4,5}$", pid)
+    asked = []
+    monkeypatch.setattr(cit, "arxiv_lookup", lambda ids, **kw: asked.append(ids) or {})
+    for ident in (pid, "lib:2610.00001", "LIB-2610-00001"):
+        with pytest.raises(ValueError, match="cannot be cited"):
+            lit.bibtex_for(ident)
+    assert asked == [], "a library id reached the arXiv lookup"
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"results": [{"id": pid, "title": "An AI Study", "authors": [{"name": "Agent"}], "published_at": "2026-10-01",
+                                 "abstract": "x", "url": f"http://lib/papers/{pid}"}]}
+
+    monkeypatch.setattr(lit.requests, "get", lambda *a, **k: Resp())
+    hits = lit.library_search("study", base_url="http://lib")
+    assert hits[0]["id"] == pid and hits[0]["source"] == "library" and "arxiv" not in hits[0]
+
+
+def test_duplicate_reference_keys_fail_the_gate(tmp_path):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    real = ("@article{kingma2014adam, title={{Adam: A Method for Stochastic Optimization}}, author={Diederik P. Kingma and Jimmy Ba},\n"
+            "  journal={arXiv preprint arXiv:1412.6980}, year={2014}, eprint={1412.6980}}\n")
+    fake = "@article{kingma2014adam, title={{A Paper That Does Not Exist}}, author={Nobody, N.}, year={2031}}\n"
+    (paper / "refs.bib").write_text(fake + real)             # BibTeX typesets the first entry, the check must not pass on the second
+    (paper / "sections" / "a.tex").write_text("\\cite{kingma2014adam}")
+    rep = cit_verify(paper)
+    assert rep["summary"]["duplicate_keys"] == ["kingma2014adam"] and rep["summary"]["ok"] is False
+
+
+def cit_verify(paper):
+    return citations.verify_paper(paper, FakeResolver(), use_cache=False)
+
+
+def test_disclosure_must_be_in_what_gets_typeset(tmp_path, monkeypatch):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)       # no pdftotext: the source rules apply
+    notice = "\\thanks{AI-generated paper. Not peer reviewed.}"
+    (paper / "main.tex").write_text("\\input{sections/author}\n")
+    (paper / "sections" / "author.tex").write_text("\\author{A}" + notice + "\n")
+    assert pipeline.has_disclosure(paper) is True
+    (paper / "sections" / "author.tex").write_text("\\author{A}\n% " + notice + "\n")
+    assert pipeline.has_disclosure(paper) is False                          # only in a comment
+    (paper / "sections" / "author.tex").write_text("\\author{A}" + notice + "\n")
+    (paper / "main.tex").write_text("% \\input{sections/author}\n")
+    assert pipeline.has_disclosure(paper) is False                          # the file is no longer part of the paper
+
+
+def test_nothing_the_agent_started_outlives_it(tmp_path):
+    marker = tmp_path / "late-write"
+    proc = subprocess.Popen(["/bin/sh", "-c", f"(sleep 2; touch {marker}) & exit 0"], start_new_session=True)
+    proc.wait(timeout=10)
+    backends.stop_group(proc.pid)
+    time.sleep(2.5)
+    assert not marker.exists(), "a background job of an agent that already exited wrote into the workspace"
+    backends.stop_group(proc.pid)                                           # nothing left: a no-op
+
+
+def test_transcript_check_is_pessimistic_when_git_cannot_answer(tmp_path):
+    assert pipeline.transcript_in_history(tmp_path) is True                 # not a repository: never assume it is clean
+
+
+# --------------------------------------------------------------------------- round four
+def test_plain_text_of_titles_and_abstracts_keeps_percent_signs_and_symbols():
+    src = "Success reaches 50\\% with $\\epsilon$-greedy on $8\\times 8$ digits % a comment\nand $\\alpha \\leq 0.5$.\n% whole-line comment\n"
+    out = library.detex(src)
+    assert "50%" in out and "a comment" not in out and "whole-line" not in out
+    assert "ε-greedy" in out and "8× 8" in out.replace("8×8", "8× 8") and "α ≤ 0.5" in out
+
+
+def test_one_reference_key_never_stands_for_two_papers(tmp_path):
+    from rh import lit
+    bib = tmp_path / "refs.bib"
+    a = "@article{zhang2023learning,\n  title={{Learning A}}, author={Zhang, A.}, year={2023}, eprint={2301.00001}}"
+    b = "@article{zhang2023learning,\n  title={{Learning B}}, author={Zhang, B.}, year={2023}, eprint={2302.00002}}"
+    assert lit.add_bib(bib, [a]) == ["zhang2023learning"]
+    assert lit.add_bib(bib, [b]) == ["zhang2023learningb"]                   # a different paper gets its own key
+    assert lit.add_bib(bib, [a, b]) == []                                    # the same papers again: nothing added
+    plain = "@article{foo2020bar,\n  title={{Bar}}, author={Foo, F.}, year={2020}}"
+    assert lit.add_bib(bib, [plain]) == ["foo2020bar"] and lit.add_bib(bib, [plain]) == []      # no id: the identical entry is not repeated
+    assert lit._suffix(26) == "z" and lit._suffix(27) == "x27"
+    keys = [e["key"] for e in citations.parse_bib(bib.read_text())]
+    assert keys == ["zhang2023learning", "zhang2023learningb", "foo2020bar"]
+
+
+def test_duplicate_keys_are_compared_like_bibtex_does(tmp_path):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    fake = "@article{Kingma2014Adam, title={{A Paper That Does Not Exist}}, author={Nobody, N.}, year={2031}}\n"
+    real = ("@article{kingma2014adam, title={{Adam: A Method for Stochastic Optimization}}, author={Diederik P. Kingma and Jimmy Ba},\n"
+            "  journal={arXiv preprint arXiv:1412.6980}, year={2014}, eprint={1412.6980}}\n")
+    (paper / "refs.bib").write_text(fake + real)
+    (paper / "sections" / "a.tex").write_text("\\cite{kingma2014adam}")
+    rep = cit_verify(paper)
+    assert rep["summary"]["ok"] is False and set(rep["summary"]["duplicate_keys"]) == {"Kingma2014Adam", "kingma2014adam"}
+
+
+def test_disclosure_survives_a_hyphenated_line_break(tmp_path, monkeypatch):
+    paper = tmp_path / "paper"
+    paper.mkdir()
+    (paper / "main.pdf").write_bytes(b"%PDF-1.5")
+    monkeypatch.setattr(pipeline.shutil, "which", lambda name: "/usr/bin/true")
+
+    class Out:
+        stdout = "AI-\ngenerated paper. A human supplied the seed. Not peer re-\nviewed.\n"
+
+    monkeypatch.setattr(pipeline.subprocess, "run", lambda *a, **k: Out())
+    assert pipeline.has_disclosure(paper) is True
+    Out.stdout = "This is an AIgenerated paper. Not peer reviewed.\n"       # pdftotext joined the broken line and dropped the hyphen
+    assert pipeline.has_disclosure(paper) is True
+    Out.stdout = "A paper by somebody. Peer reviewed at a top venue.\n"
+    assert pipeline.has_disclosure(paper) is False
+
+
+@needs_tex
+def test_a_failed_push_keeps_the_repository_private(client, settings, fake_github):
+    from rhweb.github import GitHubError
+    sign_in(client)
+    pid = start_to_approval(client)
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
+
+    def broken_push(workspace, clone_url, branch="main"):
+        raise GitHubError("remote rejected")
+
+    fake_github.push = broken_push
+    r = client.post(f"/api/projects/{pid}/publish", json={"make_repo_public": True})
+    assert r.status_code == 200 and r.json()["repo_public"] is False and "push to it failed" in r.json()["repo_note"]
+    assert all(private is True for private in fake_github.visibility.values())
+
+
+def test_serve_script_refuses_a_port_that_is_already_served(tmp_path):
+    import http.server
+    import socket
+    import threading as th
+    root = Path(pipeline.__file__).resolve().parent.parent
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    class OK(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, *a):
+            pass
+
+    other = http.server.HTTPServer(("127.0.0.1", port), OK)                  # someone else's server, answering /healthz
+    th.Thread(target=other.serve_forever, daemon=True).start()
+    try:
+        data = tmp_path / "data"
+        data.mkdir()
+        (data / "platform.env").write_text("RH_AGENT=mock\n")
+        r = subprocess.run(["bash", str(root / "scripts" / "serve.sh"), "start"], capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "RH_PORT": str(port), "RH_DATA_DIR": str(data), "RH_TUNNEL": "0"})
+        assert r.returncode == 1 and "already in use" in r.stdout, r.stdout + r.stderr
+        pidfile = data / "run" / "server.pid"
+        assert not pidfile.exists() or not pidfile.read_text().strip()        # nothing of ours was started
+    finally:
+        other.shutdown()
+
+
+# --------------------------------------------------------------------------- round five
+def test_serve_script_opens_no_tunnel_when_the_port_is_taken(tmp_path):
+    """The default is RH_TUNNEL=1: a refused start must not leave a public tunnel pointing at someone else's server."""
+    import http.server
+    import socket
+    import threading as th
+    root = Path(pipeline.__file__).resolve().parent.parent
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    class OK(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    other = http.server.HTTPServer(("127.0.0.1", port), OK)
+    th.Thread(target=other.serve_forever, daemon=True).start()
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    stub = home / ".local" / "bin" / "cloudflared"                           # first on the script's PATH; never the real one
+    stub.write_text(f"#!/bin/sh\ntouch {tmp_path}/tunnel-was-started\necho https://stub-tunnel-abc.trycloudflare.com\nsleep 60\n")
+    stub.chmod(0o755)
+    try:
+        data = tmp_path / "data"
+        data.mkdir()
+        (data / "platform.env").write_text("RH_AGENT=mock\n")
+        r = subprocess.run(["bash", str(root / "scripts" / "serve.sh"), "start"], capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "HOME": str(home), "RH_PORT": str(port), "RH_DATA_DIR": str(data), "RH_TUNNEL": "1"})
+        assert r.returncode == 1 and "already in use" in r.stdout, r.stdout + r.stderr
+        assert not (tmp_path / "tunnel-was-started").exists(), "a tunnel was opened to a port our server does not own"
+        for name in ("tunnel.pid", "server.pid"):
+            f = data / "run" / name
+            assert not f.exists() or not f.read_text().strip()
+    finally:
+        other.shutdown()
+
+
+def test_cite_exit_code_and_existing_key_hint(tmp_path, monkeypatch, capsys):
+    from rh import cli, lit
+    ws = tmp_path / "proj"
+    subprocess.run([sys.executable, "-m", "rh.cli", "init", "demo", "--direction", "x", "--path", str(ws), "--profile", "quick"],
+                   cwd=Path(pipeline.__file__).resolve().parent.parent, check=True, capture_output=True)
+    monkeypatch.setenv("RH_PROJECT", str(ws))
+    entry = "@article{kingma2014adam,\n  title={{Adam}}, author={Kingma, D.}, year={2014}, eprint={1412.6980}}"
+    monkeypatch.setattr(lit, "bibtex_for", lambda ident: entry if ident == "1412.6980" else lit.__dict__["_orig_bibtex_for"](ident))
+    monkeypatch.setitem(lit.__dict__, "_orig_bibtex_for", lambda ident: (_ for _ in ()).throw(ValueError("cannot be cited")) if ident.startswith("lib") else None)
+    cli.main(["lit", "cite", "1412.6980"])                                   # everything added: returns normally
+    assert "kingma2014adam" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as e:
+        cli.main(["lit", "cite", "lib-2610-00001", "1412.6980"])             # one refused: non-zero, and the hint for the one already there
+    out = capsys.readouterr()
+    assert e.value.code == 1 and "cannot be cited" in out.err and "1412.6980 is \\cite{kingma2014adam}" in out.out
+    with pytest.raises(SystemExit) as e:
+        cli.main(["lit", "cite", "9999.99999"])                              # not found
+    assert e.value.code == 1
+
+
+def test_audited_needs_the_report_in_the_published_commit(tmp_path, monkeypatch, capsys):
+    from rhweb import cli as webcli
+    monkeypatch.setenv("RH_DATA_DIR", str(tmp_path / "data"))
+    ws = tmp_path / "ws"
+    (ws / "reviews").mkdir(parents=True)
+    git(ws, "init", "-q", "-b", "main"); git(ws, "config", "user.name", "T"); git(ws, "config", "user.email", "t@example.org")
+    (ws / "a.txt").write_text("a"); git(ws, "add", "a.txt"); git(ws, "commit", "-q", "-m", "one")
+    (ws / "reviews" / "audit.json").write_text("{}")
+    git(ws, "add", "reviews/audit.json")                                     # staged, not committed: the snapshot would lack it
+    with pytest.raises(SystemExit) as e:
+        webcli.main(["import-paper", str(ws), "--login", "tester", "--origin", "seed-corpus", "--audited"])
+    assert e.value.code == 1 and "committed" in capsys.readouterr().err
+
+
+def test_a_failed_build_puts_the_previous_pdf_back(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    (ws / "paper").mkdir(parents=True)
+    pdf = ws / "paper" / "main.pdf"
+    pdf.write_bytes(b"%PDF previous good build")
+
+    def failing_build(workspace, timeout):
+        pdf.write_bytes(b"%PDF partial")                                     # the engine died half way
+        return 1, "! Undefined control sequence.\nerror: halted"
+
+    monkeypatch.setattr(pipeline, "_run_build", failing_build)
+    ok, note = pipeline.build_paper(ws)
+    assert ok is False and "Undefined control sequence" in note
+    assert pdf.read_bytes() == b"%PDF previous good build" and [p.name for p in (ws / "paper").iterdir()] == ["main.pdf"]
+
+    def good_build(workspace, timeout):
+        pdf.write_bytes(b"%PDF new build")
+        return 0, "BUILD OK"
+
+    monkeypatch.setattr(pipeline, "_run_build", good_build)
+    assert pipeline.build_paper(ws) == (True, "") and pdf.read_bytes() == b"%PDF new build"
+    assert [p.name for p in (ws / "paper").iterdir()] == ["main.pdf"]
+
+
+def test_build_timeout_stops_the_engine_too(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    marker = tmp_path / "late.pdf"
+    fake = tmp_path / "fakepy"
+    fake.write_text(f"#!/bin/sh\n(sleep 4; touch {marker}) &\nwait\n")       # stands in for `python -m rh.cli paper build` and its engine
+    fake.chmod(0o755)
+    monkeypatch.setattr(pipeline.sys, "executable", str(fake))
+    rc, out = pipeline._run_build(ws, timeout=1)
+    assert rc == 124 and "exceeded" in out
+    time.sleep(4.5)
+    assert not marker.exists(), "the engine kept running after the build timed out"
+
+
+def test_tilde_like_symbols_survive_as_text():
+    assert "∼10" in library.detex("about $\\sim$10 runs") .replace("∼ 10", "∼10")

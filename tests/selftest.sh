@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$PWD/.venv/bin:$HOME/.local/bin:$PATH"
+# this checkout's own code, whatever the environment's installed `rh` points at
+rh() { python -m rh.cli "$@"; }
 export RH_PROJECT=selftest
 rm -rf projects/selftest
 rh init selftest --direction "self-test of the harness plumbing" >/dev/null
@@ -95,6 +97,10 @@ for ph in experiments ablations results improve; do rh phase $ph done >/dev/null
 echo "=== git guard"; rh git guard "results: tables" >/dev/null && echo "plain message: ok"; rh git guard "Co-Authored-By: X" >/dev/null 2>&1 && exit 1 || echo "co-author message: rejected"
 rh paper build | tail -3
 rh check --min-seeds 3 || true
+# the self-test paper cites a reference that was never verified: the citation gate must say so
+out=$(rh check --min-seeds 3 || true)
+echo "$out" | grep -q "citations not verified" || { echo "citation gate missing: rh check did not flag the unverified reference"; exit 1; }
+echo "citation gate blocks unverified references: ok"
 rh status | head -14
 echo; echo "SELFTEST OK"
 if [ "${KEEP:-0}" != 1 ]; then rm -rf projects/selftest; fi

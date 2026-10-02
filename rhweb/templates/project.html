@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ p.title or 'New study' }}: {{ brand }}{% endblock %}
+{% block main %}
+<div class="study">
+  <ol class="rail" id="rail" aria-label="Progress">
+    {% for k, label in stations %}<li data-station="{{ k }}">{{ label }}</li>{% endfor %}
+  </ol>
+  <div class="thread" id="thread" data-pid="{{ p.id }}">
+    <section>
+      <h2>Your seed</h2>
+      <p class="seed-text">{{ p.seed }}</p>
+    </section>
+    <div id="dyn" aria-live="polite"><section><p class="working">Loading</p></section></div>
+    <section id="logsec" hidden></section>
+    <div id="dyn-late"></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/project.js?v={{ v }}"></script>{% endblock %}

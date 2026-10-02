@@ -1,6 +1,7 @@
 """IEEE paper + thesis plumbing.
 
-  rh paper init      copy templates/paper/ieee into project/paper (never overwrites existing files)
+  rh paper init      copy the venue template (default ieee-icra) into project/paper (never overwrites)
+  rh paper venues    list venue templates
   rh paper sync      regenerate tables/figures into paper/generated/ (tables .tex, figures .pdf)
   rh paper build     compile with tectonic (preferred) or latexmk; prints warnings summary
   rh thesis init     copy thesis template
@@ -28,8 +29,17 @@ def copy_tree_no_clobber(src: Path, dst: Path) -> list[Path]:
     return made
 
 
-def paper_init(paper_dir: Path) -> list[Path]:
-    return copy_tree_no_clobber(TEMPLATES / "paper" / "ieee", paper_dir)
+def paper_init(paper_dir: Path, venue: str = "ieee-icra") -> list[Path]:
+    """Copy the venue skeleton, then the shared section files (never overwriting what exists)."""
+    from .venues import get
+    v = get(venue)
+    made = copy_tree_no_clobber(TEMPLATES / "paper" / v["dir"], paper_dir)
+    if v["dir"] != "ieee":  # sections and refs.bib are shared across venues
+        made += copy_tree_no_clobber(TEMPLATES / "paper" / "ieee" / "sections", paper_dir / "sections")
+        if not (paper_dir / "refs.bib").exists():
+            shutil.copy2(TEMPLATES / "paper" / "ieee" / "refs.bib", paper_dir / "refs.bib")
+            made.append(paper_dir / "refs.bib")
+    return made
 
 
 def thesis_init(thesis_dir: Path) -> list[Path]:
