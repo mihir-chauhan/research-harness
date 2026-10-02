@@ -173,7 +173,7 @@ def ensure_rh_shim(bin_dir: Path, python: str) -> Path:
 def rh(python: str, workspace: Path, *args: str, env: dict | None = None, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
     """Run an `rh` subcommand against a workspace."""
     e = harness_env({**(env or {}), "RH_PROJECT": str(workspace)})
-    r = subprocess.run([python, "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run([python, "-P", "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True, timeout=timeout)
     if check and r.returncode != 0:
         raise AgentError(f"rh {' '.join(args[:3])} failed: {(r.stdout + r.stderr).strip()[-600:]}")
     return r
@@ -508,6 +508,7 @@ class ClaudeBackend:
                     _phase_events(ctx, seen_phase)
         finally:
             proc.wait()
+            stop_group(proc.pid)                # background jobs the agent left running must not write during the checks
             try:                                # only this run's own record: a newer server may have written its agent's
                 if pidfile.read_text().split()[0] == str(proc.pid):
                     pidfile.unlink()
@@ -621,6 +622,22 @@ def stop_tree(pid: int, grace: float = 5.0) -> None:
         end = time.time() + grace
         while time.time() < end:
             if not any(_alive(p) for p in [pid, *tree]):
+                return
+            time.sleep(0.2)
+
+
+def stop_group(pgid: int, grace: float = 3.0) -> None:
+    """End whatever is left of an agent's process group after the agent itself has exited."""
+    for sig in (15, 9):
+        try:
+            os.killpg(pgid, sig)
+        except (ProcessLookupError, PermissionError):
+            return                              # nobody left in the group
+        end = time.time() + grace
+        while time.time() < end:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError):
                 return
             time.sleep(0.2)
 

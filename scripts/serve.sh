@@ -40,12 +40,19 @@ start() {
   fi
   for _ in $(seq 1 60); do curl -fsS "http://127.0.0.1:$RH_PORT/healthz" >/dev/null 2>&1 && break; sleep 1; done
   curl -fsS "http://127.0.0.1:$RH_PORT/healthz" >/dev/null || { echo "server did not start; see $RUN/server.log"; exit 1; }
+  # something else may already answer on this port: the server we started must itself still be running
+  alive "$RUN/server.pid" || { echo "port $RH_PORT is served by another process; ours exited (see $RUN/server.log)"; exit 1; }
   status
 }
 
 stop_one() {                      # stop one of ours by its recorded pid and wait until it is gone
   if alive "$RUN/$1.pid"; then
     pid="$(cat "$RUN/$1.pid")"
+    # after a crash or reboot the recorded pid may belong to another program: only stop what is ours
+    case "$(ps -o command= -p "$pid" 2>/dev/null)" in
+      *rhweb.cli*|*cloudflared*) ;;
+      *) echo "$1: pid $pid is not ours any more; clearing the stale record"; : >"${RUN:?}/${1:?}.pid"; return 0 ;;
+    esac
     kill "$pid" 2>/dev/null || true
     # the server stops its study agents before it exits (their runs resume on the next start)
     for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done

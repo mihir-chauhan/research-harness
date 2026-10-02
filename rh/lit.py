@@ -28,6 +28,7 @@ import requests
 
 from .netpace import pace
 
+LIBRARY_ID = re.compile(r"^lib[-:]", re.IGNORECASE)   # ids of the platform's own library; never arXiv ids
 UA = {"User-Agent": "research-harness/0.1 (+https://github.com/)"}
 S2 = "https://api.semanticscholar.org/graph/v1"
 S2_FIELDS = "title,authors,year,venue,externalIds,citationCount,abstract,url,openAccessPdf,publicationDate"
@@ -240,6 +241,9 @@ def bibtex_for(ident: str) -> str | None:
     arXiv ids come from the arXiv API and DOIs from Crossref (both authoritative and keyless);
     anything else is treated as a Semantic Scholar paper id."""
     ident = ident.strip()
+    if LIBRARY_ID.match(ident):
+        raise ValueError("library papers (lib-YYMM-NNNNN) are AI-generated and unreviewed; they have no arXiv or Crossref record "
+                         "and cannot be cited with `rh lit cite` yet. Cite the published work they build on.")
     ident = re.sub(r"^(arxiv:|https?://arxiv\.org/(abs|pdf)/)", "", ident, flags=re.IGNORECASE)
     ident = re.sub(r"^(doi:|https?://(dx\.)?doi\.org/)", "", ident, flags=re.IGNORECASE)
     if re.match(r"^\d{4}\.\d{4,5}(v\d+)?$", ident):

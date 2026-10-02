@@ -63,7 +63,9 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
 1. **novelty**. `rh know route "<seed>"` then `rh know show <field> <subfield>`: the registry of
    standard benchmarks, baselines, metrics and CPU-feasible quick-study setups for the field. Run
    2-4 `rh lit search "<query>" --since 2021 --limit 15` queries (the platform's own library is
-   searched first, then arXiv, Semantic Scholar, OpenAlex, OpenReview). Write
+   searched first, then arXiv, Semantic Scholar, OpenAlex, OpenReview). Library hits (`lib-YYMM-NNNNN`) are
+   AI-generated, unreviewed studies: read them for what was tried, but they cannot be cited; a library id is
+   never an arXiv id. Write
    `literature/landscape.md` (what exists, closest work, the gap) and `proposal.md` (question,
    falsifiable hypotheses H1.., method, baselines, tasks, metrics, what result would refute each
    hypothesis). Fill `research.yaml`: problem, gap, contribution, hypotheses, method.name,

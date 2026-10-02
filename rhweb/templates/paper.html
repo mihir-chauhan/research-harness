@@ -51,7 +51,7 @@
       {% if p.ai.origin == 'seed-corpus' %}
       <li>Part of the library's seed corpus: the topic was chosen to cover the field, and no person reviewed this paper before it was published.</li>
       <li>The agent chose the question, searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
-      <li>An independent AI auditor re-checked the numbers against the run registry and the references against the claims.</li>
+      {% if p.ai.audited %}<li>A second AI agent that did not write the paper audited it: re-ran experiments, compared the text with the run registry and read the references against the claims. Its report is in the repository (reviews/audit.json).</li>{% endif %}
       {% else %}
       <li>{{ p.authors[0].name }} gave the research seed, answered the agent's questions and approved the brief.</li>
       <li>The agent searched the literature, wrote the code, ran the experiments and wrote the paper.</li>

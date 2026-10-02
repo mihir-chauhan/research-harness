@@ -26,6 +26,7 @@ def main(argv=None) -> None:
     s.add_argument("--name"); s.add_argument("--field", default=""); s.add_argument("--subfield", default="")
     s.add_argument("--repo-url"); s.add_argument("--model", default=""); s.add_argument("--backend", default="claude")
     s.add_argument("--seed", default=""); s.add_argument("--note", default="")
+    s.add_argument("--audited", action="store_true", help="the workspace holds an independent audit report (reviews/audit.json)")
     s.add_argument("--origin", choices=["user", "seed-corpus"], default="user"); s.add_argument("--commit")
     s = sp.add_parser("scaffold", help="create a standalone study workspace exactly as the platform does")
     s.add_argument("workspace"); s.add_argument("--seed", required=True); s.add_argument("--title", required=True)
@@ -66,10 +67,17 @@ def main(argv=None) -> None:
         print(f"{a.login}: balance {billing.Ledger(db).balance(u['id'])}")
     elif a.cmd == "import-paper":
         u = user_for(a.login, a.name)
+        ws = Path(a.workspace).resolve()
+        extra = {"note": a.note} if a.note else {}
+        if a.audited:
+            if not (ws / "reviews" / "audit.json").is_file():
+                print("NOT PUBLISHED: --audited needs reviews/audit.json in the workspace", file=sys.stderr)
+                sys.exit(1)
+            extra["audited"] = True
         try:
             p = library.publish_workspace(db, settings, Path(a.workspace).resolve(), user=u, repo_url=a.repo_url, field=a.field,
                                           subfield=a.subfield, backend_name=a.backend, model=a.model, seed=a.seed,
-                                          extra_ai={"note": a.note} if a.note else None, origin=a.origin, commit_sha=a.commit)
+                                          extra_ai=extra, origin=a.origin, commit_sha=a.commit)
         except library.PublishError as e:
             print(f"NOT PUBLISHED: {e}", file=sys.stderr)
             sys.exit(1)

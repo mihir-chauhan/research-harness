@@ -403,3 +403,75 @@ def test_a_long_seed_typed_before_sign_in_survives_the_login(client):
     pid = r.headers["location"].rsplit("/", 1)[-1]
     assert client.get(f"/api/projects/{pid}").json()["seed"] == seed.strip()
     client.app_ref.state.runner.wait_idle(30)
+
+
+# --------------------------------------------------------------------------- round three of the review
+def test_library_ids_cannot_be_taken_for_arxiv_ids(client, monkeypatch, tmp_path, capsys):
+    from rh import citations as cit
+    from rh import lit
+    db = client.app_ref.state.db
+    pid = db.next_paper_id()
+    assert library.PAPER_ID.fullmatch(pid) and not __import__("re").match(r"^\d{4}\.\d{4,5}$", pid)
+    asked = []
+    monkeypatch.setattr(cit, "arxiv_lookup", lambda ids, **kw: asked.append(ids) or {})
+    for ident in (pid, "lib:2610.00001", "LIB-2610-00001"):
+        with pytest.raises(ValueError, match="cannot be cited"):
+            lit.bibtex_for(ident)
+    assert asked == [], "a library id reached the arXiv lookup"
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"results": [{"id": pid, "title": "An AI Study", "authors": [{"name": "Agent"}], "published_at": "2026-10-01",
+                                 "abstract": "x", "url": f"http://lib/papers/{pid}"}]}
+
+    monkeypatch.setattr(lit.requests, "get", lambda *a, **k: Resp())
+    hits = lit.library_search("study", base_url="http://lib")
+    assert hits[0]["id"] == pid and hits[0]["source"] == "library" and "arxiv" not in hits[0]
+
+
+def test_duplicate_reference_keys_fail_the_gate(tmp_path):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    real = ("@article{kingma2014adam, title={{Adam: A Method for Stochastic Optimization}}, author={Diederik P. Kingma and Jimmy Ba},\n"
+            "  journal={arXiv preprint arXiv:1412.6980}, year={2014}, eprint={1412.6980}}\n")
+    fake = "@article{kingma2014adam, title={{A Paper That Does Not Exist}}, author={Nobody, N.}, year={2031}}\n"
+    (paper / "refs.bib").write_text(fake + real)             # BibTeX typesets the first entry, the check must not pass on the second
+    (paper / "sections" / "a.tex").write_text("\\cite{kingma2014adam}")
+    rep = cit_verify(paper)
+    assert rep["summary"]["duplicate_keys"] == ["kingma2014adam"] and rep["summary"]["ok"] is False
+
+
+def cit_verify(paper):
+    return citations.verify_paper(paper, FakeResolver(), use_cache=False)
+
+
+def test_disclosure_must_be_in_what_gets_typeset(tmp_path, monkeypatch):
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)       # no pdftotext: the source rules apply
+    notice = "\\thanks{AI-generated paper. Not peer reviewed.}"
+    (paper / "main.tex").write_text("\\input{sections/author}\n")
+    (paper / "sections" / "author.tex").write_text("\\author{A}" + notice + "\n")
+    assert pipeline.has_disclosure(paper) is True
+    (paper / "sections" / "author.tex").write_text("\\author{A}\n% " + notice + "\n")
+    assert pipeline.has_disclosure(paper) is False                          # only in a comment
+    (paper / "sections" / "author.tex").write_text("\\author{A}" + notice + "\n")
+    (paper / "main.tex").write_text("% \\input{sections/author}\n")
+    assert pipeline.has_disclosure(paper) is False                          # the file is no longer part of the paper
+
+
+def test_nothing_the_agent_started_outlives_it(tmp_path):
+    marker = tmp_path / "late-write"
+    proc = subprocess.Popen(["/bin/sh", "-c", f"(sleep 2; touch {marker}) & exit 0"], start_new_session=True)
+    proc.wait(timeout=10)
+    backends.stop_group(proc.pid)
+    time.sleep(2.5)
+    assert not marker.exists(), "a background job of an agent that already exited wrote into the workspace"
+    backends.stop_group(proc.pid)                                           # nothing left: a no-op
+
+
+def test_transcript_check_is_pessimistic_when_git_cannot_answer(tmp_path):
+    assert pipeline.transcript_in_history(tmp_path) is True                 # not a repository: never assume it is clean

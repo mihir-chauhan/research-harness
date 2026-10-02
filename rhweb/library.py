@@ -25,6 +25,7 @@ from .pipeline import TRANSCRIPT, commit_all, head_sha, results_summary, verify_
 
 LICENSE = "CC-BY-4.0"
 PUBLIC_FILES = {"paper.pdf", "paper.txt", "source.tar.gz", "metadata.json"}
+PAPER_ID = re.compile(r"lib-\d{4}-\d{5}")
 
 
 class PublishError(Exception):
@@ -226,13 +227,13 @@ def list_papers(db: DB, settings, *, q: str = "", field: str = "", limit: int = 
 
 
 def get_paper(db: DB, settings, pid: str) -> dict | None:
-    if not re.fullmatch(r"\d{4}\.\d{5}", pid or ""):
+    if not PAPER_ID.fullmatch(pid or ""):
         return None
     return db.one(f"SELECT * FROM papers WHERE id=? AND {_visible(settings)}", (pid,))
 
 
 def paper_file(settings, pid: str, name: str) -> Path | None:
-    if name not in PUBLIC_FILES or not re.fullmatch(r"\d{4}\.\d{5}", pid or ""):
+    if name not in PUBLIC_FILES or not PAPER_ID.fullmatch(pid or ""):
         return None
     p = settings.library_dir / pid / name
     return p if p.is_file() else None

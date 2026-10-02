@@ -34,6 +34,7 @@ def test_public_pages_and_empty_library(client):
                  "/feed.atom", "/api/v1/papers", "/api/v1/fields", "/api/v1/registry", "/openapi.json"):
         assert client.get(path).status_code == 200, path
     assert client.get("/api/v1/papers").json() == {"total": 0, "limit": 25, "offset": 0, "results": []}
+    assert client.get("/papers/lib-2610-00001").status_code == 404
     assert client.get("/papers/2610.00001").status_code == 404
     assert client.get("/registry/no-such-field").status_code == 404
     assert "/registry/robotics" in client.get("/registry").text and "/registry/robotics</loc>" in client.get("/sitemap.xml").text

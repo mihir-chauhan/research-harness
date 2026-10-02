@@ -196,24 +196,53 @@ def build_paper(ws: Path, timeout: int = 900) -> tuple[bool, str]:
     """Compile paper/main.pdf from the workspace sources (`rh paper build`: sync tables and figures, run
     the LaTeX engine). Runs behind the signal guard where there is one: the sources are agent-written."""
     pdf = ws / "paper" / "main.pdf"
-    before = pdf.stat().st_mtime_ns if pdf.exists() else None
+    kept = pdf.with_name("main.pdf.before-platform-build")
+    if pdf.exists():                            # moved aside: whatever engine runs, a PDF that exists afterwards is this build's
+        pdf.replace(kept)
     try:
-        r = subprocess.run(signal_guard() + [sys.executable, "-m", "rh.cli", "paper", "build"], cwd=ws,
+        # -P: the workspace (cwd) is not on the import path, so agent-written files cannot stand in for the harness
+        r = subprocess.run(signal_guard() + [sys.executable, "-P", "-m", "rh.cli", "paper", "build"], cwd=ws,
                            env=harness_env({"RH_PROJECT": str(ws)}), capture_output=True, text=True, timeout=timeout)
+        ok, note = r.returncode == 0 and pdf.exists(), ""
+        if not ok:                              # the engine's own error lines, without this machine's paths
+            lines = [l.strip().replace(str(ws) + "/", "").replace(str(ws), ".") for l in (r.stdout + r.stderr).splitlines() if l.strip()]
+            errs = [l for l in lines if l.lower().startswith(("error", "!")) or "undefined control sequence" in l.lower()]
+            note = ("the sources do not compile: " + " | ".join((errs or lines[-2:])[:3]))[:300] if lines else "the sources do not compile"
     except (OSError, subprocess.SubprocessError) as e:
-        return False, f"build did not run: {str(e)[:120]}"
-    fresh = pdf.exists() and pdf.stat().st_mtime_ns != before
-    if r.returncode != 0 or not fresh:
-        tail = [l.strip() for l in (r.stdout + r.stderr).splitlines() if l.strip()]
-        return False, ("the sources do not compile: " + " | ".join(tail[-3:]))[:300] if tail else "the sources do not compile"
-    return True, ""
+        ok, note = False, f"build did not run: {str(e)[:120]}"
+    if ok:
+        kept.unlink(missing_ok=True)
+    elif kept.exists() and not pdf.exists():    # leave the workspace as it was found
+        kept.replace(pdf)
+    return ok, note
+
+
+def has_disclosure(paper: Path) -> bool:
+    """The AI-generated / not peer reviewed notice is in the built PDF's text. Without `pdftotext` the
+    sources are checked instead: the notice in author.tex outside comments, and main.tex including that file."""
+    want = ("ai-generated", "not peer reviewed")
+    text = ""
+    if shutil.which("pdftotext"):
+        try:
+            text = subprocess.run(["pdftotext", "-l", "2", str(paper / "main.pdf"), "-"], capture_output=True, text=True, timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            text = ""
+    if text.strip():
+        flat = " ".join(text.replace("-\n", "-").replace("‐", "-").replace("‑", "-").split()).lower()
+        return all(w in flat for w in want)
+    author, main = paper / "sections" / "author.tex", paper / "main.tex"
+    if not (author.exists() and main.exists()):
+        return False
+    src = " ".join(rh_citations.strip_comments(author.read_text(errors="ignore")).split()).lower()
+    included = "sections/author" in rh_citations.strip_comments(main.read_text(errors="ignore"))
+    return included and all(w in src for w in want)
 
 
 def transcript_in_history(ws: Path) -> bool:
     """True when any commit of the study repository still contains the raw agent transcript (written
     there by an older version). Such a repository must not be made public."""
     r = git(["rev-list", "-1", "--all", "--", TRANSCRIPT], ws, check=False)
-    return bool(r.stdout.strip())
+    return r.returncode != 0 or bool(r.stdout.strip())     # if git cannot say, assume it is there
 
 
 def verify_workspace(ws: Path, resolver=None) -> dict:
@@ -226,9 +255,7 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
     built, build_note = build_paper(ws)
     out: dict = {"pdf": built and pdf.exists() and pdf.stat().st_size > 5000, "pages": pdf_pages(pdf) if pdf.exists() else None,
                  "pdf_built_by_platform": built}
-    author = pp.paper / "sections" / "author.tex"
-    disclosure = author.read_text(errors="ignore") if author.exists() else ""
-    out["disclosure"] = "AI-generated" in disclosure and "Not peer reviewed" in disclosure
+    out["disclosure"] = has_disclosure(pp.paper) if out["pdf"] else False
     df = registry.read(pp.runs, ok_only=False)
     ok = df[df.status == "ok"] if not df.empty else df
     main = ok[ok.group == "main"] if not ok.empty else ok
@@ -424,6 +451,8 @@ class Runner:
             gh: GitHub | None = None
             clone_url = None
             interrupted = completed = False
+            final: dict = {}                    # the terminal project fields, written once in `finally`
+            final_event: tuple | None = None
             try:
                 # --- repository
                 gh = self.github_for(user)
@@ -464,30 +493,34 @@ class Runner:
                 commit_all(ws, "checks: final verification report")
                 self._push(pid, gh, ws, clone_url)
                 if checks["passed"]:
-                    self.db.update_project(pid, status="done", phase="publish", checks=checks, error=None)
-                    self.db.event(pid, "phase", "Study finished. The paper is ready to read and publish.", "publish")
+                    final = dict(status="done", phase="publish", checks=checks, error=None)
+                    final_event = ("phase", "Study finished. The paper is ready to read and publish.", "publish")
                 else:
-                    self.db.update_project(pid, status="failed", checks=checks,
-                                           error="The study finished but did not pass the final checks: " + "; ".join(checks["reasons"][:4]))
-                    self.db.event(pid, "error", "Final checks failed: " + "; ".join(checks["reasons"][:6]), "paper")
+                    final = dict(status="failed", checks=checks,
+                                 error="The study finished but did not pass the final checks: " + "; ".join(checks["reasons"][:4]))
+                    final_event = ("error", "Final checks failed: " + "; ".join(checks["reasons"][:6]), "paper")
             except Cancelled:
                 if self.stopping and pid not in self.user_cancelled:
                     interrupted = True
-                    self.db.update_project(pid, status="queued")
-                    self.db.event(pid, "log", "Server stopping; the run continues when it is back")
+                    final, final_event = dict(status="queued"), ("log", "Server stopping; the run continues when it is back", None)
                 else:
-                    self.db.update_project(pid, status="cancelled", error="Cancelled.")
-                    self.db.event(pid, "log", "Run cancelled")
+                    final, final_event = dict(status="cancelled", error="Cancelled."), ("log", "Run cancelled", None)
             except (AgentError, GitHubError) as e:
-                self.db.update_project(pid, status="failed", error=str(e)[:600])
-                self.db.event(pid, "error", str(e)[:1000])
+                final, final_event = dict(status="failed", error=str(e)[:600]), ("error", str(e)[:1000], None)
             finally:
-                if not interrupted:         # an interrupted run keeps its hold and is charged when it finishes
-                    used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed)
-                    charged = self.ledger.settle(p["user_id"], pid, used)
-                    self.db.update_project(pid, charged_credits=(p["charged_credits"] or 0) + charged)
-                self.cancels.pop(pid, None)
-                self.user_cancelled.discard(pid)
+                # Settle and release first, then make the terminal status visible: the moment a person can
+                # press "run again", this thread no longer holds the project's credit hold or its cancel switch.
+                with self.lock:
+                    if not interrupted:     # an interrupted run keeps its hold and is charged when it finishes
+                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed)
+                        charged = self.ledger.settle(p["user_id"], pid, used)
+                        final["charged_credits"] = (p["charged_credits"] or 0) + charged
+                    self.cancels.pop(pid, None)
+                    self.user_cancelled.discard(pid)
+                    if final:
+                        self.db.update_project(pid, **final)
+                if final_event:
+                    self.db.event(pid, *final_event)
 
     def s_port(self) -> int:
         import os

@@ -431,15 +431,20 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 except library.PublishError as e:
                     raise HTTPException(422, str(e))
                 db.update_project(pid, paper_id=paper["id"])
+            pushed = True
             if p["repo_full_name"]:             # the published commit must exist in the study repository
                 try:
                     gh0 = gh_for(u)
                     if gh0:
                         gh0.push(Path(p["workspace"]), f"https://github.com/{p['repo_full_name']}.git")
                 except github.GitHubError as e:
+                    pushed = False
                     db.event(pid, "log", f"push after publishing failed: {str(e)[:200]}", "publish")
             made_public, repo_note = False, ""
-            if body.get("make_repo_public") and p["repo_full_name"] and transcript_in_history(Path(p["workspace"])):
+            if body.get("make_repo_public") and p["repo_full_name"] and not pushed:
+                repo_note = "The repository was left private: the last push to it failed, so what it holds could not be confirmed."
+                db.event(pid, "log", repo_note, "publish")
+            elif body.get("make_repo_public") and p["repo_full_name"] and transcript_in_history(Path(p["workspace"])):
                 repo_note = ("The repository was left private: its history contains the raw agent transcript written by an older "
                              "version of the platform. Remove it from the history before making the repository public.")
                 db.event(pid, "log", repo_note, "publish")

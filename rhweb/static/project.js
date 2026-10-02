@@ -134,7 +134,7 @@
     const btn = h('button', {class: 'btn', type: 'button', onclick: async () => {
       btn.disabled = true;
       const r = await post('/publish', {make_repo_public: box.checked});
-      if (r && r.repo_note) alert(r.repo_note);
+      if (r && r.body && r.body.repo_note) alert(r.body.repo_note);
       if (!r.ok) { alert(r.body.error || 'Could not publish.'); btn.disabled = false; return; }
       signature = ''; tick();
     }}, 'Publish to the library');

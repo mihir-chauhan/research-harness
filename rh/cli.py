@@ -309,8 +309,10 @@ def cmd_lit(a):
         n = lit.save_candidates(pp.literature / "candidates.jsonl", items, a.query)
         for it in items:
             cit = f"{it['citations']:>5}" if it.get("citations") is not None else "    ?"
-            ax = it.get("arxiv") or (it["id"] if it["source"] in ("arxiv", "library") else "")
-            print(f"{it.get('year')}  {cit}  {ax:<12} {(it.get('title') or '')[:90]}  [{(it.get('venue') or '')[:25]}]")
+            # the id column holds what `rh lit cite` accepts: an arXiv id. A library paper has none (its id is shown in the venue column).
+            ax = it.get("arxiv") or (it["id"] if it["source"] == "arxiv" else "")
+            venue = f"library {it['id']}, AI-generated" if it["source"] == "library" else (it.get("venue") or "")[:25]
+            print(f"{it.get('year')}  {cit}  {ax:<12} {(it.get('title') or '')[:90]}  [{venue}]")
         print(f"\n{n} candidates appended to {pp.literature / 'candidates.jsonl'}")
     elif a.lit_cmd == "citations":
         items = lit.s2_citations(a.arxiv_id, a.limit, a.since)

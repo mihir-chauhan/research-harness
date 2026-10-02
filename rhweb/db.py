@@ -148,4 +148,4 @@ class DB:
             n = (row["n"] if row else 0) + 1
             c.execute("INSERT INTO paper_seq(yymm, n) VALUES (?,?) ON CONFLICT(yymm) DO UPDATE SET n=excluded.n", (yymm, n))
             c.execute("COMMIT")
-        return f"{yymm}.{n:05d}"
+        return f"lib-{yymm}-{n:05d}"       # deliberately not the arXiv shape (YYMM.NNNNN): tools and readers must never confuse the two

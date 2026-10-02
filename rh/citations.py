@@ -442,12 +442,14 @@ def verify_paper(paper_dir: Path, resolver: Resolver | None = None, use_cache: b
     for r in results:
         r["cited"] = r["key"] in cited
     missing = sorted(cited - have)
-    bad = [r["key"] for r in results if r["cited"] and r["status"] != "verified"]
+    keys = [e["key"] for e in entries]
+    dupes = sorted({k for k in keys if keys.count(k) > 1})     # BibTeX typesets the first of them; the check must not vouch for it through the last
+    bad = [r["key"] for r in results if r["cited"] and (r["status"] != "verified" or r["key"] in dupes)]
     report = {
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "summary": {"entries": len(results), "cited": len(cited), "cited_verified": len(cited) - len(bad) - len(missing),
-                    "unverified_cited": bad, "cited_but_missing_from_bib": missing,
-                    "ok": bool(cited) and not bad and not missing},
+                    "unverified_cited": bad, "cited_but_missing_from_bib": missing, "duplicate_keys": dupes,
+                    "ok": bool(cited) and not bad and not missing and not dupes},
         "entries": results,
     }
     out_path.write_text(json.dumps(report, indent=2) + "\n")

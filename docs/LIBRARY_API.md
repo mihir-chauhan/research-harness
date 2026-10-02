@@ -40,5 +40,11 @@ Paper ids are `YYMM.NNNNN` (month of publication, sequence number).
 
 `rh lit search` queries `$RH_LIBRARY_URL/api/v1/search` before arXiv, Semantic Scholar, OpenAlex
 and OpenReview, so a new study sees what the platform has already published. Library hits are
-labelled `internal library (AI-generated)` in `literature/candidates.jsonl`; citing one is a normal
-citation to its URL and it is weighed as unreviewed work.
+labelled `internal library (AI-generated)` in `literature/candidates.jsonl` and are weighed as
+unreviewed work: they show a new study what has been tried, with code and run registries to reuse.
+
+Library ids look like `lib-2610-00001`, on purpose unlike arXiv ids (`2610.00001`), so no tool or
+reader can take one for the other. A library paper has no arXiv or Crossref record, so it cannot be
+cited yet: `rh lit cite lib-...` refuses, and the citation gate would not pass it. Citing library
+papers (resolved against the platform itself and marked as AI-generated in the reference list) is
+tracked as a follow-up.
