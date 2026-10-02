@@ -1,0 +1,847 @@
+"""The venue: submission, review rounds, the person's direction, the revision, the final decision,
+and the public record of all of it. Mock reviewers throughout: no model is called.
+
+Most tests work on a paper put into the library by hand (`fabricate`): a row, a source snapshot and
+an integrity result, which is all a review round needs. Two tests run a whole study with the demo
+backend (they need a LaTeX engine) and take it through the venue over the web API and the CLI."""
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+import tarfile
+import uuid
+
+import pytest
+from conftest import FakeResolver, needs_tex, sign_in, wait_for
+
+from rhweb import library, venue
+from rhweb import review as rv
+from rhweb.agent import reviewers as R
+from rhweb.agent.backends import AgentError, ClaudeBackend, MockBackend, RunContext
+from rhweb.db import DB, now
+from rhweb.review import CRITERIA, ReviewError
+
+SEED = "Does heavy-ball momentum help on badly conditioned least squares problems?"
+DIRECTION = "Run one more seed of momentum on the harder task and report it. Leave every claim as it is."
+SOURCE = {
+    "BRIEF.md": "# Brief\nDoes momentum help?\n",
+    "paper/sections/title.tex": "A Fabricated Paper\n",
+    "paper/sections/abstract.tex": "We compare three optimisers. Momentum needs 41.3 steps.\n",
+    "paper/sections/results.tex": "Table 1 reports 41.3 steps for momentum.\n",
+    "paper/main.pdf": "%PDF-1.5 stand-in\n",
+    "results/runs.jsonl": '{"name": "Momentum", "seed": 0, "metrics": {"steps_to_tol": 41.3}}\n',
+    "results/tables/main.md": "| system | steps |\n|---|---|\n| Momentum | 41.3 |\n",
+    "method/run.py": "print('run')\n",
+}
+
+
+@pytest.fixture(autouse=True)
+def _no_review_env(monkeypatch):
+    for k in ("RH_REVIEW_PANEL", "RH_REVIEW_CHAIR", "RH_MOCK_REVIEW", "RH_MAX_ROUNDS", "RH_ACCEPT_THRESHOLD", "RH_REVISE_FLOOR",
+              "RH_CRITERION_FLOOR", "RH_SOUNDNESS_FLOOR", "RH_MIN_REVIEWS"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def user_row(db: DB, login="tester", name="Test Researcher") -> dict:
+    if not db.one("SELECT id FROM users WHERE login=?", (login,)):
+        db.run("INSERT INTO users(login, name, auth, created) VALUES (?,?,?,?)", (login, name, "dev", now()))
+    return db.one("SELECT * FROM users WHERE login=?", (login,))
+
+
+def fabricate(settings, db: DB, *, login="tester", integrity=None, title="A Fabricated Paper", project=False, status="submitted") -> dict:
+    """A submitted paper without running a study: the row, the files a review round reads, the integrity result."""
+    user = user_row(db, login)
+    pid = db.next_paper_id()
+    dest = settings.library_dir / pid
+    dest.mkdir(parents=True)
+    with tarfile.open(dest / "source.tar.gz", "w:gz") as tf:
+        for rel, text in SOURCE.items():
+            info = tarfile.TarInfo(rel)
+            info.size = len(text.encode())
+            tf.addfile(info, io.BytesIO(text.encode()))
+    (dest / "paper.pdf").write_bytes(b"%PDF-1.5 version one " + b"x" * 200)
+    (dest / "paper.txt").write_text("full text of version one")
+    project_id = None
+    if project:
+        project_id = uuid.uuid4().hex[:12]
+        db.run("INSERT INTO projects(id, user_id, seed, title, slug, status, phase, backend, est_credits, paper_id, created, updated) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (project_id, user["id"], SEED, title, "fab", "done", "publish", "mock", 60, pid, now(), now()))
+    db.run("INSERT INTO papers(id, project_id, user_id, title, abstract, authors, field, subfield, keywords, venue, license, metrics, citations, "
+           "provenance, ai, limitations, status, version, round, published_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+           (pid, project_id, user["id"], title, "We compare three optimisers.", json.dumps([{"name": user["name"], "github": login}]),
+            "ml-theory-optimization", "", "[]", "ieee-icra", "CC-BY-4.0", "[]", "[]",
+            json.dumps({"runs_ok": 30, "runs_failed": 0, "seeds_per_system_min": 3, "compute_seconds": 12.0, "citations_cited": 3,
+                        "citations_verified": 3}),
+            json.dumps({"backend": "claude", "model": "test", "origin": "user"}), "", status, 1, 1, now(), now()))
+    db.add_review_row(pid, 1, "integrity", {"label": "platform"}, integrity or {"ok": True, "traced": 0})
+    return venue.get(db, pid)
+
+
+def high_panel(**first):
+    """Two reviewers whose scores accept on their own, and a chair that follows the rule."""
+    scores = {c: 8 for c in CRITERIA}
+    checked = {"status": "pass", "checked": 11, "mismatches": []}
+    return [R.MockReviewer(scores, overall=8.5, number_check=checked, label="High A", **first),
+            R.MockReviewer(scores, overall=8.0, number_check=checked, label="High B")], R.MockReviewer(label="Chair")
+
+
+def second_round(db: DB, paper: dict, response="## Response\nOne more seed was run."):
+    """What a stored revision leaves behind (library.store_revision + the response row), without a workspace."""
+    db.add_review_row(paper["id"], 1, "response", {"label": "author agent", "model": "test"}, {"text": response})
+    db.update_paper(paper["id"], status="submitted", version=2, round=2)
+    db.add_review_row(paper["id"], 2, "integrity", {"label": "platform"}, {"ok": True, "traced": 0})
+    return venue.get(db, paper["id"])
+
+
+# ============================================================================= legacy rows
+OLD_PAPERS = """CREATE TABLE papers (
+  id TEXT PRIMARY KEY, project_id TEXT, user_id INTEGER, title TEXT NOT NULL, abstract TEXT NOT NULL, authors TEXT NOT NULL,
+  field TEXT, subfield TEXT, keywords TEXT, venue TEXT, license TEXT, repo_url TEXT, commit_sha TEXT,
+  metrics TEXT, citations TEXT, provenance TEXT, ai TEXT, limitations TEXT,
+  status TEXT NOT NULL DEFAULT 'published', version INTEGER NOT NULL DEFAULT 1, published_at TEXT NOT NULL, updated_at TEXT NOT NULL)"""
+
+
+def test_papers_published_before_the_venue_had_reviews_migrate_and_display(settings, make_client):
+    con = sqlite3.connect(settings.db_path)                  # a database written by the release before reviews existed
+    con.execute(OLD_PAPERS)
+    con.execute("INSERT INTO papers(id, title, abstract, authors, field, subfield, keywords, venue, license, metrics, citations, provenance, "
+                "ai, limitations, published_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("lib-2609-00007", "An Older Paper", "Published before reviews.", json.dumps([{"name": "Kestrel-41B", "codename": True}]),
+                 "physics", "", "[]", "ieee-icra", "CC-BY-4.0", "[]", "[]",
+                 json.dumps({"runs_ok": 9, "seeds_per_system_min": 3, "compute_seconds": 5.0, "citations_cited": 1, "citations_verified": 1}),
+                 json.dumps({"backend": "claude", "origin": "seed-corpus"}), "", "2026-09-20T10:00:00Z", "2026-09-20T10:00:00Z"))
+    con.commit()
+    con.close()
+
+    db = DB(settings.db_path)                                # opening it upgrades it in place
+    cols = {r["name"] for r in db.all("PRAGMA table_info(papers)")}
+    assert {"round", "decision", "score"} <= cols
+    p = venue.get(db, "lib-2609-00007")
+    assert (p["status"], p["round"], p["decision"], p["score"], p["version"]) == ("submitted", 1, None, None, 1)
+    DB(settings.db_path)                                     # a second open changes nothing
+    assert venue.get(db, "lib-2609-00007")["status"] == "submitted"
+
+    c = make_client()
+    assert "An Older Paper" in c.get("/library").text and "Awaiting review" in c.get("/library").text
+    page = c.get("/papers/lib-2609-00007")
+    assert page.status_code == 200 and "Awaiting review" in page.text and "No panel has reviewed this paper yet" in page.text
+    rec = c.get("/papers/lib-2609-00007/reviews.json").json()
+    assert rec["status"] == "submitted" and rec["label"] == "Awaiting review" and rec["rounds"] == [] and rec["decision"] is None
+    api = c.get("/api/v1/papers/lib-2609-00007").json()
+    assert api["status"] == "submitted" and api["review"]["status"] == "submitted" and api["review"]["in_progress"] is False
+    assert c.get("/api/v1/papers", params={"status": "under_review"}).json()["total"] == 1
+    assert c.get("/api/v1/papers", params={"status": "accepted"}).json()["total"] == 0
+
+
+# ============================================================================= a round, stored and public
+def test_round_one_accept_is_stored_and_public(settings, make_client):
+    c = make_client()
+    db = c.app_ref.state.db
+    paper = fabricate(settings, db)
+    pid = paper["id"]
+    assert library.status_label(paper) == "Awaiting review"
+    out = venue.run_review(db, settings, pid)                # the demo backend's panel: three mock reviewers, accepted by default
+    assert out["status"] == "accepted" and out["round"] == 1 and out["decision"]["decision"] == "accept" and out["reviews"] == 3
+    p = venue.get(db, pid)
+    assert p["status"] == "accepted" and p["score"] == 7.33 and p["decision"]["decision"] == "accept" and not library.pending(p)
+    assert library.status_label(p) == "Accepted, score 7.3 of 10, 3 reviewers"
+    kinds = [r["kind"] for r in db.review_rows(pid)]
+    assert kinds == ["integrity", "review", "review", "review", "meta_review", "decision"]
+    assert not list(settings.review_copies_dir.iterdir())                         # the reviewers' copy is gone
+
+    rec = c.get(f"/papers/{pid}/reviews.json")
+    assert rec.headers["access-control-allow-origin"] == "*"
+    rec = rec.json()
+    assert rec["status"] == "accepted" and rec["score"] == 7.33 and rec["round"] == 1 and len(rec["rounds"]) == 1
+    r1 = rec["rounds"][0]
+    assert len(r1["reviews"]) == 3 and r1["decision"]["final"] is True and r1["meta_review"]["recommendation"] == "accept"
+    assert [x["reviewer"]["family"] for x in r1["reviews"]] == ["mock"] * 3 and r1["reviews"][0]["slot"] == 1
+    assert r1["integrity"] == {"ok": True, "traced": 0} and r1["direction"] is None and r1["response"] is None
+    assert rec["versions"] == [{"version": 1, "pdf": f"http://testserver/papers/{pid}/v1/pdf", "text": f"http://testserver/papers/{pid}/v1/paper.txt",
+                                "source": f"http://testserver/papers/{pid}/v1/source.tar.gz"}]
+    api = c.get(f"/api/v1/papers/{pid}").json()
+    assert api["review"]["status"] == "accepted" and api["review"]["rounds"] == rec["rounds"] and api["links"]["reviews"].endswith("/reviews.json")
+    assert c.get(f"/papers/{pid}.json").json()["review"]["rounds"] == rec["rounds"]
+    listed = c.get("/api/v1/papers").json()["results"][0]
+    assert listed["review"]["status"] == "accepted" and "rounds" not in listed["review"]          # the list carries the status only
+    assert json.loads((settings.library_dir / pid / "metadata.json").read_text())["review"]["status"] == "accepted"
+
+    page = c.get(f"/papers/{pid}").text
+    for needle in ("Accepted, score 7.3 of 10, 3 reviewers", "Decision: accepted", "Mean overall score 7.33 of 10 from 3 reviews",
+                   "Meta-review by the area chair", "Mock reviewer 2 (no model)", "Number check", "no model read this paper",
+                   '"creativeWorkStatus": "Accepted, score 7.3 of 10, 3 reviewers"', f"/papers/{pid}/reviews.json", f"/papers/{pid}/v1/pdf"):
+        assert needle in page, needle
+    assert c.get(f"/papers/{pid}/v1/pdf").content[:4] == b"%PDF" and c.get(f"/papers/{pid}/v2/pdf").status_code == 404
+    assert c.get(f"/papers/{pid}/v0/pdf").status_code == 404 and c.get(f"/papers/{pid}/v1/metadata.json").status_code == 404
+    assert c.get(f"/papers/{pid}/trace.json").status_code == 404                  # this paper has no number trace
+    llms = c.get("/llms.txt").text
+    assert "reviewed in public" in llms and "/reviews.json" in llms and "Accepted, score 7.3" in llms
+
+    # an accepted paper is not reviewed again by accident, and has nothing to direct or withdraw
+    with pytest.raises(venue.VenueError, match="not waiting for a review"):
+        venue.run_review(db, settings, pid)
+    user = user_row(db)
+    with pytest.raises(venue.VenueError, match="not waiting for a direction"):
+        venue.record_direction(db, settings, p, user, DIRECTION)
+    with pytest.raises(venue.VenueError, match="cannot be withdrawn"):
+        venue.withdraw(db, settings, p, user)
+    # an operator can run the round again: its rows are replaced, not doubled
+    again = venue.run_review(db, settings, pid, force=True, panel=R.mock_panel("reject")[0], chair=R.mock_panel("reject")[1])
+    assert again["status"] == "rejected" and [r["kind"] for r in db.review_rows(pid)] == kinds
+
+
+def test_library_listing_and_status_filters(settings, make_client):
+    c = make_client()
+    db = c.app_ref.state.db
+    ids = {}
+    for name, flow in (("accepted", "accept"), ("revise", "revise"), ("rejected", "reject")):
+        p = fabricate(settings, db, title=f"Paper {name}")
+        panel, chair = R.mock_panel(flow)
+        venue.run_review(db, settings, p["id"], panel=panel, chair=chair)
+        ids[name] = p["id"]
+        assert venue.get(db, p["id"])["status"] == name
+    ids["waiting"] = fabricate(settings, db, title="Paper waiting")["id"]
+    gone = fabricate(settings, db, title="Paper withdrawn")
+    venue.run_review(db, settings, gone["id"], panel=R.mock_panel("revise")[0], chair=R.mock_panel("revise")[1])
+    venue.withdraw(db, settings, venue.get(db, gone["id"]), user_row(db))
+    ids["withdrawn"] = gone["id"]
+
+    def listed(**params):
+        return {r["id"] for r in c.get("/api/v1/papers", params=params).json()["results"]}
+
+    assert listed() == {ids["accepted"], ids["revise"], ids["waiting"]}           # rejected and withdrawn are not in the default list
+    assert listed(status="accepted") == {ids["accepted"]}
+    assert listed(status="under_review") == {ids["revise"], ids["waiting"]}
+    assert listed(status="all") == set(ids.values())
+    assert listed(status="rejected") == {ids["rejected"]} and listed(status="withdrawn") == {ids["withdrawn"]}
+    assert c.get("/api/v1/papers", params={"status": "nonsense"}).status_code == 400
+    assert c.get(f"/papers/{ids['rejected']}").status_code == 200                 # still public by its address
+    assert c.get("/api/v1/fields").json()["fields"]
+
+    page = c.get("/library").text
+    assert "Paper accepted" in page and "Paper waiting" in page and "Paper rejected" not in page and "Paper withdrawn" not in page
+    for label in ("Accepted, score 7.3 of 10, 3 reviewers", "Revision requested, score 6.0 of 10", "Awaiting review"):
+        assert label in page, label
+    everything = c.get("/library", params={"status": "all"}).text
+    assert "Paper rejected" in everything and "Rejected in round 1" in everything and "Withdrawn" in everything
+    only = c.get("/library", params={"status": "accepted"}).text
+    assert "Paper accepted" in only and "Paper waiting" not in only and 'href="/library?status=all"' in only
+    assert "Paper rejected" not in c.get("/llms.txt").text and ids["rejected"] not in c.get("/sitemap.xml").text
+    assert "Paper accepted" in c.get("/library", params={"status": "bogus"}).text      # an unknown filter is the default list
+
+
+def test_a_number_check_failure_or_an_integrity_failure_forces_non_accept_whatever_the_scores(settings):
+    db = DB(settings.db_path)
+    mismatch = {"status": "fail", "checked": 9, "mismatches": [{"claim": "41.3 steps", "paper_value": "41.3", "log_value": "48.7",
+                                                                "where": "abstract; results/tables/main.md"}]}
+    # every score is high; one reviewer found a number that is not in the logs
+    p = fabricate(settings, db)
+    panel, chair = high_panel(revised={"number_check": mismatch})
+    panel[0].number_check = mismatch
+    out = venue.run_review(db, settings, p["id"], panel=panel, chair=chair)
+    assert out["decision"]["mean_overall"] == 8.25 and out["decision"]["decision"] == "revise" and out["status"] == "revise"
+    assert any("number check failed" in r and "High A" in r for r in out["decision"]["reasons"])
+
+    # the platform's own check failed for this version
+    p = fabricate(settings, db, integrity={"ok": False, "traced": 5, "untraced": [{"section": "abstract.tex", "literal": "0.93", "context": "x"}]})
+    panel, chair = high_panel()
+    out = venue.run_review(db, settings, p["id"], panel=panel, chair=chair)
+    assert out["status"] == "revise" and any("integrity check failed" in r for r in out["decision"]["reasons"])
+    assert "0.93" in panel[0].calls[0]["prompt"] and "FAILED" in panel[0].calls[0]["prompt"]      # and the reviewers were told
+
+    # the paper reports numbers, and a reviewer compared none of them
+    p = fabricate(settings, db, integrity={"ok": True, "traced": 14})
+    panel, chair = high_panel()
+    panel[1].number_check = {"status": "pass", "checked": 0, "mismatches": []}
+    out = venue.run_review(db, settings, p["id"], panel=panel, chair=chair)
+    assert out["status"] == "revise" and any("number check not done" in r and "High B" in r for r in out["decision"]["reasons"])
+    # the demo panel on such a paper: it has no number trace to recompute, so its checks are empty and it cannot accept
+    p = fabricate(settings, db, integrity={"ok": True, "traced": 14})
+    out = venue.run_review(db, settings, p["id"])
+    assert out["status"] == "revise" and len(out["decision"]["number_check_not_done"]) == 3
+
+    # the same panel on a clean paper: accepted
+    p = fabricate(settings, db, integrity={"ok": True, "traced": 14})
+    out = venue.run_review(db, settings, p["id"], panel=high_panel()[0], chair=high_panel()[1])
+    assert out["status"] == "accepted"
+
+    # in the final round the same failures are a rejection
+    p = fabricate(settings, db)
+    venue.run_review(db, settings, p["id"], panel=R.mock_panel("revise")[0], chair=R.mock_panel("revise")[1])
+    venue.record_direction(db, settings, venue.get(db, p["id"]), user_row(db), DIRECTION)
+    second_round(db, p)
+    panel, chair = high_panel()
+    panel[0].number_check = mismatch
+    out = venue.run_review(db, settings, p["id"], panel=panel, chair=chair)
+    assert out["status"] == "rejected_final" and out["decision"]["final"] is True
+
+
+def test_a_round_without_a_decision_stores_nothing_and_can_be_run_again(settings):
+    db = DB(settings.db_path)
+    p = fabricate(settings, db)
+    pid = p["id"]
+    good, chair = high_panel()
+    with pytest.raises(ReviewError, match="only 1 of 2 reviewers"):               # one of the two families failed: no decision on one review
+        venue.run_review(db, settings, pid, panel=[good[0], R.MockReviewer(error=RuntimeError("codex is not logged in"), label="Down")], chair=chair)
+    with pytest.raises(ReviewError, match="did not return a meta-review in 3 attempts"):
+        venue.run_review(db, settings, pid, panel=high_panel()[0], chair=R.MockReviewer(error=RuntimeError("chair down")))
+    with pytest.raises(ReviewError, match="requires at least 2"):
+        venue.run_review(db, settings, pid, panel=[good[0]], chair=chair)
+    after = venue.get(db, pid)
+    assert after["status"] == "submitted" and after["decision"] is None and after["score"] is None and not library.pending(after)
+    assert [r["kind"] for r in db.review_rows(pid)] == ["integrity"] and not list(settings.review_copies_dir.iterdir())
+
+    # while a round is running, a second one is refused
+    venue.claim(db, pid)
+    assert library.status_label(venue.get(db, pid)) == "Under review"
+    with pytest.raises(venue.VenueError, match="already running"):
+        venue.run_review(db, settings, pid, panel=high_panel()[0], chair=chair)
+    venue.release(db, pid)
+
+    out = venue.run_review(db, settings, pid, panel=high_panel()[0], chair=high_panel()[1])
+    assert out["status"] == "accepted"
+    with pytest.raises(venue.VenueError) as e:
+        venue.run_review(db, settings, "lib-0000-00000")
+    assert e.value.code == 404
+    # a paper whose snapshot is missing cannot be reviewed, and says so
+    lost = fabricate(settings, db)
+    (settings.library_dir / lost["id"] / "source.tar.gz").unlink()
+    with pytest.raises(ReviewError, match="no source snapshot"):
+        venue.run_review(db, settings, lost["id"], panel=high_panel()[0], chair=high_panel()[1])
+    assert not library.pending(venue.get(db, lost["id"]))
+
+
+def test_a_failed_round_is_shown_to_the_owner_who_can_start_it_again_and_a_restart_resumes_rounds(settings, make_client):
+    c = make_client()
+    sign_in(c)
+    db, runner = c.app_ref.state.db, c.app_ref.state.runner
+    paper = fabricate(settings, db, project=True)
+    pid, study = paper["id"], paper["project_id"]
+    state = c.get(f"/api/projects/{study}").json()["review"]
+    assert state["status"] == "submitted" and state["can_start_review"] is True and state["in_progress"] is False
+
+    good, chair = high_panel()
+    runner.make_panel = lambda: ([good[0], R.MockReviewer(error=RuntimeError("codex is not logged in"), label="OpenAI seat")], chair)
+    assert c.post(f"/api/projects/{study}/review", json={}).status_code == 200
+    assert runner.wait_idle(60)
+    state = c.get(f"/api/projects/{study}").json()
+    assert state["review"]["status"] == "submitted" and state["review"]["in_progress"] is False and state["review"]["can_start_review"] is True
+    assert "did not finish" in state["review"]["error"] and "only 1 of 2 reviewers" in state["review"]["error"]
+    assert any(e["kind"] == "error" and "codex is not logged in" in e["message"] for e in state["events"])
+    assert db.review_rows(pid, kind="review") == [] and c.get(f"/papers/{pid}/reviews.json").json()["label"] == "Awaiting review"
+
+    runner.make_panel = None                                 # the configured panel again (the demo backend's mock panel)
+    assert c.post(f"/api/projects/{study}/review", json={}).status_code == 200
+    assert runner.wait_idle(60)
+    state = c.get(f"/api/projects/{study}").json()["review"]
+    assert state["status"] == "accepted" and state["error"] is None and state["can_start_review"] is False
+    assert c.post(f"/api/projects/{study}/review", json={}).status_code == 409
+
+    # a round that was running when the server stopped starts again with it
+    left = fabricate(settings, db)
+    venue.claim(db, left["id"])
+    assert library.status_label(venue.get(db, left["id"])) == "Under review"
+    assert runner.resume_interrupted() == 1 and runner.wait_idle(60)
+    assert venue.get(db, left["id"])["status"] == "accepted"
+    # while the server is stopping, a queued round is left marked as running, for the next start
+    waiting = fabricate(settings, db)
+    runner.stopping = True
+    runner.start_review(waiting["id"])
+    assert runner.wait_idle(60)
+    assert library.pending(venue.get(db, waiting["id"])) and db.review_rows(waiting["id"], kind="review") == []
+    runner.stopping = False
+
+
+def test_one_round_only_when_configured(settings):
+    db = DB(settings.db_path)
+    settings.max_rounds = 1
+    p = fabricate(settings, db)
+    out = venue.run_review(db, settings, p["id"], panel=R.mock_panel("revise")[0], chair=R.mock_panel("revise")[1])
+    assert out["status"] == "rejected_final" and out["decision"]["final_round"] is True
+
+
+# ============================================================================= the person's direction
+class Spy:
+    """Wraps a backend and counts how often a revision reaches it."""
+
+    def __init__(self, inner):
+        self.inner, self.revisions = inner, []
+        self.name, self.model = inner.name, inner.model
+
+    def revise(self, ctx):
+        self.revisions.append(ctx.revision)
+        return self.inner.revise(ctx)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def test_the_direction_is_written_by_the_owner_or_not_at_all(settings, make_client):
+    c = make_client()
+    sign_in(c)
+    db, runner = c.app_ref.state.db, c.app_ref.state.runner
+    runner.backend = spy = Spy(runner.backend)
+    paper = fabricate(settings, db, project=True)
+    pid, study = paper["id"], paper["project_id"]
+    url = f"/api/projects/{study}/direction"
+
+    assert c.post(url, json={"direction": DIRECTION}).status_code == 409           # not reviewed yet: nothing to direct
+    assert c.post(f"/api/projects/{study}/withdraw", json={}).status_code == 409
+    venue.run_review(db, settings, pid, panel=R.mock_panel("revise")[0], chair=R.mock_panel("revise")[1])
+    state = c.get(f"/api/projects/{study}").json()["review"]
+    assert state["status"] == "revise" and state["waiting_for_direction"] is True and state["decision"]["decision"] == "revise"
+    assert len(state["reviews"]) == 3 and state["meta_review"]["recommendation"] == "revise"
+    assert state["direction_limits"] == {"min": 20, "max": 4000}
+
+    for bad in ({}, {"direction": ""}, {"direction": "   \n\t  "}, {"direction": "too short"}, {"direction": None},
+                {"direction": ["Run more seeds and report them in the paper."]}, {"direction": {"text": DIRECTION}},
+                {"direction": "x" * 4001}, {"text": DIRECTION}):
+        r = c.post(url, json=bad)
+        assert r.status_code == 400, bad
+    assert "Write the direction" in c.post(url, json={"direction": ""}).json()["error"]
+    assert c.post(url, data={"direction": DIRECTION}).status_code == 415          # a form post from another page is not a direction
+    assert c.post(url, json={"direction": DIRECTION}, headers={"Origin": "https://evil.example"}).status_code == 403
+
+    other = make_client(login="someone-else", name="Someone Else")                 # another account, same server
+    sign_in(other)
+    assert other.post(url, json={"direction": DIRECTION}).status_code == 404
+    assert other.post(f"/api/projects/{study}/withdraw", json={}).status_code == 404
+    assert other.post(f"/api/projects/{study}/review", json={}).status_code == 404
+    anon = make_client()
+    assert anon.post(url, json={"direction": DIRECTION}).status_code == 401
+    stranger = user_row(db, "someone-else")
+    with pytest.raises(venue.VenueError) as e:
+        venue.record_direction(db, settings, venue.get(db, pid), stranger, DIRECTION)
+    assert e.value.code == 403
+    with pytest.raises(venue.VenueError):
+        venue.withdraw(db, settings, venue.get(db, pid), stranger)
+
+    # this study's workspace is not on the server, so even a good direction starts nothing, and nothing is stored or held
+    balance = c.get(f"/api/projects/{study}").json()["balance"]
+    r = c.post(url, json={"direction": DIRECTION})
+    assert r.status_code == 409 and "workspace" in r.json()["error"]
+    assert c.get(f"/api/projects/{study}").json()["balance"] == balance
+
+    assert runner.wait_idle(30)
+    assert spy.revisions == []                                                     # nothing reached the author agent
+    assert db.review_rows(pid, kind="direction") == [] and venue.get(db, pid)["status"] == "revise"
+    assert c.post(f"/api/projects/{study}/start", json={}).status_code == 409      # a submitted study is not run again
+
+    # withdraw: the paper and its reviews stay public, marked withdrawn; nothing more can be done to it
+    r = c.post(f"/api/projects/{study}/withdraw", json={})
+    assert r.status_code == 200 and r.json()["status"] == "withdrawn"
+    rec = c.get(f"/papers/{pid}/reviews.json").json()
+    assert rec["status"] == "withdrawn" and rec["label"] == "Withdrawn" and len(rec["rounds"][0]["reviews"]) == 3
+    assert rec["rounds"][0]["withdrawal"]["author"] == {"login": "tester", "name": "Test Researcher"}
+    page = c.get(f"/papers/{pid}").text
+    assert "Withdrawn by Test Researcher" in page and "Revision requested" not in page.split('id="reviews"')[0]
+    for path in ("direction", "withdraw", "review"):
+        assert c.post(f"/api/projects/{study}/{path}", json={"direction": DIRECTION}).status_code == 409
+    assert c.get(f"/api/projects/{study}").json()["review"]["waiting_for_direction"] is False
+
+
+def test_no_revision_starts_without_a_stored_direction_from_a_person(settings, tmp_path):
+    db = DB(settings.db_path)
+    spy = Spy(MockBackend())
+    paper = fabricate(settings, db)
+    pid = paper["id"]
+    ws = tmp_path / "ws"
+    (ws / "paper" / "sections").mkdir(parents=True)
+    said = []
+
+    def attempt():
+        return venue.execute_revision(db, settings, spy, venue.get(db, pid), ws, python="python", emit=lambda *a: said.append(a))
+
+    with pytest.raises(venue.VenueError, match="not being revised"):               # not even reviewed
+        attempt()
+    venue.run_review(db, settings, pid, panel=R.mock_panel("reject")[0], chair=R.mock_panel("reject")[1])
+    assert venue.get(db, pid)["status"] == "rejected"
+    with pytest.raises(venue.VenueError, match="not being revised"):               # reviewed, but nobody has directed anything
+        attempt()
+    db.update_paper(pid, status="revising")                                        # a state no code path produces without a direction row
+    with pytest.raises(venue.VenueError, match="No direction from a person is stored"):
+        attempt()
+    db.add_review_row(pid, 1, "direction", {"login": "tester", "name": "T"}, {"text": "   "})
+    with pytest.raises(venue.VenueError, match="No direction from a person is stored"):
+        attempt()
+    assert spy.revisions == [] and said == [] and not (ws / "reviews").exists()
+
+    # the backends refuse it too, whoever calls them
+    ctx = RunContext(project_id="x", seed="", brief={}, workspace=ws, python="python", brand="STEM", emit=lambda *a: None)
+    for backend in (MockBackend(), ClaudeBackend(str(tmp_path / "no-such-claude"))):
+        for revision in ({}, {"round": 1, "direction": ""}, {"round": 1, "direction": "  \n ", "reviews": []}):
+            ctx.revision = revision
+            with pytest.raises(AgentError, match="written by a person"):
+                backend.revise(ctx)
+    with pytest.raises(ReviewError, match="written by a person"):
+        rv.build_author_prompt("", [], None, None, round=1)
+
+    # the runner: a study queued for a revision whose paper has no direction fails without calling the author
+    from rhweb.pipeline import Runner
+    owner = user_row(db)
+    study = fabricate(settings, db, project=True)
+    venue.run_review(db, settings, study["id"], panel=R.mock_panel("revise")[0], chair=R.mock_panel("revise")[1])
+    db.update_paper(study["id"], status="revising")
+    db.update_project(study["project_id"], status="queued", workspace=str(ws))
+    runner = Runner(settings, db, spy, lambda u: None, FakeResolver())
+    runner._guard(runner._revise, study["project_id"])
+    project = db.project(study["project_id"])
+    assert spy.revisions == [] and project["status"] == "failed" and "No direction from a person" in project["error"]
+    assert venue.get(db, study["id"])["status"] == "revise"                        # back to waiting for the owner
+    assert owner["id"] == project["user_id"]
+
+
+def test_the_final_round_gets_the_direction_and_the_response_and_ends_the_review(settings, make_client):
+    c = make_client()
+    db = c.app_ref.state.db
+    paper = fabricate(settings, db)
+    pid = paper["id"]
+    panel, chair = R.mock_panel("revise-reject")
+    assert venue.run_review(db, settings, pid, panel=panel, chair=chair)["status"] == "revise"
+    owner = user_row(db)
+    venue.record_direction(db, settings, venue.get(db, pid), owner, DIRECTION + " DIRECTION-MARK")
+    revising = venue.get(db, pid)
+    assert revising["status"] == "revising" and library.status_label(revising) == "Being revised after round 1"
+    with pytest.raises(venue.VenueError, match="not waiting for a review"):
+        venue.run_review(db, settings, pid, panel=panel, chair=chair)
+    with pytest.raises(venue.VenueError, match="not waiting for a direction"):     # one direction at a time
+        venue.record_direction(db, settings, revising, owner, DIRECTION)
+    ctx = venue.revision_context(db, revising)
+    assert ctx["round"] == 1 and ctx["direction"].endswith("DIRECTION-MARK") and ctx["direction_author"]["login"] == "tester"
+    assert len(ctx["reviews"]) == 3 and ctx["decision"]["decision"] == "revise" and ctx["meta_review"]["recommendation"] == "revise"
+
+    p2 = second_round(db, revising, response="## What was done\nOne more seed. RESPONSE-MARK")
+    assert library.status_label(p2) == "Awaiting review, round 2"
+    out = venue.run_review(db, settings, pid, panel=panel, chair=chair)
+    assert out["status"] == "rejected_final" and out["round"] == 2 and out["decision"]["final"] is True
+    assert out["decision"]["final_round"] is True and out["decision"]["decision"] == "reject"
+    for reviewer in panel:
+        call = [x for x in reviewer.calls if x["kind"] == "review"][-1]
+        assert call["round"] == 2 and "DIRECTION-MARK" in call["prompt"] and "RESPONSE-MARK" in call["prompt"]
+        assert call["previous"]["direction_author"] == {"login": "tester", "name": "Test Researcher"}
+        assert "this is your own review from the previous round" in call["prompt"] and "final round" in call["prompt"]
+
+    rec = c.get(f"/papers/{pid}/reviews.json").json()
+    assert rec["status"] == "rejected_final" and rec["label"] == "Rejected, score 6.0 of 10" and [r["round"] for r in rec["rounds"]] == [1, 2]
+    one, two = rec["rounds"]
+    assert one["decision"]["decision"] == "revise" and one["decision"]["final"] is False and one["direction"]["text"].endswith("DIRECTION-MARK")
+    assert one["direction"]["author"] == {"login": "tester", "name": "Test Researcher"} and "RESPONSE-MARK" in one["response"]["text"]
+    assert two["decision"]["decision"] == "reject" and two["version"] == 2 and len(two["reviews"]) == 3 and two["direction"] is None
+    page = c.get(f"/papers/{pid}").text
+    for needle in ("Round 1, version 1", "Round 2 (final), version 2", "DIRECTION-MARK", "RESPONSE-MARK", "written by Test Researcher",
+                   "(@tester)", "Decision: revision requested", "Decision: rejected", "Rejected, score 6.0 of 10"):
+        assert needle in page, needle
+    with pytest.raises(venue.VenueError):                                          # the review is over
+        venue.record_direction(db, settings, venue.get(db, pid), owner, DIRECTION)
+    with pytest.raises(venue.VenueError):
+        venue.withdraw(db, settings, venue.get(db, pid), owner)
+    assert pid not in {r["id"] for r in c.get("/api/v1/papers").json()["results"]}
+    assert pid in {r["id"] for r in c.get("/api/v1/papers", params={"status": "all"}).json()["results"]}
+
+
+def test_text_from_reviewers_the_person_and_the_author_is_rendered_escaped(settings, make_client):
+    c = make_client()
+    db = c.app_ref.state.db
+    paper = fabricate(settings, db, title="Escaping <b>everything</b>")
+    pid = paper["id"]
+    attack = '<script>alert("rv")</script>'
+    raw = {"scores": {k: 6 for k in CRITERIA}, "overall": 6.0, "confidence": 3, "recommendation": "revise",
+           "summary": f"Summary {attack}", "strengths": [f"<img src=x onerror=alert(1)> {attack}"], "weaknesses": [attack],
+           "questions": ["a < b && c > d?"], "required_changes": ["</details></section>" + attack],
+           "number_check": {"status": "fail", "checked": 2, "mismatches": [{"claim": attack, "paper_value": "<i>1</i>", "log_value": "2",
+                                                                            "where": "abstract"}]}}
+    panel = [R.MockReviewer(raw=raw, label=f"Reviewer {attack}"), R.MockReviewer(raw=dict(raw), label="Second")]
+    chair = R.MockReviewer(label=f"Chair {attack}")
+    chair.meta_review = lambda *a, **k: {"recommendation": "revise", "meta_review": f"Meta {attack}", "reasons": [attack],
+                                         "required_changes": [attack]}
+    venue.run_review(db, settings, pid, panel=panel, chair=chair)
+    venue.record_direction(db, settings, venue.get(db, pid), user_row(db), f"Do exactly this {attack} and nothing else, please.")
+    second_round(db, venue.get(db, pid), response=f"# Response\n{attack}\n<iframe src=//evil.example></iframe>")
+
+    page = c.get(f"/papers/{pid}").text
+    assert page.count("&lt;script&gt;alert(") >= 9                                 # every place the text appears
+    body = page.split("</head>", 1)[1]
+    assert "<script>alert(" not in body and "<img src=x" not in body and "<iframe" not in body and "<i>1</i>" not in body
+    assert "<b>everything</b>" not in body and "&lt;b&gt;everything&lt;/b&gt;" in body
+    assert body.count("<script") == page.split("</head>", 1)[1].count("<script") and "onerror=alert(1)&gt;" in body
+    assert '<script>alert("rv")</script>' not in page.split("</head>", 1)[0]       # nor through the JSON-LD block
+    lib = c.get("/library", params={"status": "all"}).text
+    assert "<b>everything</b>" not in lib
+    assert attack in json.dumps(c.get(f"/papers/{pid}/reviews.json").json()).replace('\\"', '"')       # the record keeps the text as written
+    js = c.get("/static/project.js").text
+    assert "innerHTML" not in js and "insertAdjacentHTML" not in js                 # the study page builds text nodes only
+    assert "function reviews(" in js and "function directionForm(" in js
+    assert "post('/direction', {direction: text})" in js and "post('/withdraw')" in js and "post('/review')" in js
+    assert "direction: text" in js and js.count("post('/direction'") == 1          # the only direction sent is the text the person typed
+
+
+# ============================================================================= the command line
+def cli(monkeypatch, settings, capsys, *argv):
+    from rhweb import cli as webcli
+    monkeypatch.setenv("RH_DATA_DIR", str(settings.data_dir))
+    monkeypatch.setenv("RH_AGENT", "mock")
+    monkeypatch.setenv("RH_MIN_PAGES", "1")
+    monkeypatch.setenv("RH_SHOW_DEMO", "1")
+    capsys.readouterr()
+    code = 0
+    try:
+        webcli.main(list(argv))
+    except SystemExit as e:
+        code = e.code
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_the_command_line_runs_rounds_and_only_records_a_persons_direction(settings, monkeypatch, capsys, tmp_path):
+    db = DB(settings.db_path)
+    pid = fabricate(settings, db)["id"]
+    user_row(db, "someone-else", "Someone Else")
+    code, out, _ = cli(monkeypatch, settings, capsys, "papers")
+    assert code == 0 and pid in out and "submitted" in out and "r1" in out
+    code, out, _ = cli(monkeypatch, settings, capsys, "panel")
+    assert code == 0 and "three mock reviewers" in out and "accept" in out
+    code, out, _ = cli(monkeypatch, settings, capsys, "reviews", pid)
+    assert code == 0 and json.loads(out)["status"] == "submitted" and json.loads(out)["rounds"][0]["reviews"] == []
+
+    wrote = tmp_path / "direction.txt"
+    wrote.write_text(DIRECTION + "\n")
+    code, _, err = cli(monkeypatch, settings, capsys, "direction", pid, "--from-file", str(wrote), "--login", "tester")
+    assert code == 1 and "REFUSED" in err and "not waiting for a direction" in err      # no round yet
+
+    monkeypatch.setenv("RH_MOCK_REVIEW", "revise-reject")
+    code, out, err = cli(monkeypatch, settings, capsys, "review", pid)
+    decided = json.loads(out)
+    assert code == 0 and decided["status"] == "revise" and decided["decision"]["mean_overall"] == 6.0 and "[decision]" in err
+    code, _, err = cli(monkeypatch, settings, capsys, "review", pid)
+    assert code == 1 and "REFUSED" in err                                           # the round is decided; the owner is next
+    code, out, _ = cli(monkeypatch, settings, capsys, "papers")
+    assert "revise" in out and "6.00" in out
+
+    empty = tmp_path / "empty.txt"
+    empty.write_text("  \n\n")
+    for argv, why in ((("--from-file", str(empty), "--login", "tester"), "the file is empty"),
+                      (("--from-file", str(tmp_path / "absent.txt"), "--login", "tester"), "cannot read"),
+                      (("--from-file", str(wrote), "--login", "nobody"), "no account"),
+                      (("--from-file", str(wrote), "--login", "someone-else"), "Only the account that submitted")):
+        code, out, err = cli(monkeypatch, settings, capsys, "direction", pid, *argv)
+        assert code == 1 and why in err and out == "", why
+    assert db.review_rows(pid, kind="direction") == [] and venue.get(db, pid)["status"] == "revise"
+    code, _, err = cli(monkeypatch, settings, capsys, "revise", pid, str(tmp_path))
+    assert code == 1 and "not being revised" in err                                 # no direction, no revision
+
+    code, out, _ = cli(monkeypatch, settings, capsys, "direction", pid, "--from-file", str(wrote), "--login", "tester")
+    assert code == 0 and json.loads(out)["status"] == "revising" and json.loads(out)["direction_by"] == "tester"
+    stored = db.review_rows(pid, kind="direction")
+    assert len(stored) == 1 and stored[0]["body"] == {"text": DIRECTION} and stored[0]["author"] == {"login": "tester", "name": "Test Researcher"}
+    code, _, err = cli(monkeypatch, settings, capsys, "revise", pid, str(tmp_path / "nowhere"))
+    assert code == 1 and "workspace" in err
+    code, _, err = cli(monkeypatch, settings, capsys, "revise", pid, str(tmp_path))  # a directory that is not the study
+    assert code == 1 and "REFUSED" in err and venue.get(db, pid)["status"] == "revising"
+
+    second_round(db, venue.get(db, pid))
+    code, out, _ = cli(monkeypatch, settings, capsys, "review", pid)
+    assert code == 0 and json.loads(out)["status"] == "rejected_final" and json.loads(out)["round"] == 2
+    code, out, _ = cli(monkeypatch, settings, capsys, "review", pid, "--force")     # an operator runs the final round again
+    assert code == 0 and json.loads(out)["round"] == 2 and len(db.review_rows(pid, 2, "decision")) == 1
+    record = json.loads(cli(monkeypatch, settings, capsys, "reviews", pid)[1])
+    assert [r["round"] for r in record["rounds"]] == [1, 2] and record["rounds"][0]["direction"]["text"] == DIRECTION
+
+    # withdraw, and the errors of a wrong id
+    other = fabricate(settings, db)["id"]
+    cli(monkeypatch, settings, capsys, "review", other)
+    code, _, err = cli(monkeypatch, settings, capsys, "withdraw", other, "--login", "someone-else")
+    assert code == 1 and "REFUSED" in err
+    code, out, _ = cli(monkeypatch, settings, capsys, "withdraw", other, "--login", "tester")
+    assert code == 0 and json.loads(out)["status"] == "withdrawn"
+    code, _, err = cli(monkeypatch, settings, capsys, "review", "lib-0000-00000")
+    assert code == 1 and "no such paper" in err
+
+    # a round that cannot be decided says so and leaves the paper as it was
+    monkeypatch.setenv("RH_AGENT", "claude")
+    monkeypatch.setenv("RH_REVIEW_PANEL", "deepseek:deepseek-chat")
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    third = fabricate(settings, db)["id"]
+    from rhweb import cli as webcli
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as e:
+        webcli.main(["review", third])
+    assert e.value.code == 1 and "NO DECISION" in capsys.readouterr().err
+    webcli.main(["panel"])
+    listed = capsys.readouterr().out
+    assert "deepseek:deepseek-chat" in listed and "NOT AVAILABLE: DEEPSEEK_API_KEY is not set" in listed and "cannot be decided" in listed
+    assert venue.get(db, third)["status"] == "submitted" and not library.pending(venue.get(db, third))
+
+
+# ============================================================================= a whole study through the venue
+def start_to_done(client):
+    r = client.post("/api/projects", json={"seed": SEED})
+    assert r.status_code == 200, r.text
+    study = r.json()["id"]
+    s = wait_for(client, study, {"awaiting_answers"})
+    answers = {q["id"]: q["options"][0] for q in s["questions"]["questions"]}
+    assert client.post(f"/api/projects/{study}/answers", json={"answers": answers}).status_code == 200
+    wait_for(client, study, {"awaiting_approval"})
+    assert client.post(f"/api/projects/{study}/start", json={}).status_code == 200
+    s = wait_for(client, study, {"done", "failed"}, timeout=420)
+    assert s["status"] == "done", s["error"]
+    return study
+
+
+def idle(client):
+    assert client.app_ref.state.runner.wait_idle(300)
+
+
+@needs_tex
+def test_submit_revise_direction_revision_and_final_accept_over_the_web(make_client, settings, fake_github):
+    c = make_client(mock_review="revise")                    # the mock panel asks for a revision, then accepts the revised paper
+    sign_in(c)
+    db, runner = c.app_ref.state.db, c.app_ref.state.runner
+    runner.backend = spy = Spy(runner.backend)
+    study = start_to_done(c)
+    ws = next((settings.workspaces_dir / "tester").iterdir())
+
+    # ---- submit: public at once, round 1 runs in the background
+    r = c.post(f"/api/projects/{study}/publish", json={})
+    assert r.status_code == 200 and r.json()["status"] == "submitted"
+    pid = r.json()["paper_id"]
+    idle(c)
+    state = c.get(f"/api/projects/{study}").json()
+    review = state["review"]
+    assert review["status"] == "revise" and review["label"] == "Revision requested, score 6.0 of 10" and review["round"] == 1
+    assert review["waiting_for_direction"] is True and review["in_progress"] is False and review["error"] is None
+    events = " ".join(e["message"] for e in c.get(f"/api/projects/{study}").json()["events"])
+    assert "Submitted to the venue" in events and "Round 1: revise" in events and "write your direction" in events
+    one = c.get(f"/papers/{pid}/reviews.json").json()
+    assert one["rounds"][0]["integrity"]["ok"] is True and one["rounds"][0]["integrity"]["traced"] > 0
+    v1_pdf = c.get(f"/papers/{pid}/pdf").content
+    assert v1_pdf[:4] == b"%PDF" and c.get(f"/papers/{pid}/trace.json").json()["summary"]["ok"] is True
+    assert c.get(f"/papers/{pid}/integrity.json").json()["ok"] is True
+    rec = c.get(f"/papers/{pid}.json").json()
+    assert rec["links"]["number_trace"].endswith(f"/papers/{pid}/trace.json") and rec["provenance"]["integrity"]["ok"] is True
+    assert rec["provenance"]["integrity"]["numbers_traced"] == one["rounds"][0]["integrity"]["traced"]
+
+    # ---- nothing but the owner's own words starts the revision
+    for bad in ("", "  ", "do it"):
+        assert c.post(f"/api/projects/{study}/direction", json={"direction": bad}).status_code == 400
+    idle(c)
+    assert spy.revisions == [] and c.get(f"/api/projects/{study}").json()["status"] == "done"
+    before = c.get(f"/api/projects/{study}").json()
+
+    r = c.post(f"/api/projects/{study}/direction", json={"direction": f"  {DIRECTION}  "})
+    assert r.status_code == 200 and r.json()["status"] == "revising"
+    assert c.post(f"/api/projects/{study}/direction", json={"direction": DIRECTION}).status_code == 409     # one at a time
+    assert c.post(f"/api/projects/{study}/withdraw", json={}).status_code == 409
+    s = wait_for(c, study, {"done", "failed"}, timeout=420)
+    assert s["status"] == "done", s["error"]
+    idle(c)
+
+    # ---- the author did what the direction says: it was handed that text, the reviews, and nothing of its own
+    assert len(spy.revisions) == 1
+    handed = spy.revisions[0]
+    assert handed["direction"] == DIRECTION and handed["round"] == 1 and len(handed["reviews"]) == 3
+    assert handed["direction_author"] == {"login": "tester", "name": "Test Researcher"}
+    assert (ws / "reviews" / "round1_direction.md").read_text().rstrip().endswith(DIRECTION)
+    assert "Mock reviewer 2" in (ws / "reviews" / "round1_reviews.md").read_text()
+    letter = (ws / "reviews" / "response_round1.md").read_text()
+    assert "> " + DIRECTION in letter and "revision_r1" in letter
+    runs = [json.loads(line) for line in (ws / "results" / "runs.jsonl").read_text().splitlines() if line.strip()]
+    assert [x["seed"] for x in runs if x.get("group") == "revision_r1"] == [3]      # the new number comes from a new logged run
+
+    # ---- version 2, the final round, accepted
+    state = c.get(f"/api/projects/{study}").json()
+    assert state["review"]["status"] == "accepted" and state["review"]["round"] == 2 and state["review"]["version"] == 2
+    assert state["charged_credits"] > before["charged_credits"] and state["balance"] < before["balance"]      # the revision was a run
+    assert state["checks"]["passed"] is True
+    rec = c.get(f"/papers/{pid}/reviews.json").json()
+    assert rec["status"] == "accepted" and rec["label"] == "Accepted, score 7.3 of 10, 3 reviewers" and rec["version"] == 2
+    first, second = rec["rounds"]
+    assert first["decision"]["decision"] == "revise" and first["direction"]["text"] == DIRECTION
+    assert first["direction"]["author"] == {"login": "tester", "name": "Test Researcher"} and "> " + DIRECTION in first["response"]["text"]
+    assert second["decision"]["decision"] == "accept" and second["decision"]["final_round"] is True and second["version"] == 2
+    assert second["integrity"]["ok"] is True and second["integrity"]["traced"] == first["integrity"]["traced"] + 1
+    assert [v["version"] for v in rec["versions"]] == [1, 2]
+
+    # ---- both versions stay retrievable
+    v2_pdf = c.get(f"/papers/{pid}/pdf").content
+    assert v2_pdf != v1_pdf and c.get(f"/papers/{pid}/v1/pdf").content == v1_pdf and c.get(f"/papers/{pid}/v2/pdf").content == v2_pdf
+    assert c.get(f"/papers/{pid}/v3/pdf").status_code == 404
+
+    def names(url):
+        return tarfile.open(fileobj=io.BytesIO(c.get(url).content)).getnames()
+
+    old, new = names(f"/papers/{pid}/v1/source.tar.gz"), names(f"/papers/{pid}/source.tar.gz")
+    assert "reviews/response_round1.md" not in old and "paper/main.tex" in old
+    assert {"reviews/response_round1.md", "reviews/round1_direction.md", "reviews/round1_reviews.md"} <= set(new)
+    assert names(f"/papers/{pid}/v2/source.tar.gz") == new and c.get(f"/papers/{pid}/v1/paper.txt").status_code == 200
+    assert c.get(f"/papers/{pid}/v1/trace.json").json()["summary"]["traced"] == first["integrity"]["traced"]
+    assert (settings.library_dir / pid / "v1" / "metadata.json").is_file()
+    meta = json.loads((settings.library_dir / pid / "metadata.json").read_text())
+    assert meta["version"] == 2 and meta["review"]["status"] == "accepted" and len(meta["review"]["rounds"]) == 2
+
+    # a recorded value in the paper's text is shown as the value, as in the PDF, not as its macro
+    import re
+    limitations = c.get(f"/papers/{pid}.json").json()["limitations"]
+    assert re.search(r"reached the tolerance in \d+\.\d steps", limitations), limitations
+    assert "rhval" not in limitations and "steps_to_tol" not in limitations
+
+    page = c.get(f"/papers/{pid}").text
+    for needle in (DIRECTION, "written by Test Researcher", "The author's response to round 1", "Round 2 (final), version 2",
+                   "Accepted, score 7.3 of 10, 3 reviewers", f"/papers/{pid}/v1/pdf", "Number trace (JSON)"):
+        assert needle in page, needle
+    assert pid in c.get("/library", params={"status": "accepted"}).text
+
+    # ---- the review is over: nothing more to direct, withdraw, re-run or re-review
+    for path in ("direction", "withdraw", "review", "start"):
+        assert c.post(f"/api/projects/{study}/{path}", json={"direction": DIRECTION}).status_code == 409, path
+    assert len(spy.revisions) == 1
+
+
+@needs_tex
+def test_final_rejection_and_the_command_line_on_a_real_study(make_client, settings, monkeypatch, capsys, tmp_path):
+    from rhweb import pipeline
+    monkeypatch.setattr(pipeline.rh_citations, "FreshResolver", FakeResolver)       # the CLI has no resolver argument
+    c = make_client(mock_review="reject")                    # rejected in round 1, and again after the revision
+    sign_in(c)
+    db = c.app_ref.state.db
+    study = start_to_done(c)
+    ws = next((settings.workspaces_dir / "tester").iterdir())
+    pid = c.post(f"/api/projects/{study}/publish", json={}).json()["paper_id"]
+    idle(c)
+    review = c.get(f"/api/projects/{study}").json()["review"]
+    assert review["status"] == "rejected" and review["waiting_for_direction"] is True       # round 1 is never the end
+    assert "one revision is possible" in review["label"]
+    assert c.post(f"/api/projects/{study}/direction", json={"direction": DIRECTION}).status_code == 200
+    assert wait_for(c, study, {"done", "failed"}, timeout=420)["status"] == "done"
+    idle(c)
+    rec = c.get(f"/papers/{pid}/reviews.json").json()
+    assert rec["status"] == "rejected_final" and rec["version"] == 2 and rec["rounds"][1]["decision"]["decision"] == "reject"
+    assert c.get(f"/api/projects/{study}").json()["review"]["waiting_for_direction"] is False
+    assert c.post(f"/api/projects/{study}/direction", json={"direction": DIRECTION}).status_code == 409
+    assert pid not in c.get("/library").text and pid in c.get("/library", params={"status": "all"}).text
+
+    # ---- the same study submitted from the command line as a seed-corpus paper: no review starts by itself
+    code, out, err = cli(monkeypatch, settings, capsys, "submit", str(ws), "--login", "tester", "--origin", "seed-corpus", "--field", "physics",
+                         "--backend", "claude", "--model", "test")
+    assert code == 0, err
+    seeded = json.loads(out)
+    sid = seeded["id"]
+    assert seeded["status"] == "submitted" and seeded["round"] == 1 and sid != pid
+    assert db.review_rows(sid, kind="review") == [] and library.status_label(venue.get(db, sid)) == "Awaiting review"
+    monkeypatch.setenv("RH_MOCK_REVIEW", "revise")
+    code, out, _ = cli(monkeypatch, settings, capsys, "review", sid)
+    assert code == 0 and json.loads(out)["status"] == "revise"
+    wrote = tmp_path / "direction.txt"
+    wrote.write_text(DIRECTION)
+    code, out, _ = cli(monkeypatch, settings, capsys, "direction", sid, "--from-file", str(wrote), "--login", "tester")
+    assert code == 0 and json.loads(out)["status"] == "revising"
+    code, out, err = cli(monkeypatch, settings, capsys, "revise", sid, str(ws))
+    assert code == 0, err
+    assert json.loads(out) == {"id": sid, "status": "submitted", "version": 2, "round": 2, "next": f"rhweb review {sid}"}
+    code, out, _ = cli(monkeypatch, settings, capsys, "review", sid)
+    assert code == 0 and json.loads(out)["status"] == "accepted" and json.loads(out)["round"] == 2
+    record = json.loads(cli(monkeypatch, settings, capsys, "reviews", sid)[1])
+    assert record["rounds"][0]["direction"]["text"] == DIRECTION and "revision_r1" in record["rounds"][0]["response"]["text"]
+    assert (settings.library_dir / sid / "v1" / "paper.pdf").is_file()
+    code, out, _ = cli(monkeypatch, settings, capsys, "import-paper", str(ws), "--login", "tester")      # the older name still works
+    assert code == 0 and json.loads(out)["status"] == "submitted"

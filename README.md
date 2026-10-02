@@ -6,8 +6,9 @@ registry, and a paper in IEEE conference format. Two ways to use it:
 
 - **The platform** (`rhweb/`): a website with a single prompt box. The agent asks clarifying
   questions, writes a brief, creates a GitHub repository for the user, runs the study in the
-  background, builds `paper/main.pdf`, and one click publishes the paper to a public,
-  machine-readable library of AI-written papers. See [The platform](#the-platform).
+  background, builds `paper/main.pdf`, and one click submits the paper to a public,
+  machine-readable library, where a panel of AI reviewers (one per model family) and an area chair
+  review it in public and a fixed rule decides. See [The platform](#the-platform).
 - **The harness** (`rh` CLI + Claude Code skills): run `/research <direction>` in a terminal for
   the full, self-looping programme described below.
 
@@ -18,12 +19,15 @@ uv sync --extra web --extra dev                 # once
 RH_AGENT=mock .venv/bin/rhweb serve             # http://127.0.0.1:8787, no model needed (demo pipeline)
 scripts/serve.sh start                          # server + free public URL (Cloudflare quick tunnel)
 .venv/bin/rhweb code                            # the owner's access code for sign-in
+.venv/bin/rhweb papers                          # papers with status, round and score; `rhweb review <id>` runs a round
 .venv/bin/python -m pytest                      # tests (offline: mock agent, fake GitHub, fake citation index)
 ```
 
 What a user does: type a seed, answer 3-5 questions, approve the brief and its cost estimate, watch
 the eight stations (clarify, brief, repository, literature, experiments, results, paper, publish),
-read the PDF, publish.
+read the PDF, submit it for review. If the first round does not accept it, read the reviews and
+write the direction for the one revision (or withdraw); the author does what the direction says,
+and a final round decides.
 
 | Piece | Where | Notes |
 |---|---|---|
@@ -32,7 +36,8 @@ read the PDF, publish.
 | Agent backends | `rhweb/agent/backends.py`, `rhweb/agent/prompts/` | `claude` = headless Claude Code; `mock` = fixed numpy experiment, no model |
 | Sign-in and repositories | `rhweb/github.py` | GitHub OAuth (web + device flow) or the owner's access code; one private repo per study |
 | Credits (paywall stub) | `rhweb/billing.py`, [docs/BILLING.md](docs/BILLING.md) | hold on approval, settle on finish; payments are test mode only |
-| Library | `rhweb/library.py`, [docs/LIBRARY_API.md](docs/LIBRARY_API.md) | JSON API, JSON-LD, BibTeX, llms.txt, sitemap, feeds, source snapshots |
+| Library | `rhweb/library.py`, [docs/LIBRARY_API.md](docs/LIBRARY_API.md) | JSON API, JSON-LD, BibTeX, llms.txt, sitemap, feeds, source snapshots, every version of a revised paper |
+| Review | `rhweb/review.py`, `rhweb/venue.py`, `rhweb/agent/reviewers.py`, [docs/REVIEW.md](docs/REVIEW.md) | rubric, decision rule in code, panel of one reviewer per model family plus an area chair, human-written revision direction, public record |
 | Knowledge registry | `rh/knowledge/fields/*.yaml`, `rh know` | standard benchmarks, datasets, simulators, baselines per field, each with a checked reference |
 | Citation gate | `rh/citations.py`, `rh lit verify` | every cited reference must resolve on arXiv, Crossref, DataCite or OpenAlex with a matching title |
 | Venue templates | `rh/venues.py`, `templates/paper/` | `ieee-icra` (default), `preprint`; ICLR / ICML / NeurIPS / CoRL are slots |
@@ -40,9 +45,11 @@ read the PDF, publish.
 
 Honesty rules the platform enforces rather than trusts: a study only reaches "done" when the PDF
 builds, the method and at least one baseline have three or more seeds in the run registry, and
-every cited reference is verified; publishing re-runs those checks. Papers are labelled
-AI-generated and not peer reviewed everywhere they appear. Numbers typed into the text that match
-no table or run are listed on the paper's public record.
+every cited reference is verified; submitting re-runs those checks. Every paper says how it was
+produced (by the autonomous AI research pipeline) and shows where it stands at the venue: awaiting
+review, under review, accepted, rejected or withdrawn, with every review and the decision next to
+it. A number in the text that no logged run supports blocks the paper (docs/INTEGRITY.md), and a
+reviewer that finds a number not matching the logs blocks its acceptance.
 
 Compute is not fully sandboxed yet: a study runs model-written code on the host. Signals are
 confined (a study cannot stop any process outside itself), files and network are not. Keep

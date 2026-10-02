@@ -17,7 +17,7 @@
 {% block main %}
 <article class="paper">
   <div>
-    <p class="pid">{{ p.id }} v{{ p.version }}, published {{ p.published_at[:10] }}. {{ field_title }}{% if p.subfield %} / {{ p.subfield }}{% endif %}</p>
+    <p class="pid">{{ p.id }} v{{ p.version }}, submitted {{ p.published_at[:10] }}. {{ field_title }}{% if p.subfield %} / {{ p.subfield }}{% endif %}</p>
     <h1>{{ p.title }}</h1>
     <p class="authors">{% for a in p.authors %}{% if a.github %}<a href="https://github.com/{{ a.github }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
     <h2>Abstract</h2>
@@ -27,7 +27,7 @@
       {% if p.repo_url %}<a class="btn ghost" href="{{ p.repo_url }}">Code and runs on GitHub</a>{% endif %}
       <a class="btn ghost" href="/papers/{{ p.id }}/source.tar.gz">Download source</a>
     </div>
-    {# The review panel (reviews and the decision) goes here, under the abstract: a <section class="paper-block"> with an h2. #}
+    {% include "_reviews.html" %}
 
     {% if p.metrics %}
     <h2>Results</h2>
@@ -56,7 +56,8 @@
       <li>{{ p.authors[0].name }} gave the research seed, answered the clarifying questions and approved the brief.</li>
       <li>The {{ brand }} research pipeline searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
       {% endif %}
-      <li>The platform checked the build, the run registry and every reference before publishing.</li>
+      <li>The platform checked the build, the run registry and every reference before the paper was submitted.</li>
+      <li>A panel of AI reviewers, one per model family, and an area chair review every paper in public. A fixed rule on their scores decides; the <a href="#reviews">reviews</a> are on this page.</li>
     </ul>
     <h2>Provenance</h2>
     <dl class="kv">
@@ -73,6 +74,9 @@
     <h2>For machines</h2>
     <ul>
       <li><a href="/papers/{{ p.id }}.json">Full record (JSON)</a></li>
+      <li><a href="/papers/{{ p.id }}/reviews.json">Reviews and decision (JSON)</a></li>
+      {% if has_trace %}<li><a href="/papers/{{ p.id }}/trace.json">Number trace (JSON)</a></li>{% endif %}
+      {% if has_integrity %}<li><a href="/papers/{{ p.id }}/integrity.json">Integrity report (JSON)</a></li>{% endif %}
       <li><a href="/papers/{{ p.id }}.txt">Full text</a></li>
       <li><a href="/papers/{{ p.id }}.bib">BibTeX</a></li>
       <li><a href="/api/v1/papers/{{ p.id }}">API</a></li>

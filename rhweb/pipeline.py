@@ -32,7 +32,7 @@ from .agent.backends import AgentError, Cancelled, RunContext, default_python, h
 from .db import DB
 from .github import GitHub, GitHubError, git
 
-STATIONS = ["clarify", "brief", "repo", "literature", "experiments", "results", "paper", "publish"]
+STATIONS = ["clarify", "brief", "repo", "literature", "experiments", "results", "paper", "publish"]     # "publish": submission and review
 PHASE_TO_STATION = {"novelty": "literature", "setup": "experiments", "baselines": "experiments", "experiments": "experiments",
                     "ablations": "experiments", "results": "results", "improve": "results", "paper": "paper"}
 ACTIVE = ("clarifying", "briefing", "queued", "running")
@@ -656,6 +656,9 @@ class Runner:
         self.stopping = False               # set by shutdown(): cancelled runs go back to "queued" and resume on restart
         self.user_cancelled: set[str] = set()   # a person pressed Stop: that run is cancelled even if the server stops too
         self.notes: dict[str, str] = {}         # project id -> how its previous attempt ended
+        # review rounds are model calls, not study compute: their own, small number of slots
+        self.review_slots = threading.BoundedSemaphore(max(1, int(getattr(settings, "max_reviews", 2))))
+        self.make_panel = None                  # () -> (panel, chair); None = the configured panel (tests put their own here)
 
     # ------------------------------------------------------------ helpers
     def _spawn(self, fn, pid: str) -> None:
@@ -755,10 +758,12 @@ class Runner:
         self.stopping = True
         for ev in list(self.cancels.values()):
             ev.set()
+        from .agent import reviewers
+        reviewers.stop_running()                # reviewer processes of rounds in flight; those rounds start again on restart
         end = time.time() + timeout
         while time.time() < end:
             with self.lock:
-                if not any(t.is_alive() and t.name.startswith("_run-") for t in self.threads):
+                if not any(t.is_alive() and t.name.startswith(("_run-", "_revise-", "_review-")) for t in self.threads):
                     return
             time.sleep(0.2)
 
@@ -771,19 +776,29 @@ class Runner:
         if p and p["status"] == "queued":
             self.db.update_project(pid, status="cancelled")
             self.ledger.settle(p["user_id"], pid, 0)
+            if p["paper_id"]:                   # a queued revision: the paper waits for a direction again
+                from . import venue
+                venue.revision_failed(self.db, self.s, p["paper_id"])
 
     def resume_interrupted(self) -> int:
         """After a restart: re-queue runs that were in flight (the harness state is resumable)."""
         n = 0
-        for p in self.db.all("SELECT id, attempts, user_id FROM projects WHERE status IN ('queued','running')"):
+        from . import venue
+        for p in self.db.all("SELECT id, attempts, user_id, paper_id FROM projects WHERE status IN ('queued','running')"):
             if (p["attempts"] or 0) >= 3:
                 self.db.update_project(p["id"], status="failed", error="The run was interrupted three times by a server restart.")
                 self.ledger.settle(p["user_id"], p["id"], 0)
+                if p["paper_id"]:
+                    venue.revision_failed(self.db, self.s, p["paper_id"])
                 continue
             self.db.update_project(p["id"], status="queued")
             self.db.event(p["id"], "log", "Server restarted; resuming the run")
             self.cancels[p["id"]] = threading.Event()
-            self._spawn(self._run, p["id"])
+            self._spawn(self._revise if p["paper_id"] else self._run, p["id"])     # a study with a paper is being revised
+            n += 1
+        # review rounds that were running: the round starts again (it stores nothing until it has a decision)
+        for paper in self.db.all("SELECT id FROM papers WHERE json_extract(decision, '$.pending') = 1"):
+            self._spawn_review(paper["id"])
             n += 1
         for p in self.db.all("SELECT id FROM projects WHERE status IN ('clarifying','briefing')"):
             self.db.update_project(p["id"], status="failed", error="Interrupted by a server restart. Start again from the home page.")
@@ -882,6 +897,169 @@ class Runner:
                         self.db.update_project(pid, **final)
                 if final_event:
                     self.db.event(pid, *final_event)
+
+    # ------------------------------------------------------------ the venue: review rounds and the revision
+    def start_review(self, paper_id: str) -> None:
+        """Start the paper's current review round in the background. Raises venue.VenueError when the
+        paper is not waiting for one or a round is already running."""
+        from . import venue
+        venue.claim(self.db, paper_id)          # from here the paper is shown as under review
+        self._spawn_review(paper_id)
+
+    def _spawn_review(self, paper_id: str) -> None:
+        t = threading.Thread(target=self._review, args=(paper_id,), daemon=True, name=f"_review-{paper_id}")
+        with self.lock:
+            self.threads = [x for x in self.threads if x.is_alive()] + [t]
+        t.start()
+
+    def _review(self, paper_id: str) -> None:
+        from . import venue
+        from .review import ReviewError
+        paper = venue.get(self.db, paper_id)
+        pid = paper.get("project_id") if paper else None
+
+        def say(kind: str, message: str) -> None:       # the round's progress, in the study's activity log
+            if pid:
+                self.db.event(pid, {"review": "log", "decision": "phase"}.get(kind, kind), message, "publish")
+
+        with self.review_slots:
+            if self.stopping:
+                return                          # still marked as running: starts again with the server
+            if pid:
+                self.db.update_project(pid, error=None)
+            say("phase", f"Review round {paper.get('round') or 1}: the panel is reading the paper")
+            try:
+                panel, chair = self.make_panel() if self.make_panel else (None, None)
+                out = venue.run_review(self.db, self.s, paper_id, panel=panel, chair=chair, claimed=True, emit=say)
+            except (ReviewError, venue.VenueError) as e:
+                if self.stopping:               # the server is stopping, the reviewers were stopped with it: run it again on restart
+                    self.db.update_paper(paper_id, decision={"pending": True, "round": paper.get("round") or 1, "started": _now()})
+                    return
+                if pid:
+                    self.db.update_project(pid, error=f"The review round did not finish: {str(e)[:400]} It can be run again.")
+                say("error", f"The review round did not finish: {str(e)[:600]}")
+                return
+            except Exception as e:              # never leave a paper marked as under review with nothing running
+                traceback.print_exc()
+                venue.release(self.db, paper_id)
+                if pid:
+                    self.db.update_project(pid, error=f"The review round did not finish (internal error: {str(e)[:200]}). It can be run again.")
+                say("error", f"internal error in the review round: {str(e)[:300]}")
+                return
+            if out["status"] in ("revise", "rejected"):
+                say("phase", "The paper was not accepted in this round. Read the reviews, then write your direction for the "
+                             "revision, or withdraw the paper.")
+
+    def start_revision(self, pid: str, user: dict, text) -> None:
+        """The owner sent a direction: store it (as the person wrote it), hold the estimate, queue the
+        revision. Raises venue.VenueError (state, empty or oversized text) and billing.InsufficientCredits;
+        in both cases nothing is stored and nothing starts."""
+        from . import venue
+        with self.lock:
+            p = self.db.project(pid)
+            paper = venue.get(self.db, p["paper_id"] or "")
+            if not paper:
+                raise venue.VenueError("This study has not been submitted.")
+            if p["status"] in ("queued", "running"):
+                raise venue.VenueError("The study is already running.")
+            venue.check_direction(paper, text)
+            if not p["workspace"] or not Path(p["workspace"]).exists():
+                raise venue.VenueError("The study's workspace is not on this server: the revision cannot run here.")
+            self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
+            try:
+                venue.record_direction(self.db, self.s, paper, user, text)
+            except venue.VenueError:
+                self.ledger.settle(p["user_id"], pid, 0)
+                raise
+            self.user_cancelled.discard(pid)
+            self.db.update_project(pid, status="queued", phase="publish", error=None, attempts=0)
+            self.cancels[pid] = threading.Event()
+        self.db.event(pid, "phase", "Direction received. The revision is queued: the author will do what the direction says, "
+                                    "and nothing else", "publish")
+        self._spawn(self._revise, pid)
+
+    def _revise(self, pid: str) -> None:
+        """The revision run: the author backend carries out the stored direction in the study's workspace,
+        the platform checks the result, the next version is stored and the final review round starts."""
+        from . import venue
+        from .library import PublishError
+        cancel = self.cancels.setdefault(pid, threading.Event())
+        new_paper = None
+        with self.slots:
+            p = self.db.project(pid)
+            if p["status"] != "queued" or cancel.is_set():
+                return
+            paper = venue.get(self.db, p["paper_id"] or "")
+            user = self.db.one("SELECT * FROM users WHERE id=?", (p["user_id"],))
+            started = time.time()
+            resume = (p["attempts"] or 0) > 0
+            self.db.update_project(pid, status="running", phase="publish", attempts=(p["attempts"] or 0) + 1)
+            emit, python = self._emit(pid), default_python(self.s)
+            ws = Path(p["workspace"] or "/nonexistent")
+            gh: GitHub | None = None
+            clone_url = f"https://github.com/{p['repo_full_name']}.git" if p["repo_full_name"] else None
+            interrupted = completed = False
+            final: dict = {}
+            final_event: tuple | None = None
+            try:
+                if not paper:
+                    raise venue.VenueError("This study has not been submitted.")
+                gh = self.github_for(user)
+
+                def emit_and_push(kind: str, message: str, phase: str | None = None) -> None:
+                    emit(kind, message, phase)
+                    if kind == "phase" and message.split(": ")[-1].startswith("done"):
+                        self._push(pid, gh, ws, clone_url)
+
+                self.db.event(pid, "phase", "Revising: the author is carrying out your direction", "publish")
+                try:
+                    new_paper, checks, _ = venue.execute_revision(
+                        self.db, self.s, self.backend, paper, ws, python=python, emit=emit_and_push, cancel=cancel,
+                        timeout_s=self.s.job_timeout_s, resolver=self.resolver, resume=resume, project=p,
+                        transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
+                        env={"RH_LIBRARY_URL": f"http://127.0.0.1:{self.s_port()}"})
+                except venue.RevisionFailed as e:
+                    completed = True            # the agent delivered a revision; it did not pass
+                    self._push(pid, gh, ws, clone_url)
+                    final = dict(status="failed", phase="publish", checks=e.checks,
+                                 error="The revision did not pass the platform's checks: " + "; ".join(e.reasons[:4])
+                                       + ". Send another direction, or withdraw the paper.")
+                    final_event = ("error", "The revision did not pass the checks: " + "; ".join(e.reasons[:6]), "publish")
+                else:
+                    completed = True
+                    self._push(pid, gh, ws, clone_url)
+                    final = dict(status="done", phase="publish", checks=checks, error=None)
+                    final_event = ("phase", f"Revision stored as version {new_paper['version']}. Review round "
+                                            f"{new_paper['round']} starts", "publish")
+            except Cancelled:
+                if self.stopping and pid not in self.user_cancelled:
+                    interrupted = True
+                    final, final_event = dict(status="queued"), ("log", "Server stopping; the revision continues when it is back", None)
+                else:
+                    final, final_event = dict(status="cancelled", error="The revision was stopped. Send a direction again, or withdraw the paper."), \
+                                         ("log", "Revision stopped", None)
+            except (AgentError, GitHubError, venue.VenueError, PublishError) as e:
+                final = dict(status="failed", error=f"The revision did not finish: {str(e)[:500]} Send another direction, or withdraw the paper.")
+                final_event = ("error", str(e)[:1000], None)
+            finally:
+                with self.lock:
+                    if not interrupted:
+                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed)
+                        charged = self.ledger.settle(p["user_id"], pid, used)
+                        final["charged_credits"] = (p["charged_credits"] or 0) + charged
+                        if new_paper is None and paper:     # no new version: the paper waits for a direction again
+                            venue.revision_failed(self.db, self.s, paper["id"])
+                    self.cancels.pop(pid, None)
+                    self.user_cancelled.discard(pid)
+                    if final:                   # (after an error nobody expected, `_guard` marks the study failed)
+                        self.db.update_project(pid, **final)
+                if final_event:
+                    self.db.event(pid, *final_event)
+        if new_paper is not None:
+            try:
+                self.start_review(new_paper["id"])
+            except venue.VenueError as e:
+                self.db.event(pid, "error", f"the final review round could not be started: {str(e)[:300]}", "publish")
 
     def s_port(self) -> int:
         import os

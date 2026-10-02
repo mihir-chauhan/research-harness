@@ -36,6 +36,18 @@ class Settings:
     signup_credits: int = 500
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
     min_pages: int = 4                     # a paper shorter than this is not publishable; there is no maximum
+    # ---- the venue's review (rhweb/review.py); docs/REVIEW.md
+    accept_threshold: float = 7.0          # mean overall score of the panel needed to accept
+    revise_floor: float = 5.0              # round 1: at or above is "revise", below is "reject" (both get one revision)
+    criterion_floor: float = 5.0           # every criterion's panel mean
+    soundness_floor: float = 6.0           # the panel mean of soundness
+    min_reviews: int = 2                   # valid reviews a round needs
+    review_panel: str = "anthropic:opus,openai:codex"     # one seat per model family: family:model, comma separated
+    review_chair: str = "anthropic:opus"   # the area chair, its own session
+    max_reviews: int = 2                   # review rounds running at once (model calls; separate from study slots)
+    max_rounds: int = 2                    # rounds a paper gets: the last one is final (accept or reject)
+    review_timeout_s: int = 1800           # per reviewer and per meta-review
+    mock_review: str = "accept"            # flow of the demo backend's mock panel: accept | revise | reject | revise-reject | reject-accept
     cookie_secure: bool = False            # send the session cookie over https only (set when served behind https)
     python_bin: str = ""                   # interpreter with the scientific stack for experiments
     session_secret: str = ""
@@ -53,6 +65,11 @@ class Settings:
     @property
     def library_dir(self) -> Path:
         return self.data_dir / "library"
+
+    @property
+    def review_copies_dir(self) -> Path:
+        """Where the read-only copy of a submission lives while a round reads it (removed afterwards)."""
+        return self.data_dir / "review-copies"
 
     @property
     def github_enabled(self) -> bool:
@@ -114,11 +131,22 @@ def load_settings(env: dict | None = None) -> Settings:
         show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
         cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes"),
         min_pages=int(e.get("RH_MIN_PAGES", "4")),
+        accept_threshold=float(e.get("RH_ACCEPT_THRESHOLD", "7.0")),
+        revise_floor=float(e.get("RH_REVISE_FLOOR", "5.0")),
+        criterion_floor=float(e.get("RH_CRITERION_FLOOR", "5.0")),
+        soundness_floor=float(e.get("RH_SOUNDNESS_FLOOR", "6.0")),
+        min_reviews=int(e.get("RH_MIN_REVIEWS", "2")),
+        review_panel=e.get("RH_REVIEW_PANEL") or "anthropic:opus,openai:codex",
+        review_chair=e.get("RH_REVIEW_CHAIR") or "anthropic:opus",
+        max_reviews=max(1, int(e.get("RH_MAX_REVIEWS", "2"))),
+        max_rounds=max(1, int(e.get("RH_MAX_ROUNDS", "2"))),
+        review_timeout_s=int(e.get("RH_REVIEW_TIMEOUT", "1800")),
+        mock_review=(e.get("RH_MOCK_REVIEW") or "accept").strip().lower(),
         python_bin=e.get("RH_PYTHON") or "",
         session_secret=e.get("RH_SESSION_SECRET") or sec["session_secret"],
         token_key=sec["token_key"],
         dev_code=e.get("RH_DEV_CODE") or sec["dev_code"],
     )
-    for d in (s.workspaces_dir, s.library_dir):
+    for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)
     return s

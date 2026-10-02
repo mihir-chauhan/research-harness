@@ -3,6 +3,7 @@
   clarify(seed)            -> {field, subfield, understanding, questions[]}
   brief(seed, answers)     -> the research brief (title, slug, hypotheses, baselines, tasks, ...)
   run(ctx)                 -> carries out the study inside ctx.workspace, emitting progress events
+  revise(ctx)              -> after a review round: carries out the direction a person wrote (ctx.revision), nothing else
 
 `claude` drives headless Claude Code (`claude -p`) with the pipeline prompt. `mock` uses no model:
 it runs one fixed, real, tiny experiment through exactly the same `rh` plumbing, so the whole
@@ -22,6 +23,8 @@ from pathlib import Path
 from typing import Callable
 
 from rh import knowledge
+
+from .. import review as rv
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 Emit = Callable[[str, str, str | None], None]   # (kind, message, phase)
@@ -50,6 +53,17 @@ class RunContext:
     resume: bool = False
     transcript: Path | None = None      # raw agent transcript; kept outside the workspace (it is never published)
     note: str = ""                      # why the previous attempt ended (failed checks, time limit), for a rerun
+    # a revision after a review round: {"round", "direction" (written by a person), "direction_author", "reviews",
+    # "meta_review", "decision"}. Only `revise` reads it; without a direction there is no revision.
+    revision: dict = field(default_factory=dict)
+
+
+def revision_direction(ctx: RunContext) -> str:
+    """The person's direction for a revision. No direction, no revision: an agent never chooses its own."""
+    direction = str((ctx.revision or {}).get("direction") or "").strip()
+    if not direction:
+        raise AgentError("a revision needs the direction written by a person; there is none")
+    return direction
 
 
 def slugify(s: str, n: int = 48) -> str:
@@ -436,6 +450,51 @@ class MockBackend:
         return {"status": "done", "summary": "Demo pipeline run: fixed optimiser comparison, tables, figures and paper generated."}
 
 
+    def revise(self, ctx: RunContext) -> dict:
+        """No model, so the direction cannot be interpreted. What the demo does is small and real: one further
+        logged run, one sentence in the paper that points at it, a rebuilt PDF, and a response letter that
+        quotes the direction and says exactly that."""
+        direction = revision_direction(ctx)
+        n = int(ctx.revision.get("round") or 1)
+        ws, py = ctx.workspace, ctx.python
+        if ctx.cancel.is_set():
+            raise Cancelled("cancelled")
+        ctx.emit("log", "revision: the demo backend logs one further run and reports it", None)
+        group = f"revision_r{n}"
+        runs = ws / "results" / "runs.jsonl"
+        seed = 3 + sum(1 for line in runs.read_text().splitlines() if f'"{group}"' in line) if runs.exists() else 3
+        raw = ws / "results" / "raw"
+        raw.mkdir(parents=True, exist_ok=True)
+        out = raw / f"{group}_momentum_cond1000_s{seed}.json"
+        rh(py, ws, "run", "--kind", "ablation", "--name", "Momentum", "--group", group, "--task", "cond1000", "--seed", str(seed),
+           "--metrics-file", str(out), "--", py, "method/run.py", "--system", "momentum", "--task", "cond1000", "--seed", str(seed),
+           "--out", str(out))
+        note = ws / "paper" / "sections" / "limitations.tex"
+        marker = f"revision\\_r{n}"
+        if marker not in note.read_text():
+            with note.open("a") as f:
+                f.write(f"After review round {n}, one further run of momentum on the harder task was logged in the run registry "
+                        f"(group {marker}): it reached the tolerance in \\rhval{{{group}/momentum/cond1000/steps_to_tol/mean:1}} steps "
+                        f"(a recorded value, not typed). The table above is unchanged.\n")
+        if ctx.cancel.is_set():
+            raise Cancelled("cancelled")
+        b = rh(py, ws, "paper", "build", check=False, timeout=600)
+        if b.returncode != 0:
+            raise AgentError("paper build failed: " + (b.stdout + b.stderr)[-800:])
+        (ws / "reviews").mkdir(exist_ok=True)
+        quoted = "\n".join("> " + line for line in direction.splitlines())
+        (ws / "reviews" / f"response_round{n}.md").write_text(
+            f"# Response to the reviews of round {n}\n\n## What the direction asked for, and what was done\n\n{quoted}\n\n"
+            f"- Done: the demo backend uses no language model and cannot interpret a direction. It logged one further run "
+            f"(`rh run`, group `{group}`, system Momentum, task cond1000, seed {seed}) and added one sentence to the limitations "
+            f"section that reports it.\n- New numbers: one, printed from the registry with "
+            f"`\\rhval{{{group}/momentum/cond1000/steps_to_tol/mean:1}}`; the run's metrics are in results/runs.jsonl.\n\n"
+            f"## Changes to the paper's claims\n\nnone\n\n## Not addressed\n\nEverything in the reviews: the demo backend does "
+            f"not act on review text.\n")
+        ctx.emit("log", "revision: PDF rebuilt, response letter written", None)
+        return {"status": "done", "summary": "Demo revision: one further logged run, one sentence, response letter."}
+
+
 # =============================================================================== claude
 class ClaudeBackend:
     """Headless Claude Code. `--safe-mode` keeps this machine's personal CLAUDE.md, skills, hooks and
@@ -524,6 +583,23 @@ class ClaudeBackend:
             if ctx.note:
                 prompt += ("\n\nThe previous attempt ended with this result from the platform, which you must resolve before "
                            f"finishing:\n{ctx.note[:1500]}")
+        return self._agent(ctx, prompt)
+
+    def revise(self, ctx: RunContext) -> dict:
+        """The revision after a review round: the same guarded agent in the same workspace, with the reviews and
+        the direction a person wrote, told to carry out that direction and nothing else (prompts/rebuttal_author.md).
+        `build_author_prompt` refuses an empty direction, so there is no revision the agent directs itself."""
+        rev = ctx.revision or {}
+        prompt = rv.build_author_prompt(revision_direction(ctx), rev.get("reviews") or [], rev.get("meta_review"), rev.get("decision"),
+                                        round=int(rev.get("round") or 1), venue=ctx.brand, python=ctx.python)
+        if ctx.resume:
+            prompt += ("\n\nThis revision was interrupted earlier. Read `git log --oneline | head -20`, `git status` and the response "
+                       "letter if it exists, then continue with the items of the direction that are not done. Do not redo finished work.")
+        return self._agent(ctx, prompt)
+
+    def _agent(self, ctx: RunContext, prompt: str) -> dict:
+        """Run the headless agent on `prompt` in the workspace, behind the signal guard, until it ends, is
+        cancelled or runs out of time."""
         cmd = self.run_command(prompt)
         shim_dir = ctx.workspace.parent.parent.parent / "bin"
         ensure_rh_shim(shim_dir, ctx.python)

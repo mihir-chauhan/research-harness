@@ -503,3 +503,43 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
   .fg-cols { grid-template-columns: minmax(0, 1fr); }      /* the panel goes below the graph */
 }
 /* ------------------------------------------------------------ field graph: end */
+/* ------------------------------------------------------------ rv: the review record (paper page, library rows, study page): start
+   Colours are the theme tokens only, so both schemes work: ink = accepted, the accent = not accepted, graphite = open. */
+.rv-status { display: flex; align-items: baseline; gap: 0.5rem; font: 700 0.9rem/1.35 var(--sans); margin: 0.2rem 0 0.7rem; }
+.rv-status::before { content: ""; flex: none; width: 0.6rem; height: 0.6rem; border: 2px solid var(--graphite); border-radius: 50%; }
+.rv-status.rv-accepted::before { background: var(--ink); border-color: var(--ink); }
+.rv-status.rv-rejected::before, .rv-status.rv-rejected_final::before { background: var(--red); border-color: var(--red); }
+.rv-status.rv-revise::before, .rv-status.rv-revising::before { border-color: var(--red); }
+.rv-status.rv-withdrawn { color: var(--graphite); }
+.listing .rv-status { font-size: 0.82rem; margin: 0 0 0.35rem; }
+.fields.rv-filter { margin-top: 1rem; margin-bottom: 0; }
+.rv { min-width: 0; }
+.rv h3 { font-size: 1rem; margin: 1.5rem 0 0.6rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.rv h4 { font-size: 0.92rem; margin: 1.1rem 0 0.25rem; }
+.rv h5 { font: 400 0.74rem/1.2 var(--mono); margin: 0.9rem 0 0.2rem; color: var(--graphite); text-transform: uppercase; letter-spacing: 0.04em; }
+.rv ul { padding-left: 1.2rem; margin: 0.3rem 0; }
+.rv-none { color: var(--graphite); }
+.rv-decision { background: var(--wash); padding: 0.8rem 1rem; border-left: 3px solid var(--graphite); border-radius: 0 10px 10px 0; }
+.rv-decision.rv-accept { border-left-color: var(--ink); }
+.rv-decision.rv-reject, .rv-decision.rv-revise { border-left-color: var(--red); }
+.rv-decision p { margin: 0.2rem 0; }
+.rv-outcome { font-weight: 700; }
+.rv-reasons { font-size: 0.92rem; }
+.rv table { font-size: 0.84rem; margin: 0.5rem 0; }
+.rv-who { color: var(--graphite); font-size: 0.86rem; margin: 0.2rem 0 0.5rem; overflow-wrap: anywhere; }
+.rv-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-review, .rv-response { border-top: 1px solid var(--rule); padding: 0.15rem 0; min-width: 0; }
+.rv-review > summary, .rv-response > summary { cursor: pointer; font-weight: 700; font-size: 0.92rem; padding: 0.55rem 0; overflow-wrap: anywhere; }
+.rv-direction { border: 1px solid var(--edge); border-radius: 10px; padding: 0.8rem 1rem; margin: 1rem 0; background: var(--paper); }
+.rv-direction h4 { margin-top: 0; }
+.rv-letter { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 0.82rem/1.5 var(--mono); background: var(--wash); border-radius: 10px; padding: 0.8rem; margin: 0.4rem 0 0.6rem; max-width: 100%; }
+.rv-versions, .rv-withdrawal { margin-top: 1rem; font-size: 0.9rem; }
+/* the study page's Reviews tab */
+.rv-study .rv-list { list-style: none; padding: 0; margin: 0.8rem 0; }
+.rv-study .rv-list > li { padding: 0.6rem 0; border-top: 1px solid var(--rule); }
+.rv-study .rv-list ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+.rv-form { margin-top: 1.4rem; }
+.rv-form textarea { display: block; width: 100%; min-height: 9rem; resize: vertical; }
+.rv-count { font-size: 0.8rem; color: var(--graphite); }
+.tabs [role="tab"][data-attention]::after { content: ""; display: inline-block; width: 0.42rem; height: 0.42rem; margin-left: 0.35rem; border-radius: 50%; background: var(--red); vertical-align: 0.12em; }
+/* ------------------------------------------------------------ rv: end */

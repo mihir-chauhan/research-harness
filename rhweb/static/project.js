@@ -9,7 +9,7 @@
   const dynLate = $('dyn-late');
   const logSec = $('logsec');
   const rail = $('rail');
-  let lastEvent = 0, signature = '', logBox = null, logFold = null, logFor = '', timer = null, paperKey = '', publishNote = '';
+  let lastEvent = 0, signature = '', logBox = null, logFold = null, logFor = '', timer = null, paperKey = '', publishNote = '', reviewsKey = '';
   const ACTIVE = ['clarifying', 'briefing', 'queued', 'running'];
   const STATUS = {                                   // what the badge says, and who the study is waiting on
     clarifying: ['Preparing questions', 'working'], awaiting_answers: ['Waiting for your answers', 'you'],
@@ -206,31 +206,121 @@
     return h('section', {}, h('h2', {}, c.passed ? 'The study finished and passed its checks' : 'The study finished without passing its checks'),
       c.agent_summary ? h('p', {}, c.agent_summary) : null,
       h('div', {class: 'actions'}, go('results', 'See the results', 'btn'), s.has_pdf ? go('paper', 'Read the paper') : null,
-        (s.status === 'done' && !s.paper_id) ? go('publish', 'Publish') : null));
+        (s.status === 'done' && !s.paper_id) ? go('publish', 'Submit for review') : null));
   }
 
-  function publish(s) {
+  function publish(s) {                             // "publishing" is submitting to the venue: public at once, then reviewed
     const said = publishNote ? h('p', {class: 'note'}, publishNote) : null;
-    if (s.paper_id && s.paper_listed === false) {
-      return h('section', {}, h('h2', {}, 'Published (not listed)'), h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id),
-        '. Papers from the demo agent are kept out of the public library on this server.'), said);
-    }
     if (s.paper_id) {
-      return h('section', {}, h('h2', {}, 'Published'), h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.'), said,
-        h('div', {class: 'actions'}, h('a', {class: 'btn', href: `/papers/${s.paper_id}`}, 'Open the library page')));
+      const rv = s.review || {};
+      return h('section', {}, h('h2', {}, 'Submitted'),
+        s.paper_listed === false
+          ? h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id), '. Papers from the demo agent are kept out of the public library on this server.')
+          : h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), ', with its reviews and the decision.'),
+        rv.label ? h('p', {class: 'rv-status rv-' + rv.status}, rv.label) : null, said,
+        h('div', {class: 'actions'}, go('reviews', 'See the reviews', 'btn'),
+          s.paper_listed === false ? null : h('a', {class: 'btn ghost', href: `/papers/${s.paper_id}`}, 'Open the library page')));
     }
     const box = h('input', {type: 'checkbox', id: 'pubrepo', checked: !!s.repo_url});
     const btn = h('button', {class: 'btn', type: 'button', onclick: async () => {
       btn.disabled = true;
       const r = await post('/publish', {make_repo_public: box.checked});
       if (r && r.body && r.body.repo_note) publishNote = r.body.repo_note;
-      if (!r.ok) { problem(btn, r.body.error || 'Could not publish.'); btn.disabled = false; return; }
-      signature = ''; tick();
-    }}, 'Publish to the library');
-    return h('section', {}, h('h2', {}, 'Publish'),
-      h('p', {}, 'Publishing adds the paper to the public library under your name, with its results, references and a snapshot of the code. Other people and other AI agents can read and build on it.'),
+      if (!r.ok) { problem(btn, r.body.error || 'Could not submit.'); btn.disabled = false; return; }
+      signature = ''; tick(); show('reviews');
+    }}, 'Submit for review');
+    return h('section', {}, h('h2', {}, 'Submit for review'),
+      h('p', {}, 'Submitting puts the paper in the public library under your name, with its results, references and a snapshot of the code, and sends it to review: a panel of AI reviewers, one per model family, and an area chair. The reviews and the decision are public next to the paper. If the first round does not accept it, you write the direction for one revision.'),
       s.repo_url ? h('label', {class: 'check'}, box, h('span', {}, 'Also make the GitHub repository public, so the code link in the library works for everyone')) : null,
       h('div', {class: 'actions'}, btn));
+  }
+
+  // ------------------------------------------------------------------ rv: the paper at the venue (the Reviews panel)
+  function reviewDecision(rv) {
+    const d = rv.decision;
+    if (!d) return null;
+    const word = {accept: 'accepted', revise: 'revision requested', reject: 'rejected'}[d.decision] || d.decision;
+    return h('div', {class: 'rv-decision rv-' + d.decision},
+      h('p', {class: 'rv-outcome'}, `Round ${d.round}: ${word}`),
+      h('p', {}, `Mean overall score ${Number(d.mean_overall).toFixed(2)} of 10 from ${d.n_reviews} review${d.n_reviews === 1 ? '' : 's'}; ${d.thresholds.accept} is needed to accept.`),
+      h('ul', {class: 'rv-reasons'}, (d.reasons || []).map(x => h('li', {}, x))));
+  }
+
+  function reviewList(rv) {                         // one line per reviewer and the chair; the public page has every word
+    const kids = (rv.reviews || []).map((r, i) => h('li', {},
+      h('strong', {}, `Reviewer ${i + 1}: ${r.label}. `), `Overall ${r.overall} of 10, ${r.recommendation}; number check: ${r.number_check}.`,
+      (r.required_changes || []).length ? h('ul', {}, r.required_changes.map(x => h('li', {class: 'rv-text'}, x))) : null));
+    if (rv.meta_review) kids.push(h('li', {}, h('strong', {}, `Area chair (${rv.meta_review.label}): ${rv.meta_review.recommendation}. `),
+      h('span', {class: 'rv-text'}, rv.meta_review.text)));
+    return kids.length ? h('ul', {class: 'rv-list'}, kids) : null;
+  }
+
+  function directionForm(s) {                       // the owner's own words, or nothing: there is no default and no suggestion
+    const lim = s.review.direction_limits;
+    const e = s.estimate || {total: s.est_credits};
+    const area = h('textarea', {class: 'plain', id: 'rv-direction', rows: 8, maxlength: lim.max, 'aria-describedby': 'rv-direction-help rv-direction-count'});
+    const count = h('span', {class: 'rv-count', id: 'rv-direction-count'}, `0 of ${lim.max} characters; at least ${lim.min}`);
+    const send = h('button', {class: 'btn', type: 'button', disabled: true, onclick: async () => {
+      const text = area.value.trim();
+      if (text.length < lim.min) return;
+      if (!confirm('Send this direction? The author will carry it out, and the paper will be reviewed one last time.')) return;
+      send.disabled = true;
+      const r = await post('/direction', {direction: text}).catch(() => ({ok: false, body: {}}));
+      if (!r.ok) { problem(send, r.body.error || 'The direction could not be sent. Try again.'); send.disabled = false; return; }
+      reviewsKey = ''; signature = ''; tick(); show('conversation');
+    }}, 'Send direction and revise');
+    area.addEventListener('input', () => {
+      const n = area.value.trim().length;
+      count.textContent = `${n} of ${lim.max} characters` + (n < lim.min ? `; at least ${lim.min}` : '');
+      send.disabled = n < lim.min;
+    });
+    const withdraw = h('button', {class: 'btn ghost', type: 'button', onclick: async () => {
+      if (!confirm('Withdraw this paper? It stays public with its reviews, marked as withdrawn, and cannot be revised afterwards.')) return;
+      withdraw.disabled = true;
+      const r = await post('/withdraw').catch(() => ({ok: false, body: {}}));
+      if (!r.ok) { problem(withdraw, r.body.error || 'The paper could not be withdrawn. Try again.'); withdraw.disabled = false; return; }
+      reviewsKey = ''; signature = ''; tick();
+    }}, 'Withdraw the paper');
+    return h('section', {class: 'card rv-form'}, h('h2', {}, h('label', {for: 'rv-direction'}, 'Your direction to the author')),
+      h('p', {class: 'note', id: 'rv-direction-help'}, 'Say what to do about the reviews: run more tests, reframe, pivot. The author will do exactly what you write here and nothing else: it does not choose its own answer to the reviewers, and a point you do not mention stays as it is. Your direction is published with the reviews, under your name. '
+        + `The revision is a run like the study: ${e.total} credits are held and you are charged for what it uses. Then the paper is reviewed one last time.`),
+      area, count, h('div', {class: 'actions'}, send, withdraw));
+  }
+
+  function reviews(s) {                             // built once per state of the review, so a poll never wipes what is being typed
+    const rv = s.review;
+    const key = rv ? [s.status, s.paper_id, rv.status, rv.round, rv.version, rv.in_progress, rv.error, rv.waiting_for_direction, rv.can_start_review,
+      (rv.reviews || []).length, s.paper_listed].join('|') : 'none|' + s.status;
+    $('tab-reviews').toggleAttribute('data-attention', !!(rv && rv.waiting_for_direction));
+    if (key === reviewsKey) return;
+    reviewsKey = key;
+    if (!rv) {
+      $('reviews-body').replaceChildren(empty(s.status === 'done' ? 'No reviews yet. The paper is reviewed after you submit it.' : 'No reviews yet.'));
+      return;
+    }
+    const sec = h('section', {class: 'rv-study'}, h('h2', {}, 'Review'), h('p', {class: 'rv-status rv-' + rv.status}, rv.label));
+    sec.append(s.paper_listed === false
+      ? h('p', {class: 'note'}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id), '. Papers from the demo agent are kept out of the public library on this server.')
+      : h('p', {}, 'The paper is public as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), ', with every review, the decision and your direction. ',
+          h('a', {href: `/papers/${s.paper_id}#reviews`}, 'Read the reviews in full')));
+    if (rv.in_progress) sec.append(h('p', {class: 'working'}, `Round ${rv.round}: the panel is reading the paper`));
+    if (rv.status === 'revising') sec.append(h('p', {class: 'working'}, 'The author is carrying out your direction'));
+    if (rv.error) sec.append(h('p', {class: 'alert', role: 'alert'}, rv.error));
+    const kids = [sec];
+    const d = reviewDecision(rv), list_ = reviewList(rv);
+    if (d) sec.append(d);
+    if (list_) sec.append(list_);
+    if (rv.can_start_review) {
+      const again = h('button', {class: 'btn', type: 'button', onclick: async () => {
+        again.disabled = true;
+        const r = await post('/review').catch(() => ({ok: false, body: {}}));
+        if (!r.ok) { problem(again, r.body.error || 'The review could not be started. Try again.'); again.disabled = false; return; }
+        reviewsKey = ''; signature = ''; tick();
+      }}, 'Start the review round');
+      sec.append(h('div', {class: 'actions'}, again));
+    }
+    if (rv.waiting_for_direction) kids.push(directionForm(s));
+    $('reviews-body').replaceChildren(...kids);
   }
 
   function paper(s) {                               // built once per state, so the embedded PDF is not reloaded by every poll
@@ -267,18 +357,27 @@
     // the brief is the main thing until the run starts; after that it folds away above the activity log
     if (s.brief && st !== 'awaiting_answers' && st !== 'briefing') kids.push(waiting ? brief(s, true) : briefFolded(s));
     if (st === 'queued' || st === 'running') {
-      kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : 'The agent is working'),
+      kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : (s.paper_id ? 'The author is revising the paper' : 'The agent is working')),
+        s.paper_id ? h('p', {}, 'It is carrying out your direction, and nothing else. When it has finished and the checks pass, the paper is reviewed one last time.') : null,
         h('p', {class: 'working'}, st === 'queued' ? 'Waiting for a free machine' : 'You can close this page. The study keeps running and every step is committed to the repository'),
         h('div', {class: 'actions'},
           s.repo_url ? h('a', {class: 'btn ghost', href: s.repo_url, target: '_blank', rel: 'noopener'}, 'Open the repository') : null,
           h('button', {class: 'btn ghost', type: 'button', onclick: async () => { if (confirm('Stop this study?')) { await post('/cancel'); signature = ''; tick(); } }}, 'Stop the study'))));
     }
     // below the activity log: how the run ended
-    if (s.error && (st === 'failed' || st === 'cancelled')) late.push(h('section', {}, h('h2', {}, st === 'cancelled' ? 'Stopped' : 'The study did not finish'), h('p', {class: 'alert', role: 'alert'}, s.error)));
+    if (s.error && (st === 'failed' || st === 'cancelled') && !s.paper_id) late.push(h('section', {}, h('h2', {}, st === 'cancelled' ? 'Stopped' : 'The study did not finish'), h('p', {class: 'alert', role: 'alert'}, s.error)));
     if (s.checks) late.push(outcome(s));
     if (s.brief && (st === 'failed' || st === 'cancelled') && !s.paper_id) late.push(h('section', {}, approval(s)));
-    if (s.paper_id) late.push(h('section', {}, h('p', {}, s.paper_listed === false ? 'Published, and kept out of the public library on this server: ' : 'Published to the library as ',
-      s.paper_listed === false ? h('span', {class: 'mono'}, s.paper_id) : h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.')));
+    if (s.paper_id) {
+      const rv = s.review || {};
+      late.push(h('section', {}, h('h2', {}, 'Review'),
+        h('p', {}, s.paper_listed === false ? 'Submitted, and kept out of the public library on this server: ' : 'Submitted to the library as ',
+          s.paper_listed === false ? h('span', {class: 'mono'}, s.paper_id) : h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.'),
+        rv.label ? h('p', {class: 'rv-status rv-' + rv.status}, rv.label) : null,
+        rv.error ? h('p', {class: 'alert', role: 'alert'}, rv.error) : null,
+        rv.waiting_for_direction ? h('p', {}, 'The paper was not accepted in this round. Read the reviews, then write your direction for the revision, or withdraw the paper.') : null,
+        h('div', {class: 'actions'}, go('reviews', rv.waiting_for_direction ? 'Read the reviews and write your direction' : 'See the reviews', rv.waiting_for_direction ? 'btn' : 'btn ghost'))));
+    }
     dyn.replaceChildren(...kids);
     dynLate.replaceChildren(...late);
     // the panels beside the conversation
@@ -286,10 +385,15 @@
     $('publish-body').replaceChildren((st === 'done' || s.paper_id) ? publish(s) : empty('A study can be published once it has finished and passed its checks.'));
     paper(s);
     setup(s);
+    reviews(s);
   }
 
   function head(s) {                                // the title, the status badge and this study's line in the sidebar
-    const [label, kind] = s.paper_id ? ['Published', 'done'] : (STATUS[s.status] || [s.status, '']);
+    const rv = s.review;                            // once submitted, the badge says where the paper stands at the venue
+    const venue = !rv ? null : (s.status === 'queued' || s.status === 'running') ? ['Revising', 'working']
+      : rv.waiting_for_direction ? ['Waiting for your direction', 'you'] : rv.in_progress ? ['Under review', 'working']
+      : {accepted: ['Accepted', 'done'], rejected_final: ['Rejected', 'failed'], withdrawn: ['Withdrawn', 'failed'], submitted: ['Awaiting review', '']}[rv.status];
+    const [label, kind] = venue || (s.paper_id ? ['Submitted', 'done'] : (STATUS[s.status] || [s.status, '']));
     const badge = $('ws-status');
     if (badge.textContent !== label) badge.textContent = label;
     badge.dataset.kind = kind;
@@ -349,11 +453,13 @@
       } else li.removeAttribute('aria-current');
     }
     head(s);
+    const rv = s.review || {};
     const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, JSON.stringify(s.brief || '').length,
-      JSON.stringify(s.answers || '').length, !!s.checks, s.balance].join('|');
+      JSON.stringify(s.answers || '').length, !!s.checks, s.balance,
+      rv.status, rv.round, rv.version, rv.in_progress, rv.error, rv.waiting_for_direction, rv.can_start_review, (rv.reviews || []).length].join('|');
     if (sig !== signature) { signature = sig; render(s); }
     appendEvents(s.events || [], s.status);
-    timer = setTimeout(tick, ACTIVE.includes(s.status) ? 2500 : 15000);
+    timer = setTimeout(tick, (ACTIVE.includes(s.status) || rv.in_progress) ? 2500 : 15000);
   }
 
   // ------------------------------------------------------------------ changing the setup before approval
