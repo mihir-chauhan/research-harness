@@ -267,9 +267,274 @@ def transcript_in_history(ws: Path) -> bool:
     return r.returncode != 0 or bool(r.stdout.strip())     # if git cannot say, assume it is there
 
 
+# ---------------------------------------------------------------- number integrity (docs/INTEGRITY.md)
+REEXEC_RUNS_DEFAULT = 2                     # RH_REEXEC_RUNS: how many logged runs the platform runs again (0 disables)
+REEXEC_REL_TOL, REEXEC_ABS_TOL = 1e-6, 1e-9
+
+
+def pick_reexec_rows(ws: Path, n: int) -> list[dict]:
+    """The logged runs the platform runs again: one of the study's own method and one baseline from the
+    main group first, then any other run. Each is drawn from the cheapest candidates (by recorded
+    duration) with a generator seeded by the registry content and HEAD: the same tree gives the same sample."""
+    import hashlib
+    import random
+
+    import yaml
+    pp = ProjectPaths(ws)
+    rows = [r for r in registry.read_rows(pp.runs)
+            if r.get("status") == "ok" and r.get("metrics") and not registry.is_hand_logged(r)]
+    if n <= 0 or not rows:
+        return []
+    seed = hashlib.sha256(pp.runs.read_bytes() + (head_sha(ws) or "").encode()).hexdigest()
+    rng = random.Random(int(seed[:16], 16))
+    try:
+        method = ((yaml.safe_load(pp.research_yaml.read_text()) or {}).get("method") or {}).get("name")
+    except (OSError, yaml.YAMLError):
+        method = None
+
+    def duration(r: dict) -> float:
+        return float((r.get("provenance") or {}).get("duration_s") or 0.0)
+
+    picks: list[dict] = []
+
+    def draw(cands: list[dict]) -> None:
+        cands = sorted((r for r in cands if r not in picks), key=lambda r: (duration(r), str(r.get("run_id"))))
+        if cands and len(picks) < n:
+            low = duration(cands[0])
+            picks.append(rng.choice([r for r in cands if duration(r) <= max(2 * low, low + 5.0)]))
+
+    main = [r for r in rows if r.get("group") == "main"]
+    own = [r for r in main if r.get("kind") == "method" and r.get("name") == method] or [r for r in main if r.get("kind") == "method"]
+    draw(own)
+    draw([r for r in main if r.get("kind") == "baseline"])
+    while len(picks) < n and len(picks) < len(rows):
+        draw(rows)
+    return picks
+
+
+def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]:
+    """Run one logged command again inside `copy` and compare the metrics it writes with the registry row."""
+    import os
+    import re
+    import shlex
+
+    from .agent import backends
+    prov = row.get("provenance") or {}
+    ident = {"run_id": row.get("run_id"), "system": row.get("name"), "task": row.get("task"), "seed": row.get("seed")}
+    logged = row.get("metrics") or {}
+
+    def cannot(why: str) -> list[dict]:
+        return [{**ident, "metric": None, "logged": None, "rerun": None, "match": False, "error": why[:400]}]
+
+    def shown(x):                               # NaN and infinity are not JSON
+        return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
+
+    command = str(prov.get("command") or "").strip()
+    if registry.is_hand_logged(row) or not command:
+        return cannot("the row has no command behind it (logged by hand)")
+    if not logged:
+        return cannot("the row has no metrics")
+    # Where the project was when the run was logged: here, or (older rows of a repository that has moved
+    # since) wherever the recorded log path says. Absolute paths into it are pointed at the copy.
+    roots = registry._roots(ws)
+    log_rec = str(prov.get("log") or "")
+    if os.path.isabs(log_rec) and "/results/" in log_rec:
+        roots.append(log_rec[:log_rec.rfind("/results/")])
+    roots = sorted(set(roots), key=len, reverse=True)
+
+    def into_copy(text: str) -> str:
+        for r in roots:
+            text = re.sub(r"(?<![\w./\-])" + re.escape(r) + r"(?![\w.\-])", lambda m: str(copy), text)
+        return text
+
+    def inside(p: Path) -> bool:
+        return os.path.realpath(p) == str(copy) or os.path.realpath(p).startswith(str(copy) + os.sep)
+
+    cwd_rec = str(prov.get("cwd") or ".")
+    run_cwd = Path(into_copy(cwd_rec)) if os.path.isabs(cwd_rec) else copy / cwd_rec
+    if not inside(run_cwd) or not run_cwd.is_dir():
+        return cannot(f"its working directory ({cwd_rec}) is not inside the project: it cannot be run again in isolation")
+    mf = prov.get("metrics_file")
+    targets: list[Path] = []
+    if mf:
+        target = Path(into_copy(str(mf))) if os.path.isabs(str(mf)) else copy / str(mf)
+        if not inside(target):
+            return cannot(f"its metrics file ({mf}) is not inside the project: it cannot be run again in isolation")
+    else:                                       # an older row does not say: the JSON/CSV path in the command, else $RH_METRICS_FILE
+        target = copy / "results" / "raw" / f"reexec_{ident['run_id']}.json"
+    try:
+        argv = shlex.split(into_copy(command))
+    except ValueError as e:
+        return cannot(f"its command cannot be parsed: {e}")
+    if not argv:
+        return cannot("its command is empty")
+    if not mf:
+        for tok in argv[1:]:
+            for piece in tok.split("="):
+                q = Path(piece) if os.path.isabs(piece) else run_cwd / piece
+                if not piece.endswith((".json", ".csv")) or not inside(q):
+                    continue
+                if q.exists():                  # an input (a config) stays; the file holding this run's metrics is the output
+                    try:
+                        if not set(logged) <= set(registry.load_metrics_file(q)):
+                            continue
+                    except (SystemExit, ValueError, OSError):
+                        continue
+                targets.append(q)
+    targets.append(target)
+    for t in targets:                           # the copy holds the metrics the original run wrote: never read those back
+        t.unlink(missing_ok=True)
+        t.parent.mkdir(parents=True, exist_ok=True)
+    # the interpreter: the one the command names; a bare name is the recorded one, else this server's own
+    exe = argv[0]
+    if os.sep not in exe:
+        recorded, sibling = prov.get("executable"), Path(sys.executable).parent / exe
+        argv[0] = str(recorded) if recorded and os.access(str(recorded), os.X_OK) else str(sibling) if os.access(sibling, os.X_OK) else exe
+    else:
+        at = Path(exe) if os.path.isabs(exe) else run_cwd / exe
+        if not at.exists() and inside(at):      # e.g. the workspace's own .venv, which is not copied
+            original = ws / os.path.relpath(os.path.realpath(at), copy)
+            at = original if original.exists() else at
+        if not at.exists() and at.name.startswith("python"):
+            at = Path(sys.executable)
+        argv[0] = str(at)
+    env = backends._claude_env(harness_env({"RH_PROJECT": str(copy), "RH_SEED": str(row.get("seed")), "RH_METRICS_FILE": str(target),
+                                            "RH_RUN_LOG": str(scratch / f"{ident['run_id']}.rh.log")}))
+    for k in [k for k in env if re.search(r"SECRET|TOKEN|PASSWORD|API_KEY", k, re.IGNORECASE)]:
+        env.pop(k)                              # model-written code runs here: nothing of the server's goes with it
+    recorded_env = prov.get("env") if isinstance(prov.get("env"), dict) else None
+    threads = recorded_env if recorded_env is not None else {k: "2" for k in registry.THREAD_ENV if k != "PYTHONHASHSEED"}
+    env.update({k: str(v) for k, v in threads.items() if k in registry.THREAD_ENV})
+    env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env.get("PATH", "")])
+    timeout = max(60.0, 5.0 * float(prov.get("duration_s") or 0.0))
+    out_log = scratch / f"{ident['run_id']}.out"
+    with out_log.open("w") as lf:
+        try:
+            proc = subprocess.Popen(signal_guard() + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+        except OSError as e:
+            return cannot(f"its command could not be started: {str(e).replace(str(copy), '.')}")
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_tree(proc.pid)
+            proc.wait()
+            return cannot(f"running it again took more than {timeout:.0f} s (five times the recorded duration) and was stopped")
+        backends.stop_group(proc.pid)           # nothing it started keeps running
+    if rc != 0:
+        tail = " ".join(out_log.read_text(errors="ignore").replace(str(copy), ".").split())[-200:]
+        return cannot(f"running it again exited with code {rc}: {tail}")
+    got = None
+    for t in targets:
+        try:
+            found = registry.load_metrics_file(t) if t.is_file() else None
+        except (SystemExit, ValueError, OSError):
+            found = None
+        if found is not None and (got is None or set(logged) <= set(found)):
+            got = found
+            if set(logged) <= set(found):
+                break
+    if got is None:
+        return cannot("running it again wrote no metrics file" + (f" at {mf}" if mf else ""))
+    out = []
+    for m in sorted(logged):
+        match = m in got and registry.same_number(logged[m], got[m], rel_tol=REEXEC_REL_TOL, abs_tol=REEXEC_ABS_TOL)
+        out.append({**ident, "metric": m, "logged": shown(logged[m]), "rerun": shown(got.get(m)), "match": bool(match)})
+    return out
+
+
+def reexecute_runs(ws: Path, n: int | None = None, run_ids: list[str] | None = None) -> list[dict]:
+    """The platform runs logged runs again and compares what they produce with what the registry says.
+
+    A sample of `n` runs (RH_REEXEC_RUNS, default 2; see `pick_reexec_rows`), or exactly `run_ids`. The
+    workspace is copied without .git to a temporary directory and each `provenance.command` runs there,
+    behind the signal guard, in its own session, for at most max(60 s, five times the recorded duration).
+    One entry per (run, metric): {run_id, system, task, seed, metric, logged, rerun, match}; a run that
+    could not be run again is one entry with match False and an "error"."""
+    import os
+    import tempfile
+    ws = Path(ws)
+    if run_ids is not None:
+        wanted = set(run_ids)
+        rows = [r for r in registry.read_rows(ProjectPaths(ws).runs) if r.get("run_id") in wanted]
+    else:
+        if n is None:
+            try:
+                n = int(os.environ.get("RH_REEXEC_RUNS", REEXEC_RUNS_DEFAULT))
+            except ValueError:
+                n = REEXEC_RUNS_DEFAULT
+        rows = pick_reexec_rows(ws, n)
+    if not rows:
+        return []
+    scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="rh-reexec-")))
+    try:
+        copy = scratch / "project"
+        try:
+            shutil.copytree(ws, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc"))
+        except (OSError, shutil.Error) as e:
+            return [{"run_id": r.get("run_id"), "system": r.get("name"), "task": r.get("task"), "seed": r.get("seed"), "metric": None,
+                     "logged": None, "rerun": None, "match": False, "error": f"the workspace could not be copied: {str(e)[:200]}"} for r in rows]
+        out: list[dict] = []
+        for row in rows:
+            out += _reexecute_row(ws, copy, row, scratch)
+        return out
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def check_integrity(ws: Path) -> dict:
+    """The platform's re-check of every number: the trace of the paper's numbers to the registry, the run
+    records against their logs, and a sample of runs executed again. Writes paper/number_trace.json and
+    results/integrity_report.json into the workspace (they are committed and published with the paper)."""
+    from rh import numbers as rh_numbers
+    pp = ProjectPaths(ws)
+    try:
+        tr = rh_numbers.trace(pp)
+        hand, problems = rh_checks.run_records(pp, rh_numbers.groups_used(pp, tr))
+        error = None
+    except Exception as e:                      # a registry or source file that cannot be read is not a pass
+        tr = {"numbers": [], "untraced": [], "constants": [], "summary": {"checked": 0, "traced": 0, "untraced": 0, "by_type": {}, "files": [], "ok": False}}
+        hand, problems, error = [], [], f"the numbers could not be traced: {str(e)[:200]}"
+    reexec = [] if error else reexecute_runs(ws)
+    out = {"traced": tr["summary"]["traced"], "untraced": tr["untraced"], "run_problems": problems, "hand_logged": hand,
+           "reexecuted": reexec, "constants": tr["constants"], "by_type": tr["summary"]["by_type"],
+           "ok": not error and not tr["untraced"] and not hand and not problems and all(r["match"] for r in reexec)}
+    if error:
+        out["error"] = error
+    try:
+        rh_numbers.write_trace(pp, tr)
+        pp.results.mkdir(parents=True, exist_ok=True)
+        (pp.results / "integrity_report.json").write_text(json.dumps(out, indent=1) + "\n")
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def integrity_reasons(integ: dict) -> list[str]:
+    """Why the number gate refused, in the words shown to the person and handed to a rerun."""
+    from rh import numbers as rh_numbers
+    reasons = [integ["error"]] if integ.get("error") else []
+    if integ["untraced"]:
+        reasons.append(f"{len(integ['untraced'])} number(s) in the paper are not traced to a logged run, a recomputed statistic, a run "
+                       "setting or a declared constant: " + "; ".join(rh_numbers.untraced_by_file(integ)[:6]))
+    if integ["hand_logged"]:
+        reasons.append(f"{len(integ['hand_logged'])} result row(s) the paper uses were logged by hand, not produced by `rh run`: "
+                       + ", ".join(f"{h['run_id']} ({h['system']}, {h['task']}, seed {h['seed']})" for h in integ["hand_logged"][:4]))
+    for p in integ["run_problems"][:3]:
+        reasons.append(f"run {p['run_id']} ({p['system']}, {p['task']}, seed {p['seed']}) does not match its record: " + "; ".join(p["problems"][:2]))
+    for r in integ["reexecuted"]:
+        who = f"run {r['run_id']} ({r['system']}, {r['task']}, seed {r['seed']})"
+        if r.get("error"):
+            reasons.append(f"{who} could not be re-executed: {r['error']}")
+        elif not r["match"]:
+            reasons.append(f"re-executing {who} gave {r['metric']} = {r['rerun']}, the registry says {r['logged']}")
+    return reasons
+
+
 def verify_workspace(ws: Path, resolver=None) -> dict:
     """The platform's own final check, independent of what the agent says: the PDF exists, the run
-    registry has real rows, every cited reference resolves, and `rh check` is READY."""
+    registry has real rows, every cited reference resolves, every number in the paper is traced to
+    the registry and a sample of runs gives the logged values when run again, and `rh check` is READY."""
     pp = ProjectPaths(ws)
     pdf = pp.paper / "main.pdf"
     # The PDF that is checked and published is one the platform compiled, now, from the sources it is
@@ -294,11 +559,12 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
              "authors": ((r.get("resolved") or {}).get("authors") or [])[:8]} for r in rep["entries"] if r.get("cited")]}
     except Exception as e:
         out["citations"] = {"ok": False, "error": str(e)[:300], "cited": 0, "cited_verified": 0, "references": []}
+    out["integrity"] = check_integrity(ws)
     fails, warns = rh_checks.run(pp, min_seeds=3)
     out["rh_check"] = {"ready": not fails, "fails": fails[:30], "warns": warns[:30]}
     out["unsupported_numbers"] = rh_checks.prose_numbers(pp, df)
     out["passed"] = bool(out["pdf"] and out["disclosure"] is True and out["rh_check"]["ready"] and out["citations"].get("ok")
-                         and len(out["systems"]) >= 2)
+                         and len(out["systems"]) >= 2 and out["integrity"]["ok"])
     reasons = []
     if not out["pdf"]:
         reasons.append("paper/main.pdf was not built" + (f" ({build_note})" if build_note else ""))
@@ -308,7 +574,8 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
         reasons.append("fewer than two systems have runs in the main group")
     if not out["citations"].get("ok"):
         reasons.append("not every cited reference could be verified")
-    reasons += fails[:6]
+    reasons += integrity_reasons(out["integrity"])       # before the readiness lines: the first reasons are the ones shown
+    reasons += [f for f in fails if not f.startswith(("untraced numbers", "hand-logged results", "run record"))][:6]
     out["reasons"] = reasons
     return out
 

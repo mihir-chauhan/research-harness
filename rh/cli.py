@@ -31,6 +31,7 @@ class _Lazy:
 
 checks, citations, figures, knowledge, lit, paper, tables, venues, verdict = (
     _Lazy(n) for n in ("checks", "citations", "figures", "knowledge", "lit", "paper", "tables", "venues", "verdict"))
+numbers = _Lazy("numbers")
 from .paths import PROJECTS, TEMPLATES, ProjectPaths, find_project, git_root
 
 
@@ -135,17 +136,39 @@ def cmd_next(a):
 # ------------------------------------------------------------------ registry
 def cmd_log(a):
     pp = _pp(a)
+    if a.from_run:
+        return _log_copy(pp, a)
     metrics = registry.parse_metric_args(a.metric or [])
     if a.metrics_file:
         metrics.update(registry.load_metrics_file(Path(a.metrics_file)))
     if not metrics:
         raise SystemExit("no metrics given (use --metric k=v or --metrics-file)")
     cfg = _load_config(a.config)
+    # hand_logged: the metrics were typed, not read from a command's output. `rh check` refuses such
+    # a row in any group a paper uses, whatever --command says.
     row = registry.make_row(a.kind, a.name, a.group, a.task, a.seed, metrics, config=cfg,
                             tags=a.tag, note=a.note or "",
-                            provenance={"command": a.command or "", "log": a.log or ""})
+                            provenance={"command": a.command or "", "log": a.log or "", "hand_logged": True})
     registry.append(pp.runs, row)
     print(f"logged {row['run_id']} {a.kind}/{a.name} {a.task} seed={a.seed} {metrics}")
+    print("note: hand-logged (no run behind it). A paper may only report numbers from `rh run` rows.")
+
+
+def _log_copy(pp: ProjectPaths, a):
+    """`rh log --from-run <id> --group <g>`: the same run, listed in another group (the method's rows in an
+    ablation table). Metrics, config and provenance are copied from the registry, never typed."""
+    if a.metric or a.metrics_file or a.command or a.log:
+        raise SystemExit("--from-run copies a logged run: do not pass --metric, --metrics-file, --command or --log")
+    src = next((r for r in registry.read_rows(pp.runs) if r.get("run_id") == a.from_run), None)
+    if src is None or src.get("status") != "ok":
+        raise SystemExit(f"no ok run {a.from_run!r} in the registry")
+    if (src["name"], src["task"], int(src["seed"])) != (a.name, a.task, a.seed):
+        raise SystemExit(f"run {a.from_run} is {src['name']!r} on {src['task']!r}, seed {src['seed']}: a copy keeps the system, task and seed")
+    row = registry.make_row(a.kind, a.name, a.group, a.task, a.seed, dict(src["metrics"]), config=src.get("config"),
+                            tags=a.tag, note=(f"copied from run {a.from_run}" + (f" | {a.note}" if a.note else "")),
+                            provenance={**(src.get("provenance") or {}), "copied_from": a.from_run})
+    registry.append(pp.runs, row)
+    print(f"logged {row['run_id']} {a.kind}/{a.name} {a.task} seed={a.seed} in group {a.group}: copy of run {a.from_run}")
 
 
 def _load_config(c):
@@ -177,13 +200,14 @@ def cmd_run(a):
     row = registry.run_and_log(pp.runs, pp.logs, cmd, kind=a.kind, name=a.name, group=a.group,
                                task=a.task, seed=a.seed, metrics_file=mf,
                                cwd=Path(a.cwd) if a.cwd else None, config=_load_config(a.config),
-                               tags=a.tag, note=a.note or "", timeout=a.timeout)
+                               tags=a.tag, note=a.note or "", timeout=a.timeout, project_root=pp.root)
     status = row["status"]
+    log = registry.resolve_path(pp.root, row["provenance"]["log"])
     print(f"[{status}] {row['run_id']} {a.kind}/{a.name} {a.task} seed={a.seed} "
-          f"{row['metrics']} ({row['provenance']['duration_s']}s) log={row['provenance']['log']}")
+          f"{row['metrics']} ({row['provenance']['duration_s']}s) log={log}")
     if status != "ok":
         print("--- tail of log ---")
-        print("\n".join(Path(row["provenance"]["log"]).read_text(errors="ignore").splitlines()[-30:]))
+        print("\n".join(log.read_text(errors="ignore").splitlines()[-30:]))
         sys.exit(1)
 
 
@@ -366,7 +390,8 @@ def cmd_paper(a):
         copied = paper.sync(pp.tables, pp.figures, pp.paper)
         print("\n".join(str(c) for c in copied) or "nothing to sync (no tables/figures yet)")
     elif a.paper_cmd == "build":
-        paper.sync(pp.tables, pp.figures, pp.paper)
+        numbers.ensure_values_input(pp.paper / a.main)      # a paper created before \rhval existed
+        paper.sync(pp.tables, pp.figures, pp.paper)         # tables, figures and generated/values.tex (the \rhval macros)
         rc, summary = paper.build(pp.paper, a.main)
         print(summary)
         pdf = pp.paper / (Path(a.main).stem + ".pdf")
@@ -397,6 +422,49 @@ def cmd_check(a):
     fails, warns = checks.run(pp, min_seeds=a.min_seeds, profile=a.profile)
     print(checks.render(fails, warns))
     sys.exit(1 if fails else 0)
+
+
+def cmd_numbers(a):
+    """Trace every reported number of the paper to the registry; exit 1 when one cannot be traced."""
+    pp = _pp(a)
+    tr = numbers.trace(pp)
+    out = numbers.write_trace(pp, tr)
+    if a.json:
+        print(json.dumps(tr, indent=1))
+    else:
+        print(numbers.render(tr, show_traced=not a.quiet))
+        print(f"\nwrote {out}")
+    sys.exit(0 if tr["summary"]["ok"] else 1)
+
+
+def cmd_values(a):
+    """Write paper/generated/values.tex (the \\rhval macros), or list the keys."""
+    pp = _pp(a)
+    if a.list:
+        vals = numbers.values(pp)
+        keys = [k for k in vals if not a.group or vals[k]["source"].get("group") == a.group]
+        keys.sort(key=lambda k: (k.startswith("run/"), k))     # single runs last
+        for k in keys:
+            print(f"{k:<72} {vals[k]['text']}")
+        print(f"\n{len(keys)} keys. In the paper: \\rhval{{<key>}}. Other formats: <key>:2 (two decimals), <key>:pct1 (times 100, "
+              "one decimal), <key>:sci2.")
+        return
+    out = numbers.write_values(pp)
+    print(f"wrote {out} ({len(numbers.values(pp))} keys)")
+
+
+def cmd_const(a):
+    pp = _pp(a)
+    if a.const_cmd == "add":
+        c = numbers.add_constant(pp, a.name, a.value, a.why)
+        print(f"constant {c['name']} = {c['value']}: {c['why']}")
+        print("A constant is a fact of the setup (a size, a step count, a physical constant), never a result; the reviewers see this list.")
+    else:
+        consts = numbers.constants(pp)
+        for c in consts:
+            print(f"{c['name']} = {c['value']}: {c['why']}")
+        if not consts:
+            print("no constants declared")
 
 
 def cmd_baseline(a):
@@ -633,7 +701,8 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--tag", action="append"); common.add_argument("--note")
     s = sp.add_parser("log", parents=[common], help="log an already-known result")
     s.add_argument("--metric", action="append", help="name=value (repeatable)"); s.add_argument("--metrics-file")
-    s.add_argument("--command"); s.add_argument("--log"); s.set_defaults(fn=cmd_log)
+    s.add_argument("--command"); s.add_argument("--log")
+    s.add_argument("--from-run", help="copy a logged run (same system, task, seed) into --group instead of typing metrics"); s.set_defaults(fn=cmd_log)
     s = sp.add_parser("run", parents=[common], help="run a command, capture log, log metrics from --metrics-file")
     s.add_argument("--metrics-file", help="JSON/CSV the command writes; also exported as $RH_METRICS_FILE")
     s.add_argument("--keep-metrics", action="store_true", help="do not delete a pre-existing metrics file")
@@ -691,6 +760,14 @@ def build_parser() -> argparse.ArgumentParser:
     gs.add_parser("push"); gs.add_parser("status")
     q = gs.add_parser("guard"); q.add_argument("msg")
     s.set_defaults(fn=cmd_git)
+    s = sp.add_parser("numbers", help="trace every number in the paper to a logged run, statistic, setting or declared constant; exit 1 if one is untraced")
+    s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true", help="list only the untraced numbers"); s.set_defaults(fn=cmd_numbers)
+    s = sp.add_parser("values", help="write paper/generated/values.tex (\\rhval{key} macros for every recorded value), or --list the keys")
+    s.add_argument("--list", action="store_true"); s.add_argument("--group", help="with --list: only the keys of this run group")
+    s.set_defaults(fn=cmd_values)
+    s = sp.add_parser("const", help="setup constants a paper may state (research.yaml: constants): add | list"); cs = s.add_subparsers(dest="const_cmd", required=True)
+    q = cs.add_parser("add"); q.add_argument("name"); q.add_argument("value", type=float); q.add_argument("--why", required=True, help="what the constant is")
+    cs.add_parser("list"); s.set_defaults(fn=cmd_const)
     s = sp.add_parser("check", help="integrity / readiness report"); s.add_argument("--min-seeds", type=int, default=3)
     s.add_argument("--profile", choices=["full", "quick"], help="override the project's profile"); s.set_defaults(fn=cmd_check)
     return p

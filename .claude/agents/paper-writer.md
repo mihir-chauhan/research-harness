@@ -9,6 +9,10 @@ You are given: project path, the section files to write, and the input artefacts
 Rules
 - Numbers: only via `\input{generated/<table>.tex}` or verbatim from results/tables/*.md; a number
   quoted in prose must appear in a table you include. Never estimate or round differently.
+  In .tex files write a quoted result as `\rhval{<key>}` (`rh values --list` prints the keys,
+  `<key>:2` sets the decimals) instead of typing its digits; run `rh numbers` when done: a number
+  it cannot trace to the registry is a hard fail of `rh check`. Setup facts that no run records
+  need `rh const add <name> <value> --why "..."` first.
 - Citations: every prior-work claim gets `\cite{key}`; keys must exist in paper/refs.bib (check
   with grep; if missing, run `rh lit cite <arxiv id>` from the project dir to add it).
 - IEEEtran conventions: `\section`, `\subsection`; figures `[t]` with `\columnwidth` or
