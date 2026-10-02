@@ -131,3 +131,45 @@ def test_arxiv_lookup_uses_cached_records_and_fetches_only_the_rest(monkeypatch)
     monkeypatch.setenv("RH_NO_CACHE", "1")
     citations.arxiv_lookup(["1706.03762"])
     assert asked[-1] == "1706.03762"                                           # cache off: asked again
+
+
+def test_arxiv_lookup_falls_back_to_the_doi_registry_when_the_api_is_rate_limited(monkeypatch):
+    import requests
+
+    from rh import citations
+    monkeypatch.setenv("RH_NO_CACHE", "1")
+    asked = []
+
+    class DataCite:
+        def __init__(self, status, body=None):
+            self.status_code, self._body = status, body or {}
+
+        def json(self):
+            return self._body
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.HTTPError(str(self.status_code))
+
+    def fake_get(url, params=None, **kw):
+        asked.append(url)
+        if "export.arxiv.org" in url:
+            raise requests.HTTPError("429 from https://export.arxiv.org/api/query")
+        if url.endswith("arXiv.1706.03762"):
+            return DataCite(200, {"data": {"attributes": {"titles": [{"title": "Attention Is All You Need"}], "publicationYear": 2017,
+                                                          "creators": [{"name": "Vaswani, Ashish"}, {"name": "Shazeer, Noam"}]}}})
+        return DataCite(404)
+
+    monkeypatch.setattr(citations, "_get", fake_get)
+    got = citations.arxiv_lookup(["1706.03762", "3101.99999"])
+    assert got["1706.03762"]["title"] == "Attention Is All You Need" and got["1706.03762"]["authors"][0] == "Ashish Vaswani"
+    assert got["1706.03762"]["year"] == 2017 and got["1706.03762"]["source"] == "datacite"
+    assert "3101.99999" not in got                      # no DOI record: the id does not exist, and nothing is invented
+    assert sum("datacite" in u for u in asked) == 2
+
+    def all_down(url, params=None, **kw):
+        raise requests.ConnectionError("offline")
+    monkeypatch.setattr(citations, "_get", all_down)
+    import pytest
+    with pytest.raises(requests.RequestException):      # both indexes unreachable: an error, never "not found" and never "verified"
+        citations.arxiv_lookup(["1706.03762"])

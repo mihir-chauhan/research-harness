@@ -156,9 +156,20 @@ def arxiv_lookup(ids: list[str], use_cache: bool = True) -> dict[str, dict]:
     ids = [a for a in ids if a not in out]
     for k in range(0, len(ids), 40):
         chunk = ids[k:k + 40]
-        r = _get("https://export.arxiv.org/api/query", params={"id_list": ",".join(chunk), "max_results": len(chunk)}, retries=5)
-        r.raise_for_status()
-        for e in ET.fromstring(r.text).findall("a:entry", ns):
+        try:
+            r = _get("https://export.arxiv.org/api/query", params={"id_list": ",".join(chunk), "max_results": len(chunk)})
+            r.raise_for_status()
+            entries = ET.fromstring(r.text).findall("a:entry", ns)
+        except (requests.RequestException, ET.ParseError):
+            # The arXiv API is rate limited or down. Every arXiv paper also has a DOI record at DataCite
+            # (10.48550/arXiv.<id>), registered by arXiv itself: the same facts from a second index.
+            for aid in chunk:
+                rec = arxiv_via_datacite(aid)
+                if rec:
+                    out[aid] = rec
+                    arxiv_store(aid, rec)
+            continue
+        for e in entries:
             idn = e.find("a:id", ns)
             title = e.find("a:title", ns)
             if idn is None or title is None or "/abs/" not in (idn.text or ""):
@@ -170,6 +181,29 @@ def arxiv_lookup(ids: list[str], use_cache: bool = True) -> dict[str, dict]:
                         "url": f"https://arxiv.org/abs/{aid}", "arxiv": aid}
             arxiv_store(aid, out[aid])
     return out
+
+
+def arxiv_via_datacite(aid: str) -> dict | None:
+    """The DataCite record of an arXiv paper, in the shape `arxiv_lookup` returns. None when DataCite
+    has no such DOI (the id does not exist); raises when DataCite cannot be reached either."""
+    r = _get(f"https://api.datacite.org/dois/10.48550/arXiv.{aid}", headers={"Accept": "application/vnd.api+json"})
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    a = (r.json().get("data") or {}).get("attributes") or {}
+    title = " ".join((((a.get("titles") or [{}])[0]).get("title") or "").split())
+    if not title:
+        return None
+    authors = []
+    for c in a.get("creators") or []:
+        name = c.get("name") or ""
+        if "," in name:                               # "Family, Given" -> "Given Family"
+            fam, _, giv = name.partition(",")
+            name = f"{giv.strip()} {fam.strip()}"
+        authors.append(name.strip())
+    year = a.get("publicationYear")
+    return {"title": title, "authors": authors, "year": int(year) if year else None,
+            "url": f"https://arxiv.org/abs/{aid}", "arxiv": aid, "source": "datacite"}
 
 
 def crossref_doi(doi: str) -> dict | None:

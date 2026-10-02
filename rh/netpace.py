@@ -70,8 +70,8 @@ def arxiv_cached(aid: str) -> dict | None:
     """A record fetched from the arXiv API earlier (never anything else), or None."""
     if os.environ.get("RH_NO_CACHE") == "1":
         return None
-    p = _arxiv_path(aid)
     try:
+        p = _arxiv_path(aid)                # inside the try: an unusable cache directory means "not cached", never an error
         if time.time() - p.stat().st_mtime > ARXIV_TTL:
             return None
         rec = json.loads(p.read_text())
