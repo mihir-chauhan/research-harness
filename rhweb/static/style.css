@@ -192,7 +192,7 @@ pre.block { background: var(--wash); padding: 0.8rem; overflow-x: auto; font-siz
 
 /* ------------------------------------------------------------ small screens */
 @media (max-width: 860px) {
-  .study { grid-template-columns: 1fr; gap: 1.2rem; }
+  .study { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }   /* minmax(0, ...): a wide results table scrolls in its box instead of widening the page */
   .rail { position: static; display: flex; gap: 0; overflow-x: auto; margin: 0 calc(-1 * var(--axis)); padding: 0.2rem var(--axis) 0.6rem; }
   .rail li { padding: 2rem 1.1rem 0 0; white-space: nowrap; font-size: 0.8rem; min-width: 5.9rem; }
   .rail li::after { left: 1.45rem; right: 0; top: 0.68rem; bottom: auto; border-left: 0; border-top: 1.5px solid var(--rule); }
