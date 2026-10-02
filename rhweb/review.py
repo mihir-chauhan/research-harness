@@ -821,8 +821,12 @@ def integrity_text(integrity: dict | None) -> str:
         bad = [r for r in rerun if not r.get("match")]
         lines.append(f"Runs executed again by the platform: {len(rerun)}, of which {len(bad)} did not reproduce the logged value"
                      + (": " + clip(json.dumps(bad, ensure_ascii=False), 3000) if bad else "."))
+    if integrity.get("error"):
+        lines.append(_text(integrity["error"], 600))
     for key, label in (("untraced", "numbers in the paper that no logged run supports"), ("run_problems", "problems in the run registry"),
-                       ("hand_logged", "runs logged by hand, not produced by a recorded command"), ("mismatches", "mismatches"),
+                       ("hand_logged", "runs logged by hand, not produced by a recorded command"),
+                       ("constants", "setup constants the author declared (not results; check that none of them is one)"),
+                       ("mismatches", "mismatches"),
                        ("unsupported_numbers", "unsupported numbers"), ("reasons", "reasons"), ("fails", "failures")):
         if integrity.get(key):
             lines.append(f"{label}: " + clip(json.dumps(integrity[key], ensure_ascii=False), 3000))

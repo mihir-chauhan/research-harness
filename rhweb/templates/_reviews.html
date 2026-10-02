@@ -36,8 +36,12 @@
     <div class="rv-integrity">
       <h4>Platform check of the numbers</h4>
       <p>{{ 'Passed' if r.integrity.ok else 'Failed' }}{% if r.integrity.traced %}: {{ r.integrity.traced }} number{{ '' if r.integrity.traced == 1 else 's' }} in the paper traced to logged runs{% endif %}.{% if r.integrity.note %} {{ r.integrity.note }}{% endif %}</p>
-      {% if r.integrity.untraced %}<p>Not traced to any run: {% for x in r.integrity.untraced[:20] %}<span class="mono">{{ x if x is string else x | tojson }}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
-      {% if r.integrity.run_problems %}<p>Run registry problems: {% for x in r.integrity.run_problems[:20] %}<span class="mono">{{ x if x is string else x | tojson }}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+      {% if r.integrity.error %}<p>{{ r.integrity.error }}</p>{% endif %}
+      {% if r.integrity.reexecuted %}<p>{{ r.integrity.reexecuted | length }} logged value{{ '' if r.integrity.reexecuted | length == 1 else 's' }} checked by running the recorded command again; {{ r.integrity.reexecuted | selectattr('match') | list | length }} reproduced.</p>{% endif %}
+      {% if r.integrity.untraced %}<p>Not traced to any run: {% for x in r.integrity.untraced[:20] %}<span class="mono">{% if x is mapping %}{{ x.literal }} ({{ x.section }}){% else %}{{ x }}{% endif %}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+      {% if r.integrity.run_problems %}<p>Run records that do not match their logs: {% for x in r.integrity.run_problems[:20] %}<span class="mono">{% if x is mapping %}{{ x.run_id }}{% else %}{{ x }}{% endif %}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+      {% if r.integrity.hand_logged %}<p>{{ r.integrity.hand_logged | length }} result row{{ '' if r.integrity.hand_logged | length == 1 else 's' }} logged by hand.</p>{% endif %}
+      {% if r.integrity.constants %}<p>Setup constants declared by the author: {% for x in r.integrity.constants[:30] %}<span class="mono">{% if x is mapping %}{{ x.name }} = {{ x.value }}{% else %}{{ x }}{% endif %}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
     </div>
     {% endif %}
 

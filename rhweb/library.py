@@ -133,6 +133,14 @@ def _content(ws: Path, checks: dict) -> dict:
                   "citations_cited": cit.get("cited", 0), "citations_verified": cit.get("cited_verified", 0),
                   "readiness_check": "READY" if checks["rh_check"]["ready"] else "NOT READY",
                   "unsupported_numbers": checks.get("unsupported_numbers", []), "warnings": checks["rh_check"]["warns"]}
+    integ = checks.get("integrity")
+    if isinstance(integ, dict):             # the platform's number check, in short (the full report: /papers/<id>/integrity.json)
+        rerun = [r for r in integ.get("reexecuted") or [] if isinstance(r, dict)]
+        provenance["integrity"] = {"ok": integ.get("ok") is True, "numbers_traced": integ.get("traced"),
+                                   "numbers_untraced": len(integ.get("untraced") or []),
+                                   "runs_reexecuted": len({r.get("run_id") for r in rerun}),
+                                   "reexecution_matched": all(r.get("match") for r in rerun),
+                                   "declared_constants": len(integ.get("constants") or [])}
     return {"title": _section(ws, "title"), "abstract": _section(ws, "abstract"),
             "keywords": [k.strip() for k in re.split(r"[,;]", _section(ws, "keywords")) if k.strip()][:12],
             "metrics": results_summary(ws), "citations": cit.get("references", []), "provenance": provenance,
@@ -141,7 +149,7 @@ def _content(ws: Path, checks: dict) -> dict:
 
 def integrity_summary(checks: dict) -> dict:
     """The platform's deterministic number check for one version, as it is stored, shown and handed to the
-    reviewers: {"ok", "traced", "untraced", "run_problems", "hand_logged", "reexecuted"}. A study checked
+    reviewers: {"ok", "traced", "untraced", "run_problems", "hand_logged", "reexecuted", "constants"}. A study checked
     before that check existed has no result: recorded as such (ok, nothing traced), not as a failure."""
     i = checks.get("integrity")
     if i is None:
@@ -153,8 +161,11 @@ def integrity_summary(checks: dict) -> dict:
     except (TypeError, ValueError):
         traced = 0
     lists = {k: finite(list(i.get(k) or [])[:60]) if isinstance(i.get(k), (list, tuple)) else [] for k in
-             ("untraced", "run_problems", "hand_logged", "reexecuted")}
-    return {"ok": i.get("ok") is True, "traced": traced, **lists}
+             ("untraced", "run_problems", "hand_logged", "reexecuted", "constants")}
+    out = {"ok": i.get("ok") is True, "traced": traced, **lists}
+    if i.get("error"):
+        out["error"] = str(i["error"])[:400]
+    return out
 
 
 def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict | None = None, repo_url: str | None = None,
@@ -286,6 +297,7 @@ def public_record(p: dict, base: str, rounds: list | None = None) -> dict:
     """The machine-readable record of a paper (the API response and metadata.json). `review` carries the
     venue's status, score and latest decision; with `rounds` it carries the whole review record."""
     u = f"{base}/papers/{p['id']}"
+    checked = isinstance(p.get("provenance"), dict) and "integrity" in p["provenance"]      # the study has a number trace and a report
     return {
         "id": p["id"], "url": u, "title": p["title"], "abstract": p["abstract"], "authors": p["authors"],
         "field": p["field"], "subfield": p["subfield"], "keywords": p["keywords"] or [],
@@ -293,7 +305,8 @@ def public_record(p: dict, base: str, rounds: list | None = None) -> dict:
         "license": p["license"], "venue_template": p["venue"],
         "ai_generated": True, "ai": p["ai"],
         "links": {"html": u, "pdf": f"{u}/pdf", "text": f"{u}.txt", "json": f"{u}.json", "bibtex": f"{u}.bib",
-                  "source": f"{u}/source.tar.gz", "reviews": f"{u}/reviews.json"},
+                  "source": f"{u}/source.tar.gz", "reviews": f"{u}/reviews.json",
+                  **({"number_trace": f"{u}/trace.json", "integrity": f"{u}/integrity.json"} if checked else {})},
         "review": review_summary(p, base, rounds),
         "repository": {"url": p["repo_url"], "commit": p["commit_sha"]},
         "results": finite(p["metrics"] or []), "references": p["citations"] or [], "provenance": finite(p["provenance"] or {}),

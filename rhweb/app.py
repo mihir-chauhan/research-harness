@@ -663,7 +663,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         page_n = max(1, page_n)
         status = status if status in library.STATUS_FILTERS else ""
         rows, total = library.list_papers(db, s, q=q[:200], field=field[:60], status=status, limit=per, offset=(page_n - 1) * per)
-        return page(request, "library.html", papers=rows, total=total, q=q, field=field, status=status,
+        return page(request, "library.html", papers=rows, total=total, q=q, field=field, status_filter=status,
                     fields=library.fields_with_counts(db, s, status), page_n=page_n, pages=max(1, -(-total // per)),
                     registry=knowledge.load_all())
 
@@ -778,7 +778,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         b = base_url(request)
         return JSONResponse({"total": total, "results": [
             {"id": p["id"], "title": p["title"], "abstract": p["abstract"], "authors": p["authors"], "published_at": p["published_at"],
-             "url": f"{b}/papers/{p['id']}", "repo_url": p["repo_url"], "field": p["field"]} for p in rows]}, headers=cors)
+             "url": f"{b}/papers/{p['id']}", "repo_url": p["repo_url"], "field": p["field"], "status": p["status"],
+             "review": library.status_label(p)} for p in rows]}, headers=cors)
 
     @app.get("/api/v1/papers/{pid}", tags=["library"], summary="One paper: abstract, results, verified references, repository, provenance, and its whole review record")
     def api_paper(request: Request, pid: str):

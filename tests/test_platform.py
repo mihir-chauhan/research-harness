@@ -164,15 +164,25 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     assert r.json()["repo_public"] is True and list(fake_github.visibility.values()) == [False]
     assert client.post(f"/api/projects/{pid}/publish", json={}).json()["paper_id"] == paper_id      # idempotent
     assert client.get(f"/api/projects/{pid}").json()["stations"][-1]["state"] == "done"
+    # publishing is submitting to the venue: the paper is public at once and its first review round runs in the background
+    assert r.json()["status"] == "submitted"
+    assert client.app_ref.state.runner.wait_idle(120)
+    review = client.get(f"/api/projects/{pid}").json()["review"]
+    assert review["status"] == "accepted" and review["round"] == 1 and review["decision"]["decision"] == "accept"      # the demo panel accepts
+    assert len(review["reviews"]) == 3 and review["waiting_for_direction"] is False
 
     anon = client.__class__(client.app_ref, base_url="http://testserver")      # a reader who never signed in
     page = anon.get(f"/papers/{paper_id}")
     assert page.status_code == 200
     assert "not peer reviewed" not in page.text.lower() and "ai-generated" not in page.text.lower()
-    for needle in ("research pipeline", "citation_title", "application/ld+json", "Test Researcher", "3/3 verified"):
+    for needle in ("research pipeline", "citation_title", "application/ld+json", "Test Researcher", "3/3 verified",
+                   "Accepted, score 7.3 of 10, 3 reviewers", "Decision: accepted", "Mock reviewer 1 (no model)"):
         assert needle in page.text, needle
     rec = anon.get(f"/papers/{paper_id}.json").json()
     assert rec["id"] == paper_id and rec["ai_generated"] is True and "peer_reviewed" not in rec
+    assert rec["status"] == "accepted" and rec["review"]["score"] == 7.33 and len(rec["review"]["rounds"][0]["reviews"]) == 3
+    checks = [x["number_check"] for x in rec["review"]["rounds"][0]["reviews"]]
+    assert all(x["status"] == "pass" and x["checked"] >= 3 for x in checks)      # the mock panel recomputed the traced means
     assert [a["name"] for a in rec["authors"]] == ["Test Researcher"] and "research pipeline" in rec["authors"][0]["role"]
     assert rec["repository"]["url"] == s["repo_url"] and len(rec["repository"]["commit"]) == 40
     assert len(rec["references"]) == 3 and all(x["status"] == "verified" and x["url"] for x in rec["references"])

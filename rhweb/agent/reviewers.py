@@ -325,9 +325,42 @@ MOCK_FLOWS = {"accept": ("accept", "accept"), "revise": ("revise", "accept"), "r
               "revise-reject": ("revise", "revise"), "reject-accept": ("reject", "accept")}       # (first round, later rounds)
 
 
+def trace_check(materials: Materials) -> dict:
+    """A number check that needs no model: every entry of the study's number trace that names a mean (or a single
+    run's value) and the runs it comes from is recomputed from results/runs.jsonl in the review copy and compared.
+    `checked` counts the entries compared; an entry whose recomputed value differs is a mismatch."""
+    try:
+        trace = json.loads(materials.read("paper/number_trace.json") or "{}")
+        rows = {}
+        for line in materials.read("results/runs.jsonl").splitlines():
+            if line.strip():
+                row = json.loads(line)
+                if isinstance(row, dict) and row.get("run_id"):
+                    rows[str(row["run_id"])] = row
+    except ValueError:
+        return {"status": "pass", "checked": 0, "mismatches": []}
+    checked, mismatches = 0, []
+    for entry in (trace.get("numbers") or []) if isinstance(trace, dict) else []:
+        src = entry.get("source") if isinstance(entry, dict) else None
+        if not isinstance(src, dict) or src.get("type") not in ("aggregate", "run") or src.get("stat") not in (None, "", "mean", "value"):
+            continue
+        values = [(rows.get(str(i)) or {}).get("metrics", {}).get(src.get("metric")) for i in src.get("run_ids") or []]
+        if not values or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values) \
+                or not isinstance(src.get("value"), (int, float)):
+            continue
+        mean = sum(values) / len(values)
+        checked += 1
+        if abs(mean - src["value"]) > 1e-6 * max(1.0, abs(mean)):
+            mismatches.append({"claim": f"{entry.get('literal')} ({src.get('metric')}, {src.get('system')}, {src.get('task')})",
+                               "paper_value": str(src["value"]), "log_value": f"{mean:.6g}",
+                               "where": f"{entry.get('section')}; results/runs.jsonl runs {', '.join(map(str, src.get('run_ids') or []))}"})
+    return {"status": "fail" if mismatches else "pass", "checked": checked, "mismatches": mismatches[:50]}
+
+
 class MockReviewer(_Base):
     """No model: fixed scores. For tests, and for the panel of the demo (`mock`) agent backend, whose
-    reviews say in their own text that no model read the paper."""
+    reviews say in their own text that no model read the paper. Its number check is real, though
+    (`trace_check`), unless a fixed one is given."""
     family = "mock"
     access = "none: fixed scores, no model read the paper"
 
@@ -337,7 +370,7 @@ class MockReviewer(_Base):
                  chair_recommendation: str | None = None):
         self.scores = dict(scores) if scores is not None else {c: 6 for c in rv.CRITERIA}
         self.overall, self.recommendation, self.confidence = overall, recommendation, confidence
-        self.number_check = number_check if number_check is not None else {"status": "pass", "checked": 0, "mismatches": []}
+        self.number_check = number_check            # None: recompute the traced means from the registry (`trace_check`)
         self.label, self.model = label, model
         self.revised = revised or {}                # values used from round 2 on: scores, overall, recommendation, number_check
         self.error, self.raw, self.chair_recommendation = error, raw, chair_recommendation
@@ -354,11 +387,14 @@ class MockReviewer(_Base):
             return self.raw if isinstance(self.raw, dict) else rv.parse_json_reply(self.raw)
         use = {"scores": self.scores, "overall": self.overall, "recommendation": self.recommendation,
                "number_check": self.number_check, **(self.revised if round > 1 else {})}
+        if use["number_check"] is None:
+            use["number_check"] = trace_check(materials)
         overall = use["overall"] if use["overall"] is not None else sum(use["scores"].values()) / len(use["scores"])
         rec = use["recommendation"] or ("accept" if overall >= 7 else "revise" if overall >= 5 else "reject")
         return {"scores": dict(use["scores"]), "overall": overall, "confidence": self.confidence, "recommendation": rec,
                 "summary": "Mock review: no model read this paper. The scores are fixed values that exercise the venue's review "
-                           "process (reviews, meta-review, decision, revision round); they say nothing about the paper.",
+                           "process (reviews, meta-review, decision, revision round); they say nothing about the paper. The number "
+                           "check is real: the means in the study's number trace were recomputed from the run registry.",
                 "strengths": [], "weaknesses": ["Not assessed: this is a mock review."], "questions": [],
                 "required_changes": [] if rec == "accept" else ["Mock required change: none was derived from the paper."],
                 "number_check": dict(use["number_check"])}

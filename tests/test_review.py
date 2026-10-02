@@ -22,7 +22,8 @@ from rhweb.agent.backends import signal_guard
 from rhweb.review import CRITERIA, MalformedReview, ReviewError
 
 ENV_NAMES = ("RH_ACCEPT_THRESHOLD", "RH_REVISE_FLOOR", "RH_CRITERION_FLOOR", "RH_SOUNDNESS_FLOOR", "RH_MIN_REVIEWS",
-             "RH_REVIEW_PANEL", "RH_REVIEW_CHAIR", "RH_MOCK_REVIEW", "RH_REVIEW_TIMEOUT")
+             "RH_REVIEW_PANEL", "RH_REVIEW_CHAIR", "RH_MOCK_REVIEW", "RH_REVIEW_TIMEOUT", "RH_MAX_ROUNDS", "RH_MAX_REVIEWS",
+             "RH_CODEX_EFFORT", "RH_CODEX_BIN")
 
 
 @pytest.fixture(autouse=True)
@@ -75,10 +76,14 @@ def test_the_threshold_itself_accepts_and_float_noise_does_not_decide():
     assert d["mean_overall"] == 7.0 and d["decision"] == "accept"
 
 
-def test_below_the_revise_floor_is_rejected_in_the_first_round():
-    d = rv.decide([review(4.5, {c: 4 for c in CRITERIA}), review(5.0)], final_round=False, integrity_ok=True)
-    assert d["mean_overall"] == 4.75 and d["decision"] == "reject" and d["final"] is True
-    assert any("below the revise floor" in r for r in d["reasons"])
+def test_below_the_revise_floor_is_rejected_in_the_first_round_but_round_one_is_never_the_end():
+    low = [review(4.5, {c: 4 for c in CRITERIA}), review(5.0)]
+    d = rv.decide(low, final_round=False, integrity_ok=True)
+    assert d["mean_overall"] == 4.75 and d["decision"] == "reject"
+    assert d["final"] is False                      # the paper waits for a person's direction, or a withdrawal
+    assert any("below the revise floor" in r and "revised once" in r for r in d["reasons"])
+    assert rv.decide(low, final_round=True, integrity_ok=True)["final"] is True
+    assert rv.decide([review(8.0), review(8.0)], final_round=False, integrity_ok=True)["final"] is True      # an accept ends it
     at_floor = rv.decide([review(5.0), review(5.0)], final_round=False, integrity_ok=True)
     assert at_floor["decision"] == "revise"
 
@@ -107,6 +112,24 @@ def test_one_failed_number_check_blocks_acceptance_and_is_named():
     assert d["decision"] == "revise" and d["number_check_failed"] == ["OpenAI reviewer"]
     assert any("number check failed" in r and "OpenAI reviewer" in r for r in d["reasons"])
     assert rv.decide(reviews, final_round=True, integrity_ok=True)["decision"] == "reject"
+
+
+def test_a_review_that_checked_no_number_blocks_acceptance_when_the_paper_reports_numbers():
+    none_checked = {"status": "pass", "checked": 0, "mismatches": []}
+    reviews = [review(9.0, label="Careful reviewer"), review(9.0, label="Lazy reviewer", number_check=none_checked)]
+    d = rv.decide(reviews, final_round=False, integrity_ok=True, traced=14)
+    assert d["decision"] == "revise" and d["number_check_not_done"] == ["Lazy reviewer"] and d["traced"] == 14
+    assert any("number check not done" in r and "Lazy reviewer" in r and "14" in r and "Careful" not in r for r in d["reasons"])
+    assert rv.decide(reviews, final_round=True, integrity_ok=True, traced=14)["decision"] == "reject"
+    # a paper that reports no numbers is exempt: there was nothing to compare
+    exempt = rv.decide(reviews, final_round=True, integrity_ok=True, traced=0)
+    assert exempt["decision"] == "accept" and exempt["number_check_not_done"] == []
+    assert rv.decide(reviews, final_round=True, integrity_ok=True)["decision"] == "accept"
+    # a failed check is named once, as a failure, not also as "not done"
+    both = rv.decide([review(9.0, label="A", number_check=FAIL), review(9.0, label="B")], final_round=False, integrity_ok=True, traced=3)
+    assert both["number_check_failed"] == ["A"] and both["number_check_not_done"] == []
+    assert rv.integrity_traced({"ok": True, "traced": 14}) == 14 and rv.integrity_traced({"ok": True}) == 0
+    assert rv.integrity_traced(True) == 0 and rv.integrity_traced({"traced": "many"}) == 0 and rv.integrity_traced(None) == 0
 
 
 def test_a_failed_platform_integrity_check_blocks_acceptance_and_is_named():
@@ -382,7 +405,8 @@ def test_reviewers_work_at_the_same_time_and_each_gets_only_its_own_prompt(tmp_p
     assert len(out["reviews"]) == 3
     assert all("Mock review" not in r.calls[0]["prompt"] for r in panel)       # nobody was shown another review of this round
     seq = [R.MockReviewer(label=f"S{i}") for i in range(2)]
-    assert len(rv.run_round(materials(tmp_path), seq, None, round=1, final_round=False, integrity=True, parallel=False)["reviews"]) == 2
+    one_by_one = rv.run_round(materials(tmp_path), seq, R.MockReviewer(), round=1, final_round=False, integrity=True, parallel=False)
+    assert len(one_by_one["reviews"]) == 2
 
 
 def test_the_integrity_result_is_passed_to_the_rule_and_fails_closed(tmp_path):
@@ -393,9 +417,12 @@ def test_the_integrity_result_is_passed_to_the_rule_and_fails_closed(tmp_path):
     for bad in (False, {"ok": False}, {}, None, {"ok": "yes"}):
         d = run(bad)
         assert d["decision"] == "reject" and any("integrity check failed" in r for r in d["reasons"])
+    # the report's count of traced numbers reaches the rule: the mock reviewers compared none of them
+    d = run({"ok": True, "traced": 9})
+    assert d["decision"] == "reject" and d["traced"] == 9 and len(d["number_check_not_done"]) == 2
 
 
-def test_the_chair_in_a_round_stricter_absent_or_broken(tmp_path):
+def test_the_chair_in_a_round_can_be_stricter_and_is_required(tmp_path):
     def panel():
         return [R.MockReviewer(overall=8.0, scores={c: 8 for c in CRITERIA}) for _ in range(2)]
     strict = rv.run_round(materials(tmp_path), panel(), R.MockReviewer(chair_recommendation="reject"), round=1, final_round=False,
@@ -404,13 +431,29 @@ def test_the_chair_in_a_round_stricter_absent_or_broken(tmp_path):
     lenient = rv.run_round(materials(tmp_path), [R.MockReviewer(overall=6.0), R.MockReviewer(overall=6.0)],
                            R.MockReviewer(chair_recommendation="accept"), round=1, final_round=False, integrity=True)
     assert lenient["decision"]["decision"] == "revise" and lenient["decision"]["chair_recommendation"] == "accept"
-    broken = rv.run_round(materials(tmp_path), panel(), R.MockReviewer(error=RuntimeError("chair down")), round=1, final_round=False,
-                          integrity=True)
-    assert broken["decision"]["decision"] == "accept" and broken["decision"]["chair_recommendation"] is None
-    assert broken["meta_review"]["recommendation"] is None and "chair down" in broken["meta_review"]["error"]
-    assert any("area chair did not return a meta-review" in r for r in broken["decision"]["reasons"])
-    none = rv.run_round(materials(tmp_path), panel(), None, round=1, final_round=False, integrity=True)
-    assert none["decision"]["decision"] == "accept" and none["meta_review"]["chair"] is None
+
+    # a chair that fails is asked three times in all; then the round has no decision
+    broken = R.MockReviewer(error=RuntimeError("chair down"), label="Broken chair")
+    with pytest.raises(ReviewError, match="Broken chair.*did not return a meta-review in 3 attempts.*chair down"):
+        rv.run_round(materials(tmp_path), panel(), broken, round=1, final_round=False, integrity=True)
+    assert len(broken.calls) == 3
+
+    class Recovers(R.MockReviewer):                  # two unusable answers, then a meta-review
+        def meta_review(self, materials, reviews, rule_preview, *, previous=None):
+            self.calls.append({"kind": "meta_review"})
+            if len(self.calls) < 3:
+                return {"recommendation": "perhaps", "meta_review": ""}
+            return {"recommendation": "accept", "meta_review": "The panel agrees."}
+
+    third = Recovers(label="Third time")
+    out = rv.run_round(materials(tmp_path), panel(), third, round=1, final_round=False, integrity=True)
+    assert out["decision"]["decision"] == "accept" and out["meta_review"]["text"] == "The panel agrees." and len(third.calls) == 3
+
+    # no chair: no round, and no reviewer is asked first
+    seats = panel()
+    with pytest.raises(ReviewError, match="no area chair"):
+        rv.run_round(materials(tmp_path), seats, None, round=1, final_round=False, integrity=True)
+    assert all(not r.calls for r in seats)
 
 
 def test_the_revision_round_gets_the_previous_reviews_the_direction_and_the_response(tmp_path):
@@ -445,6 +488,31 @@ def test_the_revision_round_gets_the_previous_reviews_the_direction_and_the_resp
     assert '"accept" | "reject"' in meta_prompt and "{{" not in meta_prompt
 
 
+def test_the_mock_reviewers_number_check_recomputes_the_traced_means(workspace, tmp_path):
+    runs = [{"run_id": f"r{i}", "name": "Momentum", "metrics": {"steps_to_tol": v, "final_loss": 0.5}} for i, v in enumerate((47.0, 51.0, 48.0))]
+    (workspace / "results" / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in runs))
+    ids = [r["run_id"] for r in runs]
+    src = {"type": "aggregate", "system": "Momentum", "task": "cond1000", "metric": "steps_to_tol", "run_ids": ids}
+    trace = {"numbers": [
+        {"section": "results.tex", "literal": "48.7", "source": {**src, "stat": "mean", "value": 146.0 / 3}},
+        {"section": "abstract.tex", "literal": "41.3", "source": {**src, "stat": "mean", "value": 41.3}},            # not what the runs say
+        {"section": "results.tex", "literal": "51", "source": {"type": "run", "metric": "steps_to_tol", "run_ids": ["r1"], "value": 51.0}},
+        {"section": "results.tex", "literal": "2.1", "source": {**src, "stat": "std", "value": 2.08}},               # not recomputed: not counted
+        {"section": "setup.tex", "literal": "400", "source": {"type": "constant", "value": 400}},
+        {"section": "results.tex", "literal": "9", "source": {**src, "stat": "mean", "run_ids": ["gone"], "value": 9.0}}]}
+    (workspace / "paper" / "number_trace.json").write_text(json.dumps(trace))
+    m = rv.prepare_materials(workspace, tmp_path / "r1", readonly=False)
+    nc = R.trace_check(m)
+    assert nc["status"] == "fail" and nc["checked"] == 3 and len(nc["mismatches"]) == 1
+    assert nc["mismatches"][0]["paper_value"] == "41.3" and nc["mismatches"][0]["log_value"] == "48.6667" and "abstract.tex" in nc["mismatches"][0]["where"]
+    out = rv.normalize_review(R.MockReviewer().review(m, round=1, previous=None, rubric_prompt=""), R.MockReviewer(), 1)
+    assert out["number_check"]["status"] == "fail" and out["number_check"]["checked"] == 3
+    fixed = R.MockReviewer(number_check={"status": "pass", "checked": 7, "mismatches": []}).review(m, round=1, previous=None, rubric_prompt="")
+    assert fixed["number_check"]["checked"] == 7                              # a test's own number check is used as given
+    (m.root / "paper" / "number_trace.json").write_text("not json")
+    assert R.trace_check(m) == {"status": "pass", "checked": 0, "mismatches": []}
+
+
 def test_the_mock_flows_cover_every_outcome(tmp_path):
     m = materials(tmp_path)
 
@@ -454,10 +522,12 @@ def test_the_mock_flows_cover_every_outcome(tmp_path):
         if one["decision"]["final"]:
             return [one["decision"]["decision"]]
         two = rv.run_round(m, panel, chair, round=2, final_round=True, integrity=True, previous={**one, "direction": "d", "response": "r"})
+        assert two["decision"]["final"] is True
         return [one["decision"]["decision"], two["decision"]["decision"]]
 
-    assert play("accept") == ["accept"] and play("reject") == ["reject"]
+    assert play("accept") == ["accept"] and play("reject") == ["reject", "reject"] and play("reject-accept") == ["reject", "accept"]
     assert play("revise") == ["revise", "accept"] and play("revise-reject") == ["revise", "reject"]
+    assert rv.run_round(m, *R.mock_panel(), round=1, final_round=False, integrity=True)["decision"]["decision"] == "accept"    # the default
     panel, _ = R.mock_panel()
     text = rv.normalize_review(panel[0].review(m, round=1, previous=None, rubric_prompt=""), panel[0], 1)
     assert text["reviewer"]["family"] == "mock" and "no model read this paper" in text["summary"]
@@ -606,18 +676,28 @@ def test_the_default_panel_seats_what_is_installed(tmp_path):
     fake_bin(both, "claude")
     fake_bin(both, "codex")
     panel, chair = R.build_panel(HOST, {"PATH": str(both)})
-    assert seats(panel) == [("ClaudeReviewer", "anthropic"), ("CodexReviewer", "openai"), ("ClaudeReviewer", "anthropic")]
-    assert [r.model for r in panel] == ["opus", "codex default model", "sonnet"]
+    assert seats(panel) == [("ClaudeReviewer", "anthropic"), ("CodexReviewer", "openai")]       # one seat per model family
+    assert [r.model for r in panel] == ["opus", "codex default model"]
     assert isinstance(chair, R.ClaudeReviewer) and chair.model == "opus" and all(chair is not r for r in panel)    # its own session
 
     only_claude = tmp_path / "claude-only"
     fake_bin(only_claude, "claude")
     panel, chair = R.build_panel(HOST, {"PATH": str(only_claude)})
-    assert seats(panel) == [("ClaudeReviewer", "anthropic")] * 2 and isinstance(chair, R.ClaudeReviewer)
+    assert seats(panel) == [("ClaudeReviewer", "anthropic")] and isinstance(chair, R.ClaudeReviewer)
     plan = R.panel_plan(HOST, {"PATH": str(only_claude)})
     assert [(row["spec"], row["available"], row["reason"]) for row in plan] == [
-        ("anthropic:opus", True, None), ("openai:codex", False, "the `codex` CLI is not on PATH"),
-        ("anthropic:sonnet", True, None), ("anthropic:opus", True, None)]
+        ("anthropic:opus", True, None), ("openai:codex", False, "the `codex` CLI is not on PATH"), ("anthropic:opus", True, None)]
+    with pytest.raises(ReviewError, match="requires at least 2"):         # one family alone does not decide a paper
+        rv.run_round(materials(tmp_path), panel, chair, round=1, final_round=False, integrity=True)
+
+    # the loaded settings name the panel; an environment variable overrides them for one command
+    configured = types.SimpleNamespace(agent_backend="claude", claude_bin="claude", review_panel="openai:codex,anthropic:sonnet",
+                                       review_chair="openai:codex", review_timeout_s=99)
+    panel, chair = R.build_panel(configured, {"PATH": str(both)})
+    assert [r.model for r in panel] == ["codex default model", "sonnet"] and isinstance(chair, R.CodexReviewer)
+    assert panel[0].timeout_s == 99 and chair.timeout_s == 99
+    panel, _ = R.build_panel(configured, {"PATH": str(both), "RH_REVIEW_PANEL": "anthropic:haiku"})
+    assert [r.model for r in panel] == ["haiku"]
 
     panel, chair = R.build_panel(HOST, {"PATH": str(tmp_path / "empty")})
     assert panel == [] and chair is None
@@ -632,6 +712,8 @@ def test_api_families_are_seated_only_when_their_key_is_set(tmp_path):
     spec = "anthropic:opus,openai:codex,anthropic:sonnet,deepseek:deepseek-chat,acme:big-1,nonsense"
     panel, _ = R.build_panel(HOST, {"PATH": str(bins), "RH_REVIEW_PANEL": spec})
     assert [r.family for r in panel] == ["anthropic", "openai", "anthropic"]
+    panel, _ = R.build_panel(HOST, {"PATH": str(bins), "DEEPSEEK_API_KEY": "sk-test"})
+    assert [r.family for r in panel] == ["anthropic", "openai"]             # a key alone does not seat a family: the panel names it
     env = {"PATH": str(bins), "RH_REVIEW_PANEL": spec, "DEEPSEEK_API_KEY": "sk-test", "ACME_KEY": "k",
            "RH_REVIEW_ACME_BASE_URL": "https://llm.acme.example/v1/", "RH_REVIEW_ACME_KEY_ENV": "ACME_KEY"}
     panel, _ = R.build_panel(HOST, env)
@@ -672,9 +754,12 @@ def test_the_demo_backend_gets_a_mock_panel(tmp_path, settings):
     assert len(panel) == 3 and all(isinstance(r, R.MockReviewer) for r in panel) and isinstance(chair, R.MockReviewer)
     assert [r.identity() for r in panel] == [{"family": "mock", "model": "none", "label": f"Mock reviewer {i} (no model)"} for i in (1, 2, 3)]
     out = rv.run_round(materials(tmp_path), panel, chair, round=1, final_round=False, integrity=True)
-    assert out["decision"]["decision"] == "revise"
+    assert out["decision"]["decision"] == "accept"                           # the demo study is accepted by default
     panel, chair = R.build_panel(settings, {"RH_MOCK_REVIEW": "reject"})
     assert rv.run_round(materials(tmp_path), panel, chair, round=1, final_round=False, integrity=True)["decision"]["decision"] == "reject"
+    settings.mock_review = "revise"
+    panel, chair = R.build_panel(settings, {})
+    assert rv.run_round(materials(tmp_path), panel, chair, round=1, final_round=False, integrity=True)["decision"]["decision"] == "revise"
 
 
 # ============================================================================= the CLI and API backends, against stand-ins
@@ -765,7 +850,7 @@ def test_a_cli_reviewer_that_fails_or_overruns_is_a_review_error(tmp_path, monke
     with pytest.raises(ReviewError, match="could not be started|No such file"):
         R.ClaudeReviewer("opus", str(tmp_path / "absent" / "claude")).review(m, round=1, previous=None, rubric_prompt="p")
     # in a round, such reviewers are failed seats, not a failed round
-    out = rv.run_round(m, [R.ClaudeReviewer("opus", str(broken)), R.MockReviewer(), R.MockReviewer()], None, round=1,
+    out = rv.run_round(m, [R.ClaudeReviewer("opus", str(broken)), R.MockReviewer(), R.MockReviewer()], R.MockReviewer(), round=1,
                        final_round=False, integrity=True)
     assert len(out["reviews"]) == 2 and "exited 3" in out["failed_reviewers"][0]["error"]
 
@@ -812,6 +897,61 @@ def test_the_codex_reviewer_runs_in_its_read_only_sandbox_in_the_review_copy(tmp
     meta = rv.normalize_meta_review(reviewer.meta_review(m, [out, out], preview), reviewer, 1)
     assert meta["recommendation"] == "reject" and meta["chair"]["model"] == "gpt-test-7"
     assert json.loads((tmp_path / "codex.json").read_text())["schema"] == rv.meta_schema(final_round=True)
+
+
+def test_the_codex_command_line_always_asks_for_the_read_only_sandbox(tmp_path, monkeypatch):
+    """codex's own sandbox is the guard on macOS (a sandbox cannot be nested there): the flag may never be missing,
+    whatever the model, the effort, the schema or the seat (reviewer, chair, default panel)."""
+    monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")
+    bins = tmp_path / "bin"
+    exe = fake_bin(bins, "codex")
+    fake_bin(bins, "claude")
+    built = R.build_panel(HOST, {"PATH": str(bins), "RH_REVIEW_CHAIR": "openai:gpt-x", "RH_CODEX_EFFORT": "low"})
+    seats_ = [r for r in (*built[0], built[1]) if isinstance(r, R.CodexReviewer)]
+    assert len(seats_) == 2
+    for reviewer in (*seats_, R.CodexReviewer(None, str(exe)), R.CodexReviewer("gpt-y", str(exe), effort="medium")):
+        for schema in (None, tmp_path / "schema.json"):
+            cmd = reviewer.command(tmp_path / "copy", tmp_path / "last.txt", schema)
+            i = cmd.index("--sandbox")
+            assert cmd[i + 1] == "read-only" and cmd.count("--sandbox") == 1
+            assert not any(a in ("workspace-write", "danger-full-access") or a.startswith("--dangerously") or a == "--approve-for-me" for a in cmd)
+            assert cmd[cmd.index("-C") + 1] == str(tmp_path / "copy")
+    with pytest.raises(TypeError):
+        R.CodexReviewer(sandbox="danger-full-access")       # there is no way to ask for another sandbox
+
+
+def test_the_review_copy_from_a_source_snapshot_takes_only_regular_files_inside_it(workspace, tmp_path):
+    import io
+    import tarfile
+    tar = tmp_path / "source.tar.gz"
+    archive = subprocess.run(["git", "archive", "--format=tar", "HEAD"], cwd=workspace, capture_output=True, check=True).stdout
+    with tarfile.open(tar, "w:gz") as out, tarfile.open(fileobj=io.BytesIO(archive)) as src:
+        for member in src:
+            out.addfile(member, src.extractfile(member) if member.isfile() else None)
+        for name, data in (("../escaped.txt", b"outside"), ("/tmp/rh-absolute.txt", b"absolute"), (".git/config", b"[core]")):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            out.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("paper/secret-link")
+        link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        out.addfile(link)
+    m = rv.materials_from_snapshot(tar, tmp_path / "copy", commit="abc", title="Given title", integrity={"ok": True, "traced": 3},
+                                   venue="STEM")
+    try:
+        assert "paper/sections/abstract.tex" in m.files and "results/runs.jsonl" in m.files and "paper/main.pdf" in m.files
+        assert "results/logs/agent.jsonl" not in m.files and not (m.root / "results" / "logs" / "agent.jsonl").exists()
+        assert not any(".." in f or f.startswith(("/", ".git/")) for f in m.files) and not (tmp_path / "escaped.txt").exists()
+        assert not (m.root / "paper" / "secret-link").exists() and not (m.root / "method" / "link.txt").exists()
+        assert any("not a regular file" in x for x in m.skipped)
+        assert m.title == "Given title" and m.abstract.startswith("We compare") and m.commit == "abc" and m.integrity["traced"] == 3
+        assert stat.S_IMODE((m.root / "BRIEF.md").stat().st_mode) == 0o444 and rv.materials_unchanged(m)
+    finally:
+        rv.discard_materials(m)
+    with pytest.raises(ReviewError, match="no source snapshot"):
+        rv.materials_from_snapshot(tmp_path / "absent.tar.gz", tmp_path / "copy2")
+    (tmp_path / "broken.tar.gz").write_bytes(b"not a tarball")
+    with pytest.raises(ReviewError, match="could not be read"):
+        rv.materials_from_snapshot(tmp_path / "broken.tar.gz", tmp_path / "copy3")
 
 
 class FakeResponse:

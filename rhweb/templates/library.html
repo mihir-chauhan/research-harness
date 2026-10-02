@@ -8,7 +8,7 @@
     <label for="q" style="position:absolute;left:-999em">Search papers</label>
     <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search titles and abstracts">
     {% if field %}<input type="hidden" name="field" value="{{ field }}">{% endif %}
-    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
     <button class="btn" type="submit">Search</button>
   </form>
 </div>
@@ -16,15 +16,15 @@
 {# rv: status filter (self-contained block) #}
 <nav class="rv-filter" aria-label="Review status">
   {% set keep = ('&q=' ~ (q | urlencode) if q else '') ~ ('&field=' ~ (field | urlencode) if field else '') %}
-  <a href="/library?status={{ keep }}" aria-current="{{ 'true' if not status else 'false' }}">In review or accepted</a>
-  <a href="/library?status=accepted{{ keep }}" aria-current="{{ 'true' if status == 'accepted' else 'false' }}">Accepted</a>
-  <a href="/library?status=under_review{{ keep }}" aria-current="{{ 'true' if status == 'under_review' else 'false' }}">Under review</a>
-  <a href="/library?status=all{{ keep }}" aria-current="{{ 'true' if status == 'all' else 'false' }}">All, including rejected and withdrawn</a>
+  <a href="/library?{{ keep[1:] }}" aria-current="{{ 'true' if not status_filter else 'false' }}">In review or accepted</a>
+  <a href="/library?status=accepted{{ keep }}" aria-current="{{ 'true' if status_filter == 'accepted' else 'false' }}">Accepted</a>
+  <a href="/library?status=under_review{{ keep }}" aria-current="{{ 'true' if status_filter == 'under_review' else 'false' }}">Under review</a>
+  <a href="/library?status=all{{ keep }}" aria-current="{{ 'true' if status_filter == 'all' else 'false' }}">All, including rejected and withdrawn</a>
 </nav>
 {% if fields %}
 <nav class="fields" aria-label="Fields">
-  <a href="/library?status={{ status | urlencode }}{% if q %}&q={{ q | urlencode }}{% endif %}" aria-current="{{ 'true' if not field else 'false' }}">All fields</a>
-  {% for f in fields %}<a href="/library?field={{ f.field | urlencode }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if status %}&status={{ status | urlencode }}{% endif %}" aria-current="{{ 'true' if field == f.field else 'false' }}">{{ (registry.get(f.field) or {}).get('title', f.field) }} <span class="n">{{ f.n }}</span></a>{% endfor %}
+  <a href="/library?{% if status_filter %}status={{ status_filter | urlencode }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}" aria-current="{{ 'true' if not field else 'false' }}">All fields</a>
+  {% for f in fields %}<a href="/library?field={{ f.field | urlencode }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if status_filter %}&status={{ status_filter | urlencode }}{% endif %}" aria-current="{{ 'true' if field == f.field else 'false' }}">{{ (registry.get(f.field) or {}).get('title', f.field) }} <span class="n">{{ f.n }}</span></a>{% endfor %}
 </nav>
 {% endif %}
 {% if papers %}
@@ -43,14 +43,14 @@
 </ul>
 {% if pages > 1 %}
 <div class="pager">
-  {% if page_n > 1 %}<a href="/library?page_n={{ page_n - 1 }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if field %}&field={{ field | urlencode }}{% endif %}{% if status %}&status={{ status | urlencode }}{% endif %}">Newer</a>{% endif %}
+  {% if page_n > 1 %}<a href="/library?page_n={{ page_n - 1 }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if field %}&field={{ field | urlencode }}{% endif %}{% if status_filter %}&status={{ status_filter | urlencode }}{% endif %}">Newer</a>{% endif %}
   <span class="note">Page {{ page_n }} of {{ pages }}</span>
-  {% if page_n < pages %}<a href="/library?page_n={{ page_n + 1 }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if field %}&field={{ field | urlencode }}{% endif %}{% if status %}&status={{ status | urlencode }}{% endif %}">Older</a>{% endif %}
+  {% if page_n < pages %}<a href="/library?page_n={{ page_n + 1 }}{% if q %}&q={{ q | urlencode }}{% endif %}{% if field %}&field={{ field | urlencode }}{% endif %}{% if status_filter %}&status={{ status_filter | urlencode }}{% endif %}">Older</a>{% endif %}
 </div>
 {% endif %}
 {% else %}
 <div class="empty">
-  {% if q or field or status %}<p>No papers match. <a href="/library">Show everything</a>.</p>
+  {% if q or field or status_filter %}<p>No papers match. <a href="/library">Show everything</a>.</p>
   {% else %}<p>No papers have been published yet. <a href="/">Start a study</a> and submit the first one.</p>{% endif %}
 </div>
 {% endif %}

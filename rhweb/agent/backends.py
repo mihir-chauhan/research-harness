@@ -474,7 +474,8 @@ class MockBackend:
         if marker not in note.read_text():
             with note.open("a") as f:
                 f.write(f"After review round {n}, one further run of momentum on the harder task was logged in the run registry "
-                        f"(group {marker}); the table above is unchanged.\n")
+                        f"(group {marker}): it reached the tolerance in \\rhval{{{group}/momentum/cond1000/steps_to_tol/mean:1}} steps "
+                        f"(a recorded value, not typed). The table above is unchanged.\n")
         if ctx.cancel.is_set():
             raise Cancelled("cancelled")
         b = rh(py, ws, "paper", "build", check=False, timeout=600)
@@ -486,7 +487,8 @@ class MockBackend:
             f"# Response to the reviews of round {n}\n\n## What the direction asked for, and what was done\n\n{quoted}\n\n"
             f"- Done: the demo backend uses no language model and cannot interpret a direction. It logged one further run "
             f"(`rh run`, group `{group}`, system Momentum, task cond1000, seed {seed}) and added one sentence to the limitations "
-            f"section that points at it.\n- New numbers: none in the text; the run's metrics are in results/runs.jsonl.\n\n"
+            f"section that reports it.\n- New numbers: one, printed from the registry with "
+            f"`\\rhval{{{group}/momentum/cond1000/steps_to_tol/mean:1}}`; the run's metrics are in results/runs.jsonl.\n\n"
             f"## Changes to the paper's claims\n\nnone\n\n## Not addressed\n\nEverything in the reviews: the demo backend does "
             f"not act on review text.\n")
         ctx.emit("log", "revision: PDF rebuilt, response letter written", None)

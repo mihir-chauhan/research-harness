@@ -4,8 +4,20 @@
   rhweb code                                          print the owner's access code
   rhweb grant <login> <credits>                       add credits to an account
   rhweb scaffold <workspace> --seed S --title T ...   create a study workspace (same layout the site creates)
-  rhweb import-paper <workspace> --login L [...]      verify a finished harness project and publish it
-  rhweb papers                                        list published papers
+  rhweb submit <workspace> --login L [...]            verify a finished harness project and submit it to the venue
+                                                      (status `submitted`; no review is started). Alias: import-paper
+  rhweb review <paper_id> [--force]                   run the paper's next review round now, with the configured panel,
+                                                      and print the decision (--force: run the current round again)
+  rhweb reviews <paper_id>                            print the paper's review record (JSON)
+  rhweb direction <paper_id> --from-file F --login L  record a direction a person wrote for the revision (the owner's
+                                                      text, stored and published as written; an empty file is refused)
+  rhweb revise <paper_id> [workspace]                 carry out the recorded direction with the author backend, check the
+                                                      result and store it as the next version
+  rhweb withdraw <paper_id> --login L                 the owner withdraws a paper that was not accepted in round 1
+  rhweb papers                                        list papers: id, status, round, score
+  rhweb panel                                         the review panel's seats and which are available on this host
+
+docs/REVIEW.md describes the venue's process.
 """
 from __future__ import annotations
 
@@ -22,18 +34,28 @@ def main(argv=None) -> None:
     s = sp.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8787)
     sp.add_parser("code")
     s = sp.add_parser("grant"); s.add_argument("login"); s.add_argument("credits", type=int)
-    s = sp.add_parser("import-paper"); s.add_argument("workspace"); s.add_argument("--login", required=True)
-    s.add_argument("--name"); s.add_argument("--field", default=""); s.add_argument("--subfield", default="")
-    s.add_argument("--repo-url"); s.add_argument("--model", default=""); s.add_argument("--backend", default="claude")
-    s.add_argument("--seed", default=""); s.add_argument("--note", default="")
-    s.add_argument("--audited", action="store_true", help="the workspace holds an independent audit report (reviews/audit.json)")
-    s.add_argument("--origin", choices=["user", "seed-corpus"], default="user"); s.add_argument("--commit")
+    for name in ("submit", "import-paper"):         # `import-paper` is the older name of `submit`
+        s = sp.add_parser(name); s.add_argument("workspace"); s.add_argument("--login", required=True)
+        s.add_argument("--name"); s.add_argument("--field", default=""); s.add_argument("--subfield", default="")
+        s.add_argument("--repo-url"); s.add_argument("--model", default=""); s.add_argument("--backend", default="claude")
+        s.add_argument("--seed", default=""); s.add_argument("--note", default="")
+        s.add_argument("--audited", action="store_true", help="the workspace holds an independent audit report (reviews/audit.json)")
+        s.add_argument("--origin", choices=["user", "seed-corpus"], default="user"); s.add_argument("--commit")
+    s = sp.add_parser("review", help="run the paper's next review round synchronously and print the decision")
+    s.add_argument("paper_id"); s.add_argument("--force", action="store_true", help="run the current round again, replacing its reviews and decision")
+    s = sp.add_parser("reviews", help="print the paper's review record"); s.add_argument("paper_id")
+    s = sp.add_parser("direction", help="record a direction a person wrote for the revision")
+    s.add_argument("paper_id"); s.add_argument("--from-file", required=True); s.add_argument("--login", required=True)
+    s = sp.add_parser("revise", help="carry out the recorded direction and store the next version")
+    s.add_argument("paper_id"); s.add_argument("workspace", nargs="?")
+    s = sp.add_parser("withdraw"); s.add_argument("paper_id"); s.add_argument("--login", required=True)
     s = sp.add_parser("scaffold", help="create a standalone study workspace exactly as the platform does")
     s.add_argument("workspace"); s.add_argument("--seed", required=True); s.add_argument("--title", required=True)
     s.add_argument("--slug", required=True); s.add_argument("--field", default=""); s.add_argument("--subfield", default="")
     s.add_argument("--login", required=True); s.add_argument("--name"); s.add_argument("--repo-url")
     s.add_argument("--origin", choices=["user", "seed-corpus"], default="user"); s.add_argument("--venue", default="ieee-icra")
     sp.add_parser("papers")
+    sp.add_parser("panel", help="the configured review panel and which seats this host can use")
     a = ap.parse_args(argv)
 
     from .config import load_settings
@@ -46,6 +68,20 @@ def main(argv=None) -> None:
         return
     if a.cmd == "code":
         print(settings.dev_code)
+        return
+    if a.cmd == "panel":
+        from .agent.reviewers import build_panel, panel_plan
+        from .review import review_settings
+        if settings.agent_backend == "mock":
+            print(f"RH_AGENT=mock: three mock reviewers and a mock chair (no model), flow `{settings.mock_review}`")
+            return
+        for row in panel_plan(settings):
+            who = row["reviewer"].label if row["reviewer"] is not None else "-"
+            print(f"{row['role']:<9} {row['spec']:<28} {'available' if row['available'] else 'NOT AVAILABLE: ' + str(row['reason'])}  {who}")
+        seats, chair = build_panel(settings)
+        need = review_settings(settings).min_reviews
+        print(f"{len(seats)} reviewer seat(s) available, {need} needed; chair: {chair.label if chair is not None else 'none'}"
+              + ("" if len(seats) >= need and chair is not None else "  -> rounds cannot be decided on this host"))
         return
     from . import billing, library
     from .db import DB, now
@@ -65,7 +101,7 @@ def main(argv=None) -> None:
         u = user_for(a.login)
         billing.Ledger(db).add(u["id"], a.credits, "grant", note="granted from the command line")
         print(f"{a.login}: balance {billing.Ledger(db).balance(u['id'])}")
-    elif a.cmd == "import-paper":
+    elif a.cmd in ("submit", "import-paper"):
         u = user_for(a.login, a.name)
         ws = Path(a.workspace).resolve()
         extra = {"note": a.note} if a.note else {}
@@ -83,7 +119,7 @@ def main(argv=None) -> None:
         except library.PublishError as e:
             print(f"NOT PUBLISHED: {e}", file=sys.stderr)
             sys.exit(1)
-        print(json.dumps({"id": p["id"], "title": p["title"]}))
+        print(json.dumps({"id": p["id"], "title": p["title"], "status": p["status"], "round": p["round"]}))
     elif a.cmd == "scaffold":
         from .agent.backends import default_python, ensure_rh_shim
         from .pipeline import commit_all, scaffold_workspace
@@ -94,8 +130,74 @@ def main(argv=None) -> None:
         commit_all(ws, "scaffold: project, brief and paper template")
         print(json.dumps({"workspace": str(ws), "rh": str(ensure_rh_shim(settings.data_dir / "bin", default_python(settings)))}))
     elif a.cmd == "papers":
-        for p in db.all("SELECT id, field, title, status FROM papers ORDER BY id"):
-            print(f"{p['id']}  {p['status']:<10} {p['field']:<24} {p['title'][:80]}")
+        for p in db.all("SELECT id, field, title, status, round, score, decision FROM papers ORDER BY id"):
+            status = p["status"] + ("*" if library.pending(p) else "")           # *: a round is running
+            score = f"{p['score']:.2f}" if p["score"] is not None else "-"
+            print(f"{p['id']}  {status:<15} r{p['round'] or 1}  {score:>5}  {p['field'] or '':<24} {p['title'][:80]}")
+    elif a.cmd in ("review", "reviews", "direction", "revise", "withdraw"):
+        from . import venue
+        from .review import ReviewError
+
+        def stop(message: str) -> None:
+            print(message, file=sys.stderr)
+            sys.exit(1)
+
+        paper = venue.get(db, a.paper_id)
+        if not paper:
+            stop(f"no such paper: {a.paper_id}")
+        try:
+            if a.cmd == "reviews":
+                print(json.dumps(venue.record(db, paper, settings.public_url), indent=2))
+            elif a.cmd == "review":
+                out = venue.run_review(db, settings, a.paper_id, force=a.force,
+                                       emit=lambda kind, message: print(f"[{kind}] {message}", file=sys.stderr))
+                print(json.dumps(out, indent=2))
+            elif a.cmd == "direction":
+                # The text comes from a file a person wrote. This command only records it: it never composes one.
+                try:
+                    text = Path(a.from_file).read_text()
+                except OSError as e:
+                    stop(f"NOT RECORDED: cannot read {a.from_file}: {e}")
+                if not text.strip():
+                    stop("NOT RECORDED: the file is empty. A direction is what a person wrote; there is no default.")
+                u = db.one("SELECT * FROM users WHERE login=?", (a.login,))
+                if not u:
+                    stop(f"NOT RECORDED: no account {a.login}")
+                p = venue.record_direction(db, settings, paper, u, text)
+                print(json.dumps({"id": p["id"], "status": p["status"], "round": p["round"], "direction_by": a.login,
+                                  "next": f"rhweb revise {p['id']} <workspace>"}))
+            elif a.cmd == "withdraw":
+                u = db.one("SELECT * FROM users WHERE login=?", (a.login,))
+                if not u:
+                    stop(f"no account {a.login}")
+                p = venue.withdraw(db, settings, paper, u)
+                print(json.dumps({"id": p["id"], "status": p["status"]}))
+            elif a.cmd == "revise":
+                from .agent.backends import AgentError, default_python, make_backend
+                project = db.project(paper["project_id"]) if paper.get("project_id") else None
+                ws = Path(a.workspace or (project or {}).get("workspace") or "").resolve() if (a.workspace or project) else None
+                if not ws or not ws.is_dir():
+                    stop("NOT REVISED: name the study's workspace (rhweb revise <paper_id> <workspace>)")
+                backend = make_backend(settings)
+                try:
+                    p, checks, _ = venue.execute_revision(
+                        db, settings, backend, paper, ws, python=default_python(settings), project=project,
+                        emit=lambda kind, message, phase=None: print(f"[{kind}] {message}", file=sys.stderr),
+                        transcript=settings.data_dir / "logs" / f"{paper['id']}.revision.jsonl")
+                except (venue.RevisionFailed, AgentError) as e:
+                    venue.revision_failed(db, settings, paper["id"])
+                    stop(f"NOT REVISED: {e}")
+                except venue.VenueError:
+                    raise
+                except BaseException:
+                    venue.revision_failed(db, settings, paper["id"])
+                    raise
+                print(json.dumps({"id": p["id"], "status": p["status"], "version": p["version"], "round": p["round"],
+                                  "next": f"rhweb review {p['id']}"}))
+        except venue.VenueError as e:
+            stop(f"REFUSED: {e}")
+        except ReviewError as e:
+            stop(f"NO DECISION: {e}")
 
 
 if __name__ == "__main__":
