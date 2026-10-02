@@ -421,8 +421,16 @@ class MockBackend:
             "Synthetic data with $n=200$ and $d=20$; column scales set the condition number to 10 or 1000. Each system runs 400 steps "
             "on three seeds. We report the excess loss after the last step and the number of steps to reach a fixed tolerance. "
             "All baselines are reimplemented in numpy.\n")
+        # the setup facts the text states are declared, so the number gate can tell them from results
+        for const, value, why in (("n_samples", "200", "rows of the synthetic design matrix"),
+                                  ("cond_hard", "1000", "condition number of the harder task"),
+                                  ("steps", "400", "gradient steps every run takes")):
+            rh(py, ws, "const", "add", const, value, "--why", why)
         (S / "results.tex").write_text(
             "Table~\\ref{tab:main} and Fig.~\\ref{fig:main} report all systems on both tasks.\n"
+            "On the harder task momentum takes \\rhval{main/momentum/cond1000/steps_to_tol/mean:1} steps on average to reach the "
+            "tolerance, gradient descent \\rhval{main/gd/cond1000/steps_to_tol/mean:1} and Adam "
+            "\\rhval{main/adam/cond1000/steps_to_tol/mean:1} (recorded values, not typed).\n"
             "\\begin{table}[t]\\centering\\caption{Steps to tolerance and final excess loss (mean $\\pm$ std over seeds).}\\label{tab:main}\n"
             "\\resizebox{\\columnwidth}{!}{\\input{generated/main.tex}}\\end{table}\n"
             "\\begin{figure}[t]\\centering\\includegraphics[width=\\columnwidth]{bars_main_steps_to_tol.pdf}\n"

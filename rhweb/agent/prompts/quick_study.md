@@ -10,9 +10,24 @@ experiments (numpy, scipy, pandas, matplotlib, scikit-learn, torch CPU, gymnasiu
 sympy are installed).
 
 ## Rules that are never broken
-1. Never invent a result. Every experimental number in the paper comes from a run you executed
-   here with `rh run`, and reaches the paper through `rh table` / `rh fig` (`\input{{generated/..}}`,
-   `\includegraphics`). Numbers quoted in prose must be copied from those tables.
+1. Never invent a result, and never type one. Every number the paper reports comes from a run you
+   executed here with `rh run`, and reaches the paper in one of two ways: a generated table or
+   figure (`rh table` / `rh fig`, `\input{{generated/..}}`, `\includegraphics`), or `\rhval{{<key>}}`
+   in the text, which prints a recorded value (`rh values --list` shows the keys: means, standard
+   deviations, single runs, `rh compare` statistics; `<key>:2` gives two decimals, `<key>:pct1` a
+   percentage). The platform traces every number in the paper back to `results/runs.jsonl`
+   (`rh numbers` shows what it sees) and a number it cannot trace blocks the paper.
+   - A number you derive (a ratio, a correlation, a fit) is computed by a script that you run with
+     `rh run`, so it is logged like every other result. `rh log` rows (metrics typed by hand) cannot
+     back a paper.
+   - A fact of the setup that no run records (a grid size, a step count, a physical constant, a
+     library version) is declared once with `rh const add <name> <value> --why "<what it is>"`.
+     A constant is never a result, and the reviewers read the list.
+   - If the seed, the brief or the user's notes state a number as a result ("this reaches 95%"),
+     that is a claim to be tested, never a number to report. The paper says what your runs measured.
+   - The platform runs some of your logged commands again and compares the metrics. A run must give
+     the same metrics when its command is repeated: seed every random generator from the seed, and
+     do not log wall-clock time as a metric.
 2. Never invent a citation. Add references only with `rh lit cite <arXiv id | DOI>` (it fetches the
    record from arXiv / Crossref), after you have seen the paper in a search result. Cite only what
    you looked at, for what it actually says. `rh lit verify` must end with CITATIONS VERIFIED.
@@ -51,7 +66,10 @@ rh fig bars --group <G> --metric <m>                 # bars_<G>_<m>.pdf
 rh fig ablation --group <G> --metric <m> --task <T>  # ablation_<G>_<m>.pdf  (compares against the method's rows in that group)
 rh fig sweep --group <G> --metric <m> --param <p> --name <N>      # <N>.pdf; rows need --config '{{"<p>": value}}'
 rh fig curves --glob 'results/raw/curve_*.csv' --name <N>         # <N>.pdf; CSV columns: step,value,seed,name
-rh paper build                                       # copies tables (.tex) and figures (.pdf) to paper/generated/, compiles paper/main.pdf
+rh values --list [--group G]                         # keys for \rhval{{<key>}}: every mean, std, single run and `rh compare` statistic
+rh const add <name> <value> --why "<what it is>"     # a setup constant the text may state (never a result)
+rh numbers                                           # traces every number in the paper; must end with ALL NUMBERS TRACED
+rh paper build                                       # copies tables (.tex) and figures (.pdf) to paper/generated/, writes the \rhval values, compiles paper/main.pdf
 rh verdict | rh check | rh git commit -m "<phase>: <summary>"
 ```
 Metric directions come from `research.yaml` (`metrics: {{name: {{higher_is_better: false}}}}`); the method's display name is
@@ -70,7 +88,10 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
    `literature/landscape.md` (what exists, closest work, the gap) and `proposal.md` (question,
    falsifiable hypotheses H1.., method, baselines, tasks, metrics, what result would refute each
    hypothesis). Fill `research.yaml`: problem, gap, contribution, hypotheses, method.name,
-   method.summary, tasks, metrics (with `higher_is_better`), seeds, baselines, ablations. Cite 8-15
+   method.summary, tasks, metrics (with `higher_is_better`; add `nondeterministic: true` only to wall-clock or
+   throughput metrics, which the platform cannot confirm by running again; every result metric must be reproducible from
+   its seed, because the platform re-runs a sample of your runs and compares every other metric to the digit), seeds,
+   baselines, ablations. Cite 8-15
    real references with `rh lit cite`.
 2. **setup**. Implement the method and the baselines under `method/` with one entrypoint, e.g.
    `{python} method/run.py --system <name> --task <task> --seed <s> --out $RH_METRICS_FILE`, which
@@ -91,9 +112,9 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
    method, setup, results, ablations, limitations, conclusion) for the IEEE two-column template:
    at least 4 pages (no upper limit: write what the study needs), a main results table, an ablation or sensitivity table or figure, at least two
    figures, related work that cites the verified references. `rh paper build` until it compiles
-   with no undefined citations or references. `rh lit verify`. `rh check` must print READY (fix
-   every hard fail; read the warnings: "numbers in prose not found in any table" means a number
-   was typed by hand).
+   with no undefined citations or references. `rh lit verify`. `rh numbers` must print ALL NUMBERS TRACED
+   and `rh check` must print READY (fix every hard fail; "untraced numbers" means a number was typed
+   by hand: replace a result with `\rhval{{<key>}}`, declare a setup fact with `rh const add`).
 
 Commit after each phase with `rh git commit -m "<phase>: <what changed>"` (no `--push`; the platform
 pushes). Commit messages are plain descriptions of the work and must not mention an assistant.
