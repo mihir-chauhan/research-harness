@@ -34,7 +34,7 @@ read the PDF, publish.
 | Credits (paywall stub) | `rhweb/billing.py`, [docs/BILLING.md](docs/BILLING.md) | hold on approval, settle on finish; payments are test mode only |
 | Library | `rhweb/library.py`, [docs/LIBRARY_API.md](docs/LIBRARY_API.md) | JSON API, JSON-LD, BibTeX, llms.txt, sitemap, feeds, source snapshots |
 | Knowledge registry | `rh/knowledge/fields/*.yaml`, `rh know` | standard benchmarks, datasets, simulators, baselines per field, each with a checked reference |
-| Citation gate | `rh/citations.py`, `rh lit verify` | every cited reference must resolve on arXiv or Crossref with a matching title |
+| Citation gate | `rh/citations.py`, `rh lit verify` | every cited reference must resolve on arXiv, Crossref, DataCite or OpenAlex with a matching title |
 | Venue templates | `rh/venues.py`, `templates/paper/` | `ieee-icra` (default), `preprint`; ICLR / ICML / NeurIPS / CoRL are slots |
 | Deployment and GitHub OAuth setup | [docs/DEPLOY.md](docs/DEPLOY.md), `scripts/serve.sh` | settings, tunnel, who may start compute |
 

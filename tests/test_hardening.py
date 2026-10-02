@@ -494,8 +494,11 @@ def test_one_reference_key_never_stands_for_two_papers(tmp_path):
     assert lit.add_bib(bib, [a]) == ["zhang2023learning"]
     assert lit.add_bib(bib, [b]) == ["zhang2023learningb"]                   # a different paper gets its own key
     assert lit.add_bib(bib, [a, b]) == []                                    # the same papers again: nothing added
+    plain = "@article{foo2020bar,\n  title={{Bar}}, author={Foo, F.}, year={2020}}"
+    assert lit.add_bib(bib, [plain]) == ["foo2020bar"] and lit.add_bib(bib, [plain]) == []      # no id: the identical entry is not repeated
+    assert lit._suffix(26) == "z" and lit._suffix(27) == "x27"
     keys = [e["key"] for e in citations.parse_bib(bib.read_text())]
-    assert keys == ["zhang2023learning", "zhang2023learningb"]
+    assert keys == ["zhang2023learning", "zhang2023learningb", "foo2020bar"]
 
 
 def test_duplicate_keys_are_compared_like_bibtex_does(tmp_path):
@@ -520,6 +523,8 @@ def test_disclosure_survives_a_hyphenated_line_break(tmp_path, monkeypatch):
         stdout = "AI-\ngenerated paper. A human supplied the seed. Not peer re-\nviewed.\n"
 
     monkeypatch.setattr(pipeline.subprocess, "run", lambda *a, **k: Out())
+    assert pipeline.has_disclosure(paper) is True
+    Out.stdout = "This is an AIgenerated paper. Not peer reviewed.\n"       # pdftotext joined the broken line and dropped the hyphen
     assert pipeline.has_disclosure(paper) is True
     Out.stdout = "A paper by somebody. Peer reviewed at a top venue.\n"
     assert pipeline.has_disclosure(paper) is False
@@ -571,3 +576,119 @@ def test_serve_script_refuses_a_port_that_is_already_served(tmp_path):
         assert not pidfile.exists() or not pidfile.read_text().strip()        # nothing of ours was started
     finally:
         other.shutdown()
+
+
+# --------------------------------------------------------------------------- round five
+def test_serve_script_opens_no_tunnel_when_the_port_is_taken(tmp_path):
+    """The default is RH_TUNNEL=1: a refused start must not leave a public tunnel pointing at someone else's server."""
+    import http.server
+    import socket
+    import threading as th
+    root = Path(pipeline.__file__).resolve().parent.parent
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    class OK(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    other = http.server.HTTPServer(("127.0.0.1", port), OK)
+    th.Thread(target=other.serve_forever, daemon=True).start()
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    stub = home / ".local" / "bin" / "cloudflared"                           # first on the script's PATH; never the real one
+    stub.write_text(f"#!/bin/sh\ntouch {tmp_path}/tunnel-was-started\necho https://stub-tunnel-abc.trycloudflare.com\nsleep 60\n")
+    stub.chmod(0o755)
+    try:
+        data = tmp_path / "data"
+        data.mkdir()
+        (data / "platform.env").write_text("RH_AGENT=mock\n")
+        r = subprocess.run(["bash", str(root / "scripts" / "serve.sh"), "start"], capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "HOME": str(home), "RH_PORT": str(port), "RH_DATA_DIR": str(data), "RH_TUNNEL": "1"})
+        assert r.returncode == 1 and "already in use" in r.stdout, r.stdout + r.stderr
+        assert not (tmp_path / "tunnel-was-started").exists(), "a tunnel was opened to a port our server does not own"
+        for name in ("tunnel.pid", "server.pid"):
+            f = data / "run" / name
+            assert not f.exists() or not f.read_text().strip()
+    finally:
+        other.shutdown()
+
+
+def test_cite_exit_code_and_existing_key_hint(tmp_path, monkeypatch, capsys):
+    from rh import cli, lit
+    ws = tmp_path / "proj"
+    subprocess.run([sys.executable, "-m", "rh.cli", "init", "demo", "--direction", "x", "--path", str(ws), "--profile", "quick"],
+                   cwd=Path(pipeline.__file__).resolve().parent.parent, check=True, capture_output=True)
+    monkeypatch.setenv("RH_PROJECT", str(ws))
+    entry = "@article{kingma2014adam,\n  title={{Adam}}, author={Kingma, D.}, year={2014}, eprint={1412.6980}}"
+    monkeypatch.setattr(lit, "bibtex_for", lambda ident: entry if ident == "1412.6980" else lit.__dict__["_orig_bibtex_for"](ident))
+    monkeypatch.setitem(lit.__dict__, "_orig_bibtex_for", lambda ident: (_ for _ in ()).throw(ValueError("cannot be cited")) if ident.startswith("lib") else None)
+    cli.main(["lit", "cite", "1412.6980"])                                   # everything added: returns normally
+    assert "kingma2014adam" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as e:
+        cli.main(["lit", "cite", "lib-2610-00001", "1412.6980"])             # one refused: non-zero, and the hint for the one already there
+    out = capsys.readouterr()
+    assert e.value.code == 1 and "cannot be cited" in out.err and "1412.6980 is \\cite{kingma2014adam}" in out.out
+    with pytest.raises(SystemExit) as e:
+        cli.main(["lit", "cite", "9999.99999"])                              # not found
+    assert e.value.code == 1
+
+
+def test_audited_needs_the_report_in_the_published_commit(tmp_path, monkeypatch, capsys):
+    from rhweb import cli as webcli
+    monkeypatch.setenv("RH_DATA_DIR", str(tmp_path / "data"))
+    ws = tmp_path / "ws"
+    (ws / "reviews").mkdir(parents=True)
+    git(ws, "init", "-q", "-b", "main"); git(ws, "config", "user.name", "T"); git(ws, "config", "user.email", "t@example.org")
+    (ws / "a.txt").write_text("a"); git(ws, "add", "a.txt"); git(ws, "commit", "-q", "-m", "one")
+    (ws / "reviews" / "audit.json").write_text("{}")
+    git(ws, "add", "reviews/audit.json")                                     # staged, not committed: the snapshot would lack it
+    with pytest.raises(SystemExit) as e:
+        webcli.main(["import-paper", str(ws), "--login", "tester", "--origin", "seed-corpus", "--audited"])
+    assert e.value.code == 1 and "committed" in capsys.readouterr().err
+
+
+def test_a_failed_build_puts_the_previous_pdf_back(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    (ws / "paper").mkdir(parents=True)
+    pdf = ws / "paper" / "main.pdf"
+    pdf.write_bytes(b"%PDF previous good build")
+
+    def failing_build(workspace, timeout):
+        pdf.write_bytes(b"%PDF partial")                                     # the engine died half way
+        return 1, "! Undefined control sequence.\nerror: halted"
+
+    monkeypatch.setattr(pipeline, "_run_build", failing_build)
+    ok, note = pipeline.build_paper(ws)
+    assert ok is False and "Undefined control sequence" in note
+    assert pdf.read_bytes() == b"%PDF previous good build" and [p.name for p in (ws / "paper").iterdir()] == ["main.pdf"]
+
+    def good_build(workspace, timeout):
+        pdf.write_bytes(b"%PDF new build")
+        return 0, "BUILD OK"
+
+    monkeypatch.setattr(pipeline, "_run_build", good_build)
+    assert pipeline.build_paper(ws) == (True, "") and pdf.read_bytes() == b"%PDF new build"
+    assert [p.name for p in (ws / "paper").iterdir()] == ["main.pdf"]
+
+
+def test_build_timeout_stops_the_engine_too(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    marker = tmp_path / "late.pdf"
+    fake = tmp_path / "fakepy"
+    fake.write_text(f"#!/bin/sh\n(sleep 4; touch {marker}) &\nwait\n")       # stands in for `python -m rh.cli paper build` and its engine
+    fake.chmod(0o755)
+    monkeypatch.setattr(pipeline.sys, "executable", str(fake))
+    rc, out = pipeline._run_build(ws, timeout=1)
+    assert rc == 124 and "exceeded" in out
+    time.sleep(4.5)
+    assert not marker.exists(), "the engine kept running after the build timed out"
+
+
+def test_tilde_like_symbols_survive_as_text():
+    assert "∼10" in library.detex("about $\\sim$10 runs") .replace("∼ 10", "∼10")

@@ -338,8 +338,11 @@ def cmd_lit(a):
             except Exception as e:
                 failed += 1
                 print(f"failed {ident}: {e}", file=sys.stderr)
-        added = lit.add_bib(pp.paper / "refs.bib", entries) if entries else []
+        present: dict = {}
+        added = lit.add_bib(pp.paper / "refs.bib", entries, present) if entries else []
         print(f"added keys: {added}" if added else "nothing added (already present or failed)")
+        for ident, key in present.items():          # so nobody has to guess a key: generated keys can carry a suffix
+            print(f"already in the bibliography: {ident} is \\cite{{{key}}}")
         if failed:
             sys.exit(1)
     elif a.lit_cmd == "verify":

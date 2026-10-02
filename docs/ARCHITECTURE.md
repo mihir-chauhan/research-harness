@@ -55,7 +55,7 @@ listed is refused with HTTP 409 or ignored; nothing changes.
 | 23 | published | publish | - | published | same paper id returned (idempotent; a lock prevents double publication) |
 
 Platform checks (rows 14, 15, 21, 22): `paper/main.pdf` exists; at least two systems have runs in
-the `main` group; every cited reference is verified against arXiv or Crossref; `rh check` prints
+the `main` group; every cited reference is verified against arXiv, Crossref, DataCite or OpenAlex; `rh check` prints
 READY (three or more seeds for the method and each baseline, no placeholder text, every `\input`
 and `\cite` resolves).
 

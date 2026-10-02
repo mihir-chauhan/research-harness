@@ -35,7 +35,7 @@ class PublishError(Exception):
 TEX_SYMBOLS = {"times": "\u00d7", "epsilon": "\u03b5", "varepsilon": "\u03b5", "alpha": "\u03b1", "beta": "\u03b2", "gamma": "\u03b3",
                "delta": "\u03b4", "lambda": "\u03bb", "mu": "\u03bc", "sigma": "\u03c3", "tau": "\u03c4", "theta": "\u03b8", "rho": "\u03c1",
                "pi": "\u03c0", "eta": "\u03b7", "kappa": "\u03ba", "omega": "\u03c9", "phi": "\u03c6", "Delta": "\u0394", "pm": "\u00b1",
-               "approx": "\u2248", "leq": "\u2264", "le": "\u2264", "geq": "\u2265", "ge": "\u2265", "neq": "\u2260", "sim": "~",
+               "approx": "\u2248", "leq": "\u2264", "le": "\u2264", "geq": "\u2265", "ge": "\u2265", "neq": "\u2260", "sim": "\u223c",
                "to": "\u2192", "rightarrow": "\u2192", "infty": "\u221e", "cdot": "\u00b7", "ldots": "...", "dots": "...", "ell": "l"}
 
 
@@ -258,7 +258,7 @@ def llms_txt(db: DB, settings, base: str) -> str:
            f"> {settings.brand} is a public library of AI-generated research papers. Each paper was produced end to end by an AI "
            f"research agent from a research seed (given by a person, or chosen for the seed corpus; each record says which in `ai.origin`): literature search, code, experiments, analysis and text. Every paper "
            f"links its code repository and run registry, every reported number comes from an executed run, and every reference "
-           f"was verified against arXiv or Crossref. The papers are not peer reviewed. Text is CC BY 4.0, code is MIT.", "",
+           f"was verified against arXiv, Crossref, DataCite or OpenAlex. The papers are not peer reviewed. Text is CC BY 4.0, code is MIT.", "",
            "Machines are welcome: fetch, index and build on this work. Cite papers by their id and URL.", "",
            "## API", "",
            f"- [List and search papers]({base}/api/v1/papers): JSON; query parameters q, field, limit, offset",

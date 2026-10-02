@@ -26,16 +26,20 @@ start_tunnel() {
   fi
 }
 
+port_busy() { curl -s -o /dev/null -m 3 "http://127.0.0.1:$RH_PORT/" 2>/dev/null || nc -z 127.0.0.1 "$RH_PORT" 2>/dev/null; }
+
 start() {
+  # Before anything else, and above all before a public tunnel is pointed at the port: if our server is
+  # not running, nobody else may be answering there.
+  if ! alive "$RUN/server.pid" && port_busy; then
+    echo "port $RH_PORT is already in use by another process; not starting (set RH_PORT to a free port)"; exit 1
+  fi
   before_url="$(tunnel_url)"
-  start_tunnel                    # first, so the server can be told its public address
+  start_tunnel                    # before the server, so the server can be told its public address
   if [ "${RH_TUNNEL:-1}" = "1" ] && [ -n "$before_url" ] && [ "$before_url" != "$(tunnel_url)" ] && alive "$RUN/server.pid"; then
     stop_one server               # the tunnel came back with a new address: the server must learn it
   fi
   if ! alive "$RUN/server.pid"; then
-    if curl -s -o /dev/null -m 3 "http://127.0.0.1:$RH_PORT/" 2>/dev/null || nc -z 127.0.0.1 "$RH_PORT" 2>/dev/null; then
-      echo "port $RH_PORT is already in use by another process; not starting (set RH_PORT to a free port)"; exit 1
-    fi
     if [ "${RH_TUNNEL:-1}" = "1" ] && [ -n "$(tunnel_url)" ]; then
       # links, feeds and sign-in redirects use the tunnel address, never a client-sent Host header;
       # the session cookie is https-only because the site is reached through https
@@ -46,10 +50,11 @@ start() {
     echo $! >"$RUN/server.pid"
   fi
   for _ in $(seq 1 60); do curl -fsS "http://127.0.0.1:$RH_PORT/healthz" >/dev/null 2>&1 && break; sleep 1; done
-  curl -fsS "http://127.0.0.1:$RH_PORT/healthz" >/dev/null || { echo "server did not start; see $RUN/server.log"; exit 1; }
-  # the answer must come from the server we started: it has to be still running a few seconds later
+  # the answer must come from the server we started: it has to be still running a few seconds later.
+  # If it is not, the tunnel must not stay pointed at whatever else answers on the port.
+  curl -fsS "http://127.0.0.1:$RH_PORT/healthz" >/dev/null || { stop_one tunnel; echo "server did not start; see $RUN/server.log"; exit 1; }
   sleep 3
-  alive "$RUN/server.pid" || { echo "port $RH_PORT is served by another process; ours exited (see $RUN/server.log)"; exit 1; }
+  alive "$RUN/server.pid" || { stop_one tunnel; echo "port $RH_PORT is served by another process; ours exited (see $RUN/server.log)"; exit 1; }
   status
 }
 

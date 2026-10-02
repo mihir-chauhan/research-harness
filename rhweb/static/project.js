@@ -110,7 +110,7 @@
     sec.append(h('h2', {style: 'margin-top:1.4rem'}, 'Checks'), h('ul', {class: 'checks'},
       h('li', {class: c.pdf ? '' : 'bad'}, c.pdf ? `Paper built${c.pages ? ` (${c.pages} pages)` : ''}` : 'Paper did not build'),
       h('li', {class: (c.systems || []).length >= 2 ? '' : 'bad'}, `${c.runs_ok || 0} runs logged across ${(c.systems || []).length} systems, ${c.seeds || 0} seeds each or more`),
-      h('li', {class: cit.ok ? '' : 'bad'}, `${cit.cited_verified || 0} of ${cit.cited || 0} cited references verified against arXiv or Crossref`),
+      h('li', {class: cit.ok ? '' : 'bad'}, `${cit.cited_verified || 0} of ${cit.cited || 0} cited references verified against arXiv, Crossref, DataCite or OpenAlex`),
       h('li', {class: c.ready ? '' : 'bad'}, c.ready ? 'Readiness check passed' : 'Readiness check failed'),
       (c.unsupported_numbers || []).length ? h('li', {class: 'bad'}, 'Numbers in the text not found in any table or run: ' + c.unsupported_numbers.join('; ')) : null));
     if (!c.passed && (c.reasons || []).length) sec.append(h('p', {class: 'alert'}, 'Why it did not pass: ' + c.reasons.join('; ')));

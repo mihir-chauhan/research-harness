@@ -41,7 +41,7 @@
     {% if p.limitations %}<h2>Limitations stated in the paper</h2><p>{{ p.limitations }}</p>{% endif %}
 
     {% if p.citations %}
-    <h2>References ({{ p.citations | length }}, each checked against arXiv or Crossref)</h2>
+    <h2>References ({{ p.citations | length }}, each checked against arXiv, Crossref, DataCite or OpenAlex)</h2>
     <ol class="refs">{% for r in p.citations %}<li>{{ (r.authors or [])[:3] | join(', ') }}{% if (r.authors or []) | length > 3 %} et al.{% endif %} {% if r.url %}<a href="{{ r.url }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}{% if r.year %} ({{ r.year }}){% endif %}</li>{% endfor %}</ol>
     {% endif %}
   </div>

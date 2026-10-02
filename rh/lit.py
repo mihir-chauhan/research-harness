@@ -276,11 +276,22 @@ def bibtex_for(ident: str) -> str | None:
     return bib.strip() if bib else None
 
 
-def add_bib(bib_path: Path, entries: list[str]) -> list[str]:
+def _suffix(n: int) -> str:
+    """2 -> b, 3 -> c, ..., 26 -> z, 27 -> x27 (always letters and digits, valid in a BibTeX key)."""
+    return chr(96 + n) if n <= 26 else f"x{n}"
+
+
+def add_bib(bib_path: Path, entries: list[str], present: dict | None = None) -> list[str]:
+    """Append entries to refs.bib and return the keys added. A paper that is already there (same arXiv id
+    or DOI) is not added again; `present`, if given, receives {id: existing key} for those, so the caller
+    can tell the author which key to cite."""
     bib_path.parent.mkdir(parents=True, exist_ok=True)
     existing = bib_path.read_text() if bib_path.exists() else ""
     have = {k.lower() for k in re.findall(r"@\w+\{([^,]+),", existing)}
-    ids = set(re.findall(r"(?:eprint|doi)\s*=\s*\{([^}]+)\}", existing, flags=re.IGNORECASE))
+    ids: dict[str, str] = {}                        # arXiv id or DOI -> the key that already cites it
+    for blk in re.finditer(r"@\w+\{([^,]+),(.*?)(?=\n@|\Z)", existing, flags=re.DOTALL):
+        for i in re.findall(r"(?:eprint|doi)\s*=\s*\{([^}]+)\}", blk.group(2), flags=re.IGNORECASE):
+            ids[i] = blk.group(1)
     added = []
     with bib_path.open("a") as f:
         for e in entries:
@@ -289,19 +300,23 @@ def add_bib(bib_path: Path, entries: list[str]) -> list[str]:
                 continue
             key = m.group(1)
             ident = re.search(r"(?:eprint|doi)\s*=\s*\{([^}]+)\}", e, flags=re.IGNORECASE)
-            if ident and ident.group(1) in ids:
-                continue                            # this very paper is already in the bibliography
+            if ident and ident.group(1) in ids:     # this very paper is already in the bibliography
+                if present is not None:
+                    present[ident.group(1)] = ids[ident.group(1)]
+                continue
+            if " ".join(e.split()) in " ".join(existing.split()):
+                continue                            # the identical entry (one without an id) is already there
             if key.lower() in have:                 # same generated key, different paper: never let one key stand for two
                 n = 2
-                while f"{key}{chr(96 + n)}".lower() in have:
+                while f"{key}{_suffix(n)}".lower() in have:
                     n += 1
-                new = f"{key}{chr(96 + n)}"         # zhang2023learning -> zhang2023learningb
+                new = f"{key}{_suffix(n)}"          # zhang2023learning -> zhang2023learningb
                 e = e.replace("{" + key + ",", "{" + new + ",", 1)
                 key = new
             f.write(("\n" if existing or added else "") + e + "\n")
             have.add(key.lower())
             if ident:
-                ids.add(ident.group(1))
+                ids[ident.group(1)] = key
             added.append(key)
     return added
 
