@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -23,7 +24,7 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing
-from .agent.backends import AgentError, Cancelled, RunContext, default_python, harness_env, rh
+from .agent.backends import AgentError, Cancelled, RunContext, default_python, harness_env, rh, signal_guard
 from .db import DB
 from .github import GitHub, GitHubError, git
 
@@ -191,12 +192,43 @@ def results_summary(ws: Path) -> list[dict]:
              "std": round(float(r.std), 6) if r.std == r.std else None, "n": int(r.n)} for r in agg.itertuples()]
 
 
+def build_paper(ws: Path, timeout: int = 900) -> tuple[bool, str]:
+    """Compile paper/main.pdf from the workspace sources (`rh paper build`: sync tables and figures, run
+    the LaTeX engine). Runs behind the signal guard where there is one: the sources are agent-written."""
+    pdf = ws / "paper" / "main.pdf"
+    before = pdf.stat().st_mtime_ns if pdf.exists() else None
+    try:
+        r = subprocess.run(signal_guard() + [sys.executable, "-m", "rh.cli", "paper", "build"], cwd=ws,
+                           env=harness_env({"RH_PROJECT": str(ws)}), capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, f"build did not run: {str(e)[:120]}"
+    fresh = pdf.exists() and pdf.stat().st_mtime_ns != before
+    if r.returncode != 0 or not fresh:
+        tail = [l.strip() for l in (r.stdout + r.stderr).splitlines() if l.strip()]
+        return False, ("the sources do not compile: " + " | ".join(tail[-3:]))[:300] if tail else "the sources do not compile"
+    return True, ""
+
+
+def transcript_in_history(ws: Path) -> bool:
+    """True when any commit of the study repository still contains the raw agent transcript (written
+    there by an older version). Such a repository must not be made public."""
+    r = git(["rev-list", "-1", "--all", "--", TRANSCRIPT], ws, check=False)
+    return bool(r.stdout.strip())
+
+
 def verify_workspace(ws: Path, resolver=None) -> dict:
     """The platform's own final check, independent of what the agent says: the PDF exists, the run
     registry has real rows, every cited reference resolves, and `rh check` is READY."""
     pp = ProjectPaths(ws)
     pdf = pp.paper / "main.pdf"
-    out: dict = {"pdf": pdf.exists() and pdf.stat().st_size > 5000, "pages": pdf_pages(pdf) if pdf.exists() else None}
+    # The PDF that is checked and published is one the platform compiled, now, from the sources it is
+    # about to verify. A PDF the agent left behind may predate a removed citation or a regenerated table.
+    built, build_note = build_paper(ws)
+    out: dict = {"pdf": built and pdf.exists() and pdf.stat().st_size > 5000, "pages": pdf_pages(pdf) if pdf.exists() else None,
+                 "pdf_built_by_platform": built}
+    author = pp.paper / "sections" / "author.tex"
+    disclosure = author.read_text(errors="ignore") if author.exists() else ""
+    out["disclosure"] = "AI-generated" in disclosure and "Not peer reviewed" in disclosure
     df = registry.read(pp.runs, ok_only=False)
     ok = df[df.status == "ok"] if not df.empty else df
     main = ok[ok.group == "main"] if not ok.empty else ok
@@ -216,10 +248,13 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
     fails, warns = rh_checks.run(pp, min_seeds=3)
     out["rh_check"] = {"ready": not fails, "fails": fails[:30], "warns": warns[:30]}
     out["unsupported_numbers"] = rh_checks.prose_numbers(pp, df)
-    out["passed"] = bool(out["pdf"] and out["rh_check"]["ready"] and out["citations"].get("ok") and len(out["systems"]) >= 2)
+    out["passed"] = bool(out["pdf"] and out["disclosure"] and out["rh_check"]["ready"] and out["citations"].get("ok")
+                         and len(out["systems"]) >= 2)
     reasons = []
     if not out["pdf"]:
-        reasons.append("paper/main.pdf was not built")
+        reasons.append("paper/main.pdf was not built" + (f" ({build_note})" if build_note else ""))
+    if not out["disclosure"]:
+        reasons.append("the AI-generated / not peer reviewed disclosure is missing from paper/sections/author.tex")
     if len(out["systems"]) < 2:
         reasons.append("fewer than two systems have runs in the main group")
     if not out["citations"].get("ok"):
@@ -240,6 +275,8 @@ class Runner:
         self.threads: list[threading.Thread] = []
         self.lock = threading.Lock()
         self.stopping = False               # set by shutdown(): cancelled runs go back to "queued" and resume on restart
+        self.user_cancelled: set[str] = set()   # a person pressed Stop: that run is cancelled even if the server stops too
+        self.notes: dict[str, str] = {}         # project id -> how its previous attempt ended
 
     # ------------------------------------------------------------ helpers
     def _spawn(self, fn, pid: str) -> None:
@@ -317,6 +354,8 @@ class Runner:
             if p["status"] in ("queued", "running"):
                 return
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
+            self.notes[pid] = p["error"] or ""      # a rerun is told why the last attempt ended
+            self.user_cancelled.discard(pid)
             self.db.update_project(pid, status="queued", phase="repo", error=None)
             self.cancels[pid] = threading.Event()
         self.db.event(pid, "phase", "Queued", "repo")
@@ -336,6 +375,7 @@ class Runner:
             time.sleep(0.2)
 
     def cancel(self, pid: str) -> None:
+        self.user_cancelled.add(pid)
         ev = self.cancels.get(pid)
         if ev:
             ev.set()
@@ -383,7 +423,7 @@ class Runner:
             ws = Path(p["workspace"]) if p["workspace"] else self.s.workspaces_dir / user["login"] / f"{p['slug']}-{pid[:6]}"
             gh: GitHub | None = None
             clone_url = None
-            interrupted = False
+            interrupted = completed = False
             try:
                 # --- repository
                 gh = self.github_for(user)
@@ -409,9 +449,10 @@ class Runner:
 
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
                                  emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume,
-                                 transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
+                                 transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": f"http://127.0.0.1:{self.s_port()}"})
                 result = self.backend.run(ctx)
+                completed = True                # the agent delivered a study; from here on the agent fee is owed
 
                 # --- the platform's own verification
                 self.db.update_project(pid, phase="paper")
@@ -430,7 +471,7 @@ class Runner:
                                            error="The study finished but did not pass the final checks: " + "; ".join(checks["reasons"][:4]))
                     self.db.event(pid, "error", "Final checks failed: " + "; ".join(checks["reasons"][:6]), "paper")
             except Cancelled:
-                if self.stopping:
+                if self.stopping and pid not in self.user_cancelled:
                     interrupted = True
                     self.db.update_project(pid, status="queued")
                     self.db.event(pid, "log", "Server stopping; the run continues when it is back")
@@ -442,10 +483,11 @@ class Runner:
                 self.db.event(pid, "error", str(e)[:1000])
             finally:
                 if not interrupted:         # an interrupted run keeps its hold and is charged when it finishes
-                    used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started)
+                    used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed)
                     charged = self.ledger.settle(p["user_id"], pid, used)
                     self.db.update_project(pid, charged_credits=(p["charged_credits"] or 0) + charged)
                 self.cancels.pop(pid, None)
+                self.user_cancelled.discard(pid)
 
     def s_port(self) -> int:
         import os

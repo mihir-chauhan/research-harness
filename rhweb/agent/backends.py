@@ -49,6 +49,7 @@ class RunContext:
     env: dict = field(default_factory=dict)
     resume: bool = False
     transcript: Path | None = None      # raw agent transcript; kept outside the workspace (it is never published)
+    note: str = ""                      # why the previous attempt ended (failed checks, time limit), for a rerun
 
 
 def slugify(s: str, n: int = 48) -> str:
@@ -474,6 +475,9 @@ class ClaudeBackend:
         if ctx.resume:
             prompt += ("\n\nThis run was interrupted earlier. Read `rh status`, `git log --oneline | head -20` and the files already "
                        "here, then continue from the first unfinished phase. Do not redo finished work.")
+            if ctx.note:
+                prompt += ("\n\nThe previous attempt ended with this result from the platform, which you must resolve before "
+                           f"finishing:\n{ctx.note[:1500]}")
         cmd = self.run_command(prompt)
         shim_dir = ctx.workspace.parent.parent.parent / "bin"
         ensure_rh_shim(shim_dir, ctx.python)
@@ -504,7 +508,11 @@ class ClaudeBackend:
                     _phase_events(ctx, seen_phase)
         finally:
             proc.wait()
-            pidfile.unlink(missing_ok=True)
+            try:                                # only this run's own record: a newer server may have written its agent's
+                if pidfile.read_text().split()[0] == str(proc.pid):
+                    pidfile.unlink()
+            except (OSError, IndexError):
+                pass
         if ctx.cancel.is_set():
             raise Cancelled("cancelled")
         if time.time() - started > ctx.timeout_s:
@@ -594,8 +602,13 @@ def _started_at(pid: int) -> str:
 def stop_tree(pid: int, grace: float = 5.0) -> None:
     """Stop an agent this platform started, and everything below it: SIGTERM to its process group and
     to each descendant by pid (some tools put children in their own group), then SIGKILL to what is left."""
-    tree = _descendants(pid)
+    tree: list[int] = []
     for sig in (15, 9):
+        # read the tree again before each pass: children started meanwhile are included, and pids seen
+        # earlier stay on the list even after their parent died and they were re-parented
+        tree = list(dict.fromkeys(tree + _descendants(pid)))
+        for known in list(tree):
+            tree = list(dict.fromkeys(tree + _descendants(known)))
         try:
             os.killpg(pid, sig)
         except (ProcessLookupError, PermissionError):
@@ -631,7 +644,10 @@ def reap_previous(pidfile: Path) -> bool:
     try:
         pid_s, _, started = pidfile.read_text().strip().partition(" ")
         pid = int(pid_s)
-    except (OSError, ValueError):
+    except OSError:
+        return False
+    except ValueError:                      # not a record this platform wrote
+        pidfile.unlink(missing_ok=True)
         return False
     hit = bool(started) and _started_at(pid) == started
     if hit:

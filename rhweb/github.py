@@ -75,7 +75,9 @@ def git_env(token: str | None) -> dict:
 def git(args: list[str], cwd: Path, token: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
     # The repository is writable by the study agent: its hooks must never run in the platform's own
     # (unsandboxed, token-carrying) git calls.
-    r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, env=git_env(token), capture_output=True, text=True, timeout=300)
+    # (Other config keys that name programs, such as filters, are part of the file confinement tracked in issue #2.)
+    r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=cwd, env=git_env(token),
+                       capture_output=True, text=True, timeout=300)
     if check and r.returncode != 0:
         raise GitHubError(f"git {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()[-400:]}")
     return r

@@ -3,7 +3,8 @@
 Users pay for the compute a study uses. Reading the library, the registry and the API is free.
 
 - **Unit.** 1 credit = 1 US cent.
-- **Price of a run** = agent fee + compute.
+- **Price of a run** = agent fee + compute. A run that is stopped, or breaks down before the agent delivers a study,
+  is charged its compute only.
   - Agent fee: the model usage that plans, codes, analyses and writes. Flat per study size:
     quick 150 credits, full 2500 credits (`AGENT_FEE`).
   - Compute: machine time x the hourly rate of the hardware the run occupies (`COMPUTE_RATES`):

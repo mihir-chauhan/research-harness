@@ -25,7 +25,7 @@ from . import billing, github, library
 from .agent.backends import make_backend
 from .config import Settings, load_settings
 from .db import DB, now
-from .pipeline import STATIONS, Runner
+from .pipeline import STATIONS, Runner, transcript_in_history
 
 HERE = Path(__file__).resolve().parent
 STATION_LABELS = {"clarify": "Clarify", "brief": "Brief", "repo": "Repository", "literature": "Literature",
@@ -60,6 +60,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     ledger = billing.Ledger(db)
     checkout = billing.TestCheckout(ledger)
     publish_lock = threading.Lock()
+    pending_seeds: dict[str, tuple[str, float]] = {}     # ticket -> (seed typed before sign-in, when)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -157,7 +158,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         request.session["uid"] = user["id"]
         request.session["auth"] = user["auth"]
         user = {**user, "session_auth": user["auth"]}
-        seed = request.session.pop("pending_seed", None)
+        seed = (pending_seeds.pop(request.session.pop("pending_seed", None) or "", None) or (None,))[0]
         if seed and can_run(user):
             return f"/p/{runner.create_project(user, seed)}"
         return request.session.pop("next", None) or "/"
@@ -206,7 +207,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if current_user(request):
             return RedirectResponse("/", status_code=303)
         return page(request, "login.html", github_enabled=s.github_enabled, web_flow=s.github_web_flow, dev_login=s.dev_login,
-                    error=error, pending_seed=request.session.get("pending_seed"))
+                    error=error, pending_seed=request.session.get("pending_seed") in pending_seeds)
 
     @app.get("/logout")
     def logout(request: Request):
@@ -303,7 +304,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         seed = seed[:MAX_SEED]
         u = current_user(request)
         if not u:
-            request.session["pending_seed"] = seed
+            token = secrets.token_urlsafe(12)       # the seed waits on the server; the cookie only carries its ticket
+            now_t = time.time()
+            for k in [k for k, (_, t) in pending_seeds.items() if now_t - t > 3600] + list(pending_seeds)[:max(0, len(pending_seeds) - 500)]:
+                pending_seeds.pop(k, None)
+            pending_seeds[token] = (seed, now_t)
+            request.session["pending_seed"] = token
             return RedirectResponse("/login", status_code=303)
         if not can_run(u):
             return RedirectResponse("/?error=access", status_code=303)
@@ -425,8 +431,19 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 except library.PublishError as e:
                     raise HTTPException(422, str(e))
                 db.update_project(pid, paper_id=paper["id"])
-            made_public = False
-            if body.get("make_repo_public") and p["repo_full_name"]:
+            if p["repo_full_name"]:             # the published commit must exist in the study repository
+                try:
+                    gh0 = gh_for(u)
+                    if gh0:
+                        gh0.push(Path(p["workspace"]), f"https://github.com/{p['repo_full_name']}.git")
+                except github.GitHubError as e:
+                    db.event(pid, "log", f"push after publishing failed: {str(e)[:200]}", "publish")
+            made_public, repo_note = False, ""
+            if body.get("make_repo_public") and p["repo_full_name"] and transcript_in_history(Path(p["workspace"])):
+                repo_note = ("The repository was left private: its history contains the raw agent transcript written by an older "
+                             "version of the platform. Remove it from the history before making the repository public.")
+                db.event(pid, "log", repo_note, "publish")
+            elif body.get("make_repo_public") and p["repo_full_name"]:
                 gh = gh_for(u)
                 try:
                     if gh:
@@ -436,7 +453,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                     db.event(pid, "log", f"could not make the repository public: {str(e)[:200]}", "publish")
             db.update_project(pid, repo_private=0 if made_public else 1)
             db.event(pid, "phase", f"Published as {paper['id']}", "publish")
-            return {"ok": True, "paper_id": paper["id"], "repo_public": made_public, "listed": library.is_listed(paper, s)}
+            return {"ok": True, "paper_id": paper["id"], "repo_public": made_public, "repo_note": repo_note,
+                    "listed": library.is_listed(paper, s)}
 
         return await run_in_threadpool(publish)
 

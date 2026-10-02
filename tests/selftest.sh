@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$PWD/.venv/bin:$HOME/.local/bin:$PATH"
+# this checkout's own code, whatever the environment's installed `rh` points at
+rh() { python -m rh.cli "$@"; }
 export RH_PROJECT=selftest
 rm -rf projects/selftest
 rh init selftest --direction "self-test of the harness plumbing" >/dev/null

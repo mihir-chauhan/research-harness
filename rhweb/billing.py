@@ -43,9 +43,11 @@ def estimate(profile: str = "quick", hardware: str = "cpu", minutes: float = 30)
             "total": fee + compute, "usd": round((fee + compute) * CENTS_PER_CREDIT / 100, 2)}
 
 
-def actual(profile: str, hardware: str, seconds: float) -> int:
+def actual(profile: str, hardware: str, seconds: float, completed: bool = True) -> int:
+    """What a run costs. The agent fee is owed only for a run that reached its final checks; a run
+    that was stopped or broke down on the way pays for the compute it used."""
     rate = COMPUTE_RATES.get(hardware, COMPUTE_RATES["cpu"])["credits_per_hour"]
-    return AGENT_FEE.get(profile, AGENT_FEE["quick"]) + max(1, round(rate * seconds / 3600))
+    return (AGENT_FEE.get(profile, AGENT_FEE["quick"]) if completed else 0) + max(1, round(rate * seconds / 3600))
 
 
 class InsufficientCredits(Exception):

@@ -117,13 +117,18 @@ def test_transcript_from_an_older_workspace_is_untracked_and_never_archived(tmp_
     (ws / "results" / "logs").mkdir(parents=True)
     (ws / "paper").mkdir()
     (ws / "paper" / "main.tex").write_text("x")
+    (ws / "method").mkdir()
+    (ws / "method" / "run.py").write_text("print('hi')\n")
     (ws / pipeline.TRANSCRIPT).write_text('{"secret": "/Users/someone/.ssh"}\n')
     git(ws, "init", "-q", "-b", "main"); git(ws, "config", "user.name", "T"); git(ws, "config", "user.email", "t@example.org")
     git(ws, "add", "-A"); git(ws, "commit", "-q", "-m", "old layout")
     assert pipeline.TRANSCRIPT in git(ws, "ls-files")
     out = tmp_path / "before.tar.gz"
     library._source_tarball(ws, out)                                        # even while still tracked it is not packed
-    assert tarfile.open(out).getnames() and not any("agent.jsonl" in n for n in tarfile.open(out).getnames())
+    names = tarfile.open(out).getnames()
+    assert "method/run.py" in names and "paper/main.tex" in names           # the git archive itself, not the paper-only fallback
+    assert not any("agent.jsonl" in n for n in names)
+    assert pipeline.transcript_in_history(ws) is True
     assert pipeline.commit_all(ws, "checks: final verification report")
     assert pipeline.TRANSCRIPT not in git(ws, "ls-files") and pipeline.TRANSCRIPT in (ws / ".gitignore").read_text()
     assert (ws / pipeline.TRANSCRIPT).exists()                              # untracked, not deleted
@@ -248,6 +253,8 @@ def test_a_second_start_is_a_no_op_and_cancel_still_reaches_the_run(client):
     assert wait_for(client, pid, {"cancelled"}, timeout=30)["status"] == "cancelled"
     runner.wait_idle(30)
     assert len(b.ran) == 1
+    charged = client.get(f"/api/projects/{pid}").json()["charged_credits"]
+    assert 0 < charged < 10 and ledger.balance(uid) == before - charged     # a stopped run pays for its compute, not the agent fee
 
 
 def test_server_shutdown_stops_the_run_and_restart_resumes_it(client):
@@ -274,3 +281,125 @@ def test_json_for_script_elements_cannot_close_or_open_markup():
     out = library.script_json({"abstract": "</script><!--<script>alert(1)</script> & more"})
     assert "<" not in out and ">" not in out and "&" not in out
     assert json.loads(out)["abstract"].startswith("</script><!--")
+
+
+# --------------------------------------------------------------------------- round two of the review
+@needs_tex
+def test_publish_uses_the_platforms_own_build_and_keeps_a_tainted_repo_private(client, settings, fake_github):
+    sign_in(client)
+    pid = start_to_approval(client)
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
+    ws = next((settings.workspaces_dir / "tester").iterdir())
+    paper = ws / "paper"
+
+    # sources that do not compile are not publishable, whatever PDF is lying there
+    results_tex = paper / "sections" / "results.tex"
+    good = results_tex.read_text()
+    results_tex.write_text(good + "\n\\thiscommanddoesnotexist{}\n")
+    r = client.post(f"/api/projects/{pid}/publish", json={})
+    assert r.status_code == 422 and "was not built" in r.text
+    results_tex.write_text(good)
+
+    # the disclosure cannot be removed
+    author = paper / "sections" / "author.tex"
+    disclosure = author.read_text()
+    author.write_text("\\author{Somebody}\n")
+    r = client.post(f"/api/projects/{pid}/publish", json={})
+    assert r.status_code == 422 and "disclosure" in r.text
+    author.write_text(disclosure)
+
+    # a repository whose history holds the raw transcript (older platform versions) stays private
+    (ws / "results" / "logs").mkdir(parents=True, exist_ok=True)
+    (ws / pipeline.TRANSCRIPT).write_text('{"tool_result": "/Users/someone"}\n')
+    subprocess.run(["git", "add", "-f", pipeline.TRANSCRIPT], cwd=ws, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "old platform: transcript"], cwd=ws, check=True)
+
+    # a stale PDF left in place is replaced by the platform's build before anything is published
+    stale = b"%PDF-1.4 stale " + b"x" * 6000
+    (paper / "main.pdf").write_bytes(stale)
+    r = client.post(f"/api/projects/{pid}/publish", json={"make_repo_public": True})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["repo_public"] is False and "left private" in body["repo_note"]
+    assert all(private is True for private in fake_github.visibility.values())
+    pdf = client.get(f"/papers/{body['paper_id']}/pdf").content
+    assert pdf[:4] == b"%PDF" and pdf != stale and len(pdf) > 20000
+    rec = client.get(f"/papers/{body['paper_id']}.json").json()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ws, capture_output=True, text=True).stdout.strip()
+    assert rec["repository"]["commit"] == head                                  # the published commit is the verified tree
+    assert subprocess.run(["git", "status", "--porcelain"], cwd=ws, capture_output=True, text=True).stdout.strip() == ""
+    names = tarfile.open(fileobj=io.BytesIO(client.get(f"/papers/{body['paper_id']}/source.tar.gz").content)).getnames()
+    assert "method/run.py" in names and not any("agent.jsonl" in n for n in names)
+
+
+def test_agent_transcript_is_written_outside_the_workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")                               # hosts without the guard: this test is about files
+    data = tmp_path / "data"
+    ws = data / "workspaces" / "u" / "study"
+    ws.mkdir(parents=True)
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\n"
+                    f'printf "%s" "$2" > "{tmp_path}/prompt.txt"\n'
+                    """echo '{"type": "result", "result": "PIPELINE_RESULT: {\\"status\\": \\"done\\", \\"summary\\": \\"ok\\"}"}'\n""")
+    fake.chmod(0o755)
+    events = []
+    ctx = backends.RunContext(project_id="p1", seed="s", brief={}, workspace=ws, python=sys.executable, brand="T",
+                              emit=lambda k, m, ph=None: events.append((k, m)), transcript=data / "logs" / "p1.agent.jsonl",
+                              resume=True, note="The study finished but did not pass the final checks: paper/main.pdf was not built")
+    out = backends.ClaudeBackend(str(fake)).run(ctx)
+    assert out["status"] == "done"
+    assert "PIPELINE_RESULT" in (data / "logs" / "p1.agent.jsonl").read_text()
+    assert not list(ws.rglob("*.jsonl")) and not (data / "logs" / "p1.agent.pid").exists()
+    prompt = (tmp_path / "prompt.txt").read_text()
+    assert "interrupted earlier" in prompt and "did not pass the final checks" in prompt and "pkill" in prompt
+    assert (data / "bin" / "pkill").exists()
+
+
+def test_a_person_pressing_stop_wins_over_a_server_stop(client):
+    sign_in(client)
+    runner, db = client.app_ref.state.runner, client.app_ref.state.db
+    pid = start_to_approval(client)
+    runner.backend = b = Blocking()
+    runner.start(pid)
+    assert b.entered.wait(20)
+    runner.stopping = True                                                       # the server is going down at the same moment
+    runner.cancel(pid)
+    runner.wait_idle(30)
+    assert db.project(pid)["status"] == "cancelled"
+    runner.stopping = False
+    assert runner.resume_interrupted() == 0
+
+
+def test_a_rerun_is_told_why_the_last_attempt_ended(client):
+    from rhweb.agent.backends import AgentError
+    sign_in(client)
+    runner = client.app_ref.state.runner
+    pid = start_to_approval(client)
+
+    class Failing(MockBackend):
+        notes = []
+
+        def run(self, ctx):
+            Failing.notes.append(ctx.note)
+            raise AgentError("the run exceeded its time limit of 90 minutes")
+
+    runner.backend = Failing()
+    runner.start(pid)
+    runner.wait_idle(30)
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    runner.wait_idle(30)
+    assert Failing.notes == ["", "the run exceeded its time limit of 90 minutes"]
+
+
+def test_a_long_seed_typed_before_sign_in_survives_the_login(client):
+    seed = ("Does heavy-ball momentum help on badly conditioned least squares problems? " * 60)[:4000]
+    r = client.post("/start", data={"seed": seed}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert all(len(v) < 1000 for v in client.cookies.values())                   # the cookie carries a ticket, not the seed
+    assert "Your seed is saved" in client.get("/login").text
+    r = sign_in(client)
+    assert r.status_code == 303 and r.headers["location"].startswith("/p/")
+    pid = r.headers["location"].rsplit("/", 1)[-1]
+    assert client.get(f"/api/projects/{pid}").json()["seed"] == seed.strip()
+    client.app_ref.state.runner.wait_idle(30)

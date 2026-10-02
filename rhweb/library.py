@@ -7,6 +7,7 @@ the `papers` table. Everything a machine needs is in metadata.json; the HTML pag
 """
 from __future__ import annotations
 
+import gzip
 import html
 import json
 import re
@@ -19,7 +20,8 @@ from xml.sax.saxutils import escape as xml_escape
 from rh import knowledge
 
 from .db import DB, now
-from .pipeline import TRANSCRIPT, head_sha, results_summary, verify_workspace
+from .github import git
+from .pipeline import TRANSCRIPT, commit_all, head_sha, results_summary, verify_workspace
 
 LICENSE = "CC-BY-4.0"
 PUBLIC_FILES = {"paper.pdf", "paper.txt", "source.tar.gz", "metadata.json"}
@@ -60,9 +62,13 @@ def _pdf_text(pdf: Path) -> str:
 
 def _source_tarball(ws: Path, dest: Path) -> None:
     """Snapshot of the committed repository (git archive), so nothing untracked or ignored leaks."""
-    r = subprocess.run(["git", "archive", "--format=tar.gz", "-o", str(dest), "HEAD", "--", ".", f":(exclude){TRANSCRIPT}"],
-                       cwd=ws, capture_output=True, text=True, timeout=120)
-    if r.returncode != 0:
+    # plain tar from git, compressed here: the repository's own config (tar.<format>.command, hooks,
+    # fsmonitor) is agent-writable and must not choose a program for the server to run
+    r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "archive", "--format=tar", "HEAD",
+                        "--", ".", f":(exclude){TRANSCRIPT}"], cwd=ws, capture_output=True, timeout=120)
+    if r.returncode == 0:
+        dest.write_bytes(gzip.compress(r.stdout))
+    else:
         with tarfile.open(dest, "w:gz") as tf:  # not a git repo: fall back to the paper sources only
             for p in sorted((ws / "paper").rglob("*")):
                 if p.is_file() and p.suffix in (".tex", ".bib", ".pdf", ".json"):
@@ -81,6 +87,8 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
     title, abstract = _section(ws, "title"), _section(ws, "abstract")
     if not title or not abstract:
         raise PublishError("The paper has no title or abstract.")
+    if (ws / ".git").exists():                  # the snapshot that is published is exactly the tree that was just verified
+        commit_all(ws, "publish: verified sources and the platform's build")
     pid = db.next_paper_id()
     dest = settings.library_dir / pid
     dest.mkdir(parents=True, exist_ok=False)
