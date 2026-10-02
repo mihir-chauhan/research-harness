@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% set node = detail.node %}
+{% set kinds = {'root': 'All fields', 'domain': 'Domain', 'field': 'Field', 'subfield': 'Subfield', 'topic': 'Topic'} %}
+{% block title %}{% if node.id %}{{ node.name }}: fields{% else %}Fields{% endif %}: {{ brand }}{% endblock %}
+{% block description %}Browse research by domain, field, subfield and topic, and find the papers at each step.{% endblock %}
+{% block main %}
+<div class="lib-head">
+  <h1>Fields</h1>
+</div>
+<p class="note fg-lede">Pick a domain and keep going deeper: field, subfield, topic. Every step lists the papers at that point or below it. Also as <a href="/api/v1/ontology">JSON</a>.</p>
+<div class="fg" id="fg" data-title-suffix=": {{ brand }}">
+  <nav class="fg-trail" id="fg-trail" aria-label="Path to this node">
+    <ol>
+      {% for a in detail.ancestors %}<li><a href="/fields{% if a.id %}/{{ a.id }}{% endif %}">{{ a.name }}</a></li>{% endfor %}
+      <li aria-current="page">{{ node.name }}</li>
+    </ol>
+  </nav>
+  <p class="fg-sr" id="fg-status" role="status"></p>
+  <div class="fg-cols">
+    <div class="fg-graph" id="fg-graph" tabindex="-1" role="group" aria-label="{{ node.name }}">
+      <noscript>
+        {% if outline %}
+        <ul class="fg-list">
+          {% for n in outline recursive %}
+          <li><a href="/fields/{{ n.id }}">{{ n.name }}</a> <span class="n">{{ n.papers }}</span>
+            {% if n.children %}<ul>{{ loop(n.children) }}</ul>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="note">Nothing below this topic.</p>
+        {% endif %}
+      </noscript>
+    </div>
+    <section class="fg-panel" id="fg-panel" aria-label="Papers at this node">
+      <p class="fg-kind">{{ kinds[node.kind] }}</p>
+      <h2>{{ node.name }}</h2>
+      {% if node.summary %}<p class="fg-summary">{{ node.summary }}</p>{% endif %}
+      {% if detail.registry_url or detail.library_url %}
+      <p class="note fg-links">
+        {% if detail.registry_url %}<a href="{{ detail.registry_url }}">Benchmarks, datasets and baselines in the registry</a>{% endif %}
+        {% if detail.library_url %}<a href="{{ detail.library_url }}">This field in the library</a>{% endif %}
+      </p>
+      {% endif %}
+      <h3>{% if detail.total %}{{ detail.total }} paper{{ '' if detail.total == 1 else 's' }}{% if detail.offset %}, from number {{ detail.offset + 1 }}{% endif %}{% else %}No papers here yet{% endif %}</h3>
+      {% if detail.papers %}
+      <ul class="fg-papers">
+        {% for p in detail.papers %}<li><a href="/papers/{{ p.id }}">{{ p.title }}</a> <span class="pid">{{ p.id }}</span></li>{% endfor %}
+      </ul>
+      {% set shown = detail.offset + detail.papers | length %}
+      {% if detail.total > shown %}<p class="note"><a href="?offset={{ shown }}">Next {{ [detail.limit, detail.total - shown] | min }}</a></p>{% endif %}
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="application/json" id="fg-data">{{ data | safe }}</script>
+<script src="/static/fields.js?v={{ v }}"></script>
+{% endblock %}

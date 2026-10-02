@@ -22,6 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from rh import knowledge, venues
 
 from . import billing, github, library
+from . import ontology
 from .agent.backends import make_backend
 from .config import Settings, load_settings
 from .db import DB, now
@@ -200,6 +201,26 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if field not in reg:
             raise HTTPException(404, "No such field in the registry.")
         return page(request, "registry.html", fields=reg, one=field)
+
+    # ------------------------------------------------------------------ field graph (page and public API)
+    @app.get("/fields", response_class=HTMLResponse)
+    @app.get("/fields/{node_id:path}", response_class=HTMLResponse)
+    def fields_page(request: Request, node_id: str = "", offset: int = 0):
+        view = ontology.page(node_id, db, s, offset=max(0, offset))
+        if not view:
+            raise HTTPException(404, "No such field, subfield or topic.")
+        return page(request, "fields.html", data=library.script_json(view["detail"]), **view)
+
+    @app.get("/api/v1/ontology", tags=["ontology"], summary="The field graph: domains, fields, subfields and topics, with paper counts")
+    def api_ontology():
+        return JSONResponse(ontology.tree(db, s), headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.get("/api/v1/ontology/{node_id:path}", tags=["ontology"], summary="One node of the field graph: its children and the papers on it or below it")
+    def api_ontology_node(request: Request, node_id: str, limit: int = 100, offset: int = 0):
+        d = ontology.detail(node_id, db, s, base=base_url(request), limit=max(1, min(limit, 500)), offset=max(0, offset))
+        if not d:
+            raise HTTPException(404, "No such node in the field graph.")
+        return JSONResponse(d, headers={"Access-Control-Allow-Origin": "*"})
 
     # ------------------------------------------------------------------ sign-in
     @app.get("/login", response_class=HTMLResponse)

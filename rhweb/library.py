@@ -283,6 +283,7 @@ def llms_txt(db: DB, settings, base: str) -> str:
            f"- [Full text]({base}/papers/{{id}}.txt), [PDF]({base}/papers/{{id}}/pdf), [BibTeX]({base}/papers/{{id}}.bib), "
            f"[source snapshot]({base}/papers/{{id}}/source.tar.gz)",
            f"- [Knowledge registry]({base}/api/v1/registry): standard datasets, benchmarks, simulators and baselines by field",
+           f"- [Field graph]({base}/api/v1/ontology): domains, fields, subfields and topics as one tree with paper counts; {base}/api/v1/ontology/{{node_id}} lists the papers on a node",
            f"- [OpenAPI schema]({base}/openapi.json), [JSON feed]({base}/feed.json), [sitemap]({base}/sitemap.xml), "
            f"[all abstracts in one file]({base}/llms-full.txt)", "",
            f"## Papers ({total})", ""]
@@ -314,6 +315,8 @@ def sitemap(db: DB, settings, base: str) -> str:
     rows, _ = list_papers(db, settings, limit=5000)
     urls = [(f"{base}/", None), (f"{base}/library", None), (f"{base}/registry", None), (f"{base}/about", None)]
     urls += [(f"{base}/registry/{fid}", None) for fid in knowledge.load_all()]
+    from . import ontology                  # here, not at the top: ontology imports this module
+    urls += [(f"{base}/fields", None)] + [(f"{base}/fields/{nid}", None) for nid in ontology.page_ids()]
     urls += [(f"{base}/papers/{p['id']}", p["updated_at"]) for p in rows]
     body = "".join(f"<url><loc>{xml_escape(u)}</loc>{f'<lastmod>{m[:10]}</lastmod>' if m else ''}</url>" for u, m in urls)
     return f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>'
