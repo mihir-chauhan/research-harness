@@ -147,7 +147,7 @@
       signature = ''; tick();
     }}, 'Publish to the library');
     return h('section', {}, h('h2', {}, 'Publish'),
-      h('p', {}, 'Publishing adds the paper to the public library under your name, marked as AI-generated and not peer reviewed, with its results, references and a snapshot of the code. Other people and other AI agents can read and build on it.'),
+      h('p', {}, 'Publishing adds the paper to the public library under your name, with its results, references and a snapshot of the code. Other people and other AI agents can read and build on it.'),
       s.repo_url ? h('label', {style: 'font-weight:400;display:flex;gap:0.6rem;align-items:flex-start'}, box, h('span', {}, 'Also make the GitHub repository public, so the code link in the library works for everyone')) : null,
       h('div', {class: 'actions'}, btn));
   }

@@ -22,7 +22,7 @@ sympy are installed).
 4. Keep claims at the scale of the evidence. This is a small CPU study: say so in the setup and in
    the limitations section (scale, number of seeds, reimplemented baselines, what a full study
    would add). No "state of the art", "novel", "significant" without the test that supports it.
-5. Do not edit `paper/sections/author.tex` or remove the AI-generated disclosure.
+5. Do not edit `paper/sections/author.tex`: the byline and its provenance note are set by the platform.
 6. Stay inside this directory. No sudo, no global installs, no GPU, no network calls other than
    literature search and small public dataset downloads (under 200 MB).
 7. Never use `pkill`, `killall`, or `kill` with a pattern or a process group. Other programs run on this
@@ -65,7 +65,7 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
    standard benchmarks, baselines, metrics and CPU-feasible quick-study setups for the field. Run
    2-4 `rh lit search "<query>" --since 2021 --limit 15` queries (the platform's own library is
    searched first, then arXiv, Semantic Scholar, OpenAlex, OpenReview). Library hits (`lib-YYMM-NNNNN`) are
-   AI-generated, unreviewed studies: read them for what was tried, but they cannot be cited; a library id is
+   studies from this platform's own library: read them for what was tried, but they cannot be cited yet; a library id is
    never an arXiv id. Write
    `literature/landscape.md` (what exists, closest work, the gap) and `proposal.md` (question,
    falsifiable hypotheses H1.., method, baselines, tasks, metrics, what result would refute each
@@ -89,7 +89,7 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
 7. **improve**. Not part of a quick study: `rh phase improve done --note "quick study: no improve loop"`.
 8. **paper**. Write `paper/sections/*.tex` (title, abstract, keywords, introduction, related,
    method, setup, results, ablations, limitations, conclusion) for the IEEE two-column template:
-   4-6 pages, a main results table, an ablation or sensitivity table or figure, at least two
+   at least 4 pages (no upper limit: write what the study needs), a main results table, an ablation or sensitivity table or figure, at least two
    figures, related work that cites the verified references. `rh paper build` until it compiles
    with no undefined citations or references. `rh lit verify`. `rh check` must print READY (fix
    every hard fail; read the warnings: "numbers in prose not found in any table" means a number

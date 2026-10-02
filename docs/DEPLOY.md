@@ -18,7 +18,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_COOKIE_SECURE` | `1` sends the session cookie over https only; set it when the site is reached through https (the tunnel) | `0` |
 | `RH_ALLOW_UNGUARDED` | `1` lets the model backend run on a host with no signal guard; only inside a container or VM | unset |
 | `RH_PYTHON` | interpreter with the scientific stack, used for experiments and `rh` | the server's own |
-| `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `Ansatz`, `Research has changed.` |
+| `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `STEM`, `Research has changed.` |
 | `RH_GITHUB_CLIENT_ID`, `RH_GITHUB_CLIENT_SECRET` | GitHub OAuth app (see below) | unset: access-code sign-in only |
 | `RH_DEV_LOGIN` | `0` disables the owner's access-code sign-in | `1` |
 | `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |

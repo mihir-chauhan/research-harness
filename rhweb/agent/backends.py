@@ -278,6 +278,15 @@ class MockBackend:
                  "options": ["The standard baseline for the field", "The most recent published method", "A simple heuristic"]},
             ]})
 
+    def chat(self, workspace: Path | None, info: dict, history: list[dict], message: str) -> str:
+        """No model: says what it can read off the study's record."""
+        n = 0
+        runs = (workspace / "results" / "runs.jsonl") if workspace else None
+        if runs and runs.exists():
+            n = sum(1 for l in runs.read_text().splitlines() if l.strip())
+        return (f"(Demo assistant, no language model.) This study is {info.get('status', 'unknown')}; its registry holds {n} logged "
+                f"runs. With a model backend I would read the study's files and answer: {message[:200]}")
+
     def brief(self, seed: str, answers: dict, questions: dict | None = None) -> dict:
         q = questions or {}
         return normalize_brief({
@@ -452,6 +461,35 @@ class ClaudeBackend:
     def clarify(self, seed: str) -> dict:
         prompt = (PROMPTS / "clarify.md").read_text().format(brand=self.brand, seed=seed.strip()[:4000], registry=knowledge.context_for(seed)[:9000])
         return normalize_questions(self._ask(prompt))
+
+    def chat(self, workspace: Path | None, info: dict, history: list[dict], message: str, timeout: int = 240) -> str:
+        """Answer the owner's question about a study. Read-only: the model gets Read/Glob/Grep in the study's
+        directory, no shell and no way to write, and runs behind the signal guard like every model call."""
+        prompt = (PROMPTS / "chat.md").read_text()
+        past = "\n".join(f"{'Owner' if m['role'] == 'user' else 'Assistant'}: {m['text'][:1500]}" for m in history[-12:]) or "(nothing yet)"
+        for k, v in {"brand": self.brand, "status": str(info.get("status", "")), "title": str(info.get("title") or "(untitled)"),
+                     "seed": str(info.get("seed", ""))[:2000], "history": past, "message": message[:2000]}.items():
+            prompt = prompt.replace("{{" + k + "}}", v)
+        cmd = [self.bin, "-p", prompt, "--model", self.fast_model, "--output-format", "json", "--safe-mode", "--permission-prompts", "none",
+               "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
+        cwd = str(workspace) if workspace and Path(workspace).is_dir() else "/tmp"
+        proc = subprocess.Popen(guarded(cmd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=_claude_env(),
+                                start_new_session=True)
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            stop_tree(proc.pid)
+            proc.communicate()
+            raise AgentError("the assistant took too long to answer") from e
+        if proc.returncode != 0:
+            raise AgentError(f"the assistant could not answer: {(err or out)[-300:]}")
+        try:
+            reply = json.loads(out)
+        except ValueError as e:
+            raise AgentError("the assistant returned an unreadable answer") from e
+        if reply.get("is_error"):
+            raise AgentError(str(reply.get("result"))[:300])
+        return str(reply.get("result") or "").strip()[:6000]
 
     def brief(self, seed: str, answers: dict, questions: dict | None = None) -> dict:
         qa = []

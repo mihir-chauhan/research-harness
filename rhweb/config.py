@@ -19,7 +19,7 @@ def _split(s: str | None) -> set[str]:
 
 @dataclass
 class Settings:
-    brand: str = "Ansatz"
+    brand: str = "STEM"
     tagline: str = "Research has changed."
     data_dir: Path = HARNESS_ROOT / "data"
     agent_backend: str = "mock"            # mock | claude
@@ -35,6 +35,7 @@ class Settings:
     public_url: str = ""                   # canonical base URL; empty = derive from each request
     signup_credits: int = 500
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
+    min_pages: int = 4                     # a paper shorter than this is not publishable; there is no maximum
     cookie_secure: bool = False            # send the session cookie over https only (set when served behind https)
     python_bin: str = ""                   # interpreter with the scientific stack for experiments
     session_secret: str = ""
@@ -95,7 +96,7 @@ def load_settings(env: dict | None = None) -> Settings:
     data_dir = Path(e.get("RH_DATA_DIR") or (HARNESS_ROOT / "data")).expanduser().resolve()
     sec = _load_secrets(data_dir)
     s = Settings(
-        brand=e.get("RH_BRAND", "Ansatz"),
+        brand=e.get("RH_BRAND", "STEM"),
         tagline=e.get("RH_TAGLINE", "Research has changed."),
         data_dir=data_dir,
         agent_backend=e.get("RH_AGENT", "mock"),
@@ -112,6 +113,7 @@ def load_settings(env: dict | None = None) -> Settings:
         signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
         show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
         cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes"),
+        min_pages=int(e.get("RH_MIN_PAGES", "4")),
         python_bin=e.get("RH_PYTHON") or "",
         session_secret=e.get("RH_SESSION_SECRET") or sec["session_secret"],
         token_key=sec["token_key"],

@@ -22,6 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from rh import knowledge, venues
 
 from . import billing, github, library
+from . import ontology
 from .agent.backends import make_backend
 from .config import Settings, load_settings
 from .db import DB, now
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     checkout = billing.TestCheckout(ledger)
     publish_lock = threading.Lock()
     pending_seeds: dict[str, tuple[str, float]] = {}     # ticket -> (seed typed before sign-in, when)
+    chat_lock, chatting = threading.Lock(), set()        # one assistant answer at a time per study
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -69,7 +71,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
 
     app = FastAPI(title=f"{s.brand} API", version="0.2.0", docs_url="/api/docs", redoc_url=None, lifespan=lifespan,
-                  description="Public, read-only API of the library of AI-generated research papers, plus the knowledge registry.")
+                  description="Public, read-only API of the research library, plus the knowledge registry.")
     app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
                        https_only=s.cookie_secure, max_age=60 * 60 * 24 * 30)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -137,7 +139,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
         u = current_user(request)
         ver = int(max(f.stat().st_mtime for f in (HERE / "static").glob("*.*")))   # cache-buster for css/js
-        ctx.update(brand=s.brand, tagline=s.tagline, user=u, base=base_url(request), v=ver,
+        studies = db.all("SELECT id, title, seed, status, updated FROM projects WHERE user_id=? ORDER BY updated DESC LIMIT 60",
+                         (u["id"],)) if u else []          # the signed-in person's studies, newest first (the sidebar)
+        ctx.update(brand=s.brand, tagline=s.tagline, user=u, base=base_url(request), v=ver, studies=studies,
                    balance=ledger.balance(u["id"]) if u else None, can_run=can_run(u))
         return tpl.TemplateResponse(request, name, ctx, status_code=status)
 
@@ -200,6 +204,26 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if field not in reg:
             raise HTTPException(404, "No such field in the registry.")
         return page(request, "registry.html", fields=reg, one=field)
+
+    # ------------------------------------------------------------------ field graph (page and public API)
+    @app.get("/fields", response_class=HTMLResponse)
+    @app.get("/fields/{node_id:path}", response_class=HTMLResponse)
+    def fields_page(request: Request, node_id: str = "", offset: int = 0):
+        view = ontology.page(node_id, db, s, offset=max(0, offset))
+        if not view:
+            raise HTTPException(404, "No such field, subfield or topic.")
+        return page(request, "fields.html", data=library.script_json(view["detail"]), **view)
+
+    @app.get("/api/v1/ontology", tags=["ontology"], summary="The field graph: domains, fields, subfields and topics, with paper counts")
+    def api_ontology():
+        return JSONResponse(ontology.tree(db, s), headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.get("/api/v1/ontology/{node_id:path}", tags=["ontology"], summary="One node of the field graph: its children and the papers on it or below it")
+    def api_ontology_node(request: Request, node_id: str, limit: int = 100, offset: int = 0):
+        d = ontology.detail(node_id, db, s, base=base_url(request), limit=max(1, min(limit, 500)), offset=max(0, offset))
+        if not d:
+            raise HTTPException(404, "No such node in the field graph.")
+        return JSONResponse(d, headers={"Access-Control-Allow-Origin": "*"})
 
     # ------------------------------------------------------------------ sign-in
     @app.get("/login", response_class=HTMLResponse)
@@ -391,6 +415,55 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         runner.submit_answers(pid, answers)
         return {"ok": True}
 
+    @app.post("/api/projects/{pid}/brief/revise")
+    async def api_revise_brief(request: Request, pid: str):
+        """Before the run is approved the owner can ask for changes to the setup; the brief is rewritten with them."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        if not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview.")
+        if p["status"] != "awaiting_approval":
+            raise HTTPException(409, "The brief can only be changed while it is waiting for your approval.")
+        note = str(body.get("note", "")).strip()
+        if len(note) < 5:
+            raise HTTPException(400, "Say what should change.")
+        runner.revise_brief(pid, note[:1500])
+        return {"ok": True}
+
+    @app.get("/api/projects/{pid}/chat")
+    def api_chat_history(request: Request, pid: str):
+        own_project(request, pid)
+        return {"messages": db.messages(pid)}
+
+    @app.post("/api/projects/{pid}/chat")
+    async def api_chat(request: Request, pid: str):
+        """Ask the assistant about this study. It can read the study, not change it."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        if not can_run(u):
+            raise HTTPException(403, "The assistant is available to accounts that can run studies.")
+        message = str(body.get("message", "")).strip()
+        if not message:
+            raise HTTPException(400, "Type a question.")
+        with chat_lock:
+            if pid in chatting:
+                raise HTTPException(409, "The assistant is still answering your last question.")
+            chatting.add(pid)
+        try:
+            history = db.messages(pid, limit=24)
+            db.add_message(pid, "user", message[:2000])
+            info = {"status": p["status"], "title": p["title"], "seed": p["seed"]}
+            ws = Path(p["workspace"]) if p["workspace"] else None
+            try:
+                reply = await run_in_threadpool(backend.chat, ws, info, history, message[:2000])
+            except Exception as e:                       # the question stays in the record; the failure is said plainly
+                reply = f"The assistant could not answer: {str(e)[:200]}"
+            db.add_message(pid, "assistant", reply)
+        finally:
+            with chat_lock:
+                chatting.discard(pid)
+        return {"ok": True, "messages": db.messages(pid)}
+
     @app.post("/api/projects/{pid}/start")
     async def api_start(request: Request, pid: str):
         await json_body(request)
@@ -518,7 +591,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/papers/{pid}.bib")
     def paper_bib(request: Request, pid: str):
-        return PlainTextResponse(library.bibtex(paper_or_404(pid), base_url(request)), media_type="application/x-bibtex")
+        return PlainTextResponse(library.bibtex(paper_or_404(pid), base_url(request), s.brand), media_type="application/x-bibtex")
 
     @app.get("/papers/{pid}.txt")
     def paper_txt(pid: str):
@@ -549,7 +622,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         p = paper_or_404(pid)
         b = base_url(request)
         return page(request, "paper.html", p=p, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
-                    bibtex=library.bibtex(p, b), field_title=(knowledge.load_all().get(p["field"]) or {}).get("title", p["field"]))
+                    bibtex=library.bibtex(p, b, s.brand), field_title=(knowledge.load_all().get(p["field"]) or {}).get("title", p["field"]))
 
     # ------------------------------------------------------------------ public API (read-only, CORS open)
     cors = {"Access-Control-Allow-Origin": "*"}
