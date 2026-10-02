@@ -472,10 +472,29 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     if got is None:
         return cannot("running it again wrote no metrics file" + (f" at {mf}" if mf else ""))
     out = []
+    loose = nondeterministic_metrics(copy)
     for m in sorted(logged):
+        if m in loose:                          # wall-clock time and the like: logged, shown, not comparable
+            out.append({**ident, "metric": m, "logged": shown(logged[m]), "rerun": shown(got.get(m)), "match": True,
+                        "skipped": "declared non-deterministic in research.yaml: not compared"})
+            continue
         match = m in got and registry.same_number(logged[m], got[m], rel_tol=REEXEC_REL_TOL, abs_tol=REEXEC_ABS_TOL)
         out.append({**ident, "metric": m, "logged": shown(logged[m]), "rerun": shown(got.get(m)), "match": bool(match)})
+    if out and all(r.get("skipped") for r in out):
+        return cannot("every metric of this run is declared non-deterministic, so nothing could be compared")
     return out
+
+
+def nondeterministic_metrics(ws: Path) -> set[str]:
+    """Metrics the study declares as not reproducible to the digit (research.yaml: `metrics: {name: {nondeterministic:
+    true}}`): wall-clock time, throughput. They are logged and traceable but cannot be confirmed by running again; the
+    integrity report lists them so reviewers can see that no result metric hides here."""
+    try:
+        import yaml
+        spec = (yaml.safe_load((ws / "research.yaml").read_text()) or {}).get("metrics") or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        return set()
+    return {str(k) for k, v in spec.items() if isinstance(v, dict) and v.get("nondeterministic") is True} if isinstance(spec, dict) else set()
 
 
 def reexecute_runs(ws: Path, n: int | None = None, run_ids: list[str] | None = None) -> list[dict]:
@@ -533,6 +552,7 @@ def check_integrity(ws: Path) -> dict:
     reexec = [] if error else reexecute_runs(ws)
     out = {"traced": tr["summary"]["traced"], "untraced": tr["untraced"], "run_problems": problems, "hand_logged": hand,
            "reexecuted": reexec, "constants": tr["constants"], "by_type": tr["summary"]["by_type"],
+           "nondeterministic_metrics": sorted(nondeterministic_metrics(ws)),
            "ok": not error and not tr["untraced"] and not hand and not problems and all(r["match"] for r in reexec)}
     if error:
         out["error"] = error

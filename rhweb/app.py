@@ -386,6 +386,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             c = p["checks"]
             out["checks"] = {k: c.get(k) for k in ("passed", "pdf", "pages", "runs_ok", "runs_failed", "systems", "seeds", "reasons",
                                                    "unsupported_numbers", "agent_summary", "compute_seconds")}
+            integ = c.get("integrity") or {}         # the number check, summarised for the study page
+            out["checks"]["integrity"] = {"ok": integ.get("ok"), "traced": integ.get("traced"), "untraced": len(integ.get("untraced") or []),
+                                          "reexecuted": len({r.get("run_id") for r in integ.get("reexecuted") or []}),
+                                          "reexecution_ok": all(r.get("match") for r in integ.get("reexecuted") or [])} if integ else None
             out["checks"]["citations"] = {k: (c.get("citations") or {}).get(k) for k in ("cited", "cited_verified", "ok")}
             out["checks"]["ready"] = (c.get("rh_check") or {}).get("ready")
             out["checks"]["warnings"] = (c.get("rh_check") or {}).get("warns", [])[:8]

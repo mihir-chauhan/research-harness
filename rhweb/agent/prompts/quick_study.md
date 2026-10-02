@@ -88,7 +88,10 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
    `literature/landscape.md` (what exists, closest work, the gap) and `proposal.md` (question,
    falsifiable hypotheses H1.., method, baselines, tasks, metrics, what result would refute each
    hypothesis). Fill `research.yaml`: problem, gap, contribution, hypotheses, method.name,
-   method.summary, tasks, metrics (with `higher_is_better`), seeds, baselines, ablations. Cite 8-15
+   method.summary, tasks, metrics (with `higher_is_better`; add `nondeterministic: true` only to wall-clock or
+   throughput metrics, which the platform cannot confirm by running again; every result metric must be reproducible from
+   its seed, because the platform re-runs a sample of your runs and compares every other metric to the digit), seeds,
+   baselines, ablations. Cite 8-15
    real references with `rh lit cite`.
 2. **setup**. Implement the method and the baselines under `method/` with one entrypoint, e.g.
    `{python} method/run.py --system <name> --task <task> --seed <s> --out $RH_METRICS_FILE`, which

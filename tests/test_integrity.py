@@ -635,3 +635,12 @@ def test_the_study_prompt_states_the_number_rules_and_still_formats():
     for needle in ("\\rhval{<key>}", "rh values --list", "rh numbers", "rh const add <name> <value> --why", "cannot trace blocks the paper",
                    "never type one", "a claim to be tested, never a number to report"):
         assert needle in " ".join(text.split()), needle
+
+
+def test_declared_wall_clock_metrics_are_listed_not_compared(tmp_path):
+    from rhweb import pipeline
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "research.yaml").write_text("metrics:\n  accuracy: {higher_is_better: true}\n  train_time_s: {higher_is_better: false, nondeterministic: true}\n  bad: yes\n")
+    assert pipeline.nondeterministic_metrics(ws) == {"train_time_s"}
+    assert pipeline.nondeterministic_metrics(tmp_path / "missing") == set()
