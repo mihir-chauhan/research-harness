@@ -312,3 +312,38 @@ def test_minimum_length_is_four_pages_with_no_maximum():
         assert pipeline.require_pages({"passed": True, "pdf": True, "pages": pages, "reasons": []}, 4)["passed"] is True
     from rhweb.config import load_settings
     assert load_settings({"RH_DATA_DIR": "/tmp/rh-min-pages-test"}).min_pages == 4 and load_settings({"RH_DATA_DIR": "/tmp/rh-min-pages-test"}).brand == "STEM"
+
+
+def test_study_chat_is_read_only_and_owner_only(client, make_client):
+    sign_in(client)
+    pid = start_project(client)
+    wait_for(client, pid, {"awaiting_answers"})
+    assert client.get(f"/api/projects/{pid}/chat").json() == {"messages": []}
+    assert client.post(f"/api/projects/{pid}/chat", json={"message": ""}).status_code == 400
+    r = client.post(f"/api/projects/{pid}/chat", json={"message": "How many runs are logged?"})
+    assert r.status_code == 200
+    msgs = r.json()["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"] and "How many runs" in msgs[0]["text"] and "logged" in msgs[1]["text"]
+    assert client.get(f"/api/projects/{pid}/chat").json()["messages"] == msgs
+    other = make_client(login="someone-else", name="Someone Else")           # same server state, another account
+    sign_in(other)
+    assert other.get(f"/api/projects/{pid}/chat").status_code == 404
+    assert other.post(f"/api/projects/{pid}/chat", json={"message": "hello there"}).status_code == 404
+
+
+def test_the_brief_can_be_revised_before_approval_only(client):
+    sign_in(client)
+    pid = start_project(client)
+    assert client.post(f"/api/projects/{pid}/brief/revise", json={"note": "use five seeds"}).status_code == 409    # no brief yet
+    to_approval(client, pid)
+    assert client.post(f"/api/projects/{pid}/brief/revise", json={"note": ""}).status_code == 400
+    assert client.post(f"/api/projects/{pid}/brief/revise", json={"note": "Use five seeds instead of three."}).status_code == 200
+    s = wait_for(client, pid, {"awaiting_approval"})
+    assert "five seeds" in s["answers"]["notes"] and s["brief"]
+
+
+def test_signed_in_pages_carry_the_list_of_studies_for_the_sidebar(client):
+    sign_in(client)
+    pid = start_project(client)
+    wait_for(client, pid, {"awaiting_answers"})
+    assert f"/p/{pid}" in client.get("/projects").text

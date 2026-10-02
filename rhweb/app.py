@@ -62,6 +62,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     checkout = billing.TestCheckout(ledger)
     publish_lock = threading.Lock()
     pending_seeds: dict[str, tuple[str, float]] = {}     # ticket -> (seed typed before sign-in, when)
+    chat_lock, chatting = threading.Lock(), set()        # one assistant answer at a time per study
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -138,7 +139,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
         u = current_user(request)
         ver = int(max(f.stat().st_mtime for f in (HERE / "static").glob("*.*")))   # cache-buster for css/js
-        ctx.update(brand=s.brand, tagline=s.tagline, user=u, base=base_url(request), v=ver,
+        studies = db.all("SELECT id, title, seed, status, updated FROM projects WHERE user_id=? ORDER BY updated DESC LIMIT 60",
+                         (u["id"],)) if u else []          # the signed-in person's studies, newest first (the sidebar)
+        ctx.update(brand=s.brand, tagline=s.tagline, user=u, base=base_url(request), v=ver, studies=studies,
                    balance=ledger.balance(u["id"]) if u else None, can_run=can_run(u))
         return tpl.TemplateResponse(request, name, ctx, status_code=status)
 
@@ -411,6 +414,55 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         answers = {k: str(v).strip()[:1500] for k, v in raw.items() if k in ids and str(v).strip()}
         runner.submit_answers(pid, answers)
         return {"ok": True}
+
+    @app.post("/api/projects/{pid}/brief/revise")
+    async def api_revise_brief(request: Request, pid: str):
+        """Before the run is approved the owner can ask for changes to the setup; the brief is rewritten with them."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        if not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview.")
+        if p["status"] != "awaiting_approval":
+            raise HTTPException(409, "The brief can only be changed while it is waiting for your approval.")
+        note = str(body.get("note", "")).strip()
+        if len(note) < 5:
+            raise HTTPException(400, "Say what should change.")
+        runner.revise_brief(pid, note[:1500])
+        return {"ok": True}
+
+    @app.get("/api/projects/{pid}/chat")
+    def api_chat_history(request: Request, pid: str):
+        own_project(request, pid)
+        return {"messages": db.messages(pid)}
+
+    @app.post("/api/projects/{pid}/chat")
+    async def api_chat(request: Request, pid: str):
+        """Ask the assistant about this study. It can read the study, not change it."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        if not can_run(u):
+            raise HTTPException(403, "The assistant is available to accounts that can run studies.")
+        message = str(body.get("message", "")).strip()
+        if not message:
+            raise HTTPException(400, "Type a question.")
+        with chat_lock:
+            if pid in chatting:
+                raise HTTPException(409, "The assistant is still answering your last question.")
+            chatting.add(pid)
+        try:
+            history = db.messages(pid, limit=24)
+            db.add_message(pid, "user", message[:2000])
+            info = {"status": p["status"], "title": p["title"], "seed": p["seed"]}
+            ws = Path(p["workspace"]) if p["workspace"] else None
+            try:
+                reply = await run_in_threadpool(backend.chat, ws, info, history, message[:2000])
+            except Exception as e:                       # the question stays in the record; the failure is said plainly
+                reply = f"The assistant could not answer: {str(e)[:200]}"
+            db.add_message(pid, "assistant", reply)
+        finally:
+            with chat_lock:
+                chatting.discard(pid)
+        return {"ok": True, "messages": db.messages(pid)}
 
     @app.post("/api/projects/{pid}/start")
     async def api_start(request: Request, pid: str):

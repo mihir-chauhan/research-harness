@@ -64,6 +64,13 @@ CREATE TABLE IF NOT EXISTS papers (
 );
 CREATE INDEX IF NOT EXISTS papers_field ON papers(field, published_at);
 CREATE TABLE IF NOT EXISTS paper_seq (yymm TEXT PRIMARY KEY, n INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  ts TEXT NOT NULL, role TEXT NOT NULL,   -- user | assistant
+  text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_project ON messages(project_id, id);
 CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT NOT NULL, ts REAL NOT NULL);
 """
 JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai"}
@@ -138,6 +145,14 @@ class DB:
     def events(self, pid: str, after: int = 0, limit: int = 400) -> list[dict]:
         return self.all("SELECT id, ts, phase, kind, message FROM events WHERE project_id=? AND id>? ORDER BY id LIMIT ?",
                         (pid, after, limit))
+
+    # ---------------------------------------------------------------- study chat
+    def add_message(self, pid: str, role: str, text: str) -> None:
+        self.run("INSERT INTO messages(project_id, ts, role, text) VALUES (?,?,?,?)", (pid, now(), role, text[:8000]))
+
+    def messages(self, pid: str, limit: int = 200) -> list[dict]:
+        rows = self.all("SELECT id, ts, role, text FROM messages WHERE project_id=? ORDER BY id DESC LIMIT ?", (pid, limit))
+        return rows[::-1]
 
     # ---------------------------------------------------------------- paper ids
     def next_paper_id(self) -> str:

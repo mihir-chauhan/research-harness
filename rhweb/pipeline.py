@@ -416,6 +416,15 @@ class Runner:
         self.db.event(pid, "phase", "Writing the research brief", "brief")
         self._spawn(self._brief, pid)
 
+    def revise_brief(self, pid: str, note: str) -> None:
+        """The owner asked for a change before approving: the note joins their earlier notes and the brief is written again."""
+        p = self.db.project(pid)
+        answers = dict(p["answers"] or {})
+        answers["notes"] = (str(answers.get("notes", "")).strip() + "\n" + note.strip()).strip()[:3000]
+        self.db.update_project(pid, answers=answers, status="briefing", phase="brief")
+        self.db.event(pid, "phase", "Rewriting the research brief with your change", "brief")
+        self._spawn(self._brief, pid)
+
     def _brief(self, pid: str) -> None:
         p = self.db.project(pid)
         try:
