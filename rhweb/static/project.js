@@ -49,6 +49,10 @@
 
   // ------------------------------------------------------------------ tabs
   const tabs = Array.from(thread.querySelectorAll('[role="tab"]'));
+  function inView(tab) {                            // on a phone the row of tabs scrolls sideways: keep the chosen one in view
+    const row = tab.parentNode;
+    if (row.scrollWidth > row.clientWidth) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+  }
   function show(name, opts) {
     const tab = tabs.find(t => t.dataset.tab === name) || tabs[0];
     for (const t of tabs) {
@@ -60,6 +64,7 @@
     thread.dataset.tab = tab.dataset.tab;
     if (!opts || opts.address !== false) history.replaceState(null, '', tab.dataset.tab === 'conversation' ? location.pathname + location.search : '#' + tab.dataset.tab);
     if (opts && opts.focus) tab.focus();
+    inView(tab);
     // the new panel starts under the tabs: if the page was scrolled past that point, come back to it
     const bar = tab.parentNode, panel = $('panel-' + tab.dataset.tab);
     const start = panel.getBoundingClientRect().top + window.scrollY - bar.offsetHeight - (parseFloat(getComputedStyle(bar).top) || 0);
@@ -76,6 +81,7 @@
   });
   const fromAddress = () => show(location.hash.slice(1) || 'conversation', {address: false});
   window.addEventListener('hashchange', fromAddress);
+  window.addEventListener('resize', () => inView(tabs.find(t => t.getAttribute('aria-selected') === 'true') || tabs[0]));
   fromAddress();
   const go = (name, label, cls) => h('button', {class: cls || 'btn ghost', type: 'button', onclick: () => show(name)}, label);
 
