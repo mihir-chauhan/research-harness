@@ -158,10 +158,16 @@ def _content(ws: Path, checks: dict) -> dict:
     integ = checks.get("integrity")
     if isinstance(integ, dict):             # the platform's number check, in short (the full report: /papers/<id>/integrity.json)
         rerun = [r for r in integ.get("reexecuted") or [] if isinstance(r, dict)]
+        checked = [r for r in rerun if not r.get("skipped") and not r.get("error")]
         provenance["integrity"] = {"ok": integ.get("ok") is True, "numbers_traced": integ.get("traced"),
                                    "numbers_untraced": len(integ.get("untraced") or []),
                                    "runs_reexecuted": len({r.get("run_id") for r in rerun}),
-                                   "reexecution_matched": all(r.get("match") for r in rerun),
+                                   "values_compared": len(checked),
+                                   "values_reproduced": sum(1 for r in checked if r.get("match") is True),
+                                   "values_not_compared": sum(1 for r in rerun if r.get("skipped")),
+                                   "reexecution_matched": bool(checked) and all(r.get("match") is True for r in checked)
+                                                          and not any(r.get("error") for r in rerun),
+                                   "nondeterministic_metrics": [str(m) for m in integ.get("nondeterministic_metrics") or []][:40],
                                    "declared_constants": len(integ.get("constants") or [])}
     return {"title": _section(ws, "title"), "abstract": _section(ws, "abstract"),
             "keywords": [k.strip() for k in re.split(r"[,;]", _section(ws, "keywords")) if k.strip()][:12],
@@ -169,13 +175,20 @@ def _content(ws: Path, checks: dict) -> dict:
             "limitations": _section(ws, "limitations")}
 
 
+# what is on record for a version the platform's number check never ran on (papers that predate it): not a pass
+NOT_CHECKED = {"ok": False, "traced": 0, "not_run": True,
+               "note": "The platform's number-integrity check was not run on this version, so it cannot be accepted: "
+                       "a version that passes the check has to be submitted first."}
+
+
 def integrity_summary(checks: dict) -> dict:
     """The platform's deterministic number check for one version, as it is stored, shown and handed to the
-    reviewers: {"ok", "traced", "untraced", "run_problems", "hand_logged", "reexecuted", "constants"}. A study checked
-    before that check existed has no result: recorded as such (ok, nothing traced), not as a failure."""
+    reviewers: {"ok", "traced", "untraced", "run_problems", "hand_logged", "reexecuted", "constants",
+    "nondeterministic_metrics"}. A study checked before that check existed has no result: that is not a pass, and
+    such a version cannot be accepted (the note says why)."""
     i = checks.get("integrity")
     if i is None:
-        return {"ok": True, "traced": 0, "note": "The platform's number-integrity check was not run on this version."}
+        return dict(NOT_CHECKED)
     if not isinstance(i, dict):
         return {"ok": False, "traced": 0, "note": "The platform's number-integrity report could not be read."}
     try:
@@ -184,7 +197,8 @@ def integrity_summary(checks: dict) -> dict:
         traced = 0
     lists = {k: finite(list(i.get(k) or [])[:60]) if isinstance(i.get(k), (list, tuple)) else [] for k in
              ("untraced", "run_problems", "hand_logged", "reexecuted", "constants")}
-    out = {"ok": i.get("ok") is True, "traced": traced, **lists}
+    out = {"ok": i.get("ok") is True, "traced": traced, **lists,
+           "nondeterministic_metrics": [str(m)[:80] for m in i.get("nondeterministic_metrics") or []][:40]}
     if i.get("error"):
         out["error"] = str(i["error"])[:400]
     return out

@@ -145,7 +145,7 @@ def test_other_pages_keep_their_structure(client):
     library = client.get("/library").text
     assert '<form class="lib-search" method="get" action="/library" role="search">' in library and '<label for="q"' in library
     footer = library[library.index("<footer"):]
-    assert "Every number comes from a logged run" in footer
+    assert "Every reported result is traced to a logged run" in footer
     for link in ('href="/about"', '<a href="/fields">Fields</a>', 'href="/registry"', 'href="/llms.txt"', 'href="/api/docs"'):
         assert link in footer, link
     for path in ("/", "/library", "/login", "/fields", "/registry", "/registry/robotics", "/about", "/credits", "/projects", f"/p/{pid}", "/registry/no-such-field"):

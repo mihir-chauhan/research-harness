@@ -394,7 +394,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             integ = c.get("integrity") or {}         # the number check, summarised for the study page
             out["checks"]["integrity"] = {"ok": integ.get("ok"), "traced": integ.get("traced"), "untraced": len(integ.get("untraced") or []),
                                           "reexecuted": len({r.get("run_id") for r in integ.get("reexecuted") or []}),
-                                          "reexecution_ok": all(r.get("match") for r in integ.get("reexecuted") or [])} if integ else None
+                                          "reexecution_ok": all(r.get("match") is True for r in integ.get("reexecuted") or []
+                                                                if not r.get("skipped"))} if integ else None
             out["checks"]["citations"] = {k: (c.get("citations") or {}).get(k) for k in ("cited", "cited_verified", "ok")}
             out["checks"]["ready"] = (c.get("rh_check") or {}).get("ready")
             out["checks"]["warnings"] = (c.get("rh_check") or {}).get("warns", [])[:8]
@@ -616,6 +617,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         completed (a reviewer or the area chair failed), or after a restart between a revision and its round."""
         await json_body(request)
         u, p = own_project(request, pid)
+        if not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview.")
         paper = owned_paper(p)
         try:
             runner.start_review(paper["id"])

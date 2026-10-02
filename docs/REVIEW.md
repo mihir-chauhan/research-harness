@@ -135,7 +135,7 @@ only if it is available on the host.
 
 | Family | Seat | How it reads the paper | Available when |
 |---|---|---|---|
-| `anthropic` | `anthropic:opus` (default seat) | headless Claude Code in the review copy: Read, Glob, Grep, Bash; no Write, Edit, web or sub-agents | the `claude` CLI is on PATH |
+| `anthropic` | `anthropic:opus` (default seat) | headless Claude Code in the review copy: Read, Glob, Grep, Bash; the Write, Edit, web and sub-agent tools are off (Bash itself is not confined to the copy, issue #2) | the `claude` CLI is on PATH |
 | `openai` | `openai:codex` (default seat) | `codex exec` in the review copy, read-only sandbox | the `codex` CLI is on PATH (logged in) |
 | `deepseek`, `google`, `xai`, `mistral` | e.g. `deepseek:deepseek-chat` | no tools: the sections, tables, number trace, integrity report and the head of the run registry are put in the prompt; the review's label says so | the family's API key is set (`DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`) |
 
@@ -286,3 +286,13 @@ rounds in flight start again on restart; a revision in flight resumes like a stu
   guard and tool set as a study run. Tests cover the prompt and the command it builds (against a
   stand-in `claude`) and its refusal to run without a direction. A real revision by a model has not
   been run yet.
+
+## Two refusals worth knowing
+
+- **The demo panel never decides a real paper.** With `RH_AGENT=mock` (also what a shell without the
+  site's environment gets) the panel is the fixed-score demo panel. `venue.run_review` refuses to run it
+  on a paper whose `ai.backend` is not `mock`: run `rhweb review` with the site's environment
+  (`data/platform.env`), as `scripts/serve.sh` does.
+- **No integrity result, no acceptance.** A version the platform's number check never ran on (a paper
+  published before the venue existed) carries `{"ok": false, "not_run": true}` as its integrity result,
+  so the decision rule cannot accept it. Submit a version that passes the gate first.

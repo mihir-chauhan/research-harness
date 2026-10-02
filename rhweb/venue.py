@@ -106,8 +106,8 @@ def _integrity(db: DB, paper_id: str, round_n: int) -> dict:
     rows = db.review_rows(paper_id, round_n, "integrity")
     if rows and isinstance(rows[-1]["body"], dict):
         return rows[-1]["body"]
-    # a paper submitted before the review system stored an integrity result: none is on record
-    return {"ok": True, "traced": 0, "note": "The platform's number-integrity check was not run on this version."}
+    # a paper submitted before the review system stored an integrity result: none is on record, which is not a pass
+    return dict(library.NOT_CHECKED)
 
 
 def _previous(db: DB, paper: dict, round_n: int) -> dict | None:
@@ -198,6 +198,10 @@ def run_review(db: DB, settings, paper_id: str, *, panel=None, chair=None, force
                                                field=" / ".join(x for x in (p.get("field"), p.get("subfield")) if x),
                                                integrity=integrity, venue=settings.brand)
         if panel is None:
+            if getattr(settings, "agent_backend", None) == "mock" and (p.get("ai") or {}).get("backend") != "mock":
+                # the demo panel returns fixed scores: it must never decide a paper a real agent wrote
+                raise VenueError(f"{paper_id} was not written by the demo backend, and this process is configured with the demo "
+                                 "(mock) review panel: set RH_AGENT as the site has it (data/platform.env) and run the review again.")
             panel, default_chair = build_panel(settings)
             chair = chair or default_chair
         result = rv.run_round(materials, panel, chair, round=round_n, final_round=final_round, integrity=integrity,

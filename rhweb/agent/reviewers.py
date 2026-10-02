@@ -132,8 +132,9 @@ class _Base:
 # =============================================================================== anthropic
 class ClaudeReviewer(_Base):
     """Headless Claude Code in the review copy. `--safe-mode` keeps this machine's personal settings
-    out; permission prompts are auto-denied, so the allow-list is the whole capability set: it can read
-    and run commands (behind the signal guard), it cannot write, edit, browse or start sub-agents."""
+    out; permission prompts are auto-denied, so the allow-list is the whole tool set: Read, Glob, Grep and Bash
+    (behind the signal guard); the Write, Edit, web and sub-agent tools are off. Bash itself is not confined to
+    the review copy (research-harness issue #2): the copy is read-only on disk and thrown away afterwards."""
     family = "anthropic"
     TOOLS = "Read,Glob,Grep,Bash"
     DENIED = "Write,Edit,NotebookEdit,Agent,WebFetch,WebSearch"

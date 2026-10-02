@@ -96,12 +96,12 @@ def author_tex(brand: str, name: str, login: str, repo_url: str | None, origin: 
         return (f"\\IEEEauthorblockN{{{tex_escape(code)}}}\n"
                 f"\\IEEEauthorblockA{{\\textit{{{b} seed corpus}}{' \\\\ ' + repo if repo else ''}}}\n"
                 f"\\thanks{{{tex_escape(code)} is the codename of an autonomous study, not a person. Produced by the {b} "
-                f"{PROVENANCE_PHRASE}; the topic was chosen to cover the field. Every reported number comes from logged runs in "
+                f"{PROVENANCE_PHRASE}; the topic was chosen to cover the field. Every reported result is traced to logged runs in "
                 f"the linked repository and every reference was checked against arXiv, Crossref, DataCite or OpenAlex.}}\n")
     return (f"\\IEEEauthorblockN{{{tex_escape(name)}}}\n"
             f"\\IEEEauthorblockA{{\\textit{{github.com/{tex_escape(login)}}}{' \\\\ ' + repo if repo else ''}}}\n"
             f"\\thanks{{Produced by the {b} {PROVENANCE_PHRASE} from a research seed and direction given by the named author: "
-            f"the pipeline ran the experiments and wrote the text. Every reported number comes from logged runs in the linked "
+            f"the pipeline ran the experiments and wrote the text. Every reported result is traced to logged runs in the linked "
             f"repository and every reference was checked against arXiv, Crossref, DataCite or OpenAlex.}}\n")
 
 
@@ -476,7 +476,7 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     loose = nondeterministic_metrics(copy)
     for m in sorted(logged):
         if m in loose:                          # wall-clock time and the like: logged, shown, not comparable
-            out.append({**ident, "metric": m, "logged": shown(logged[m]), "rerun": shown(got.get(m)), "match": True,
+            out.append({**ident, "metric": m, "logged": shown(logged[m]), "rerun": shown(got.get(m)), "match": None,
                         "skipped": "declared non-deterministic in research.yaml: not compared"})
             continue
         match = m in got and registry.same_number(logged[m], got[m], rel_tol=REEXEC_REL_TOL, abs_tol=REEXEC_ABS_TOL)
@@ -503,6 +503,24 @@ def nondeterministic_metrics(ws: Path) -> set[str]:
     except (OSError, ValueError, yaml.YAMLError):
         return set()
     return {str(k) for k, v in spec.items() if isinstance(v, dict) and v.get("nondeterministic") is True} if isinstance(spec, dict) else set()
+
+
+def primary_metric(ws: Path) -> str | None:
+    """The metric the study's verdict is taken on (research.yaml: ambition.primary_metric, else the first metric)."""
+    try:
+        import yaml
+        ry = yaml.safe_load((ws / "research.yaml").read_text()) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    metrics = ry.get("metrics") if isinstance(ry.get("metrics"), dict) else {}
+    amb = ry.get("ambition") if isinstance(ry.get("ambition"), dict) else {}
+    m = amb.get("primary_metric") or next(iter(metrics), None)
+    return str(m) if m is not None else None
+
+
+def compared(rows: list) -> list[dict]:
+    """The re-executed values that were actually compared (not the ones declared non-deterministic, not the errors)."""
+    return [r for r in rows or [] if isinstance(r, dict) and not r.get("skipped") and not r.get("error")]
 
 
 def reexecute_runs(ws: Path, n: int | None = None, run_ids: list[str] | None = None) -> list[dict]:
@@ -558,10 +576,15 @@ def check_integrity(ws: Path) -> dict:
         tr = {"numbers": [], "untraced": [], "constants": [], "summary": {"checked": 0, "traced": 0, "untraced": 0, "by_type": {}, "files": [], "ok": False}}
         hand, problems, error = [], [], f"the numbers could not be traced: {str(e)[:200]}"
     reexec = [] if error else reexecute_runs(ws)
+    loose = sorted(nondeterministic_metrics(ws))
+    if not error and primary_metric(ws) in loose:   # a result cannot be exempted from being reproduced
+        error = (f"the study's primary metric ({primary_metric(ws)}) is declared non-deterministic in research.yaml: only wall-clock "
+                 "and throughput metrics may be, a result metric must reproduce when its run is executed again")
     out = {"traced": tr["summary"]["traced"], "untraced": tr["untraced"], "run_problems": problems, "hand_logged": hand,
            "reexecuted": reexec, "constants": tr["constants"], "by_type": tr["summary"]["by_type"],
-           "nondeterministic_metrics": sorted(nondeterministic_metrics(ws)),
-           "ok": not error and not tr["untraced"] and not hand and not problems and all(r["match"] for r in reexec)}
+           "nondeterministic_metrics": loose,
+           "ok": not error and not tr["untraced"] and not hand and not problems
+                 and all(r.get("match") is True for r in reexec if not r.get("skipped"))}
     if error:
         out["error"] = error
     try:
@@ -589,7 +612,7 @@ def integrity_reasons(integ: dict) -> list[str]:
         who = f"run {r['run_id']} ({r['system']}, {r['task']}, seed {r['seed']})"
         if r.get("error"):
             reasons.append(f"{who} could not be re-executed: {r['error']}")
-        elif not r["match"]:
+        elif not r.get("skipped") and not r["match"]:
             reasons.append(f"re-executing {who} gave {r['metric']} = {r['rerun']}, the registry says {r['logged']}")
     return reasons
 

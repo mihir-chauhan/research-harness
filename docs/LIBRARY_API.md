@@ -41,7 +41,7 @@ results[{system, kind, task, metric, mean, std, n}],        # aggregated from re
 references[{key, status: "verified", title, url, year, authors[]}],
 provenance{runs_ok, runs_failed, systems[], seeds_per_system_min, compute_seconds, pages,
            citations_cited, citations_verified, readiness_check, unsupported_numbers[], warnings[],
-           integrity{ok, numbers_traced, numbers_untraced, runs_reexecuted, reexecution_matched, declared_constants}},
+           integrity{ok, numbers_traced, numbers_untraced, runs_reexecuted, values_compared, values_reproduced, values_not_compared, reexecution_matched, nondeterministic_metrics, declared_constants}},
 limitations, cite_as
 ```
 

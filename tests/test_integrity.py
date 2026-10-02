@@ -644,3 +644,59 @@ def test_declared_wall_clock_metrics_are_listed_not_compared(tmp_path):
     (ws / "research.yaml").write_text("metrics:\n  accuracy: {higher_is_better: true}\n  train_time_s: {higher_is_better: false, nondeterministic: true}\n  bad: yes\n")
     assert pipeline.nondeterministic_metrics(ws) == {"train_time_s"}
     assert pipeline.nondeterministic_metrics(tmp_path / "missing") == set()
+
+
+def test_a_metric_declared_non_deterministic_is_not_compared_and_never_counted_as_reproduced(ws):
+    from rhweb import library
+    from rhweb import review as rv
+    (ws / "method" / "timed.py").write_text("import json, random, sys\njson.dump({'accuracy': 0.75, 'seconds': random.random()}, open(sys.argv[1], 'w'))\n")
+    pp = ProjectPaths(ws)
+    out = pp.results / "raw" / "timed.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    row = registry.run_and_log(pp.runs, pp.logs, [sys.executable, "method/timed.py", str(out)], kind="method", name="Ours", group="main",
+                               task="T", seed=0, metrics_file=out, cwd=ws, project_root=ws)
+    ry = yaml.safe_load((ws / "research.yaml").read_text())
+
+    def declare(**metrics):
+        ry["metrics"] = metrics
+        (ws / "research.yaml").write_text(yaml.safe_dump(ry, sort_keys=False))
+
+    declare(accuracy={"higher_is_better": True}, seconds={"higher_is_better": False, "nondeterministic": True})
+    res = pipeline.reexecute_runs(ws, run_ids=[row["run_id"]])
+    by = {r["metric"]: r for r in res}
+    assert by["accuracy"]["match"] is True and by["seconds"]["match"] is None and "not compared" in by["seconds"]["skipped"]
+    assert pipeline.compared(res) == [by["accuracy"]]
+    assert pipeline.integrity_reasons({"untraced": [], "hand_logged": [], "run_problems": [], "reexecuted": res}) == []
+    integ = pipeline.check_integrity(ws)
+    assert integ["nondeterministic_metrics"] == ["seconds"] and not integ.get("error")
+    summary = library.integrity_summary({"integrity": integ})
+    assert summary["nondeterministic_metrics"] == ["seconds"]
+    told = rv.integrity_text(summary)
+    assert "NOT compared" in told and "declared non-deterministic" in told and "seconds" in told and "must FAIL" in told
+
+    # the primary metric cannot be exempted, and a run with nothing left to compare fails
+    declare(accuracy={"higher_is_better": True, "nondeterministic": True}, seconds={"higher_is_better": False, "nondeterministic": True})
+    assert pipeline.primary_metric(ws) == "accuracy"
+    integ = pipeline.check_integrity(ws)
+    assert integ["ok"] is False and "primary metric (accuracy)" in integ["error"]
+    assert any("primary metric" in r for r in pipeline.integrity_reasons(integ))
+    res = pipeline.reexecute_runs(ws, run_ids=[row["run_id"]])
+    assert len(res) == 1 and res[0]["match"] is False and "nothing could be compared" in res[0]["error"]
+
+
+def test_a_macro_in_the_preamble_or_a_redefined_rhval_is_not_a_way_around_the_tracer(study):
+    main = study / "paper" / "main.tex"
+    clean, before = main.read_text(), traced(study)[1]
+    assert "\\begin{document}" in clean
+
+    def preamble(extra: str):
+        main.write_text(clean.replace("\\begin{document}", extra + "\n\\begin{document}", 1))
+        return [u for u in traced(study)[1] if u not in before]
+
+    assert preamble("\\newcommand{\\best}{0.98731}") == ["0.98731"]
+    assert preamble("\\def\\best{0.98731}") == ["0.98731"]
+    assert preamble("\\setlength{\\textfloatsep}{8.125pt}\n\\def\\logo{T\\kern-.1667em\\lower.7ex\\hbox{E}\\kern-.125emX}") == []     # layout
+    assert "\\rhval" in preamble("\\renewcommand{\\rhval}[1]{0.5}")
+    main.write_text(clean)
+    section(study, "results", "\\def\\rhval#1{0.731} Accuracy is \\rhval{anything}.")
+    assert "\\rhval" in traced(study)[1]

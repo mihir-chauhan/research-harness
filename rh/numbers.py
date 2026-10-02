@@ -403,12 +403,46 @@ def paper_files(pp: ProjectPaths) -> list[tuple[str, Path]]:
     return sorted(((name, p) for p, name in out.items()), key=lambda item: item[0])
 
 
+# a macro defined in the preamble can carry a number into the text: its definition is read like the text is
+_MACRO_DEF_RE = re.compile(r"\\(?:(?:re|provide)?newcommand|providecommand|DeclareRobustCommand|(?:g|e|x)?def|let|newcount|newtoks"
+                           r"|expandafter|csname|pgfmathsetmacro|FPeval|numexpr|the)\b")
+_RHVAL_DEF_RE = re.compile(r"\\(?:(?:re|provide)?newcommand|providecommand|DeclareRobustCommand)\*?\s*\{?\s*\\rhval\b"
+                           r"|\\(?:g|e|x)?def\s*\\rhval\b|\\let\s*\\rhval\b|rhv@")
+
+
+_KERN_RE = re.compile(r"\\(?:kern|lower|raise|hskip|vskip|mkern|mskip)\s*[-+]?(?:\d+\.?\d*|\.\d+)\s*(?:pt|em|ex|mu|mm|cm|in|bp|sp)")
+
+
 def _read_tex(name: str, path: Path) -> str:
     text = strip_comments(path.read_text(errors="ignore"))
-    if "/" not in name and path.parent.name != "sections" and "\\begin{document}" in text:      # main.tex: the preamble is layout
+    if "/" not in name and path.parent.name != "sections" and "\\begin{document}" in text:
+        # main.tex: the preamble is layout, except for the lines that define macros (they are traced like the text)
         head, _, body = text.partition("\\begin{document}")
-        text = " " * len(head) + "\\begin{document}" + body
+        kept = "\n".join(line if _MACRO_DEF_RE.search(line) and not _STRETCH_RE.search(line) else " " * len(line)
+                         for line in head.split("\n"))
+        kept = _KERN_RE.sub(lambda m: " " * len(m.group()), kept)       # \kern-.125em and the like: spacing, e.g. the BibTeX logo
+        text = kept + "\\begin{document}" + body
     return text
+
+
+def redefinitions(pp: ProjectPaths) -> list[dict]:
+    """Places outside generated/values.tex that define \\rhval or one of its value macros (rhv@...): the recorded-value
+    macros come from the registry only, so any such definition is reported as an untraced number."""
+    out = []
+    if not pp.paper.exists():
+        return out
+    for p in sorted(pp.paper.rglob("*.tex")):
+        name = p.relative_to(pp.paper).as_posix()
+        if name == "generated/" + VALUES_NAME or not p.is_file():
+            continue
+        try:
+            text = strip_comments(p.read_text(errors="ignore"))
+        except OSError:
+            continue
+        for m in _RHVAL_DEF_RE.finditer(text):
+            out.append({"section": name, "literal": "\\rhval", "context": "the recorded-value macro is defined outside generated/values.tex: "
+                        + " ".join(text[max(0, m.start() - 20):m.end() + 40].split())})
+    return out
 
 
 def used_keys(pp: ProjectPaths) -> set[str]:
@@ -714,6 +748,7 @@ def trace(pp: ProjectPaths) -> dict:
                 untraced.append(entry)
             else:
                 numbers.append({**entry, "source": src})
+    untraced += redefinitions(pp)
     by_type: dict[str, int] = {}
     for n in numbers:
         by_type[n["source"]["type"]] = by_type.get(n["source"]["type"], 0) + 1

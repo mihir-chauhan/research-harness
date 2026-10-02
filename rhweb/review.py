@@ -504,6 +504,9 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
 
 # ============================================================================= materials
 PRIVATE = ("results/logs/agent.jsonl",)     # the author agent's raw transcript: never shown, never published
+# never copied for a reviewer: the repository itself, and files a coding agent reads as instructions (a submission must
+# not be able to instruct its reviewers through them)
+AGENT_CONFIG = {".git", ".claude", ".codex", ".mcp.json", "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules"}
 SKIP_DIRS = {".git", ".venv", "__pycache__", "node_modules", ".beads"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
 SECTION_ORDER = ["title", "abstract", "keywords", "introduction", "related", "method", "setup", "results", "ablations",
@@ -632,7 +635,7 @@ def prepare_materials(workspace, dest, *, title: str | None = None, abstract: st
     for rel in (tracked if tracked is not None else _walk(ws)):
         src = ws / rel
         parts = Path(rel).parts
-        if Path(rel).is_absolute() or ".." in parts or (parts and parts[0] == ".git") or rel in PRIVATE:
+        if Path(rel).is_absolute() or ".." in parts or any(part in AGENT_CONFIG for part in parts) or rel in PRIVATE:
             continue
         if src.is_symlink() or not src.is_file():       # a tracked symlink could point at any file of this machine
             if src.is_symlink():
@@ -668,7 +671,7 @@ def materials_from_snapshot(tarball, dest, *, commit: str | None = None, title: 
             for member in tf:
                 rel = member.name.lstrip("./") if member.name.startswith("./") else member.name
                 parts = Path(rel).parts
-                if not rel or Path(rel).is_absolute() or ".." in parts or parts[0] == ".git" or rel in PRIVATE:
+                if not rel or Path(rel).is_absolute() or ".." in parts or any(part in AGENT_CONFIG for part in parts) or rel in PRIVATE:
                     continue
                 if not member.isfile():
                     if not member.isdir():
@@ -818,9 +821,17 @@ def integrity_text(integrity: dict | None) -> str:
         lines.append(_text(integrity["note"], 600))
     rerun = [r for r in integrity.get("reexecuted") or [] if isinstance(r, dict)]
     if rerun:
-        bad = [r for r in rerun if not r.get("match")]
-        lines.append(f"Runs executed again by the platform: {len(rerun)}, of which {len(bad)} did not reproduce the logged value"
-                     + (": " + clip(json.dumps(bad, ensure_ascii=False), 3000) if bad else "."))
+        checked = [r for r in rerun if not r.get("skipped")]
+        bad = [r for r in checked if r.get("match") is not True]
+        lines.append(f"Logged values compared by the platform by running the recorded command again: {len(checked)}, of which "
+                     f"{len(bad)} did not reproduce" + (": " + clip(json.dumps(bad, ensure_ascii=False), 3000) if bad else ".")
+                     + (f" {len(rerun) - len(checked)} more were NOT compared because the author declared their metric "
+                        "non-deterministic." if len(rerun) > len(checked) else ""))
+    loose = [str(m)[:80] for m in integrity.get("nondeterministic_metrics") or []][:40]
+    if loose:
+        lines.append("Metrics the author declared non-deterministic (the platform does not confirm them by re-execution; only "
+                     "wall-clock time and throughput may be declared this way): " + ", ".join(loose) + ". If any of these is a "
+                     "result the paper reports as a finding, your number check must FAIL and you must say so.")
     if integrity.get("error"):
         lines.append(_text(integrity["error"], 600))
     for key, label in (("untraced", "numbers in the paper that no logged run supports"), ("run_problems", "problems in the run registry"),
