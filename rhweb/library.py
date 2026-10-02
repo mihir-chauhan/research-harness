@@ -70,9 +70,31 @@ def detex(s: str) -> str:
     return " ".join(s.split())
 
 
+def _recorded_values(ws: Path, tex: str) -> str:
+    """`\\rhval{key}` replaced by the recorded value it prints in the PDF (docs/INTEGRITY.md), so the abstract and
+    the limitations read on the page as they read in the paper. An unknown key is left as it is."""
+    if "\\rhval" not in tex:
+        return tex
+    try:
+        from rh import numbers
+        from rh.paths import ProjectPaths
+        vals = numbers.values(ProjectPaths(ws))
+    except Exception:                       # no registry to read: the text is shown as written
+        return tex
+
+    def value(m):
+        base, spec = numbers.split_key(m.group(1))
+        if base not in vals:
+            return m.group(0)
+        text = numbers.format_value(vals[base]["raw"], spec) if spec else vals[base]["text"]
+        return m.group(0) if text is None else str(text)
+
+    return numbers.RHVAL_RE.sub(value, tex)
+
+
 def _section(ws: Path, name: str) -> str:
     p = ws / "paper" / "sections" / f"{name}.tex"
-    return detex(p.read_text(errors="ignore")) if p.exists() else ""
+    return detex(_recorded_values(ws, p.read_text(errors="ignore"))) if p.exists() else ""
 
 
 def _pdf_text(pdf: Path) -> str:

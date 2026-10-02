@@ -189,7 +189,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/about", response_class=HTMLResponse)
     def about(request: Request):
-        return page(request, "about.html", rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE, venues=venues.listing())
+        return page(request, "about.html", rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE, venues=venues.listing(),
+                    rule=venue.rv.review_settings(s).thresholds())
 
     @app.get("/healthz")
     def healthz():

@@ -571,7 +571,9 @@ def test_text_from_reviewers_the_person_and_the_author_is_rendered_escaped(setti
     assert attack in json.dumps(c.get(f"/papers/{pid}/reviews.json").json()).replace('\\"', '"')       # the record keeps the text as written
     js = c.get("/static/project.js").text
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js                 # the study page builds text nodes only
-    assert "rvPanel" in js and "'/direction'" in js and "'/withdraw'" in js
+    assert "function reviews(" in js and "function directionForm(" in js
+    assert "post('/direction', {direction: text})" in js and "post('/withdraw')" in js and "post('/review')" in js
+    assert "direction: text" in js and js.count("post('/direction'") == 1          # the only direction sent is the text the person typed
 
 
 # ============================================================================= the command line
@@ -776,6 +778,12 @@ def test_submit_revise_direction_revision_and_final_accept_over_the_web(make_cli
     assert (settings.library_dir / pid / "v1" / "metadata.json").is_file()
     meta = json.loads((settings.library_dir / pid / "metadata.json").read_text())
     assert meta["version"] == 2 and meta["review"]["status"] == "accepted" and len(meta["review"]["rounds"]) == 2
+
+    # a recorded value in the paper's text is shown as the value, as in the PDF, not as its macro
+    import re
+    limitations = c.get(f"/papers/{pid}.json").json()["limitations"]
+    assert re.search(r"reached the tolerance in \d+\.\d steps", limitations), limitations
+    assert "rhval" not in limitations and "steps_to_tol" not in limitations
 
     page = c.get(f"/papers/{pid}").text
     for needle in (DIRECTION, "written by Test Researcher", "The author's response to round 1", "Round 2 (final), version 2",

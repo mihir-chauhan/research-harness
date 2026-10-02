@@ -1,13 +1,22 @@
-// Study page: polls the project state and renders the current step of the thread.
+// Study workspace: polls the study's state and lays it out as a conversation (seed, questions, brief,
+// approval, progress, chat) with a panel each for the results, the paper, the setup, the reviews and
+// publishing. Everything that comes from the server is inserted as text nodes, never as markup.
 (function () {
   const thread = document.getElementById('thread');
   const pid = thread.dataset.pid;
-  const dyn = document.getElementById('dyn');
-  const dynLate = document.getElementById('dyn-late');
-  const logSec = document.getElementById('logsec');
-  const rail = document.getElementById('rail');
-  let lastEvent = 0, signature = '', logBox = null, timer = null;
+  const $ = id => document.getElementById(id);
+  const dyn = $('dyn');
+  const dynLate = $('dyn-late');
+  const logSec = $('logsec');
+  const rail = $('rail');
+  let lastEvent = 0, signature = '', logBox = null, logFold = null, logFor = '', timer = null, paperKey = '', publishNote = '', reviewsKey = '';
   const ACTIVE = ['clarifying', 'briefing', 'queued', 'running'];
+  const STATUS = {                                   // what the badge says, and who the study is waiting on
+    clarifying: ['Preparing questions', 'working'], awaiting_answers: ['Waiting for your answers', 'you'],
+    briefing: ['Writing the brief', 'working'], awaiting_approval: ['Waiting for your approval', 'you'],
+    queued: ['Queued', 'working'], running: ['Running', 'working'], done: ['Finished', 'done'],
+    failed: ['Did not finish', 'failed'], cancelled: ['Stopped', 'failed'],
+  };
 
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
@@ -28,7 +37,49 @@
   }).then(async r => ({ok: r.ok, status: r.status, body: await r.json().catch(() => ({}))}));
 
   function list(items) { return h('ul', {}, (items || []).map(x => h('li', {}, x))); }
+  const working = text => h('section', {}, h('p', {class: 'working'}, text));
+  const empty = text => h('p', {class: 'empty'}, text);
 
+  function problem(control, message) {              // says what went wrong, next to the control that was used
+    const row = control.closest('.actions') || control;
+    let p = row.nextElementSibling;
+    if (!p || !p.classList.contains('said')) { p = h('p', {class: 'alert said', role: 'alert'}); row.after(p); }
+    p.textContent = message;
+  }
+
+  // ------------------------------------------------------------------ tabs
+  const tabs = Array.from(thread.querySelectorAll('[role="tab"]'));
+  function show(name, opts) {
+    const tab = tabs.find(t => t.dataset.tab === name) || tabs[0];
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      $('panel-' + t.dataset.tab).hidden = !on;
+    }
+    thread.dataset.tab = tab.dataset.tab;
+    if (!opts || opts.address !== false) history.replaceState(null, '', tab.dataset.tab === 'conversation' ? location.pathname + location.search : '#' + tab.dataset.tab);
+    if (opts && opts.focus) tab.focus();
+    // the new panel starts under the tabs: if the page was scrolled past that point, come back to it
+    const bar = tab.parentNode, panel = $('panel-' + tab.dataset.tab);
+    const start = panel.getBoundingClientRect().top + window.scrollY - bar.offsetHeight - (parseFloat(getComputedStyle(bar).top) || 0);
+    if (window.scrollY > start) window.scrollTo(0, Math.max(0, start));
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t.dataset.tab));
+    t.addEventListener('keydown', e => {
+      const to = {ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1}[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      show(tabs[(to + tabs.length) % tabs.length].dataset.tab, {focus: true});
+    });
+  });
+  const fromAddress = () => show(location.hash.slice(1) || 'conversation', {address: false});
+  window.addEventListener('hashchange', fromAddress);
+  fromAddress();
+  const go = (name, label, cls) => h('button', {class: cls || 'btn ghost', type: 'button', onclick: () => show(name)}, label);
+
+  // ------------------------------------------------------------------ pieces of the study
   function mdTable(md) {
     const rows = md.split('\n').filter(l => l.trim().startsWith('|'));
     if (rows.length < 2) return h('pre', {class: 'block'}, md);
@@ -58,9 +109,10 @@
       }
       const notes = form.querySelector('[name="notes"]').value.trim();
       if (notes) answers.notes = notes;
-      form.querySelector('button').disabled = true;
+      const btn = form.querySelector('button');
+      btn.disabled = true;
       const r = await post('/answers', {answers});
-      if (!r.ok) { alert(r.body.error || 'Could not send the answers.'); form.querySelector('button').disabled = false; return; }
+      if (!r.ok) { problem(btn, r.body.error || 'Could not send the answers.'); btn.disabled = false; return; }
       signature = ''; tick();
     }});
     for (const q of s.questions.questions) {
@@ -72,16 +124,41 @@
     }
     form.append(h('div', {class: 'q'}, h('label', {for: 'notes'}, 'Anything else the agent should know?'),
       h('textarea', {class: 'plain', id: 'notes', name: 'notes', rows: 3, placeholder: 'Constraints, prior results, a paper to compare against (optional)'})));
-    form.append(h('button', {class: 'btn', type: 'submit'}, 'Send answers'));
-    return h('section', {}, h('h2', {}, 'A few questions before the agent starts'),
+    form.append(h('div', {class: 'actions'}, h('button', {class: 'btn', type: 'submit'}, 'Send answers')));
+    return h('section', {class: 'card'}, h('h2', {}, 'A few questions before the agent starts'),
       s.questions.understanding ? h('p', {}, s.questions.understanding) : null, form);
+  }
+
+  function answered(s) {                            // what the person answered: a list of question and answer
+    const qs = (s.questions && s.questions.questions) || [], a = s.answers || {};
+    const rows = qs.filter(q => a[q.id]).map(q => h('div', {}, h('dt', {}, q.question), h('dd', {}, a[q.id])));
+    if (a.notes) rows.push(h('div', {}, h('dt', {}, 'Notes'), h('dd', {}, a.notes)));
+    return rows.length ? h('dl', {class: 'answers'}, rows) : null;
+  }
+
+  function approval(s) {                            // the cost, and the button that starts (or restarts) the run
+    const b = s.brief;
+    const e = s.estimate || {total: s.est_credits, usd: s.est_credits / 100, agent_fee: 0, compute: 0, minutes: b.est_minutes};
+    const enough = s.balance >= e.total;
+    const btn = h('button', {class: 'btn', type: 'button', disabled: !enough, onclick: async () => {
+      btn.disabled = true;
+      const r = await post('/start');
+      if (!r.ok) { problem(btn, r.body.error || 'Could not start the study.'); btn.disabled = false; return; }
+      signature = ''; tick();
+    }}, s.status === 'awaiting_approval' ? 'Approve and start the study' : 'Run the study again');
+    return [
+      h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.agent_fee} for the agent and ${e.compute} for about ${e.minutes} minutes of CPU. You have ${s.balance} credits. You are charged for what the run uses.`),
+      h('div', {class: 'actions'}, btn,
+        s.status === 'awaiting_approval' ? h('button', {class: 'btn ghost', type: 'button', onclick: () => { show('setup'); $('revise-note').focus(); }}, 'Change the setup') : null,
+        enough ? null : h('a', {href: '/credits'}, 'Add credits to start')),
+    ];
   }
 
   function briefFolded(s) {
     const inner = brief(s, false);
     inner.querySelector('h2').remove();
-    inner.querySelector('h1').remove();
-    const d = h('details', {}, h('summary', {}, 'Research brief: ' + s.brief.title));
+    inner.querySelector('h3').remove();
+    const d = h('details', {class: 'fold'}, h('summary', {}, 'Research brief: ' + s.brief.title));
     d.append(...inner.childNodes);
     return h('section', {}, d);
   }
@@ -89,22 +166,11 @@
   function brief(s, withStart) {
     const b = s.brief;
     const row = (t, v) => (v && v.length) ? [h('dt', {}, t), h('dd', {}, Array.isArray(v) ? list(v) : v)] : [];
-    const sec = h('section', {}, h('h2', {}, 'Research brief'), h('h1', {}, b.title),
+    const sec = h('section', {class: 'card'}, h('h2', {}, 'Research brief'), h('h3', {class: 'brief-title'}, b.title),
       h('dl', {class: 'brief'}, row('Question', b.question), row('Hypotheses', b.hypotheses), row('Method', b.method),
         row('Baselines', b.baselines), row('Tasks', b.tasks), row('Metrics', b.metrics), row('Ablations', b.ablations),
         row('Plan', b.plan), row('Out of scope', b.out_of_scope)));
-    if (withStart) {
-      const e = s.estimate || {total: s.est_credits, usd: s.est_credits / 100, agent_fee: 0, compute: 0, minutes: b.est_minutes};
-      const enough = s.balance >= e.total;
-      sec.append(h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.agent_fee} for the agent and ${e.compute} for about ${e.minutes} minutes of CPU. You have ${s.balance} credits. You are charged for what the run uses.`));
-      const btn = h('button', {class: 'btn', type: 'button', disabled: !enough, onclick: async () => {
-        btn.disabled = true;
-        const r = await post('/start');
-        if (!r.ok) { alert(r.body.error || 'Could not start the study.'); btn.disabled = false; return; }
-        signature = ''; tick();
-      }}, s.status === 'awaiting_approval' ? 'Approve and start the study' : 'Run the study again');
-      sec.append(h('div', {class: 'actions'}, btn, enough ? null : h('a', {href: '/credits'}, 'Add credits to start')));
-    }
+    if (withStart) sec.append(...approval(s));
     return sec;
   }
 
@@ -115,7 +181,7 @@
     if (c.agent_summary) sec.append(h('p', {}, c.agent_summary));
     if (s.table_md) sec.append(mdTable(s.table_md));
     if (s.figures && s.figures.length) sec.append(h('div', {class: 'figs'}, s.figures.map(f => h('img', {src: `/p/${pid}/figure/${encodeURIComponent(f)}`, alt: 'Result figure ' + f.replace(/[_.]/g, ' '), loading: 'lazy'}))));
-    sec.append(h('h2', {style: 'margin-top:1.4rem'}, 'Checks'), h('ul', {class: 'checks'},
+    sec.append(h('h2', {class: 'gap'}, 'Checks'), h('ul', {class: 'checks'},
       h('li', {class: c.pdf ? '' : 'bad'}, c.pdf ? `Paper built${c.pages ? ` (${c.pages} pages)` : ''}` : 'Paper did not build'),
       h('li', {class: (c.systems || []).length >= 2 ? '' : 'bad'}, `${c.runs_ok || 0} runs logged across ${(c.systems || []).length} systems, ${c.seeds || 0} seeds each or more`),
       h('li', {class: cit.ok ? '' : 'bad'}, `${cit.cited_verified || 0} of ${cit.cited || 0} cited references verified against arXiv, Crossref, DataCite or OpenAlex`),
@@ -129,143 +195,229 @@
     return sec;
   }
 
-  // ---- rv: the paper at the venue (self-contained block: its own render functions, classes prefixed rv-) ----
-  // What the server tells us is rendered as text nodes only (h() never parses HTML).
-  function rvDecision(rv) {
+  function outcome(s) {                             // the short version in the conversation; the Results panel has all of it
+    const c = s.checks || {};
+    return h('section', {}, h('h2', {}, c.passed ? 'The study finished and passed its checks' : 'The study finished without passing its checks'),
+      c.agent_summary ? h('p', {}, c.agent_summary) : null,
+      h('div', {class: 'actions'}, go('results', 'See the results', 'btn'), s.has_pdf ? go('paper', 'Read the paper') : null,
+        (s.status === 'done' && !s.paper_id) ? go('publish', 'Submit for review') : null));
+  }
+
+  function publish(s) {                             // "publishing" is submitting to the venue: public at once, then reviewed
+    const said = publishNote ? h('p', {class: 'note'}, publishNote) : null;
+    if (s.paper_id) {
+      const rv = s.review || {};
+      return h('section', {}, h('h2', {}, 'Submitted'),
+        s.paper_listed === false
+          ? h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id), '. Papers from the demo agent are kept out of the public library on this server.')
+          : h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), ', with its reviews and the decision.'),
+        rv.label ? h('p', {class: 'rv-status rv-' + rv.status}, rv.label) : null, said,
+        h('div', {class: 'actions'}, go('reviews', 'See the reviews', 'btn'),
+          s.paper_listed === false ? null : h('a', {class: 'btn ghost', href: `/papers/${s.paper_id}`}, 'Open the library page')));
+    }
+    const box = h('input', {type: 'checkbox', id: 'pubrepo', checked: !!s.repo_url});
+    const btn = h('button', {class: 'btn', type: 'button', onclick: async () => {
+      btn.disabled = true;
+      const r = await post('/publish', {make_repo_public: box.checked});
+      if (r && r.body && r.body.repo_note) publishNote = r.body.repo_note;
+      if (!r.ok) { problem(btn, r.body.error || 'Could not submit.'); btn.disabled = false; return; }
+      signature = ''; tick(); show('reviews');
+    }}, 'Submit for review');
+    return h('section', {}, h('h2', {}, 'Submit for review'),
+      h('p', {}, 'Submitting puts the paper in the public library under your name, with its results, references and a snapshot of the code, and sends it to review: a panel of AI reviewers, one per model family, and an area chair. The reviews and the decision are public next to the paper. If the first round does not accept it, you write the direction for one revision.'),
+      s.repo_url ? h('label', {class: 'check'}, box, h('span', {}, 'Also make the GitHub repository public, so the code link in the library works for everyone')) : null,
+      h('div', {class: 'actions'}, btn));
+  }
+
+  // ------------------------------------------------------------------ rv: the paper at the venue (the Reviews panel)
+  function reviewDecision(rv) {
     const d = rv.decision;
     if (!d) return null;
     const word = {accept: 'accepted', revise: 'revision requested', reject: 'rejected'}[d.decision] || d.decision;
     return h('div', {class: 'rv-decision rv-' + d.decision},
       h('p', {class: 'rv-outcome'}, `Round ${d.round}: ${word}`),
-      h('p', {}, `Mean overall score ${Number(d.mean_overall).toFixed(2)} of 10 from ${d.n_reviews} reviews; ${d.thresholds.accept} is needed to accept.`),
+      h('p', {}, `Mean overall score ${Number(d.mean_overall).toFixed(2)} of 10 from ${d.n_reviews} review${d.n_reviews === 1 ? '' : 's'}; ${d.thresholds.accept} is needed to accept.`),
       h('ul', {class: 'rv-reasons'}, (d.reasons || []).map(x => h('li', {}, x))));
   }
 
-  function rvReviews(rv) {
+  function reviewList(rv) {                         // one line per reviewer and the chair; the public page has every word
     const kids = (rv.reviews || []).map((r, i) => h('li', {},
-      h('strong', {}, `Reviewer ${i + 1}: ${r.label}. `), `Overall ${r.overall} of 10, ${r.recommendation}; number check ${r.number_check}.`,
+      h('strong', {}, `Reviewer ${i + 1}: ${r.label}. `), `Overall ${r.overall} of 10, ${r.recommendation}; number check: ${r.number_check}.`,
       (r.required_changes || []).length ? h('ul', {}, r.required_changes.map(x => h('li', {class: 'rv-text'}, x))) : null));
     if (rv.meta_review) kids.push(h('li', {}, h('strong', {}, `Area chair (${rv.meta_review.label}): ${rv.meta_review.recommendation}. `),
       h('span', {class: 'rv-text'}, rv.meta_review.text)));
     return kids.length ? h('ul', {class: 'rv-list'}, kids) : null;
   }
 
-  function rvDirectionForm(s) {
-    const rv = s.review, lim = rv.direction_limits;
-    const area = h('textarea', {class: 'plain', id: 'rv-direction', rows: 8, maxlength: lim.max, 'aria-describedby': 'rv-direction-help'});
-    const count = h('span', {class: 'rv-count'}, `0 of ${lim.max} characters`);
+  function directionForm(s) {                       // the owner's own words, or nothing: there is no default and no suggestion
+    const lim = s.review.direction_limits;
     const e = s.estimate || {total: s.est_credits};
+    const area = h('textarea', {class: 'plain', id: 'rv-direction', rows: 8, maxlength: lim.max, 'aria-describedby': 'rv-direction-help rv-direction-count'});
+    const count = h('span', {class: 'rv-count', id: 'rv-direction-count'}, `0 of ${lim.max} characters; at least ${lim.min}`);
     const send = h('button', {class: 'btn', type: 'button', disabled: true, onclick: async () => {
       const text = area.value.trim();
       if (text.length < lim.min) return;
-      if (!confirm('Send this direction? The author will carry it out and the paper will be reviewed one last time.')) return;
+      if (!confirm('Send this direction? The author will carry it out, and the paper will be reviewed one last time.')) return;
       send.disabled = true;
-      const r = await post('/direction', {direction: text});
-      if (!r.ok) { alert(r.body.error || 'Could not send the direction.'); send.disabled = false; return; }
-      signature = ''; tick();
+      const r = await post('/direction', {direction: text}).catch(() => ({ok: false, body: {}}));
+      if (!r.ok) { problem(send, r.body.error || 'The direction could not be sent. Try again.'); send.disabled = false; return; }
+      reviewsKey = ''; signature = ''; tick(); show('conversation');
     }}, 'Send direction and revise');
     area.addEventListener('input', () => {
       const n = area.value.trim().length;
-      count.textContent = `${n} of ${lim.max} characters`;
+      count.textContent = `${n} of ${lim.max} characters` + (n < lim.min ? `; at least ${lim.min}` : '');
       send.disabled = n < lim.min;
     });
     const withdraw = h('button', {class: 'btn ghost', type: 'button', onclick: async () => {
       if (!confirm('Withdraw this paper? It stays public with its reviews, marked as withdrawn, and cannot be revised afterwards.')) return;
       withdraw.disabled = true;
-      const r = await post('/withdraw');
-      if (!r.ok) { alert(r.body.error || 'Could not withdraw the paper.'); withdraw.disabled = false; return; }
-      signature = ''; tick();
+      const r = await post('/withdraw').catch(() => ({ok: false, body: {}}));
+      if (!r.ok) { problem(withdraw, r.body.error || 'The paper could not be withdrawn. Try again.'); withdraw.disabled = false; return; }
+      reviewsKey = ''; signature = ''; tick();
     }}, 'Withdraw the paper');
-    return h('div', {class: 'rv-form'},
-      h('label', {for: 'rv-direction'}, 'Your direction to the author'),
-      h('p', {class: 'note', id: 'rv-direction-help'}, 'Say what to do about the reviews: run more tests, reframe, pivot. The author will do exactly what you write here and nothing else: it will not choose its own answer to the reviewers, and a point you do not mention stays as it is. Your direction is published with the reviews, under your name. '
-        + `The revision is a run like the study: about ${e.total} credits are held and you are charged for what it uses. Then the paper is reviewed one last time.`),
-      area, count,
-      h('div', {class: 'actions'}, send, withdraw));
+    return h('section', {class: 'card rv-form'}, h('h2', {}, h('label', {for: 'rv-direction'}, 'Your direction to the author')),
+      h('p', {class: 'note', id: 'rv-direction-help'}, 'Say what to do about the reviews: run more tests, reframe, pivot. The author will do exactly what you write here and nothing else: it does not choose its own answer to the reviewers, and a point you do not mention stays as it is. Your direction is published with the reviews, under your name. '
+        + `The revision is a run like the study: ${e.total} credits are held and you are charged for what it uses. Then the paper is reviewed one last time.`),
+      area, count, h('div', {class: 'actions'}, send, withdraw));
   }
 
-  function rvPanel(s) {
+  function reviews(s) {                             // built once per state of the review, so a poll never wipes what is being typed
     const rv = s.review;
-    const sec = h('section', {class: 'rv-study'}, h('h2', {}, 'Review'));
-    sec.append(h('p', {class: 'rv-status rv-' + rv.status}, rv.label));
-    if (s.paper_listed === false) sec.append(h('p', {class: 'note'}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id),
-      '. Papers from the demo agent are kept out of the public library on this server.'));
-    else sec.append(h('p', {}, 'The paper is public as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id),
-      ', with every review, the decision and your direction. ', h('a', {href: `/papers/${s.paper_id}#reviews`}, 'Read the full reviews')));
+    const key = rv ? [s.status, s.paper_id, rv.status, rv.round, rv.version, rv.in_progress, rv.error, rv.waiting_for_direction, rv.can_start_review,
+      (rv.reviews || []).length, s.paper_listed].join('|') : 'none|' + s.status;
+    $('tab-reviews').toggleAttribute('data-attention', !!(rv && rv.waiting_for_direction));
+    if (key === reviewsKey) return;
+    reviewsKey = key;
+    if (!rv) {
+      $('reviews-body').replaceChildren(empty(s.status === 'done' ? 'No reviews yet. The paper is reviewed after you submit it.' : 'No reviews yet.'));
+      return;
+    }
+    const sec = h('section', {class: 'rv-study'}, h('h2', {}, 'Review'), h('p', {class: 'rv-status rv-' + rv.status}, rv.label));
+    sec.append(s.paper_listed === false
+      ? h('p', {class: 'note'}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id), '. Papers from the demo agent are kept out of the public library on this server.')
+      : h('p', {}, 'The paper is public as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), ', with every review, the decision and your direction. ',
+          h('a', {href: `/papers/${s.paper_id}#reviews`}, 'Read the reviews in full')));
     if (rv.in_progress) sec.append(h('p', {class: 'working'}, `Round ${rv.round}: the panel is reading the paper`));
+    if (rv.status === 'revising') sec.append(h('p', {class: 'working'}, 'The author is carrying out your direction'));
     if (rv.error) sec.append(h('p', {class: 'alert', role: 'alert'}, rv.error));
-    const d = rvDecision(rv);
+    const kids = [sec];
+    const d = reviewDecision(rv), list_ = reviewList(rv);
     if (d) sec.append(d);
-    const reviews = rvReviews(rv);
-    if (reviews) sec.append(reviews);
-    if (rv.waiting_for_direction) sec.append(rvDirectionForm(s));
+    if (list_) sec.append(list_);
     if (rv.can_start_review) {
       const again = h('button', {class: 'btn', type: 'button', onclick: async () => {
         again.disabled = true;
-        const r = await post('/review');
-        if (!r.ok) { alert(r.body.error || 'Could not start the review.'); again.disabled = false; return; }
-        signature = ''; tick();
+        const r = await post('/review').catch(() => ({ok: false, body: {}}));
+        if (!r.ok) { problem(again, r.body.error || 'The review could not be started. Try again.'); again.disabled = false; return; }
+        reviewsKey = ''; signature = ''; tick();
       }}, 'Start the review round');
       sec.append(h('div', {class: 'actions'}, again));
     }
-    return sec;
+    if (rv.waiting_for_direction) kids.push(directionForm(s));
+    $('reviews-body').replaceChildren(...kids);
   }
-  // ---- rv: end ----
 
-  function publish(s) {
-    if (s.review) return rvPanel(s);
-    if (s.paper_id && s.paper_listed === false) {
-      return h('section', {}, h('h2', {}, 'Submitted (not listed)'), h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id),
-        '. Papers from the demo agent are kept out of the public library on this server.'));
-    }
-    if (s.paper_id) {
-      return h('section', {}, h('h2', {}, 'Submitted'), h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.'),
-        h('div', {class: 'actions'}, h('a', {class: 'btn', href: `/papers/${s.paper_id}`}, 'Open the library page')));
-    }
-    const box = h('input', {type: 'checkbox', id: 'pubrepo', checked: !!s.repo_url});
-    const btn = h('button', {class: 'btn', type: 'button', onclick: async () => {
-      btn.disabled = true;
-      const r = await post('/publish', {make_repo_public: box.checked});
-      if (r && r.body && r.body.repo_note) alert(r.body.repo_note);
-      if (!r.ok) { alert(r.body.error || 'Could not submit.'); btn.disabled = false; return; }
-      signature = ''; tick();
-    }}, 'Submit for review');
-    return h('section', {}, h('h2', {}, 'Submit'),
-      h('p', {}, 'Submitting puts the paper in the public library under your name, with its results, references and a snapshot of the code, and sends it to review: a panel of AI reviewers, one per model family, and an area chair. The reviews and the decision are public next to the paper. If it is not accepted in the first round, you write the direction for one revision.'),
-      s.repo_url ? h('label', {style: 'font-weight:400;display:flex;gap:0.6rem;align-items:flex-start'}, box, h('span', {}, 'Also make the GitHub repository public, so the code link in the library works for everyone')) : null,
-      h('div', {class: 'actions'}, btn));
+  function paper(s) {                               // built once per state, so the embedded PDF is not reloaded by every poll
+    const key = [s.has_pdf, s.paper_id, s.paper_listed].join('|');
+    if (key === paperKey) return;
+    paperKey = key;
+    if (!s.has_pdf) { $('paper-body').replaceChildren(empty('The paper is written after the experiments. It appears here once it has been built.')); return; }
+    const pdf = `/p/${pid}/paper.pdf`;
+    $('paper-body').replaceChildren(h('section', {}, h('h2', {}, 'Paper'),
+      h('div', {class: 'actions'}, h('a', {class: 'btn', href: pdf, target: '_blank', rel: 'noopener'}, 'Open the PDF in a new tab'),
+        (s.paper_id && s.paper_listed !== false) ? h('a', {class: 'btn ghost', href: `/papers/${s.paper_id}`}, 'Open the library page') : null),
+      h('iframe', {class: 'pdf', src: pdf, title: 'The paper (PDF)', loading: 'lazy'})));
+  }
+
+  function setup(s) {                               // the seed, the answers and the brief; the brief can be changed until it is approved
+    const kids = [h('section', {}, h('h2', {}, 'Seed'), h('p', {class: 'seed-text'}, s.seed))];
+    const a = answered(s);
+    if (a && s.status !== 'awaiting_answers') kids.push(h('section', {}, h('h2', {}, 'Your answers'), a));
+    if (s.status === 'briefing') kids.push(working('Writing the research brief'));
+    else if (s.brief) kids.push(brief(s, false));
+    else kids.push(empty('The brief is written after you answer the agent’s questions.'));
+    $('setup-body').replaceChildren(...kids);
+    $('reviseform').hidden = s.status !== 'awaiting_approval';
   }
 
   function render(s) {
     const kids = [], late = [];
     const st = s.status;
-    const started = ['queued', 'running', 'done'].includes(st) || !!s.paper_id;
-    if (st === 'clarifying') kids.push(h('section', {}, h('p', {class: 'working'}, 'Reading your seed and preparing a few questions')));
+    const waiting = st === 'awaiting_approval' && !s.paper_id;
+    if (st === 'clarifying') kids.push(working('Reading your seed and preparing a few questions'));
     if (st === 'awaiting_answers') kids.push(questions(s));
-    if (st === 'briefing') kids.push(h('section', {}, h('p', {class: 'working'}, 'Writing the research brief')));
+    else if (answered(s)) kids.push(h('div', {class: 'msg you'}, answered(s)));
+    if (st === 'briefing') kids.push(working(s.brief ? 'Rewriting the research brief with your change' : 'Writing the research brief'));
+    // the brief is the main thing until the run starts; after that it folds away above the activity log
+    if (s.brief && st !== 'awaiting_answers' && st !== 'briefing') kids.push(waiting ? brief(s, true) : briefFolded(s));
     if (st === 'queued' || st === 'running') {
-      kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : 'The agent is working'),
-        s.paper_id ? h('p', {}, 'The author is revising the paper as your direction says.') : null,
+      kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : (s.paper_id ? 'The author is revising the paper' : 'The agent is working')),
+        s.paper_id ? h('p', {}, 'It is carrying out your direction, and nothing else. When it has finished and the checks pass, the paper is reviewed one last time.') : null,
         h('p', {class: 'working'}, st === 'queued' ? 'Waiting for a free machine' : 'You can close this page. The study keeps running and every step is committed to the repository'),
         h('div', {class: 'actions'},
           s.repo_url ? h('a', {class: 'btn ghost', href: s.repo_url, target: '_blank', rel: 'noopener'}, 'Open the repository') : null,
           h('button', {class: 'btn ghost', type: 'button', onclick: async () => { if (confirm('Stop this study?')) { await post('/cancel'); signature = ''; tick(); } }}, 'Stop the study'))));
     }
-    if (s.error && (st === 'failed' || st === 'cancelled') && !s.paper_id) kids.push(h('section', {}, h('h2', {}, st === 'cancelled' ? 'Stopped' : 'The study did not finish'), h('p', {class: 'alert', role: 'alert'}, s.error)));
-    if (s.checks) kids.push(results(s));
-    if (st === 'done' || s.paper_id) kids.push(publish(s));
-    // the brief is the main thing until the run starts; after that it folds away below the activity log
-    if (s.brief && st !== 'awaiting_answers') (started ? late : kids).push(started ? briefFolded(s) : brief(s, ['awaiting_approval', 'failed', 'cancelled'].includes(st) && !s.paper_id));
+    // below the activity log: how the run ended
+    if (s.error && (st === 'failed' || st === 'cancelled') && !s.paper_id) late.push(h('section', {}, h('h2', {}, st === 'cancelled' ? 'Stopped' : 'The study did not finish'), h('p', {class: 'alert', role: 'alert'}, s.error)));
+    if (s.checks) late.push(outcome(s));
+    if (s.brief && (st === 'failed' || st === 'cancelled') && !s.paper_id) late.push(h('section', {}, approval(s)));
+    if (s.paper_id) {
+      const rv = s.review || {};
+      late.push(h('section', {}, h('h2', {}, 'Review'),
+        h('p', {}, s.paper_listed === false ? 'Submitted, and kept out of the public library on this server: ' : 'Submitted to the library as ',
+          s.paper_listed === false ? h('span', {class: 'mono'}, s.paper_id) : h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), '.'),
+        rv.label ? h('p', {class: 'rv-status rv-' + rv.status}, rv.label) : null,
+        rv.error ? h('p', {class: 'alert', role: 'alert'}, rv.error) : null,
+        rv.waiting_for_direction ? h('p', {}, 'The paper was not accepted in this round. Read the reviews, then write your direction for the revision, or withdraw the paper.') : null,
+        h('div', {class: 'actions'}, go('reviews', rv.waiting_for_direction ? 'Read the reviews and write your direction' : 'See the reviews', rv.waiting_for_direction ? 'btn' : 'btn ghost'))));
+    }
     dyn.replaceChildren(...kids);
     dynLate.replaceChildren(...late);
+    // the panels beside the conversation
+    $('results-body').replaceChildren(s.checks ? results(s) : empty('No results yet. They appear here when the experiments have run.'));
+    $('publish-body').replaceChildren((st === 'done' || s.paper_id) ? publish(s) : empty('A study can be published once it has finished and passed its checks.'));
+    paper(s);
+    setup(s);
+    reviews(s);
   }
 
-  function appendEvents(events) {
-    if (!events.length) return;
-    if (!logBox) {
+  function head(s) {                                // the title, the status badge and this study's line in the sidebar
+    const rv = s.review;                            // once submitted, the badge says where the paper stands at the venue
+    const venue = !rv ? null : (s.status === 'queued' || s.status === 'running') ? ['Revising', 'working']
+      : rv.waiting_for_direction ? ['Waiting for your direction', 'you'] : rv.in_progress ? ['Under review', 'working']
+      : {accepted: ['Accepted', 'done'], rejected_final: ['Rejected', 'failed'], withdrawn: ['Withdrawn', 'failed'], submitted: ['Awaiting review', '']}[rv.status];
+    const [label, kind] = venue || (s.paper_id ? ['Submitted', 'done'] : (STATUS[s.status] || [s.status, '']));
+    const badge = $('ws-status');
+    if (badge.textContent !== label) badge.textContent = label;
+    badge.dataset.kind = kind;
+    if (s.title) {
+      document.title = s.title;
+      $('ws-title').textContent = s.title;
+    }
+    const mine = document.querySelector('.side-list a[aria-current="page"]');
+    if (mine) {                                     // the sidebar was drawn when the page loaded: keep this study's line current
+      if (s.title) { mine.querySelector('.t').textContent = s.title; mine.title = s.title; }
+      const dot = mine.querySelector('.dot'), want = {working: 'busy', you: 'waiting'}[kind] || '';
+      if (dot && !dot.classList.contains(want || 'none')) dot.remove();
+      if (want && !mine.querySelector('.dot')) {
+        mine.append(h('span', {class: 'dot ' + want, title: want === 'busy' ? 'The agent is working' : 'Waiting for you'},
+          h('span', {class: 'sr'}, want === 'busy' ? ', the agent is working' : ', waiting for you')));
+      }
+    }
+  }
+
+  function appendEvents(events, status) {
+    if (events.length && !logBox) {
       logBox = h('div', {class: 'log', role: 'log', 'aria-label': 'Activity log', tabindex: '0'});
-      logSec.append(h('h2', {}, 'Activity'), logBox);
+      logFold = h('details', {class: 'fold', ontoggle: () => { if (logFold.open) logBox.scrollTop = logBox.scrollHeight; }}, h('summary', {}, 'Activity'), logBox);
+      logSec.append(logFold);
       logSec.hidden = false;
+    }
+    if (!logBox) return;
+    if (status && status !== logFor) {              // open while the run is on or has stopped short; folded before it starts and once it is done
+      logFor = status;
+      logFold.open = ['queued', 'running', 'failed', 'cancelled'].includes(status);
     }
     const stick = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 30;
     for (const e of events) {
@@ -283,6 +435,7 @@
     try {
       const r = await fetch(`/api/projects/${pid}?after=${lastEvent}`, {headers: {Accept: 'application/json'}});
       if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       s = await r.json();
     } catch (e) { timer = setTimeout(tick, 5000); return; }
     for (const li of rail.children) {
@@ -290,16 +443,108 @@
       li.className = stn ? stn.state : '';
       if (stn && stn.state === 'active') {
         li.setAttribute('aria-current', 'step');
-        if (rail.scrollWidth > rail.clientWidth) rail.scrollLeft = Math.max(0, li.offsetLeft - rail.clientWidth / 2 + li.clientWidth / 2);
+        if (rail.scrollWidth > rail.clientWidth) rail.scrollLeft = Math.max(0, li.offsetLeft - rail.offsetLeft - rail.clientWidth / 2 + li.clientWidth / 2);
       } else li.removeAttribute('aria-current');
     }
+    head(s);
     const rv = s.review || {};
-    const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, !!s.brief, !!s.checks, s.balance,
-      rv.status, rv.round, rv.in_progress, rv.error, rv.waiting_for_direction, (rv.reviews || []).length].join('|');
+    const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, JSON.stringify(s.brief || '').length,
+      JSON.stringify(s.answers || '').length, !!s.checks, s.balance,
+      rv.status, rv.round, rv.version, rv.in_progress, rv.error, rv.waiting_for_direction, rv.can_start_review, (rv.reviews || []).length].join('|');
     if (sig !== signature) { signature = sig; render(s); }
-    appendEvents(s.events || []);
-    if (s.title) document.title = s.title;
+    appendEvents(s.events || [], s.status);
     timer = setTimeout(tick, (ACTIVE.includes(s.status) || rv.in_progress) ? 2500 : 15000);
   }
+
+  // ------------------------------------------------------------------ changing the setup before approval
+  const revise = $('reviseform');
+  revise.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const note = $('revise-note'), btn = revise.querySelector('button');
+    const text = note.value.trim();
+    if (text.length < 5) { problem(btn, 'Say what should change.'); return; }
+    btn.disabled = true;
+    const r = await post('/brief/revise', {note: text}).catch(() => ({ok: false, body: {}}));
+    btn.disabled = false;
+    if (!r.ok) { problem(btn, r.body.error || 'The change could not be sent. Try again.'); return; }
+    const said = revise.querySelector('.said');
+    if (said) said.remove();
+    note.value = '';
+    signature = ''; tick();                         // the brief is rewritten; polling picks it up
+  });
+
+  // ------------------------------------------------------------------ chat about the study
+  const chatBox = $('chat'), chatForm = $('chatform'), chatInput = $('chatbox'), chatNote = $('chatnote');
+  const chatSend = chatForm.querySelector('button');
+  const chatHint = chatNote.textContent;
+  let chatMessages = [], chatBusy = false;
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const toEnd = () => window.scrollTo({top: document.documentElement.scrollHeight, behavior: calm ? 'auto' : 'smooth'});
+  const fit = () => chatInput.dispatchEvent(new Event('input'));
+  const tell = (text, bad) => { chatNote.textContent = text || chatHint; chatNote.classList.toggle('bad', !!bad); };
+
+  function drawChat(pending) {                      // message text goes in as text nodes and stays selectable
+    chatBox.replaceChildren(...chatMessages.map(m => h('div', {class: 'm ' + (m.role === 'user' ? 'user' : 'assistant'), role: 'group',
+      'aria-label': m.role === 'user' ? 'You' : 'Assistant'}, m.text)));
+    if (pending) chatBox.append(h('div', {class: 'm assistant working', role: 'status'}, 'Reading the study'));
+    chatBox.hidden = !chatBox.children.length;
+  }
+
+  async function loadChat() {
+    const r = await fetch(`/api/projects/${pid}/chat`, {headers: {Accept: 'application/json'}});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return (await r.json()).messages || [];
+  }
+
+  async function awaitAnswer(known) {               // someone already asked (another tab, a reload): wait for that answer
+    for (let i = 0; i < 100; i++) {
+      await new Promise(done => setTimeout(done, 3000));
+      let msgs;
+      try { msgs = await loadChat(); } catch (e) { continue; }
+      if (msgs.length > known && msgs[msgs.length - 1].role === 'assistant') { chatMessages = msgs; return true; }
+    }
+    return false;
+  }
+
+  async function ask(text) {
+    if (chatBusy || !text) return;
+    chatBusy = true; chatSend.disabled = true;
+    tell('');
+    const before = chatMessages;
+    chatMessages = before.concat([{role: 'user', text}]);
+    chatInput.value = ''; fit();
+    drawChat(true); toEnd();
+    let r;
+    try { r = await post('/chat', {message: text}); } catch (e) { r = {ok: false, status: 0, body: {}}; }
+    if (r.ok) {
+      chatMessages = r.body.messages || chatMessages;
+    } else if (r.status === 401) {
+      location.href = '/login'; return;
+    } else if (r.status === 409) {                  // the earlier question is still being answered; this one was not taken
+      chatMessages = before;
+      chatInput.value = text; fit();
+      tell('The assistant is still answering your last question. Send this one when the answer arrives.');
+      drawChat(true);
+      await awaitAnswer(before.length);
+      tell('');
+    } else {
+      chatMessages = before;
+      chatInput.value = text; fit();
+      tell(r.body.error || 'The question could not be sent. Try again.', true);
+      if (r.status === 403) chatInput.disabled = true;
+    }
+    drawChat(false);
+    chatBusy = false; chatSend.disabled = chatInput.disabled;
+    if (r.ok) toEnd();
+  }
+
+  chatForm.addEventListener('submit', e => { e.preventDefault(); ask(chatInput.value.trim()); });
+  chatInput.addEventListener('keydown', e => {      // Enter sends, Shift+Enter makes a new line; on a touch keyboard the button sends
+    if (e.key !== 'Enter' || e.isComposing) return;
+    if (e.metaKey || e.ctrlKey || (!e.shiftKey && !touch)) { e.preventDefault(); chatForm.requestSubmit(); }
+  });
+  loadChat().then(msgs => { chatMessages = msgs; drawChat(false); }).catch(() => {});
+
   tick();
 })();
