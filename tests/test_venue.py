@@ -838,7 +838,7 @@ def test_submit_revise_direction_revision_and_final_accept_over_the_web(make_cli
     # a recorded value in the paper's text is shown as the value, as in the PDF, not as its macro
     import re
     limitations = c.get(f"/papers/{pid}.json").json()["limitations"]
-    assert re.search(r"reached the tolerance in \d+\.\d steps", limitations), limitations
+    assert re.search(r"steps-to-tolerance value is \d+\.\d ", limitations), limitations
     assert "rhval" not in limitations and "steps_to_tol" not in limitations
 
     page = c.get(f"/papers/{pid}").text

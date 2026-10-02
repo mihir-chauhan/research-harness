@@ -428,9 +428,10 @@ class MockBackend:
             rh(py, ws, "const", "add", const, value, "--why", why)
         (S / "results.tex").write_text(
             "Table~\\ref{tab:main} and Fig.~\\ref{fig:main} report all systems on both tasks.\n"
-            "On the harder task momentum takes \\rhval{main/momentum/cond1000/steps_to_tol/mean:1} steps on average to reach the "
-            "tolerance, gradient descent \\rhval{main/gd/cond1000/steps_to_tol/mean:1} and Adam "
-            "\\rhval{main/adam/cond1000/steps_to_tol/mean:1} (recorded values, not typed).\n"
+            "The steps-to-tolerance metric is the step at which a run first reached the tolerance, or the step budget when it never "
+            "did, so a value equal to the budget means the tolerance was not reached. On the harder task its mean is "
+            "\\rhval{main/momentum/cond1000/steps_to_tol/mean:1} for momentum, \\rhval{main/gd/cond1000/steps_to_tol/mean:1} for "
+            "gradient descent and \\rhval{main/adam/cond1000/steps_to_tol/mean:1} for Adam (recorded values, not typed).\n"
             "\\begin{table}[t]\\centering\\caption{Steps to tolerance and final excess loss (mean $\\pm$ std over seeds).}\\label{tab:main}\n"
             "\\resizebox{\\columnwidth}{!}{\\input{generated/main.tex}}\\end{table}\n"
             "\\begin{figure}[t]\\centering\\includegraphics[width=\\columnwidth]{bars_main_steps_to_tol.pdf}\n"
@@ -474,8 +475,8 @@ class MockBackend:
         if marker not in note.read_text():
             with note.open("a") as f:
                 f.write(f"After review round {n}, one further run of momentum on the harder task was logged in the run registry "
-                        f"(group {marker}): it reached the tolerance in \\rhval{{{group}/momentum/cond1000/steps_to_tol/mean:1}} steps "
-                        f"(a recorded value, not typed). The table above is unchanged.\n")
+                        f"(group {marker}): its steps-to-tolerance value is \\rhval{{{group}/momentum/cond1000/steps_to_tol/mean:1}} "
+                        f"(a recorded value, not typed; the step budget when the tolerance is not reached). The table above is unchanged.\n")
         if ctx.cancel.is_set():
             raise Cancelled("cancelled")
         b = rh(py, ws, "paper", "build", check=False, timeout=600)
