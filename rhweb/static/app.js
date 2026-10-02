@@ -20,6 +20,7 @@
     }
 
     function set(open, moveFocus) {
+      root.classList.add('side-anim');             // slide from here on; not on load, not when the window is resized
       if (phone.matches) root.classList.toggle('drawer-open', open);
       else {
         root.classList.toggle('side-closed', !open);
@@ -33,7 +34,7 @@
     if (scrim) scrim.addEventListener('click', () => set(false, false));
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && phone.matches && isOpen()) set(false, true); });
     side.addEventListener('click', e => { if (phone.matches && e.target.closest('a')) set(false, false); });
-    phone.addEventListener('change', () => { root.classList.remove('drawer-open'); sync(); });
+    phone.addEventListener('change', () => { root.classList.remove('drawer-open', 'side-anim'); sync(); });
     sync();
   }
 

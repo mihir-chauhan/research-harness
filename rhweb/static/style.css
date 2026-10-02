@@ -97,7 +97,7 @@ h1, h2, h3, button, .btn, nav, label, legend, summary, .top, .side, .foot, .tabs
 
 /* ------------------------------------------------------------ frame: sidebar, top bar, footer */
 .col { min-height: 100vh; min-height: 100dvh; min-width: 0; display: flex; flex-direction: column; }
-.has-side .col { margin-left: var(--side-w); transition: margin-left 0.22s ease; }
+.has-side .col { margin-left: var(--side-w); }
 main { flex: 1; min-width: 0; padding: 0 var(--gutter) 4rem; }
 
 .top { flex: none; height: var(--top-h); display: flex; align-items: center; gap: 0.5rem; padding: 0 clamp(12px, 2.5vw, 24px); }
@@ -117,8 +117,12 @@ main { flex: 1; min-width: 0; padding: 0 var(--gutter) 4rem; }
 html.side-closed .has-side .top [data-side-toggle] { display: inline-grid; }
 html.side-closed .has-side .top .wordmark { display: inline-block; }
 
-.side { position: fixed; inset: 0 auto 0 0; z-index: 30; width: var(--side-w); display: flex; flex-direction: column; background: var(--side) var(--texture); background-blend-mode: soft-light; border-right: 1px solid var(--rule); font-size: 0.88rem; transition: transform 0.22s ease, visibility 0s; }
-html.side-closed .side { transform: translateX(-100%); visibility: hidden; transition: transform 0.22s ease, visibility 0s 0.22s; }
+.side { position: fixed; inset: 0 auto 0 0; z-index: 30; width: var(--side-w); display: flex; flex-direction: column; background: var(--side) var(--texture); background-blend-mode: soft-light; border-right: 1px solid var(--rule); font-size: 0.88rem; }
+html.side-closed .side { transform: translateX(-100%); visibility: hidden; }
+/* the slide is shown only after someone uses the toggle (app.js adds .side-anim), never on load or when the window crosses the phone width */
+html.side-anim .side { transition: transform 0.22s ease, visibility 0s; }
+html.side-anim.side-closed .side { transition: transform 0.22s ease, visibility 0s 0.22s; }
+html.side-anim .has-side .col { transition: margin-left 0.22s ease; }
 html.side-closed .has-side .col { margin-left: 0; }
 .side-head { height: var(--top-h); flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 0.55rem 0 0.8rem; }
 .side-nav { display: flex; flex-direction: column; gap: 1px; padding: 0.2rem 0.55rem 0.6rem; }
@@ -288,6 +292,7 @@ pre.block { background: var(--wash); padding: 0.8rem; border-radius: 10px; overf
 .flow > div:empty { display: none; }
 #dyn, #dyn-late { display: flex; flex-direction: column; gap: 1.5rem; }
 .flow section > :last-child, .panel section > :last-child { margin-bottom: 0; }
+.thread .alert { max-width: none; }
 .msg.you { align-self: flex-end; max-width: min(100%, 38rem); padding: 0.7rem 1rem; background: var(--wash); border-radius: 1.2rem 1.2rem 0.35rem 1.2rem; }
 .msg.you p { margin: 0; }
 .seed-text { font-size: 1.05rem; overflow-wrap: anywhere; }
@@ -405,8 +410,10 @@ div.log { font-family: var(--mono); font-size: 0.78rem; line-height: 1.5; backgr
 @media (max-width: 860px) {
   :root { --foot-h: 8.2rem; }
   .has-side .col, html.side-closed .has-side .col { margin-left: 0; }
-  .side, html.side-closed .side { width: min(84vw, 300px); transform: translateX(-100%); visibility: hidden; transition: transform 0.22s ease, visibility 0s 0.22s; box-shadow: 0 0 60px rgba(0, 0, 0, 0.3); }
-  html.drawer-open .side { transform: none; visibility: visible; transition: transform 0.22s ease, visibility 0s; }
+  .side, html.side-closed .side { width: min(84vw, 300px); transform: translateX(-100%); visibility: hidden; box-shadow: 0 0 60px rgba(0, 0, 0, 0.3); }
+  html.drawer-open .side { transform: none; visibility: visible; }
+  html.side-anim .side, html.side-anim.side-closed .side { transition: transform 0.22s ease, visibility 0s 0.22s; }
+  html.side-anim.drawer-open .side { transition: transform 0.22s ease, visibility 0s; }
   .has-side .top { position: sticky; top: 0; z-index: 20; background: var(--paper) var(--texture) fixed; background-blend-mode: soft-light; }
   .has-side .top [data-side-toggle] { display: inline-grid; }
   .has-side .top .wordmark { display: inline-block; }
