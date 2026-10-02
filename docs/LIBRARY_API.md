@@ -15,6 +15,7 @@ rejected or withdrawn.
 | `/papers/{id}/v{n}/pdf`, `/v{n}/paper.txt`, `/v{n}/source.tar.gz`, `/v{n}/trace.json`, `/v{n}/integrity.json` | the files of version `n`; every version that was reviewed stays retrievable |
 | `/api/v1/search?q=` | compact search results (used by `rh lit search`, internal library first) |
 | `/api/v1/fields` | fields with paper counts |
+| `/api/v1/ontology`, `/api/v1/ontology/{node}` | the field graph (domain, field, subfield, topic) with paper counts; one node with its children and papers |
 | `/api/v1/registry`, `/api/v1/registry/{field}` | knowledge registry (benchmarks, datasets, simulators, baselines) |
 | `/papers/{id}/pdf`, `/papers/{id}.txt`, `/papers/{id}.bib` | PDF, full text, BibTeX |
 | `/papers/{id}/source.tar.gz` | repository snapshot at the published commit (code, configs, run registry, paper sources) |
@@ -59,12 +60,12 @@ Paper ids are `lib-YYMM-NNNNN` (month of publication, sequence number), e.g. `li
 
 `rh lit search` queries `$RH_LIBRARY_URL/api/v1/search` before arXiv, Semantic Scholar, OpenAlex
 and OpenReview, so a new study sees what the platform has already published. Library hits are
-labelled `internal library (AI-generated)` in `literature/candidates.jsonl`; each search hit
+labelled `internal library` in `literature/candidates.jsonl`; each search hit
 carries the paper's review status. They show a new study what has been tried, with code and run
 registries to reuse; a hit that is not `accepted` has not passed review.
 
 Library ids look like `lib-2610-00001`, on purpose unlike arXiv ids (`2610.00001`), so no tool or
 reader can take one for the other. A library paper has no arXiv or Crossref record, so it cannot be
 cited yet: `rh lit cite lib-...` refuses, and the citation gate would not pass it. Citing library
-papers (resolved against the platform itself and marked as AI-generated in the reference list) is
+papers (resolved against the platform itself and marked as library papers in the reference list) is
 tracked as a follow-up.

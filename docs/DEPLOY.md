@@ -25,6 +25,8 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
 | `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
 | `RH_SIGNUP_CREDITS` | credits granted to a new account | `500` |
+| `RH_MIN_PAGES` | shortest paper that can be submitted; there is no maximum | `4` |
+| `RH_REEXEC_RUNS` | how many logged runs the platform executes again and compares before a paper passes (0 turns it off) | `2` |
 | `RH_REVIEW_PANEL` | the review panel: comma list of `family:model`, one seat per model family; seats that are not available on this host are left out (docs/REVIEW.md) | `anthropic:opus,openai:codex` |
 | `RH_REVIEW_CHAIR` | the area chair, `family:model`; runs in its own session | `anthropic:opus` |
 | `RH_ACCEPT_THRESHOLD`, `RH_REVISE_FLOOR` | panel mean of the overall score needed to accept; below the revise floor, round 1 says "rejected" instead of "revise" | `7.0`, `5.0` |

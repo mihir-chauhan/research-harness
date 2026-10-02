@@ -39,6 +39,8 @@ and a final round decides.
 | Library | `rhweb/library.py`, [docs/LIBRARY_API.md](docs/LIBRARY_API.md) | JSON API, JSON-LD, BibTeX, llms.txt, sitemap, feeds, source snapshots, every version of a revised paper |
 | Review | `rhweb/review.py`, `rhweb/venue.py`, `rhweb/agent/reviewers.py`, [docs/REVIEW.md](docs/REVIEW.md) | rubric, decision rule in code, panel of one reviewer per model family plus an area chair, human-written revision direction, public record |
 | Knowledge registry | `rh/knowledge/fields/*.yaml`, `rh know` | standard benchmarks, datasets, simulators, baselines per field, each with a checked reference |
+| Number integrity | `rh/numbers.py`, `rh numbers`, `rh values`, `rh const`, [docs/INTEGRITY.md](docs/INTEGRITY.md) | every number in a paper is traced to a logged run, a recomputed statistic, a run setting or a declared constant; run records carry code, log and metrics hashes; the platform re-runs a sample |
+| Field graph | `rhweb/ontology.py`, `/fields`, `/api/v1/ontology` | domains, fields, subfields and topics with their papers |
 | Citation gate | `rh/citations.py`, `rh lit verify` | every cited reference must resolve on arXiv, Crossref, DataCite or OpenAlex with a matching title |
 | Venue templates | `rh/venues.py`, `templates/paper/` | `ieee-icra` (default), `preprint`; ICLR / ICML / NeurIPS / CoRL are slots |
 | Deployment and GitHub OAuth setup | [docs/DEPLOY.md](docs/DEPLOY.md), `scripts/serve.sh` | settings, tunnel, who may start compute |
@@ -133,7 +135,7 @@ State lives in `projects/<slug>/state.json`; every phase is resumable.
 ```
 rh init <slug> --direction "..." [--auto]      rh status | next | phase <p> <status> | decide <p> "..."
 rh run --kind method|baseline|ablation|sanity --name N --group G --task T --seed S --metrics-file F -- <cmd>
-rh log ... --metric acc=0.9                     rh runs | agg | compare --metric M [--ref N]
+rh numbers | values --list | const add N V     rh runs | agg | compare --metric M [--ref N]   # rh log rows are hand-logged and cannot support a paper
 rh table --group G [--metrics a,b]              rh fig bars|ablation|curves|sweep ...
 rh lit search|citations|repos|cite|verify       rh baseline "<Name>" --repo URL --paper ID --year Y
 rh paper init|sync|build|venues                 rh thesis
