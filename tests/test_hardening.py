@@ -696,19 +696,17 @@ def test_tilde_like_symbols_survive_as_text():
 
 # --------------------------------------------------------------------------- after the merge: found on the live library
 @needs_tex
-def test_a_metric_that_is_not_a_number_does_not_break_the_library(client, settings):
+def test_a_metric_that_is_not_a_number_does_not_break_the_library(client, settings, monkeypatch):
     """Three seed papers logged NaN for a metric a run could not compute; the papers API answered 500."""
+    # the runs themselves write the metric: since the number gate, a value edited into runs.jsonl does not publish
+    monkeypatch.setattr(backends, "MOCK_TRAIN", backends.MOCK_TRAIN.replace(
+        'json.dump({"final_loss"', 'json.dump({"diverged_metric": float("nan") if a.system == "gd" else float("inf"), "final_loss"'))
+    assert "diverged_metric" in backends.MOCK_TRAIN
     sign_in(client)
     pid = start_to_approval(client)
     assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
     assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
     ws = next((settings.workspaces_dir / "tester").iterdir())
-    runs = ws / "results" / "runs.jsonl"
-    rows = [json.loads(l) for l in runs.read_text().splitlines() if l.strip()]
-    for r in rows:
-        if r.get("group") == "main":
-            r["metrics"]["diverged_metric"] = float("nan") if r["name"] == "GD" else float("inf")
-    runs.write_text("".join(json.dumps(r) + "\n" for r in rows))
     summary = pipeline.results_summary(ws)
     bad = [m for m in summary if m["metric"] == "diverged_metric"]
     assert bad and all(m["mean"] is None for m in bad)

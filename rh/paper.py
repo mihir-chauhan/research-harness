@@ -2,7 +2,8 @@
 
   rh paper init      copy the venue template (default ieee-icra) into project/paper (never overwrites)
   rh paper venues    list venue templates
-  rh paper sync      regenerate tables/figures into paper/generated/ (tables .tex, figures .pdf)
+  rh paper sync      regenerate tables/figures into paper/generated/ (tables .tex, figures .pdf) and
+                     generated/values.tex, the \\rhval{key} macros for every recorded value
   rh paper build     compile with tectonic (preferred) or latexmk; prints warnings summary
   rh thesis init     copy thesis template
 """
@@ -54,6 +55,11 @@ def sync(tables_dir: Path, figures_dir: Path, paper_dir: Path) -> list[Path]:
         q = gen / p.name
         shutil.copy2(p, q)
         copied.append(q)
+    # The recorded-value macros are written last and from the registry alone: whatever a values.tex
+    # in the workspace said before, the paper is compiled with what the runs logged.
+    from . import numbers
+    from .paths import ProjectPaths
+    copied.append(numbers.write_values(ProjectPaths(paper_dir.parent)))
     return copied
 
 

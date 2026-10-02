@@ -84,8 +84,9 @@ def test_check_flags_unverified_citations_and_loose_numbers(ws):
     (pp.paper / "sections" / "introduction.tex").write_text(r"Prior work~\cite{a2020b} reports 0.912 accuracy; we add 0.777 on top.")
     fails, warns = checks.run(pp)
     assert any("citations not verified" in f for f in fails)        # no citations.json yet
-    loose = [w for w in warns if "numbers in prose" in w]
+    loose = [f for f in fails if "untraced numbers" in f]              # a hard fail since the number gate, not a warning
     assert loose and "0.777" in loose[0] and "0.912" not in loose[0]  # 0.912 is in the registry, 0.777 is not
+    assert any("hand-logged results" in f for f in fails)             # and `rh log` rows cannot back a paper
 
 
 def test_git_commit_uses_the_standalone_repo(ws):
