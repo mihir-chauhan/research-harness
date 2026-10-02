@@ -204,3 +204,64 @@ pre.block { background: var(--wash); padding: 0.8rem; overflow-x: auto; font-siz
   .listing li { grid-template-columns: 1fr; }
   .listing .pid { padding-top: 0; }
 }
+
+/* ------------------------------------------------------------ field graph (/fields): begin */
+.fg-lede { max-width: var(--measure); margin-top: 0.8rem; }
+.fg { max-width: 76rem; }
+.fg-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fg-trail ol { list-style: none; margin: 1.2rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.15rem 0.5rem; font-size: 0.92rem; }
+.fg-trail li { min-width: 0; overflow-wrap: anywhere; }
+.fg-trail li + li::before { content: "/"; color: var(--graphite); margin-right: 0.5rem; }
+.fg-trail a { text-decoration: none; }
+.fg-trail a:hover { text-decoration: underline; text-decoration-color: var(--red); }
+.fg-trail [aria-current] { font-weight: 700; }
+.fg-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1.5rem 3rem; align-items: start; margin-top: 1rem; }
+.fg-graph { min-width: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 0.6rem 0; }
+.fg-loading .fg-graph { opacity: 0.55; }
+.fg-svg { display: block; max-width: 100%; height: auto; margin: 0 auto; font-family: var(--sans); }
+.fg-edge { stroke: var(--rule); stroke-width: 1; }
+.fg-node circle { fill: var(--paper); stroke: var(--graphite); stroke-width: 1.5; }
+.fg-node .fg-label { fill: var(--graphite); font-size: 13px; }
+.fg-node .fg-count { fill: var(--graphite); font-family: var(--mono); font-size: 11px; }
+.fg-node.fg-has circle { fill: var(--ink); stroke: var(--ink); }
+.fg-node.fg-has .fg-label { fill: var(--ink); font-weight: 700; }
+.fg-node.fg-has .fg-count { fill: var(--paper); }
+.fg-spoke .fg-label { font-size: 11px; }
+.fg-spoke .fg-n { font-family: var(--mono); fill: var(--red-dark); }
+.fg-hit { fill: transparent; stroke: transparent; stroke-width: 1.5; }
+.fg-centre circle { fill: var(--wash); stroke: var(--ink); stroke-width: 2; }
+.fg-centre .fg-label { fill: var(--ink); font-size: 12px; font-weight: 700; }
+.fg-centre .fg-count { fill: var(--graphite); font-size: 10px; }
+.fg-up circle { fill: var(--paper); stroke: var(--ink); }
+.fg-up path { fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+a.fg-node { cursor: pointer; text-decoration: none; }
+a.fg-node:hover circle { stroke: var(--red); }
+a.fg-node:hover .fg-label { fill: var(--red-dark); }
+a.fg-node:hover path { stroke: var(--red); }
+a.fg-node:focus-visible { outline: none; }
+a.fg-node:focus-visible circle { stroke: var(--red); stroke-width: 3.5; }
+a.fg-node:focus-visible .fg-label { fill: var(--red-dark); font-weight: 700; text-decoration: underline; }
+a.fg-node:focus-visible .fg-hit { stroke: var(--red); }
+a.fg-node:focus-visible path { stroke: var(--red); }
+.fg-list, .fg-list ul { list-style: none; margin: 0; padding: 0; }
+.fg-list ul { padding-left: 1.2rem; margin-bottom: 0.4rem; }
+.fg-list > li { border-top: 1px solid var(--rule); padding: 0.55rem 0; }
+.fg-list > li > a { font-weight: 700; }
+.fg-list a { text-decoration: none; }
+.fg-list a:hover { text-decoration: underline; text-decoration-color: var(--red); }
+.fg-list .n, .fg-papers .pid { font-family: var(--mono); font-size: 0.78rem; color: var(--graphite); margin-left: 0.3rem; white-space: nowrap; }
+.fg-panel { min-width: 0; }
+.fg-panel .fg-kind { font: 400 0.78rem/1.2 var(--mono); color: var(--graphite); text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 0.3rem; }
+.fg-panel h2 { font-family: var(--serif); font-weight: 400; font-size: clamp(1.5rem, 4.5vw, 2rem); line-height: 1.1; margin-bottom: 0.6rem; overflow-wrap: anywhere; }
+.fg-panel h3 { font-size: 1rem; margin: 1.4rem 0 0.2rem; }
+.fg-summary { font-size: 0.95rem; }
+.fg-links { display: flex; flex-wrap: wrap; gap: 0.2rem 1.2rem; }
+.fg-papers { list-style: none; margin: 0 0 1rem; padding: 0; }
+.fg-papers li { border-top: 1px solid var(--rule); padding: 0.6rem 0; overflow-wrap: anywhere; }
+.fg-papers li:last-child { border-bottom: 1px solid var(--rule); }
+.fg-papers a { text-decoration: none; }
+.fg-papers a:hover { text-decoration: underline; text-decoration-color: var(--red); }
+@media (max-width: 900px) {
+  .fg-cols { grid-template-columns: minmax(0, 1fr); }      /* the panel goes below the graph */
+}
+/* ------------------------------------------------------------ field graph: end */
