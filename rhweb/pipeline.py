@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -420,10 +421,10 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     for t in targets:                           # the copy holds the metrics the original run wrote: never read those back
         t.unlink(missing_ok=True)
         t.parent.mkdir(parents=True, exist_ok=True)
-    # the interpreter: the one the command names; a bare name is the recorded one, else this server's own
+    # the interpreter: the one the command names; a bare name is the recorded one, else the experiment interpreter's
     exe = argv[0]
     if os.sep not in exe:
-        recorded, sibling = prov.get("executable"), Path(sys.executable).parent / exe
+        recorded, sibling = prov.get("executable"), Path(experiment_python()).parent / exe
         argv[0] = str(recorded) if recorded and os.access(str(recorded), os.X_OK) else str(sibling) if os.access(sibling, os.X_OK) else exe
     else:
         at = Path(exe) if os.path.isabs(exe) else run_cwd / exe
@@ -431,7 +432,7 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
             original = ws / os.path.relpath(os.path.realpath(at), copy)
             at = original if original.exists() else at
         if not at.exists() and at.name.startswith("python"):
-            at = Path(sys.executable)
+            at = Path(experiment_python())      # a bare "python": the interpreter experiments run with, not the server's
         argv[0] = str(at)
     env = backends._claude_env(harness_env({"RH_PROJECT": str(copy), "RH_SEED": str(row.get("seed")), "RH_METRICS_FILE": str(target),
                                             "RH_RUN_LOG": str(scratch / f"{ident['run_id']}.rh.log")}))
@@ -440,7 +441,7 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     recorded_env = prov.get("env") if isinstance(prov.get("env"), dict) else None
     threads = recorded_env if recorded_env is not None else {k: "2" for k in registry.THREAD_ENV if k != "PYTHONHASHSEED"}
     env.update({k: str(v) for k, v in threads.items() if k in registry.THREAD_ENV})
-    env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env.get("PATH", "")])
+    env["PATH"] = os.pathsep.join([str(Path(experiment_python()).parent), env.get("PATH", "")])
     timeout = max(60.0, 5.0 * float(prov.get("duration_s") or 0.0))
     out_log = scratch / f"{ident['run_id']}.out"
     with out_log.open("w") as lf:
@@ -483,6 +484,13 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     if out and all(r.get("skipped") for r in out):
         return cannot("every metric of this run is declared non-deterministic, so nothing could be compared")
     return out
+
+
+def experiment_python() -> str:
+    """The interpreter studies run their experiments with (RH_PYTHON, the scientific stack) when it is configured
+    and exists, else the server's own."""
+    exe = os.environ.get("RH_PYTHON") or ""
+    return exe if exe and Path(exe).exists() else sys.executable
 
 
 def nondeterministic_metrics(ws: Path) -> set[str]:
