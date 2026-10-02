@@ -274,3 +274,13 @@ def test_restart_resumes_or_fails_interrupted_work(client):
     assert i["status"] == "failed" and "Start again" in i["error"]
     # both holds were released; only the resumed run was charged for the seconds it used
     assert ledger.balance(uid) == before + 200 - r["charged_credits"] and e["charged_credits"] == 0
+
+
+def test_phone_layout_rules_keep_wide_tables_inside_the_page(client):
+    """Both pages that show a results table collapse to one column that may shrink below the table's width."""
+    css = client.get("/static/style.css").text
+    phone = css[css.index("@media (max-width: 860px)"):]
+    assert ".study { grid-template-columns: minmax(0, 1fr);" in phone and ".paper { grid-template-columns: minmax(0, 1fr); }" in phone
+    assert ".scroll-x { overflow-x: auto; }" in css
+    js = client.get("/static/project.js").text
+    assert "h('div', {class: 'scroll-x'}, h('table'" in js and "h('strong', {}, m[1])" in js and "h('u', {}, m[1])" in js

@@ -32,11 +32,19 @@
   function mdTable(md) {
     const rows = md.split('\n').filter(l => l.trim().startsWith('|'));
     if (rows.length < 2) return h('pre', {class: 'block'}, md);
-    const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim().replace(/\*\*|__|<\/?u>/g, ''));
+    const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+    // the harness marks the best value **bold** and the second best _underlined_: show that, not the markers
+    const mark = c => {
+      let m = c.match(/^\*\*(.*)\*\*$/) || c.match(/^__(.*)__$/);
+      if (m) return h('strong', {}, m[1]);
+      m = c.match(/^_(.*)_$/) || c.match(/^<u>(.*)<\/u>$/);
+      if (m) return h('u', {}, m[1]);
+      return c;
+    };
     const body = rows.filter(r => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
     return h('div', {class: 'scroll-x'}, h('table', {},
-      h('thead', {}, h('tr', {}, cells(body[0]).map(c => h('th', {}, c)))),
-      h('tbody', {}, body.slice(1).map(r => h('tr', {}, cells(r).map(c => h('td', {}, c)))))));
+      h('thead', {}, h('tr', {}, cells(body[0]).map(c => h('th', {}, mark(c))))),
+      h('tbody', {}, body.slice(1).map(r => h('tr', {}, cells(r).map(c => h('td', {}, mark(c))))))));
   }
 
   function questions(s) {
