@@ -694,9 +694,33 @@ def test_a_macro_in_the_preamble_or_a_redefined_rhval_is_not_a_way_around_the_tr
         return [u for u in traced(study)[1] if u not in before]
 
     assert preamble("\\newcommand{\\best}{0.98731}") == ["0.98731"]
+    assert preamble("\\newcommand{\\best}{\n0.98731\n}") == ["0.98731"]                    # a definition over several lines
+    assert preamble("\\def\\best{%\n0.98731%\n}") == ["0.98731"]
+    assert preamble("\\newcommand{\\best}%\n{0.98731}") == ["0.98731"]
+    assert preamble("\\NewDocumentCommand{\\best}{}{0.98731}") == ["0.98731"]
+    assert preamble("\\newcounter{best}\\setcounter{best}{98731}") == ["98731"]
+    assert preamble("\\newcommand{\\colw}{3.4in}\n\\setlength{\\tabcolsep}{4.25pt}\n\\newcommand{\\figw}{0.48\\linewidth}") == []     # lengths
+    assert preamble("\\usepackage{../method/extra}") == ["../method/extra"]
+    (study / "paper" / "extra.sty").write_text("\\newcommand{\\best}{0.98731}\n")
+    assert preamble("\\usepackage{extra}") == ["extra.sty"]                                     # a local package is not read: refused
+    (study / "paper" / "extra.sty").unlink()
     assert preamble("\\def\\best{0.98731}") == ["0.98731"]
     assert preamble("\\setlength{\\textfloatsep}{8.125pt}\n\\def\\logo{T\\kern-.1667em\\lower.7ex\\hbox{E}\\kern-.125emX}") == []     # layout
     assert "\\rhval" in preamble("\\renewcommand{\\rhval}[1]{0.5}")
     main.write_text(clean)
     section(study, "results", "\\def\\rhval#1{0.731} Accuracy is \\rhval{anything}.")
     assert "\\rhval" in traced(study)[1]
+
+
+def test_a_legacy_command_whose_output_path_contains_an_equals_sign_is_reexecuted(study):
+    pp = ProjectPaths(study)
+    out = pp.results / "raw" / "main_Replay(M=100)_0.json"
+    row = registry.run_and_log(pp.runs, pp.logs, [sys.executable, "method/run.py", "--system", "ours", "--seed", "0", "--out", str(out)],
+                               kind="ablation", name="Replay (M=100)", group="abl", task="T", seed=0, metrics_file=out, cwd=study, project_root=study)
+    rows = rows_of(study)
+    for r in rows:                                           # as a row logged before metrics files were recorded
+        if r["run_id"] == row["run_id"]:
+            r["provenance"] = {k: v for k, v in r["provenance"].items() if k in ("command", "cwd", "log", "duration_s")}
+    write_rows(study, rows)
+    res = pipeline.reexecute_runs(study, run_ids=[row["run_id"]])
+    assert len(res) == 3 and all(r["match"] is True for r in res), res

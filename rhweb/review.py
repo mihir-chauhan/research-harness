@@ -468,8 +468,8 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
         blockers.append(f"number check not done: {', '.join(r['reviewer']['label'] for r in unchecked)} compared none of the paper's "
                         f"{traced} reported numbers with the logs")
     if not integrity_ok:
-        blockers.append("integrity check failed: the platform's deterministic check of the paper's numbers against "
-                        "the run registry did not pass")
+        blockers.append("integrity check failed: the platform's deterministic check of the paper's numbers against the run "
+                        "registry did not pass, or was never run on this version")
 
     reasons = list(blockers)
     if not blockers:
@@ -506,7 +506,14 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
 PRIVATE = ("results/logs/agent.jsonl",)     # the author agent's raw transcript: never shown, never published
 # never copied for a reviewer: the repository itself, and files a coding agent reads as instructions (a submission must
 # not be able to instruct its reviewers through them)
-AGENT_CONFIG = {".git", ".claude", ".codex", ".mcp.json", "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules"}
+AGENT_CONFIG = {".git", ".claude", ".codex", ".cursor", ".gemini", ".windsurf", ".github", ".mcp.json", ".cursorrules", ".windsurfrules"}
+_AGENT_FILE_RE = re.compile(r"(?:claude|agents|gemini|copilot-instructions)(?:\.[a-z0-9_-]+)*\.md", re.IGNORECASE)
+
+
+def agent_config(parts) -> bool:
+    """Whether a path names something a coding agent would read as instructions (CLAUDE.md, CLAUDE.local.md,
+    AGENTS.override.md, .claude/, .cursor/ ...), at any depth and in any letter case."""
+    return any(part.lower() in AGENT_CONFIG or _AGENT_FILE_RE.fullmatch(part) for part in parts)
 SKIP_DIRS = {".git", ".venv", "__pycache__", "node_modules", ".beads"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
 SECTION_ORDER = ["title", "abstract", "keywords", "introduction", "related", "method", "setup", "results", "ablations",
@@ -635,7 +642,7 @@ def prepare_materials(workspace, dest, *, title: str | None = None, abstract: st
     for rel in (tracked if tracked is not None else _walk(ws)):
         src = ws / rel
         parts = Path(rel).parts
-        if Path(rel).is_absolute() or ".." in parts or any(part in AGENT_CONFIG for part in parts) or rel in PRIVATE:
+        if Path(rel).is_absolute() or ".." in parts or agent_config(parts) or rel in PRIVATE:
             continue
         if src.is_symlink() or not src.is_file():       # a tracked symlink could point at any file of this machine
             if src.is_symlink():
@@ -671,7 +678,7 @@ def materials_from_snapshot(tarball, dest, *, commit: str | None = None, title: 
             for member in tf:
                 rel = member.name.lstrip("./") if member.name.startswith("./") else member.name
                 parts = Path(rel).parts
-                if not rel or Path(rel).is_absolute() or ".." in parts or any(part in AGENT_CONFIG for part in parts) or rel in PRIVATE:
+                if not rel or Path(rel).is_absolute() or ".." in parts or agent_config(parts) or rel in PRIVATE:
                     continue
                 if not member.isfile():
                     if not member.isdir():

@@ -481,7 +481,7 @@ def llms_txt(db: DB, settings, base: str) -> str:
            f"> {settings.brand} is a public research library. Each paper was produced end to end by the {settings.brand} "
            f"{PROVENANCE_PHRASE} from a research seed (given by a person, or chosen for the seed corpus; each record says which in "
            f"`ai.origin`): literature search, code, experiments, analysis and text. Every paper links its code repository and run "
-           f"registry, every reported number comes from an executed run, and every reference was verified against arXiv, Crossref, "
+           f"registry, every reported result is traced to an executed run (the trace is at {base}/papers/{{id}}/trace.json), and every reference was verified against arXiv, Crossref, "
            f"DataCite or OpenAlex. Text is CC BY 4.0, code is MIT.", "",
            f"Every paper is reviewed in public by a panel of AI reviewers, one per model family, and an area chair: the reviews, "
            f"scores, the decision (accepted, revision requested, rejected), the direction a person gave for the revision and the "

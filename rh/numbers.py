@@ -403,25 +403,25 @@ def paper_files(pp: ProjectPaths) -> list[tuple[str, Path]]:
     return sorted(((name, p) for p, name in out.items()), key=lambda item: item[0])
 
 
-# a macro defined in the preamble can carry a number into the text: its definition is read like the text is
-_MACRO_DEF_RE = re.compile(r"\\(?:(?:re|provide)?newcommand|providecommand|DeclareRobustCommand|(?:g|e|x)?def|let|newcount|newtoks"
-                           r"|expandafter|csname|pgfmathsetmacro|FPeval|numexpr|the)\b")
-_RHVAL_DEF_RE = re.compile(r"\\(?:(?:re|provide)?newcommand|providecommand|DeclareRobustCommand)\*?\s*\{?\s*\\rhval\b"
-                           r"|\\(?:g|e|x)?def\s*\\rhval\b|\\let\s*\\rhval\b|rhv@")
-
-
+# The preamble of main.tex is read like the text: a macro defined there (on one line or several, with \newcommand,
+# \def, \NewDocumentCommand, a counter ...) can carry a number into the paper. Only lengths are layout.
+_RHVAL_DEF_RE = re.compile(r"\\(?:(?:re|provide)?newcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand)"
+                           r"\*?\s*\{?\s*\\rhval\b|\\(?:g|e|x)?def\s*\\rhval\b|\\(?:global\s*)?let\s*\\rhval\b|rhv@")
 _KERN_RE = re.compile(r"\\(?:kern|lower|raise|hskip|vskip|mkern|mskip)\s*[-+]?(?:\d+\.?\d*|\.\d+)\s*(?:pt|em|ex|mu|mm|cm|in|bp|sp)")
+_PREAMBLE_DIM_RE = re.compile(r"(?<![\w.])(?:\d+\.?\d*|\.\d+)\s*(?:(?:pt|em|ex|in|cm|mm|bp|pc|sp|dd|cc|mu)(?![A-Za-z])"
+                              r"|\\(?:textwidth|linewidth|columnwidth|textheight|paperwidth|paperheight|baselineskip)\b)")
+# files TeX loads that the tracer does not read: none may sit beside the paper
+_STYLE_SUFFIXES = {".sty", ".cls", ".def", ".cfg", ".clo", ".ltx", ".fd", ".lua"}
+_PACKAGE_PATH_RE = re.compile(r"\\(?:usepackage|RequirePackage|documentclass|LoadClass)\s*(?:\[[^\]]*\]\s*)?\{([^{}]*/[^{}]*)\}")
 
 
 def _read_tex(name: str, path: Path) -> str:
     text = strip_comments(path.read_text(errors="ignore"))
     if "/" not in name and path.parent.name != "sections" and "\\begin{document}" in text:
-        # main.tex: the preamble is layout, except for the lines that define macros (they are traced like the text)
         head, _, body = text.partition("\\begin{document}")
-        kept = "\n".join(line if _MACRO_DEF_RE.search(line) and not _STRETCH_RE.search(line) else " " * len(line)
-                         for line in head.split("\n"))
-        kept = _KERN_RE.sub(lambda m: " " * len(m.group()), kept)       # \kern-.125em and the like: spacing, e.g. the BibTeX logo
-        text = kept + "\\begin{document}" + body
+        for rx in (_KERN_RE, _PREAMBLE_DIM_RE):                 # spacing and lengths (the BibTeX logo, \setlength ...)
+            head = rx.sub(lambda m: " " * len(m.group()), head)
+        text = head + "\\begin{document}" + body
     return text
 
 
@@ -442,6 +442,13 @@ def redefinitions(pp: ProjectPaths) -> list[dict]:
         for m in _RHVAL_DEF_RE.finditer(text):
             out.append({"section": name, "literal": "\\rhval", "context": "the recorded-value macro is defined outside generated/values.tex: "
                         + " ".join(text[max(0, m.start() - 20):m.end() + 40].split())})
+        for m in _PACKAGE_PATH_RE.finditer(text):
+            out.append({"section": name, "literal": m.group(1).strip(), "context": "a class or package loaded by path is not read by the "
+                        "tracer: " + " ".join(m.group(0).split())})
+    for p in sorted(pp.paper.rglob("*")):
+        if p.is_file() and p.suffix.lower() in _STYLE_SUFFIXES:
+            out.append({"section": p.relative_to(pp.paper).as_posix(), "literal": p.name, "context": "a local class, package or definition "
+                        "file is not read by the tracer: put what the paper needs in main.tex"})
     return out
 
 
@@ -496,7 +503,7 @@ _MASK_ARGS = {
     "ref": 1, "eqref": 1, "autoref": 1, "cref": 1, "Cref": 1, "pageref": 1, "nameref": 1, "label": 1, "input": 1, "include": 1,
     "includegraphics": 1, "bibliography": 1, "bibliographystyle": 1, "bibitem": 1, "url": 1, "href": 1, "path": 1,
     "usepackage": 1, "documentclass": 1, "vspace": 1, "hspace": 1, "scalebox": 1, "resizebox": 2, "parbox": 1, "raisebox": 1,
-    "multicolumn": 2, "multirow": 2, "rule": 2, "setlength": 2, "addtolength": 2, "setcounter": 2, "addtocounter": 2,
+    "multicolumn": 2, "multirow": 2, "rule": 2, "setlength": 2, "addtolength": 2, "setcounter": 1, "addtocounter": 1,
     "fontsize": 2, "definecolor": 3, "textcolor": 1, "color": 1, "colorbox": 1, "rowcolor": 1, "cellcolor": 1, "cmidrule": 1,
     "cline": 1, "hypersetup": 1, "graphicspath": 1, "pagestyle": 1, "thispagestyle": 1, "linespread": 1,
     "enlargethispage": 1, "captionsetup": 1, "IfFileExists": 1, "end": 1,

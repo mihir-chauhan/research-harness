@@ -234,9 +234,11 @@ These are the things the deterministic machinery does not establish.
 5. **Not checked at all:** numbers inside figures (the platform does not regenerate figures),
    integers below 100, years, numbers written in words, digits glued to a name.
    `thesis/` (the long-form markdown of the full profile) is not traced, only the paper.
-   The preamble of `main.tex` is layout and is not traced, except its macro definitions
-   (`\newcommand`, `\def`, ...), which are read like the text; a definition of `\rhval` or of
-   its value macros outside `generated/values.tex` is reported as untraced.
+   The preamble of `main.tex` is read like the text (only lengths are skipped), so a macro or a
+   counter defined there cannot carry a number in. Reported as untraced as well: a definition of
+   `\rhval` or of its value macros outside `generated/values.tex`, a class or package loaded by
+   path, and any local `.sty`, `.cls`, `.def`, `.cfg`, `.clo`, `.ltx`, `.fd` or `.lua` file
+   under `paper/` (the tracer does not read them).
    The tracer reads the LaTeX sources, not the typeset PDF: TeX can produce digits that are not
    literals in a source file (a macro that assembles a number, arithmetic, a file pulled in by a
    command the tracer does not know). Sources written to evade the tracer are for the review

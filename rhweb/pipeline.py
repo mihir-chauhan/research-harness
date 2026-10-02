@@ -406,7 +406,8 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
         return cannot("its command is empty")
     if not mf:
         for tok in argv[1:]:
-            for piece in tok.split("="):
+            # a path given as its own argument (it may itself contain "="), or as --flag=path / key=path
+            for piece in dict.fromkeys([tok] + tok.split("=")):
                 q = Path(piece) if os.path.isabs(piece) else run_cwd / piece
                 if not piece.endswith((".json", ".csv")) or not inside(q):
                     continue
