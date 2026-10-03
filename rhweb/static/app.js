@@ -24,7 +24,7 @@
       if (phone.matches) root.classList.toggle('drawer-open', open);
       else {
         root.classList.toggle('side-closed', !open);
-        try { localStorage.setItem('stem.side', open ? 'open' : 'closed'); } catch (e) { /* private mode */ }
+        try { localStorage.setItem('stemma.side', open ? 'open' : 'closed'); } catch (e) { /* private mode */ }
       }
       sync();
       if (moveFocus) (open ? inside : outside).focus();

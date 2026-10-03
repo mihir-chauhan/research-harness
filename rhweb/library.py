@@ -356,7 +356,7 @@ def cite_as(p: dict, base: str) -> str:
     return f"{names}. \"{p['title']}.\" {p['id']}, {p['published_at'][:4]}. {base}/papers/{p['id']}"
 
 
-def bibtex(p: dict, base: str, brand: str = "STEM") -> str:
+def bibtex(p: dict, base: str, brand: str = "Stemma") -> str:
     first = p["authors"][0]
     if first.get("codename") or first.get("ai"):
         authors = ["{" + first["name"] + "}"]        # a codename is one unit, not "Surname, Given"

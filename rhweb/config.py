@@ -19,7 +19,7 @@ def _split(s: str | None) -> set[str]:
 
 @dataclass
 class Settings:
-    brand: str = "STEM"
+    brand: str = "Stemma"
     tagline: str = "Research has changed."
     data_dir: Path = HARNESS_ROOT / "data"
     agent_backend: str = "mock"            # mock | claude
@@ -113,7 +113,7 @@ def load_settings(env: dict | None = None) -> Settings:
     data_dir = Path(e.get("RH_DATA_DIR") or (HARNESS_ROOT / "data")).expanduser().resolve()
     sec = _load_secrets(data_dir)
     s = Settings(
-        brand=e.get("RH_BRAND", "STEM"),
+        brand=e.get("RH_BRAND", "Stemma"),
         tagline=e.get("RH_TAGLINE", "Research has changed."),
         data_dir=data_dir,
         agent_backend=e.get("RH_AGENT", "mock"),

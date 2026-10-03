@@ -936,7 +936,7 @@ def test_the_review_copy_from_a_source_snapshot_takes_only_regular_files_inside_
         link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
         out.addfile(link)
     m = rv.materials_from_snapshot(tar, tmp_path / "copy", commit="abc", title="Given title", integrity={"ok": True, "traced": 3},
-                                   venue="STEM")
+                                   venue="Stemma")
     try:
         assert "paper/sections/abstract.tex" in m.files and "results/runs.jsonl" in m.files and "paper/main.pdf" in m.files
         assert "results/logs/agent.jsonl" not in m.files and not (m.root / "results" / "logs" / "agent.jsonl").exists()

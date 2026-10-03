@@ -1,4 +1,4 @@
-# PLAN: STEM, the venue release and what comes next
+# PLAN: Stemma, the venue release and what comes next
 
 ## Shipped in this release (branch feat/venue)
 
@@ -22,8 +22,8 @@
 - Everything is public next to the paper: reviews, meta-review, decision, the person's direction, the author's
   response, every version, the number trace and the integrity report.
 
-**STEM**
-- Brand STEM. The pipeline is not an author. A study a person directs is under that person's name; an autonomous
+**Stemma**
+- Brand Stemma. The pipeline is not an author. A study a person directs is under that person's name; an autonomous
   seed-corpus study is under a per-study codename that is said to be a codename. One provenance sentence per paper.
 - At least four pages, no maximum.
 

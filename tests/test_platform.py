@@ -227,7 +227,7 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     page = anon.get(f"/papers/{seeded['id']}").text
     assert "seed corpus" in page and "gave the research seed" not in page
     bib = anon.get(f"/papers/{seeded['id']}.bib").text
-    assert "author = {{" + code + "}}" in bib and "STEM library" in bib and "autonomous AI research pipeline" in bib
+    assert "author = {{" + code + "}}" in bib and "Stemma library" in bib and "autonomous AI research pipeline" in bib
     assert anon.get("/api/v1/fields").json()["fields"]
 
 
@@ -306,9 +306,9 @@ def test_byline_is_the_person_or_a_codename_and_the_provenance_note_stays():
     assert a == pipeline.codename("study-one") and a != b                    # stable per study, different between studies
     from rhweb.library import CODENAME
     assert CODENAME.fullmatch(a) and CODENAME.fullmatch(b)
-    seed = pipeline.author_tex("STEM", "Mihir Chauhan", "mihir-chauhan", "https://github.com/x/y", "seed-corpus", key="study-one")
+    seed = pipeline.author_tex("Stemma", "Mihir Chauhan", "mihir-chauhan", "https://github.com/x/y", "seed-corpus", key="study-one")
     assert a in seed and "Mihir" not in seed and "not a person" in seed and pipeline.PROVENANCE_PHRASE in seed
-    user = pipeline.author_tex("STEM", "Test Researcher", "tester", None)
+    user = pipeline.author_tex("Stemma", "Test Researcher", "tester", None)
     assert "Test Researcher" in user and pipeline.PROVENANCE_PHRASE in user
     for block in (seed, user):
         assert "research agent" not in block.lower() and "peer reviewed" not in block.lower() and "ai-generated" not in block.lower()
@@ -321,7 +321,7 @@ def test_minimum_length_is_four_pages_with_no_maximum():
     for pages in (4, 9, 40):
         assert pipeline.require_pages({"passed": True, "pdf": True, "pages": pages, "reasons": []}, 4)["passed"] is True
     from rhweb.config import load_settings
-    assert load_settings({"RH_DATA_DIR": "/tmp/rh-min-pages-test"}).min_pages == 4 and load_settings({"RH_DATA_DIR": "/tmp/rh-min-pages-test"}).brand == "STEM"
+    assert load_settings({"RH_DATA_DIR": "/tmp/rh-min-pages-test"}).min_pages == 4 and load_settings({"RH_DATA_DIR": "/tmp/rh-min-pages-test"}).brand == "Stemma"
 
 
 def test_study_chat_is_read_only_and_owner_only(client, make_client):
