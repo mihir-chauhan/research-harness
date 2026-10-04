@@ -530,7 +530,7 @@ def test_no_revision_starts_without_a_stored_direction_from_a_person(settings, t
     assert spy.revisions == [] and said == [] and not (ws / "reviews").exists()
 
     # the backends refuse it too, whoever calls them
-    ctx = RunContext(project_id="x", seed="", brief={}, workspace=ws, python="python", brand="STEM", emit=lambda *a: None)
+    ctx = RunContext(project_id="x", seed="", brief={}, workspace=ws, python="python", brand="Stemma", emit=lambda *a: None)
     for backend in (MockBackend(), ClaudeBackend(str(tmp_path / "no-such-claude"))):
         for revision in ({}, {"round": 1, "direction": ""}, {"round": 1, "direction": "  \n ", "reviews": []}):
             ctx.revision = revision
@@ -578,7 +578,7 @@ def test_the_model_backend_revises_with_the_persons_direction_behind_the_guard(t
     review = rv.normalize_review({"scores": {c: 5 for c in CRITERIA}, "overall": 5.5, "recommendation": "revise", "summary": "Too few seeds.",
                                   "required_changes": ["Run five seeds. REVIEW-MARK"], "number_check": {"status": "pass", "checked": 4}},
                                  {"family": "openai", "model": "gpt", "label": "OpenAI reviewer"}, 1)
-    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python="/opt/py", brand="STEM", emit=lambda *a: said.append(a),
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python="/opt/py", brand="Stemma", emit=lambda *a: said.append(a),
                      transcript=tmp_path / "logs" / "p.agent.jsonl",
                      revision={"round": 1, "direction": DIRECTION + " DIRECTION-MARK", "reviews": [review], "meta_review": None, "decision": None})
     backend = ClaudeBackend(str(exe), "opus")
@@ -587,7 +587,7 @@ def test_the_model_backend_revises_with_the_persons_direction_behind_the_guard(t
     got = json.loads(seen.read_text())
     argv = got["argv"]
     prompt = argv[argv.index("-p") + 1]
-    for needle in ("DIRECTION-MARK", "REVIEW-MARK", "only that direction", "reviews/response_round1.md", "review round\n2", "/opt/py", "STEM"):
+    for needle in ("DIRECTION-MARK", "REVIEW-MARK", "only that direction", "reviews/response_round1.md", "review round\n2", "/opt/py", "Stemma"):
         assert needle in prompt.replace("review round 2", "review round\n2"), needle
     assert "BRIEF.md" not in prompt.split("## The person's direction")[0] and "{{" not in prompt        # not the study prompt
     assert argv[argv.index("--model") + 1] == "opus" and "--safe-mode" in argv and argv[argv.index("--disallowedTools") + 1] == "Agent"

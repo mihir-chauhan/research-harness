@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
 <title>{% block title %}{{ brand }}: {{ tagline }}{% endblock %}</title>
 <meta name="description" content="{% block description %}Type a research seed. The pipeline asks a few questions, runs the experiments, writes the paper, and you publish it to an open library.{% endblock %}">
-{% if user %}<script>try { if (localStorage.getItem('stem.side') === 'closed') document.documentElement.classList.add('side-closed'); } catch (e) {}</script>{% endif %}
+{% if user %}<script>try { if (localStorage.getItem('stemma.side') === 'closed') document.documentElement.classList.add('side-closed'); } catch (e) {}</script>{% endif %}
 <link rel="stylesheet" href="/static/style.css?v={{ v }}">
 <link rel="alternate" type="application/feed+json" title="{{ brand }} library" href="/feed.json">
 <link rel="alternate" type="application/atom+xml" title="{{ brand }} library" href="/feed.atom">

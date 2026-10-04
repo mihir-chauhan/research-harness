@@ -453,7 +453,7 @@ def test_disclosure_must_be_in_what_gets_typeset(tmp_path, monkeypatch):
     paper = tmp_path / "paper"
     (paper / "sections").mkdir(parents=True)
     monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)       # no pdftotext: the source rules apply
-    notice = "\\thanks{Produced by the STEM autonomous AI research pipeline.}"
+    notice = "\\thanks{Produced by the Stemma autonomous AI research pipeline.}"
     (paper / "main.tex").write_text("\\input{sections/author}\n")
     (paper / "sections" / "author.tex").write_text("\\author{A}" + notice + "\n")
     assert pipeline.has_disclosure(paper) is True
@@ -520,11 +520,11 @@ def test_disclosure_survives_a_hyphenated_line_break(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline.shutil, "which", lambda name: "/usr/bin/true")
 
     class Out:
-        stdout = "Produced by the STEM auto-\nnomous AI research pipe-\nline from a research seed.\n"
+        stdout = "Produced by the Stemma auto-\nnomous AI research pipe-\nline from a research seed.\n"
 
     monkeypatch.setattr(pipeline.subprocess, "run", lambda *a, **k: Out())
     assert pipeline.has_disclosure(paper) is True
-    Out.stdout = "Produced by the STEM autonomousAI researchpipeline.\n"    # pdftotext joined broken lines and dropped spaces
+    Out.stdout = "Produced by the Stemma autonomousAI researchpipeline.\n"    # pdftotext joined broken lines and dropped spaces
     assert pipeline.has_disclosure(paper) is True
     Out.stdout = "A paper by somebody. Peer reviewed at a top venue.\n"
     assert pipeline.has_disclosure(paper) is False
