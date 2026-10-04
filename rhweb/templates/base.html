@@ -68,21 +68,10 @@
     <nav aria-label="Main">
       <a href="/library"{% if path.startswith('/library') or path.startswith('/papers') %} aria-current="page"{% endif %}>Library</a>
       <a href="/fields"{% if path.startswith('/fields') %} aria-current="page"{% endif %}>Fields</a>
-      {% if path != '/login' %}<a class="btn small" href="/login">Log in</a>{% endif %}
     </nav>
     {% endif %}
   </header>
   <main id="main">{% block main %}{% endblock %}</main>
-  <footer class="foot">
-    <span>Papers are produced by the {{ brand }} research pipeline. Every reported result is traced to a logged run; every reference is checked against arXiv, Crossref, DataCite or OpenAlex.</span>
-    <span class="foot-links">
-      <a href="/about">How it works</a>
-      <a href="/fields">Fields</a>
-      <a href="/registry">What the agent knows</a>
-      <a href="/llms.txt">llms.txt</a>
-      <a href="/api/docs">API</a>
-    </span>
-  </footer>
 </div>
 <script src="/static/app.js?v={{ v }}"></script>
 {% block scripts %}{% endblock %}

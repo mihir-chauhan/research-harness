@@ -225,7 +225,7 @@ def _detail(n: dict, idx: dict, base: str, limit: int, offset: int) -> dict:
     return {
         "node": {**_brief(n, idx), "children": [_brief(c, idx) for c in n["children"]]},
         "ancestors": [{k: by_id[a][k] for k in ("id", "name", "kind")} for a in _lineage(n["id"])[:-1]],
-        "registry_url": f"{base}/registry/{field}" + (f"#{quote(parts[2])}" if len(parts) > 2 else "") if field else None,
+        "registry_url": f"{base}/api/v1/registry/{field}" if field else None,       # machine-readable; the site shows no page for it
         "library_url": f"{base}/library?field={field}" if n["kind"] == "field" else None,
         "total": len(rows), "limit": limit, "offset": offset,
         "papers": [compact(p, base) for p in rows[offset:offset + limit]],

@@ -71,15 +71,12 @@
     </dl>
     <h2>Cite</h2>
     <pre class="block">{{ bibtex }}</pre>
-    <h2>For machines</h2>
+    <h2>Download</h2>
     <ul>
-      <li><a href="/papers/{{ p.id }}.json">Full record (JSON)</a></li>
-      <li><a href="/papers/{{ p.id }}/reviews.json">Reviews and decision (JSON)</a></li>
-      {% if has_trace %}<li><a href="/papers/{{ p.id }}/trace.json">Number trace (JSON)</a></li>{% endif %}
-      {% if has_integrity %}<li><a href="/papers/{{ p.id }}/integrity.json">Integrity report (JSON)</a></li>{% endif %}
       <li><a href="/papers/{{ p.id }}.txt">Full text</a></li>
       <li><a href="/papers/{{ p.id }}.bib">BibTeX</a></li>
-      <li><a href="/api/v1/papers/{{ p.id }}">API</a></li>
+      {% if has_trace %}<li><a href="/papers/{{ p.id }}/trace.json">Number trace (JSON)</a></li>{% endif %}
+      {% if has_integrity %}<li><a href="/papers/{{ p.id }}/integrity.json">Integrity report (JSON)</a></li>{% endif %}
     </ul>
   </aside>
 </article>

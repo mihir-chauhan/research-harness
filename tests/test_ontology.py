@@ -177,13 +177,13 @@ def test_api_tree_node_and_404(client, settings):
     assert set(next(iter(kids.values()))) == {"id", "name", "kind", "summary", "papers"}
     assert kids[f"{NQS}/hubbard"]["papers"] == 1 and kids[f"{NQS}/variational-monte-carlo"]["papers"] == 1 and kids[f"{NQS}/dmrg"]["papers"] == 0
     assert [x["id"] for x in body["ancestors"]] == ["", "physical-sciences", "physical-sciences/physics"]
-    assert body["registry_url"] == "http://testserver/registry/physics#neural-quantum-states" and body["library_url"] is None
+    assert body["registry_url"] == "http://testserver/api/v1/registry/physics" and body["library_url"] is None
     assert body["total"] == 2 and [p["id"] for p in body["papers"]] == [b, a]
     assert body["papers"][1] == {"id": a, "title": "A transformer wave function for the Hubbard model", "authors": ["Ada Person", "Research agent"],
                                  "field": "physics", "subfield": "neural-quantum-states", "url": f"http://testserver/papers/{a}"}
 
     field = client.get("/api/v1/ontology/physical-sciences/physics").json()
-    assert field["registry_url"] == "http://testserver/registry/physics" and field["library_url"] == "http://testserver/library?field=physics"
+    assert field["registry_url"] == "http://testserver/api/v1/registry/physics" and field["library_url"] == "http://testserver/library?field=physics"
     page2 = client.get(f"/api/v1/ontology/{NQS}?limit=1&offset=1").json()
     assert page2["total"] == 2 and page2["limit"] == 1 and page2["offset"] == 1 and [p["id"] for p in page2["papers"]] == [a]
     topic = client.get(f"/api/v1/ontology/{NQS}/hubbard").json()
@@ -225,15 +225,15 @@ def test_fields_page_deep_links_and_the_list_without_javascript(client):
     assert f'<a href="/fields/{NQS}/hubbard">hubbard</a> <span class="n">1</span>' in plain
     assert f'<a href="/fields/{NQS}/dmrg">DMRG</a> <span class="n">0</span>' in plain
     assert '<a href="/fields/physical-sciences/physics">' in html and '<a href="/fields">' in html     # the trail back up
-    assert '<a href="/registry/physics#neural-quantum-states">' in html
+    assert 'href="/registry' not in html and 'href="/api/' not in html    # the registry is for machines: no visible link
     assert f'<a href="/papers/{a}">Hubbard &lt;script&gt;alert(1)&lt;/script&gt; &amp; co</a>' in html
     assert "<script>alert(1)" not in html                                       # neither in the markup nor in the embedded JSON
     seed = json.loads(re.search(r'<script type="application/json" id="fg-data">(.*?)</script>', html, re.DOTALL).group(1))
     assert seed["node"]["id"] == NQS and seed["papers"][0]["title"] == "Hubbard <script>alert(1)</script> & co"
-    assert seed["papers"][0]["url"] == f"/papers/{a}" and seed["registry_url"] == "/registry/physics#neural-quantum-states"
+    assert seed["papers"][0]["url"] == f"/papers/{a}" and seed["registry_url"] == "/api/v1/registry/physics"
 
     field = client.get("/fields/physical-sciences/physics").text
-    assert '<a href="/registry/physics">' in field and '<a href="/library?field=physics">' in field
+    assert 'href="/registry' not in field and 'href="/api/' not in field and '<a href="/library?field=physics">' in field
     assert f'<a href="/fields/{NQS}">' in noscript(field)
     topic = client.get(f"/fields/{NQS}/hubbard")
     assert topic.status_code == 200 and "<ul" not in noscript(topic.text) and f'href="/papers/{a}"' in topic.text
@@ -258,7 +258,7 @@ def test_navigation_sitemap_and_llms_txt(client):
     home = client.get("/").text
     nav = home[home.index("<nav"):home.index("</nav>")]
     assert nav.index('href="/library"') < nav.index('<a href="/fields">Fields</a>')
-    assert '<a href="/fields">Fields</a>' in home[home.index("<footer"):]
+    assert "<footer" not in home and 'href="/fields"' in home.split("</header>")[0]
     sm = client.get("/sitemap.xml").text
     reg = knowledge.load_all()
     assert "/fields</loc>" in sm and "/fields/physical-sciences</loc>" in sm and "/fields/physical-sciences/physics</loc>" in sm

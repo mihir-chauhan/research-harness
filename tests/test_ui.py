@@ -17,9 +17,10 @@ def sidebar(html: str) -> str:
     return html[html.index('<aside class="side"'):html.index("</aside>")]
 
 
-def test_logged_out_home_has_the_log_in_link_and_no_sidebar(client):
+def test_logged_out_home_has_two_nav_links_and_no_sidebar(client):
     html = client.get("/").text
-    assert '<a class="btn small" href="/login">Log in</a>' in html
+    top = html.split("</header>")[0].split("<header")[1]
+    assert re.findall(r'<a href="([^"]+)"', top) == ["/library", "/fields"] and "Log in" not in top    # the top bar: two links, nothing else
     assert "<aside" not in html and "data-side-toggle" not in html and 'href="/logout"' not in html
     assert '<body class="home">' in html                                          # the one-viewport layout, without the sidebar offset
     # the prompt box is a plain form, so it works without JavaScript
@@ -39,7 +40,7 @@ def test_sidebar_lists_the_signed_in_persons_studies_and_nobody_elses(client, ma
     theirs = start_project(other, "Can a small transformer learn modular arithmetic faster with a curriculum?")
     wait_for(other, theirs, {"awaiting_answers"})
 
-    for path in ("/", "/library", "/fields", "/credits", "/about", f"/p/{mine}"):
+    for path in ("/", "/library", "/fields", "/credits", f"/p/{mine}"):
         side = sidebar(client.get(path).text)
         assert f'href="/p/{mine}"' in side and f"/p/{theirs}" not in side, path
     home = client.get("/").text
@@ -92,7 +93,7 @@ def test_theme_follows_the_system_and_dark_is_neutral(client):
     assert not re.findall(r"url\((?!\s*[\"']?(?:data:|/static/|%23))", css)
     assert "https://" not in css and css.count("http://") == 1                   # the SVG namespace inside the data URI
     assert "user-select: none" in css and "user-select: text" in css and "prefers-reduced-motion: reduce" in css and ":focus-visible" in css
-    for page in ("/", "/library", "/login", "/fields", "/about"):
+    for page in ("/", "/library", "/login", "/fields"):
         text = client.get(page).text
         for src in re.findall(r'<(?:script|link rel="stylesheet")[^>]*(?:src|href)="([^"]+)"', text):
             assert src.startswith("/static/"), (page, src)                         # no CDN, no framework
@@ -144,11 +145,13 @@ def test_other_pages_keep_their_structure(client):
     assert f'<a class="row-title" href="/p/{pid}">' in projects
     library = client.get("/library").text
     assert '<form class="lib-search" method="get" action="/library" role="search">' in library and '<label for="q"' in library
-    footer = library[library.index("<footer"):]
-    assert "Every reported result is traced to a logged run" in footer
-    for link in ('href="/about"', '<a href="/fields">Fields</a>', 'href="/registry"', 'href="/llms.txt"', 'href="/api/docs"'):
-        assert link in footer, link
-    for path in ("/", "/library", "/login", "/fields", "/registry", "/registry/robotics", "/about", "/credits", "/projects", f"/p/{pid}", "/registry/no-such-field"):
+    for path in ("/", "/library", "/login", "/fields", "/credits", "/projects", f"/p/{pid}"):
+        body = client.get(path).text
+        body = body[body.index("<body"):]
+        assert "<footer" not in body, path
+        for hidden in ('href="/about"', 'href="/registry', 'href="/llms.txt"', 'href="/llms-full.txt"', 'href="/api/', 'href="/feed.', 'href="/sitemap.xml"'):
+            assert hidden not in body, (path, hidden)             # machine-facing files work but are not linked anywhere visible
+    for path in ("/", "/library", "/login", "/fields", "/credits", "/projects", f"/p/{pid}"):
         text = client.get(path).text
         assert '<a class="skip" href="#main">' in text and '<main id="main">' in text, path
         assert "style=" not in text[text.index("<body"):text.index("</main>")], path            # looks live in the stylesheet
