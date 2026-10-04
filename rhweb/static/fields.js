@@ -206,8 +206,7 @@
 
   function drawPanel(d) {
     const n = d.node;
-    const links = [d.registry_url && h('a', {href: sameSite(d.registry_url)}, 'Benchmarks, datasets and baselines in the registry'),
-                   d.library_url && h('a', {href: sameSite(d.library_url)}, 'This field in the library')].filter(Boolean);
+    const links = [d.library_url && h('a', {href: sameSite(d.library_url)}, 'This field in the library')].filter(Boolean);
     const list = h('ul', {class: 'fg-papers'}, d.papers.map(paperItem));
     const more = h('button', {class: 'btn ghost', type: 'button', onclick: async () => {
       more.disabled = true;

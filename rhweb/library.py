@@ -527,8 +527,7 @@ def llms_full(db: DB, settings, base: str) -> str:
 
 def sitemap(db: DB, settings, base: str) -> str:
     rows, _ = list_papers(db, settings, limit=5000)
-    urls = [(f"{base}/", None), (f"{base}/library", None), (f"{base}/registry", None), (f"{base}/about", None)]
-    urls += [(f"{base}/registry/{fid}", None) for fid in knowledge.load_all()]
+    urls = [(f"{base}/", None), (f"{base}/library", None)]
     from . import ontology                  # here, not at the top: ontology imports this module
     urls += [(f"{base}/fields", None)] + [(f"{base}/fields/{nid}", None) for nid in ontology.page_ids()]
     urls += [(f"{base}/papers/{p['id']}", p["updated_at"]) for p in rows]

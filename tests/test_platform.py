@@ -30,14 +30,16 @@ def test_public_pages_and_empty_library(client):
     assert home.status_code == 200 and "Research has" in home.text and 'name="seed"' in home.text and 'href="/library"' in home.text
     lib = client.get("/library")
     assert lib.status_code == 200 and "No papers have been published yet" in lib.text
-    for path in ("/about", "/registry", "/registry/robotics", "/login", "/healthz", "/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt", "/feed.json",
+    for path in ("/login", "/healthz", "/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt", "/feed.json",
                  "/feed.atom", "/api/v1/papers", "/api/v1/fields", "/api/v1/registry", "/openapi.json"):
         assert client.get(path).status_code == 200, path
     assert client.get("/api/v1/papers").json() == {"total": 0, "limit": 25, "offset": 0, "results": []}
     assert client.get("/papers/lib-2610-00001").status_code == 404
     assert client.get("/papers/2610.00001").status_code == 404
-    assert client.get("/registry/no-such-field").status_code == 404
-    assert "/registry/robotics" in client.get("/registry").text and "/registry/robotics</loc>" in client.get("/sitemap.xml").text
+    for gone in ("/about", "/registry", "/registry/robotics"):      # pages removed from the site; the registry stays as an API
+        assert client.get(gone).status_code == 404, gone
+    assert "/registry" not in client.get("/sitemap.xml").text and "/about" not in client.get("/sitemap.xml").text
+    assert client.get("/api/v1/registry/robotics").status_code == 200 and client.get("/api/v1/registry/no-such-field").status_code == 404
     assert client.get("/papers/../../etc/passwd").status_code == 404
 
 

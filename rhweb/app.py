@@ -187,25 +187,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         rows, total = library.list_papers(db, s, limit=3)
         return page(request, "home.html", examples=EXAMPLE_SEEDS, recent=rows, total=total)
 
-    @app.get("/about", response_class=HTMLResponse)
-    def about(request: Request):
-        return page(request, "about.html", rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE, venues=venues.listing(),
-                    rule=venue.rv.review_settings(s).thresholds())
-
     @app.get("/healthz")
     def healthz():
         return {"ok": True, "backend": backend.name, "papers": db.one("SELECT COUNT(*) AS n FROM papers")["n"]}
-
-    @app.get("/registry", response_class=HTMLResponse)
-    def registry_page(request: Request):
-        return page(request, "registry.html", fields=knowledge.load_all(), one=None)
-
-    @app.get("/registry/{field}", response_class=HTMLResponse)
-    def registry_field_page(request: Request, field: str):
-        reg = knowledge.load_all()
-        if field not in reg:
-            raise HTTPException(404, "No such field in the registry.")
-        return page(request, "registry.html", fields=reg, one=field)
 
     # ------------------------------------------------------------------ field graph (page and public API)
     @app.get("/fields", response_class=HTMLResponse)
