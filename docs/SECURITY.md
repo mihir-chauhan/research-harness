@@ -1,0 +1,54 @@
+# Security: what is defended, and what is not
+
+No site is unhackable. This page lists what the platform does about each kind of attack, the
+settings behind it, and the risks that remain. The code is in `rhweb/security.py`; every attack that
+worked against a staging copy before these defences is a test in `tests/test_security.py`.
+
+## What each defence stops
+
+| Attack | Defence |
+|---|---|
+| Guessing the owner's access code | 60-bit code, 8 wrong tries per address per 15 minutes. The address is the one the server saw (through the tunnel: the one Cloudflare reports); headers a client types (`CF-Connecting-IP`, `X-Forwarded-For`) are ignored |
+| Flooding | Per-address request budgets (`RH_RATE_READ`, `RH_RATE_WRITE`), 100 kB body limit, same address rule as above |
+| Stolen or copied session cookie | Sessions live in the database (`sessions`, hashed ids). Signing out deletes the session, so a copy of the cookie stops working. Sessions end after 30 idle days or 90 days. A new session id is issued at every sign-in. Cookie: HttpOnly, SameSite=Lax, Secure over https |
+| Cross-site requests (CSRF) | Every state-changing route refuses a request whose `Origin`, `Sec-Fetch-Site` or `Referer` names another site. JSON routes accept only `application/json`. A cross-site link cannot sign anyone out |
+| Script injection (XSS) | Templates escape everything; the scripts build text nodes, never HTML; a content security policy with a per-response nonce allows no inline script. Links built from stored data are `http(s)` only. The API explorer (third-party script from a CDN) runs in a sandboxed page with no cookies and no same-site rights |
+| SQL injection | Every value is a bound parameter; column names come from code |
+| Reading files off the server | Paper files are looked up by a fixed name table. A study's workspace is written by model-made code, so the server reads or serves a file from it only when it is a real file inside the workspace (never a link out of it); the same rule applies when a paper is published |
+| Open redirect, host header tricks | After sign-in the browser goes to a path on this site only. Links use `RH_PUBLIC_URL`; without one, a host header is used only if it looks like a host |
+| One account using up the machine | Per account, per 24 hours: `RH_DAILY_STUDIES` (3), `RH_DAILY_CHATS` (60), `RH_DAILY_REVISIONS` (6); at most `RH_MAX_ACTIVE_STUDIES` (2) at work at once (a draft waiting for its owner is not counted). Rewriting a brief counts as a question. The owner's access-code session and `RH_QUOTA_EXEMPT` logins are not limited |
+| Free credits | The no-card top-up is off with a model backend unless `RH_TEST_CHECKOUT=1`, and then limited to `RH_DAILY_CHECKOUTS` (2) a day |
+| GitHub tokens | Stored encrypted, and only for accounts that can start studies; everyone else's token is dropped right after it has told us who they are. `RH_GITHUB_SCOPES` sets what the sign-in asks for |
+| Secrets reaching an agent | The agent's environment carries no provider key, token, password or platform secret (kept: the model CLI's own login and the literature-search key). The same goes for the paper build and the `rh` calls on a workspace. Its sandbox (macOS `sandbox-exec`) refuses it the platform's `secrets.json`, database, settings and run folder, and this machine's `~/.ssh`, `~/.config/gh`, `~/.aws`, `~/.netrc`, `~/.gnupg` |
+| Publishing a paper other than the one checked | The PDF, the sources and the run registry are hashed before the checks and again after them (the checks re-run the study's own code). Any difference fails the checks |
+| Invented QR scans | One address can add `RH_SCANS_PER_HOUR` (60) scans an hour; the count is kept in memory under a salted hash, no address is stored. `/campus` answers 404 without the key |
+| Reviewers being instructed by the author | The owner's direction and the author's response letter cannot close their quoting tags in the reviewers' prompt |
+
+The server's files (`platform.db`, `secrets.json`, `platform.env`, `run/`) are made readable by its
+own user only at start. Refusals (wrong access code, cross-site request, limit reached, wrong campus
+key, rate limit) are written to the server log by the `rhweb.security` logger, one line each, without
+secrets.
+
+## What remains
+
+1. **A study runs model-written code as this machine's user (issue #2).** The sandbox blocks signals
+   and the files listed above. It does not block the network, the rest of the home folder, or the
+   macOS keychain. Until each run has its own container or VM, the allow-list must stay limited to
+   people trusted with a shell on this machine. This is the largest risk by far.
+2. **Reviewers run with a shell too** and read text the author's agent wrote, so a paper could try to
+   instruct them. They are inside the same sandbox, and the copy they read is read-only.
+3. **The number check can be evaded by sources written to evade it** (docs/INTEGRITY.md §6, and the
+   issues filed from this audit: numbers built from LaTeX tricks, numbers passed as command notes,
+   the predictable choice of runs to re-execute). It stops mistakes and casual fabrication. It is not
+   proof against an author who sets out to deceive.
+4. **The `repo` scope** lets the platform act on all of an allow-listed user's repositories, because
+   GitHub's OAuth apps have no narrower scope that can create a private repository. A GitHub App with
+   per-repository permission would fix that. The encryption key sits beside the database.
+5. **A distributed flood** (many addresses) is absorbed only as far as Cloudflare and one process on
+   one Mac can. There is no second server.
+6. **QR counts can still be inflated** by someone with many addresses. The counter is for comparing
+   posters, not for billing anyone.
+7. **Credits are not money yet.** When a payment processor is connected, its webhook must be verified
+   by signature (docs/BILLING.md).
+8. **The access code is the keys to the machine.** Whoever has it acts as the owner's GitHub account.
+   Keep it out of chats and screenshots; `RH_DEV_LOGIN=0` turns it off once GitHub sign-in is set up.

@@ -28,8 +28,9 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, campus, github, library, venue
+from . import billing, campus, github, library, security, venue
 from . import ontology
+from .agent import backends
 from .agent.backends import make_backend
 from .config import Settings, load_settings
 from .db import DB, now
@@ -47,6 +48,8 @@ EXAMPLE_SEEDS = [
 MAX_SEED = 4000
 MAX_BODY = 100_000                     # bytes a request may send: every form and JSON body here is small
 EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]{1,64}@[^@\s.\x00-\x1f\x7f]{1,63}(\.[^@\s.\x00-\x1f\x7f]{1,63})+")
+LOGIN_ERRORS = {"github": "GitHub sign-in failed. Try again.", "attempts": "Too many attempts. Wait 15 minutes.",
+                "code": "That access code is not right."}       # /login?error=<key>: the page never prints a sentence from the address
 FAMILY_NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "deepseek": "DeepSeek", "gemini": "Google Gemini", "xai": "xAI", "mistral": "Mistral"}
 log = logging.getLogger("rhweb")
 
@@ -129,8 +132,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     ledger = billing.Ledger(db)
     checkout = billing.TestCheckout(ledger)
     publish_lock = threading.Lock()
+    sessions = security.Sessions(db)                     # signed-in browsers: signing out ends them on the server
+    quotas = security.Quotas(db, {"study": s.daily_studies, "chat": s.daily_chats, "revision": s.daily_revisions,
+                                  "checkout": s.daily_checkouts}, max_active=s.max_active_studies, exempt=s.quota_exempt)
+    security.lock_down(s.data_dir)
+    backends.protect(security.protected_paths(s.data_dir))     # the agents' sandbox refuses them this server's keys and database
     pending_seeds: dict[str, tuple[str, float]] = {}     # ticket -> (seed typed before sign-in, when)
     chat_lock, chatting = threading.Lock(), set()        # one assistant answer at a time per study
+    publishing: set[str] = set()                         # studies whose publication is being verified right now
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -138,7 +147,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         yield
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
 
-    app = FastAPI(title=f"{s.brand} API", version="0.2.0", docs_url="/api/docs", redoc_url=None, lifespan=lifespan,
+    app = FastAPI(title=f"{s.brand} API", version="0.2.0", docs_url="/api/docs", redoc_url=None, swagger_ui_oauth2_redirect_url=None, lifespan=lifespan,
                   dependencies=[Depends(campus.track_src)],
                   description="Public, read-only API of the research library, plus the knowledge registry.")
     app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
@@ -146,6 +155,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     app.add_middleware(BodyLimit)
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     limiter = RateLimit(s.rate_read, s.rate_write)
+    refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
     PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access")
 
@@ -155,10 +165,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         page to itself (no framing by other sites, no scripts but ours, no sniffing)."""
         path = request.url.path
         forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for")
-        local = not forwarded and (request.client.host if request.client else "") in ("127.0.0.1", "::1")
+        local = not forwarded and client_ip(request) in ("127.0.0.1", "::1")
         if not local and not path.startswith("/static/") and path != "/healthz":     # this machine's own tools are not counted
             wait = limiter.retry_after(client_ip(request), "read" if request.method in ("GET", "HEAD", "OPTIONS") else "write")
             if wait:
+                if refusal_log.allow(client_ip(request)):
+                    security.audit("rate_limit", request, wait=wait)
                 message = f"Too many requests from your address. Try again in {wait} seconds."
                 request.state.nonce = secrets.token_urlsafe(16)
                 if path.startswith("/api/") or "text/html" not in request.headers.get("accept", ""):
@@ -183,31 +195,44 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                          f"default-src 'self'; script-src 'self' 'nonce-{request.state.nonce}'; style-src {styles}; img-src 'self' data:; "
                          "font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; "
                          "form-action 'self'; object-src 'none'")
+        if path.startswith("/api/docs"):
+            # the API explorer runs a script from a public CDN. It gets a page of its own with no identity: sandboxed
+            # (no cookies, no same-site requests in a visitor's name) and allowed to load only itself and the API description
+            h["Content-Security-Policy"] = ("sandbox allow-scripts allow-popups; default-src 'none'; script-src https://cdn.jsdelivr.net 'unsafe-inline'; "
+                                            "style-src https://cdn.jsdelivr.net 'unsafe-inline'; img-src data: https://fastapi.tiangolo.com; "
+                                            "connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+        elif path == "/openapi.json":
+            h.setdefault("Access-Control-Allow-Origin", "*")       # public, read-only; the sandboxed explorer reads it
         if path.startswith("/static/"):
             if response.status_code == 200:
                 h["Cache-Control"] = "public, max-age=31536000, immutable" if request.query_params.get("v") else "public, max-age=3600"
-        elif path.startswith(PRIVATE) or request.cookies.get("rh_session"):
+        elif path.startswith(PRIVATE) or request.cookies.get("rh_session") or "set-cookie" in h:
             h.setdefault("Cache-Control", "private, no-store")
         return response
 
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=str(HERE / "templates"))
     tpl.env.filters["status_label"] = library.status_label
+    tpl.env.filters["http_url"] = security.http_url         # a link built from stored data opens a web address or nothing
     app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
+    app.state.scan_budget = security.Budget(s.scans_per_hour, 3600)      # scans one address can add to the QR counter in an hour
 
     # ------------------------------------------------------------------ helpers
     def base_url(request: Request) -> str:
         if s.public_url:
             return s.public_url
-        proto = request.headers.get("x-forwarded-proto") or request.url.scheme
-        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        # no canonical address configured: the request's own, and only in a form that is safe inside a link
+        proto = request.headers.get("x-forwarded-proto")
+        proto = proto if proto in ("http", "https") else request.url.scheme
+        host = (security.clean_host(request.headers.get("x-forwarded-host")) or security.clean_host(request.headers.get("host"))
+                or f"127.0.0.1:{request.url.port or 80}")
         return f"{proto}://{host}"
 
     def current_user(request: Request) -> dict | None:
-        uid = request.session.get("uid")
-        u = db.one("SELECT * FROM users WHERE id=?", (uid,)) if uid else None
+        live = sessions.lookup(request.session.get("sid"))      # the cookie names a session; the server decides if it still exists
+        u = db.one("SELECT * FROM users WHERE id=?", (live["user_id"],)) if live else None
         if u:
-            u["session_auth"] = request.session.get("auth")     # how THIS session signed in: "dev" (owner code) or "github"
+            u["session_auth"] = live["auth"]                    # how THIS session signed in: "dev" (owner code) or "github"
         return u
 
     def can_run(user: dict | None) -> bool:
@@ -230,17 +255,20 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def check_origin(request: Request) -> None:
         """State-changing requests must come from this site (the session cookie is SameSite=Lax; this
         also rejects cross-site form posts)."""
-        origin = request.headers.get("origin")
-        if origin and re.sub(r"^https?://", "", origin) != (request.headers.get("x-forwarded-host") or request.headers.get("host")):
+        why = security.cross_site(request, s.public_url)
+        if why:
+            security.audit("cross_site_refused", request, by=why, origin=request.headers.get("origin", ""))
             raise HTTPException(403, "Cross-site request refused.")
 
     async def json_body(request: Request) -> dict:
         check_origin(request)
-        if "application/json" not in request.headers.get("content-type", ""):
+        # exactly JSON: a form or text/plain post is what another site can send without asking first
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             raise HTTPException(415, "Send JSON.")
         try:
             body = await request.json()
-        except ValueError:
+            json.dumps(body, ensure_ascii=False).encode("utf-8")       # text that cannot be stored (half a surrogate pair) is refused here
+        except (ValueError, RecursionError):
             raise HTTPException(400, "Invalid JSON.")
         if not isinstance(body, dict):
             raise HTTPException(400, "Expected a JSON object.")
@@ -253,6 +281,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(404, "No such project.")
         return u, p
 
+    def spend(request: Request, u: dict, kind: str) -> None:
+        """Count one action against the account's daily limit, or answer 429 with the reason."""
+        try:
+            quotas.take(u, kind)
+        except security.QuotaExceeded as e:
+            security.audit("quota", request, login=u["login"], kind=e.kind, limit=e.limit)
+            raise HTTPException(429, str(e))
+
     def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
         u = current_user(request)
         ver = int(max(f.stat().st_mtime for f in (HERE / "static").glob("*.*")))   # cache-buster for css/js
@@ -264,11 +300,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return tpl.TemplateResponse(request, name, ctx, status_code=status)
 
     def upsert_user(login: str, name: str | None, avatar: str | None, auth: str, token: str | None = None) -> dict:
-        enc = fernet.encrypt(token.encode()).decode() if token else None
+        if not security.LOGIN.fullmatch(login or ""):         # the login becomes a folder name and a git identity
+            security.audit("login_refused", None, reason="bad_login")
+            raise HTTPException(400, "That account name cannot be used here.")
+        # a GitHub token is kept only for an account that can start studies (it is what creates and pushes the
+        # study's repository); anyone else is recognised by name and their token is dropped at once
+        keep = token and (login.lower() in s.allowed_users if s.allowed_users else backend.name == "mock")
+        enc = fernet.encrypt(token.encode()).decode() if keep else None
         u = db.one("SELECT * FROM users WHERE login=?", (login,))
         if u:
-            db.run("UPDATE users SET name=?, avatar_url=?, auth=?, token_enc=COALESCE(?, token_enc) WHERE id=?",
-                   (name or u["name"], avatar or u["avatar_url"], auth, enc, u["id"]))
+            db.run("UPDATE users SET name=?, avatar_url=?, auth=?, token_enc=? WHERE id=?",
+                   (name or u["name"], avatar or u["avatar_url"], auth, enc if token else u["token_enc"], u["id"]))
         else:
             db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created) VALUES (?,?,?,?,?,?)",
                    (login, name, avatar, auth, enc, now()))
@@ -279,21 +321,27 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return u
 
     def finish_login(request: Request, user: dict) -> str:
-        request.session["uid"] = user["id"]
-        request.session["auth"] = user["auth"]
+        carry = {k: request.session[k] for k in (*campus.SESSION_KEYS, "pending_seed", "next") if k in request.session}
+        sessions.close(request.session.get("sid"))
+        request.session.clear()                 # a fresh session at sign-in: nothing set before it carries authority over
+        request.session.update(carry)
+        request.session["sid"] = sessions.open(user["id"], user["auth"])
+        security.audit("sign_in", request, login=user["login"], auth=user["auth"], new=bool(user.get("new")))
         user = {**user, "session_auth": user["auth"]}
         if user.get("new"):
             campus.record_conversion(request, db, "signup")
         seed = (pending_seeds.pop(request.session.pop("pending_seed", None) or "", None) or (None,))[0]
         if seed and can_run(user):
+            try:
+                quotas.take(user, "study")
+            except security.QuotaExceeded:
+                return "/?error=limit"
             pid = runner.create_project(user, seed)
             campus.record_conversion(request, db, "study")
             return f"/p/{pid}"
-        return request.session.pop("next", None) or "/"
+        return security.safe_next(request.session.pop("next", None))
 
-    def client_ip(request: Request) -> str:
-        return (request.headers.get("cf-connecting-ip") or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-                or (request.client.host if request.client else "unknown"))
+    client_ip = security.client_ip             # the address the server itself saw; never one a client typed into a header
 
     def wants_json(request: Request) -> bool:
         return request.url.path.startswith("/api/") or "application/json" in request.headers.get("accept", "")
@@ -303,7 +351,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if wants_json(request):
             return JSONResponse({"error": exc.detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
         if exc.status_code == 401:
-            request.session["next"] = request.url.path
+            request.session["next"] = security.safe_next(request.url.path)
             return RedirectResponse("/login", status_code=303)
         message = "There is no page at this address." if exc.status_code == 404 and exc.detail == "Not Found" else exc.detail
         return page(request, "error.html", status=exc.status_code, code=exc.status_code, message=message)
@@ -409,10 +457,13 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if current_user(request):
             return RedirectResponse("/", status_code=303)
         return page(request, "login.html", github_enabled=s.github_enabled, web_flow=s.github_web_flow, dev_login=s.dev_login,
-                    error=error, pending_seed=request.session.get("pending_seed") in pending_seeds)
+                    error=LOGIN_ERRORS.get(error, ""), pending_seed=request.session.get("pending_seed") in pending_seeds)
 
     @app.get("/logout")
     def logout(request: Request):
+        if request.headers.get("sec-fetch-site") not in (None, "same-origin", "none"):      # another site's link or image must not sign anyone out
+            return RedirectResponse("/", status_code=303)
+        sessions.close(request.session.get("sid"))             # over on the server too: a copy of the cookie is worth nothing now
         keep = {k: request.session[k] for k in campus.SESSION_KEYS if k in request.session}
         request.session.clear()
         request.session.update(keep)           # still the same browser to the scan counter (rhweb/campus.py)
@@ -424,17 +475,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(404, "GitHub web sign-in is not configured.")
         state = secrets.token_urlsafe(24)
         request.session["oauth_state"] = state
-        return RedirectResponse(github.oauth_authorize_url(s.github_client_id, f"{base_url(request)}/auth/github/callback", state), status_code=303)
+        return RedirectResponse(github.oauth_authorize_url(s.github_client_id, f"{base_url(request)}/auth/github/callback", state, s.github_scopes), status_code=303)
 
     @app.get("/auth/github/callback")
     def auth_github_callback(request: Request, code: str = "", state: str = ""):
         if not s.github_web_flow or not code or not state or not hmac.compare_digest(state, request.session.pop("oauth_state", "") or ""):
-            return RedirectResponse("/login?error=GitHub+sign-in+failed.+Try+again.", status_code=303)
+            return RedirectResponse("/login?error=github", status_code=303)
         try:
             tok = github.oauth_exchange(s.github_client_id, s.github_client_secret, code, f"{base_url(request)}/auth/github/callback")
             gu = github.GitHub(tok).user()
         except github.GitHubError:
-            return RedirectResponse("/login?error=GitHub+sign-in+failed.+Try+again.", status_code=303)
+            return RedirectResponse("/login?error=github", status_code=303)
         user = upsert_user(gu["login"], gu.get("name"), gu.get("avatar_url"), "github", tok)
         return RedirectResponse(finish_login(request, user), status_code=303)
 
@@ -444,7 +495,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not s.github_enabled:
             raise HTTPException(404, "GitHub sign-in is not configured.")
         try:
-            d = github.device_start(s.github_client_id)
+            d = github.device_start(s.github_client_id, s.github_scopes)
         except github.GitHubError as e:
             raise HTTPException(502, str(e))
         request.session["device_code"] = d["device_code"]
@@ -480,10 +531,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         ip, t = client_ip(request), time.time()
         db.run("DELETE FROM login_attempts WHERE ts < ?", (t - 900,))
         if db.one("SELECT COUNT(*) AS n FROM login_attempts WHERE ip=?", (ip,))["n"] >= 8:
-            return RedirectResponse("/login?error=Too+many+attempts.+Wait+15+minutes.", status_code=303)
+            security.audit("access_code_locked", request)
+            return RedirectResponse("/login?error=attempts", status_code=303)
         if not hmac.compare_digest(str(form.get("code", "")).strip().lower().encode(), s.dev_code.lower().encode()):
             db.run("INSERT INTO login_attempts(ip, ts) VALUES (?,?)", (ip, t))
-            return RedirectResponse("/login?error=That+access+code+is+not+right.", status_code=303)
+            security.audit("access_code_wrong", request)
+            return RedirectResponse("/login?error=code", status_code=303)
         ident = dev_identity
         if ident is None:  # act as the GitHub account logged in on this machine
             def host_account():
@@ -518,6 +571,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return RedirectResponse("/login" if s.github_enabled or not invite_only else "/access", status_code=303)
         if not can_run(u):
             return RedirectResponse("/?error=access", status_code=303)
+        try:
+            quotas.take(u, "study")
+        except security.QuotaExceeded as e:
+            security.audit("quota", request, login=u["login"], kind=e.kind, limit=e.limit)
+            return RedirectResponse("/?error=limit", status_code=303)
         pid = runner.create_project(u, seed)
         campus.record_conversion(request, db, "study")
         return RedirectResponse(f"/p/{pid}", status_code=303)
@@ -531,7 +589,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         seed = str(body.get("seed", "")).strip()
         if len(seed) < 12:
             raise HTTPException(400, "Describe the research idea in a sentence or two.")
-        pid = runner.create_project(u, seed[:MAX_SEED])
+        spend(request, u, "study")
+        try:
+            pid = runner.create_project(u, seed[:MAX_SEED])
+        except Exception:
+            quotas.give_back(u, "study")            # nothing was started
+            raise
         campus.record_conversion(request, db, "study")
         return {"id": pid}
 
@@ -560,7 +623,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 st = "pending"
             stations.append({"id": k, "label": STATION_LABELS[k], "state": st})
         out = {"id": p["id"], "status": p["status"], "phase": p["phase"], "seed": p["seed"], "title": p["title"],
-               "questions": p["questions"], "answers": p["answers"], "brief": p["brief"], "repo_url": p["repo_url"],
+               "questions": p["questions"], "answers": p["answers"], "brief": p["brief"], "repo_url": security.http_url(p["repo_url"]) or None,
                "error": p["error"], "paper_id": p["paper_id"], "paper_listed": bool(p["paper_id"]) and bool(library.get_paper(db, s, p["paper_id"])),
                "stations": stations, "balance": ledger.balance(u["id"]),
                "est_credits": p["est_credits"], "charged_credits": p["charged_credits"], "backend": p["backend"],
@@ -584,11 +647,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             out["checks"]["warnings"] = (c.get("rh_check") or {}).get("warns", [])[:8]
         ws = Path(p["workspace"]) if p["workspace"] else None
         if ws and ws.exists():
-            out["has_pdf"] = (ws / "paper" / "main.pdf").exists()
-            table = ws / "results" / "tables" / "main.md"
-            out["table_md"] = table.read_text()[:6000] if table.exists() else None
+            # the workspace is written by model-made code: only real files inside it are read or listed, never a link out of it
+            out["has_pdf"] = bool(security.inside(ws, ws / "paper" / "main.pdf"))
+            table = security.inside(ws, ws / "results" / "tables" / "main.md")
+            out["table_md"] = table.read_text(errors="replace")[:6000] if table else None
             figs = ws / "results" / "figures"
-            out["figures"] = sorted(f.name for f in figs.glob("*.png"))[:8] if figs.exists() else []
+            out["figures"] = sorted(f.name for f in figs.glob("*.png") if security.inside(ws, f))[:8] if security.inside_dir(ws, figs) else []
         return out
 
     def review_state(p: dict, paper: dict) -> dict:
@@ -614,7 +678,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/api/projects/{pid}")
     def api_project(request: Request, pid: str, after: int = 0):
         u, p = own_project(request, pid)
-        return project_state(u, p, after)
+        return project_state(u, p, max(0, min(after, 2**62)))
 
     @app.post("/api/projects/{pid}/answers")
     async def api_answers(request: Request, pid: str):
@@ -640,6 +704,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         note = str(body.get("note", "")).strip()
         if len(note) < 5:
             raise HTTPException(400, "Say what should change.")
+        spend(request, u, "chat")                   # the brief is rewritten by a model: it counts like a question to the assistant
         runner.revise_brief(pid, note[:1500])
         return {"ok": True}
 
@@ -663,6 +728,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 raise HTTPException(409, "The assistant is still answering your last question.")
             chatting.add(pid)
         try:
+            spend(request, u, "chat")               # counted only once the question is really going to be asked
             history = db.messages(pid, limit=24)
             db.add_message(pid, "user", message[:2000])
             info = {"status": p["status"], "title": p["title"], "seed": p["seed"]}
@@ -670,7 +736,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             try:
                 reply = await run_in_threadpool(backend.chat, ws, info, history, message[:2000])
             except Exception as e:                       # the question stays in the record; the failure is said plainly
-                reply = f"The assistant could not answer: {str(e)[:200]}"
+                log.warning("assistant failed on study %s: %s", pid, str(e)[:500])      # the detail is for the log, not the page
+                reply = "The assistant could not answer just now. Try again in a moment."
             db.add_message(pid, "assistant", reply)
         finally:
             with chat_lock:
@@ -685,6 +752,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(403, "Compute is invite-only during the preview.")
         if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"] or p["paper_id"]:
             raise HTTPException(409, "This project cannot be started now.")     # a submitted study changes only through a revision
+        try:
+            quotas.room(u)                          # as many at work as one account may have: this one waits its turn
+        except security.QuotaExceeded as e:
+            raise HTTPException(429, str(e))
         try:
             runner.start(pid)
         except billing.InsufficientCredits as e:
@@ -753,7 +824,15 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return {"ok": True, "paper_id": paper["id"], "repo_public": made_public, "repo_note": repo_note,
                     "listed": library.is_listed(paper, s), "status": "submitted"}
 
-        return await run_in_threadpool(publish)
+        with chat_lock:                         # a second click, or forty scripted ones, do not each hold a worker for the whole check
+            if pid in publishing:
+                raise HTTPException(409, "This study is being submitted right now. Give it a moment.")
+            publishing.add(pid)
+        try:
+            return await run_in_threadpool(publish)
+        finally:
+            with chat_lock:
+                publishing.discard(pid)
 
     def owned_paper(p: dict) -> dict:
         paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
@@ -771,11 +850,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         owned_paper(p)
         if not can_run(u):
             raise HTTPException(403, "Compute is invite-only during the preview.")
+        spend(request, u, "revision")
         try:
             await run_in_threadpool(runner.start_revision, pid, u, body.get("direction"))
         except venue.VenueError as e:
+            quotas.give_back(u, "revision")         # nothing was started
             raise HTTPException(e.code, str(e))
         except billing.InsufficientCredits as e:
+            quotas.give_back(u, "revision")
             raise HTTPException(402, f"The revision needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
         return {"ok": True, "status": "revising"}
 
@@ -803,17 +885,19 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not can_run(u):
             raise HTTPException(403, "Compute is invite-only during the preview.")
         paper = owned_paper(p)
+        spend(request, u, "revision")
         try:
             runner.start_review(paper["id"])
         except venue.VenueError as e:
+            quotas.give_back(u, "revision")
             raise HTTPException(e.code, str(e))
         return {"ok": True, "status": "submitted"}
 
     @app.get("/p/{pid}/paper.pdf")
     def project_pdf(request: Request, pid: str):
         _, p = own_project(request, pid)
-        f = Path(p["workspace"] or "/nonexistent") / "paper" / "main.pdf"
-        if not f.is_file():
+        f = security.inside(p["workspace"], Path(p["workspace"] or "/nonexistent") / "paper" / "main.pdf")
+        if not f:
             raise HTTPException(404, "The paper has not been built yet.")
         return FileResponse(f, media_type="application/pdf", filename=f"{p['slug'] or 'paper'}.pdf", content_disposition_type="inline")
 
@@ -822,8 +906,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         _, p = own_project(request, pid)
         if not re.fullmatch(r"[A-Za-z0-9_.\-]+\.png", name):
             raise HTTPException(404, "No such figure.")
-        f = Path(p["workspace"] or "/nonexistent") / "results" / "figures" / name
-        if not f.is_file():
+        f = security.inside(p["workspace"], Path(p["workspace"] or "/nonexistent") / "results" / "figures" / name)
+        if not f:
             raise HTTPException(404, "No such figure.")
         return FileResponse(f, media_type="image/png")
 
@@ -831,13 +915,21 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/credits", response_class=HTMLResponse)
     def credits_page(request: Request):
         u = require_user(request)
-        return page(request, "credits.html", packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
+        return page(request, "credits.html", can_buy=s.test_checkout or u.get("session_auth") == "dev", packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
                     history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30))
 
     @app.post("/api/credits/checkout")
     async def api_checkout(request: Request):
         body = await json_body(request)
         u = require_user(request)
+        # no card is asked for here, so this is not a way for anyone to hand themselves compute: the owner's
+        # session always may; everyone else only where it is switched on, and then a few times a day
+        if u.get("session_auth") != "dev":
+            if not s.test_checkout:
+                raise HTTPException(403, "Buying credits is not open yet.")
+            if not any(p["id"] == str(body.get("pack", "")) for p in billing.PACKS):
+                raise HTTPException(400, "Unknown credit pack.")
+            spend(request, u, "checkout")
         r = checkout.buy(u["id"], str(body.get("pack", "")))
         if not r.ok:
             raise HTTPException(400, r.message)

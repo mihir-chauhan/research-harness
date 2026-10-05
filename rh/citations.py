@@ -18,6 +18,7 @@ import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 
@@ -215,7 +216,7 @@ def crossref_doi(doi: str) -> dict | None:
 
 
 def _datacite_doi(doi: str) -> dict | None:
-    r = _get(f"https://doi.org/{doi}", headers={"Accept": "application/vnd.citationstyles.csl+json"})
+    r = _get(f"https://doi.org/{quote(doi, safe='/:;()')}", headers={"Accept": "application/vnd.citationstyles.csl+json"})
     if r.status_code != 200:
         return None
     try:

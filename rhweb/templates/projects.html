@@ -11,7 +11,7 @@
       <p class="row-meta">
         <span class="badge">{{ p.status.replace('_', ' ') | capitalize }}</span>
         <span class="mono">{{ p.created[:10] }}</span>
-        {% if p.repo_url %}<a href="{{ p.repo_url }}">GitHub</a>{% endif %}
+        {% if p.repo_url|http_url %}<a href="{{ p.repo_url|http_url }}">GitHub</a>{% endif %}
         {% if p.paper_id %}<a href="/papers/{{ p.paper_id }}" class="mono">{{ p.paper_id }}</a>{% endif %}
       </p>
     </li>

@@ -105,8 +105,8 @@ def gh_cli_token() -> str | None:
 
 
 # ------------------------------------------------------------------ OAuth
-def oauth_authorize_url(client_id: str, redirect_uri: str, state: str) -> str:
-    q = requests.compat.urlencode({"client_id": client_id, "redirect_uri": redirect_uri, "scope": SCOPES, "state": state})
+def oauth_authorize_url(client_id: str, redirect_uri: str, state: str, scopes: str = SCOPES) -> str:
+    q = requests.compat.urlencode({"client_id": client_id, "redirect_uri": redirect_uri, "scope": scopes, "state": state})
     return f"https://github.com/login/oauth/authorize?{q}"
 
 
@@ -119,9 +119,9 @@ def oauth_exchange(client_id: str, client_secret: str, code: str, redirect_uri: 
     return tok
 
 
-def device_start(client_id: str) -> dict:
+def device_start(client_id: str, scopes: str = SCOPES) -> dict:
     r = requests.post("https://github.com/login/device/code", headers={"Accept": "application/json"}, timeout=30,
-                      data={"client_id": client_id, "scope": SCOPES})
+                      data={"client_id": client_id, "scope": scopes})
     j = r.json() if r.status_code == 200 else {}
     if "device_code" not in j:
         raise GitHubError(j.get("error_description") or "GitHub device flow is not enabled for this OAuth app")
