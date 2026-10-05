@@ -21,12 +21,11 @@ worked against a staging copy before these defences is a test in `tests/test_sec
 | GitHub tokens | Stored encrypted, and only for accounts that can start studies; everyone else's token is dropped right after it has told us who they are. `RH_GITHUB_SCOPES` sets what the sign-in asks for |
 | Secrets reaching an agent | The agent's environment carries no provider key, token, password or platform secret (kept: the model CLI's own login and the literature-search key). The same goes for the paper build and the `rh` calls on a workspace. Its sandbox (macOS `sandbox-exec`) refuses it the platform's `secrets.json`, database, settings and run folder, and this machine's `~/.ssh`, `~/.config/gh`, `~/.aws`, `~/.netrc`, `~/.gnupg` |
 | Publishing a paper other than the one checked | The PDF, the sources and the run registry are hashed before the checks and again after them (the checks re-run the study's own code). Any difference fails the checks |
-| Invented QR scans | One address can add `RH_SCANS_PER_HOUR` (60) scans an hour; the count is kept in memory under a salted hash, no address is stored. `/campus` answers 404 without the key |
 | Reviewers being instructed by the author | The owner's direction and the author's response letter cannot close their quoting tags in the reviewers' prompt |
 
 The server's files (`platform.db`, `secrets.json`, `platform.env`, `run/`) are made readable by its
-own user only at start. Refusals (wrong access code, cross-site request, limit reached, wrong campus
-key, rate limit) are written to the server log by the `rhweb.security` logger, one line each, without
+own user only at start. Refusals (wrong access code, cross-site request, limit reached,
+rate limit) are written to the server log by the `rhweb.security` logger, one line each, without
 secrets.
 
 ## What remains
@@ -46,9 +45,7 @@ secrets.
    per-repository permission would fix that. The encryption key sits beside the database.
 5. **A distributed flood** (many addresses) is absorbed only as far as Cloudflare and one process on
    one Mac can. There is no second server.
-6. **QR counts can still be inflated** by someone with many addresses. The counter is for comparing
-   posters, not for billing anyone.
-7. **Credits are not money yet.** When a payment processor is connected, its webhook must be verified
+6. **Credits are not money yet.** When a payment processor is connected, its webhook must be verified
    by signature (docs/BILLING.md).
-8. **The access code is the keys to the machine.** Whoever has it acts as the owner's GitHub account.
+7. **The access code is the keys to the machine.** Whoever has it acts as the owner's GitHub account.
    Keep it out of chats and screenshots; `RH_DEV_LOGIN=0` turns it off once GitHub sign-in is set up.

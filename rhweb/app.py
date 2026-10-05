@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -28,7 +28,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, campus, github, library, security, venue
+from . import billing, github, library, security, venue
 from . import ontology
 from .agent import backends
 from .agent.backends import make_backend
@@ -148,7 +148,6 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
 
     app = FastAPI(title=f"{s.brand} API", version="0.2.0", docs_url="/api/docs", redoc_url=None, swagger_ui_oauth2_redirect_url=None, lifespan=lifespan,
-                  dependencies=[Depends(campus.track_src)],
                   description="Public, read-only API of the research library, plus the knowledge registry.")
     app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
                        https_only=s.cookie_secure, max_age=60 * 60 * 24 * 30)
@@ -185,14 +184,13 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         h.setdefault("X-Content-Type-Options", "nosniff")
         h.setdefault("X-Frame-Options", "SAMEORIGIN")
         h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(self), payment=()")     # location: the owner's campus page
+        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
         h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         if s.cookie_secure:
             h.setdefault("Strict-Transport-Security", "max-age=31536000")
         if h.get("content-type", "").startswith("text/html") and not path.startswith("/api/docs"):
-            styles = "'self' 'unsafe-inline'" if path.startswith("/campus") else "'self'"      # the owner's campus pages style inline
             h.setdefault("Content-Security-Policy",
-                         f"default-src 'self'; script-src 'self' 'nonce-{request.state.nonce}'; style-src {styles}; img-src 'self' data:; "
+                         f"default-src 'self'; script-src 'self' 'nonce-{request.state.nonce}'; style-src 'self'; img-src 'self' data:; "
                          "font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; "
                          "form-action 'self'; object-src 'none'")
         if path.startswith("/api/docs"):
@@ -215,7 +213,6 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     tpl.env.filters["status_label"] = library.status_label
     tpl.env.filters["http_url"] = security.http_url         # a link built from stored data opens a web address or nothing
     app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
-    app.state.scan_budget = security.Budget(s.scans_per_hour, 3600)      # scans one address can add to the QR counter in an hour
 
     # ------------------------------------------------------------------ helpers
     def base_url(request: Request) -> str:
@@ -321,24 +318,20 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return u
 
     def finish_login(request: Request, user: dict) -> str:
-        carry = {k: request.session[k] for k in (*campus.SESSION_KEYS, "pending_seed", "next") if k in request.session}
+        carry = {k: request.session[k] for k in ("pending_seed", "next") if k in request.session}
         sessions.close(request.session.get("sid"))
         request.session.clear()                 # a fresh session at sign-in: nothing set before it carries authority over
         request.session.update(carry)
         request.session["sid"] = sessions.open(user["id"], user["auth"])
         security.audit("sign_in", request, login=user["login"], auth=user["auth"], new=bool(user.get("new")))
         user = {**user, "session_auth": user["auth"]}
-        if user.get("new"):
-            campus.record_conversion(request, db, "signup")
         seed = (pending_seeds.pop(request.session.pop("pending_seed", None) or "", None) or (None,))[0]
         if seed and can_run(user):
             try:
                 quotas.take(user, "study")
             except security.QuotaExceeded:
                 return "/?error=limit"
-            pid = runner.create_project(user, seed)
-            campus.record_conversion(request, db, "study")
-            return f"/p/{pid}"
+            return f"/p/{runner.create_project(user, seed)}"
         return security.safe_next(request.session.pop("next", None))
 
     client_ip = security.client_ip             # the address the server itself saw; never one a client typed into a header
@@ -373,8 +366,6 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return HTMLResponse(PLAIN_PAGE.format(brand=s.brand, title="That did not work", message=message), status_code=500,
                             headers={"X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN",
                                      "Content-Security-Policy": "default-src 'self'; frame-ancestors 'self'; object-src 'none'"})
-
-    app.include_router(campus.build_router(s, db, json_body, base_url))     # QR scans, placements and their analytics
 
     # ------------------------------------------------------------------ pages
     @app.get("/", response_class=HTMLResponse)
@@ -464,9 +455,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if request.headers.get("sec-fetch-site") not in (None, "same-origin", "none"):      # another site's link or image must not sign anyone out
             return RedirectResponse("/", status_code=303)
         sessions.close(request.session.get("sid"))             # over on the server too: a copy of the cookie is worth nothing now
-        keep = {k: request.session[k] for k in campus.SESSION_KEYS if k in request.session}
         request.session.clear()
-        request.session.update(keep)           # still the same browser to the scan counter (rhweb/campus.py)
         return RedirectResponse("/", status_code=303)
 
     @app.get("/auth/github")
@@ -576,9 +565,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         except security.QuotaExceeded as e:
             security.audit("quota", request, login=u["login"], kind=e.kind, limit=e.limit)
             return RedirectResponse("/?error=limit", status_code=303)
-        pid = runner.create_project(u, seed)
-        campus.record_conversion(request, db, "study")
-        return RedirectResponse(f"/p/{pid}", status_code=303)
+        return RedirectResponse(f"/p/{runner.create_project(u, seed)}", status_code=303)
 
     @app.post("/api/projects")
     async def api_create_project(request: Request):
@@ -595,7 +582,6 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         except Exception:
             quotas.give_back(u, "study")            # nothing was started
             raise
-        campus.record_conversion(request, db, "study")
         return {"id": pid}
 
     @app.get("/projects", response_class=HTMLResponse)
@@ -1098,7 +1084,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/robots.txt", include_in_schema=False)
     def robots(request: Request):
         b = base_url(request)
-        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /access\nDisallow: /campus\nDisallow: /q/\n\n"
+        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /access\n\n"
                                  f"# AI crawlers and agents are welcome. Start at {b}/llms.txt\nSitemap: {b}/sitemap.xml\n")
 
     @app.get("/feed.json", include_in_schema=False)

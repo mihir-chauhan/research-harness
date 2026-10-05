@@ -88,20 +88,6 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
   idea TEXT, login TEXT,
   ip TEXT, ts REAL NOT NULL
 );
-CREATE TABLE IF NOT EXISTS campus_placements (     -- where each numbered QR code hangs (rhweb/campus.py)
-  n INTEGER PRIMARY KEY,
-  lat REAL, lon REAL, accuracy_m REAL,
-  building TEXT NOT NULL, distance_m REAL,
-  label TEXT, notes TEXT,
-  placed TEXT NOT NULL, updated TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS campus_events (         -- one row per counted scan or conversion; visitor is a random per-browser id
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  ts TEXT NOT NULL, n INTEGER NOT NULL,
-  kind TEXT NOT NULL,              -- scan | signup | study
-  visitor TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS campus_events_n ON campus_events(n, kind, visitor);
 """
 JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
              "decision", "author", "body"}

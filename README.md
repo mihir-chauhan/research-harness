@@ -43,7 +43,6 @@ and a final round decides.
 | Field graph | `rhweb/ontology.py`, `/fields`, `/api/v1/ontology` | domains, fields, subfields and topics with their papers |
 | Citation gate | `rh/citations.py`, `rh lit verify` | every cited reference must resolve on arXiv, Crossref, DataCite or OpenAlex with a matching title |
 | Venue templates | `rh/venues.py`, `templates/paper/` | `ieee-icra` (default), `preprint`; ICLR / ICML / NeurIPS / CoRL are slots |
-| Campus QR analytics (internal) | `rhweb/campus.py`, `scripts/campus_qr.py`, [docs/CAMPUS.md](docs/CAMPUS.md) | numbered QR codes, scans and signups per code with no personal data, a key-protected page to mark placements and one that ranks them |
 | Deployment and GitHub OAuth setup | [docs/DEPLOY.md](docs/DEPLOY.md), `scripts/serve.sh` | settings, tunnel, who may start compute |
 
 Honesty rules the platform enforces rather than trusts: a study only reaches "done" when the PDF

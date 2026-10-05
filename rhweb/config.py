@@ -55,8 +55,6 @@ class Settings:
     session_secret: str = ""
     token_key: str = ""
     dev_code: str = ""
-    campus_key: str = ""                   # opens /campus (QR placements and their analytics); rhweb/campus.py
-    campus_base: str = ""                  # the address printed in the QR codes; empty = this site's own address
     # ---- limits per account and per address (rhweb/security.py); docs/SECURITY.md
     daily_studies: int = 3                 # new studies one account may start in 24 hours (0: no limit)
     daily_chats: int = 60                  # questions to the study assistant per account in 24 hours
@@ -66,7 +64,6 @@ class Settings:
     quota_exempt: set[str] = field(default_factory=set)    # logins the daily limits do not apply to (the owner)
     test_checkout: bool = False            # the no-card top-up button; off with a model backend unless switched on
     github_scopes: str = "repo read:user"  # what the GitHub sign-in asks for
-    scans_per_hour: int = 60               # scans one address can add to the QR counter in an hour (a campus network shares addresses)
 
     @property
     def db_path(self) -> Path:
@@ -116,9 +113,6 @@ def _load_secrets(data_dir: Path) -> dict:
         alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
         cur["dev_code"] = "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(3))
         changed = True
-    if not cur.get("campus_key"):
-        cur["campus_key"] = secrets.token_urlsafe(18)
-        changed = True
     if changed:
         p.write_text(json.dumps(cur, indent=2) + "\n")
         os.chmod(p, 0o600)
@@ -165,8 +159,6 @@ def load_settings(env: dict | None = None) -> Settings:
         session_secret=e.get("RH_SESSION_SECRET") or sec["session_secret"],
         token_key=sec["token_key"],
         dev_code=e.get("RH_DEV_CODE") or sec["dev_code"],
-        campus_key=e.get("RH_CAMPUS_KEY") or sec["campus_key"],
-        campus_base=(e.get("RH_CAMPUS_BASE") or "").rstrip("/"),
         daily_studies=max(0, int(e.get("RH_DAILY_STUDIES", "3"))),
         daily_chats=max(0, int(e.get("RH_DAILY_CHATS", "60"))),
         daily_revisions=max(0, int(e.get("RH_DAILY_REVISIONS", "6"))),
@@ -175,7 +167,6 @@ def load_settings(env: dict | None = None) -> Settings:
         quota_exempt=_split(e.get("RH_QUOTA_EXEMPT")),
         test_checkout=e.get("RH_TEST_CHECKOUT", "1" if e.get("RH_AGENT", "mock") == "mock" else "0") in ("1", "true", "yes"),
         github_scopes=" ".join((e.get("RH_GITHUB_SCOPES") or "repo read:user").split()),
-        scans_per_hour=max(0, int(e.get("RH_SCANS_PER_HOUR", "60"))),
     )
     for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)
