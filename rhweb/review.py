@@ -935,10 +935,13 @@ def round_context(round: int, final_round: bool, previous: dict | None, reviewer
     meta = render_meta_md(previous.get("meta_review"), previous.get("decision"))
     if meta:
         lines += ["", "## Previous round: meta-review and decision", "", clip(meta, 9000)]
+    def quoted(text: str) -> str:           # what a person or the author wrote stays inside its tags: it cannot close them and speak as the venue
+        return re.sub(r"<\s*/?\s*(direction|response)\b[^>]*>", "[tag removed]", text, flags=re.IGNORECASE)
+
     lines += ["", "## The person's direction for the revision", "<direction>",
-              clip(str(previous.get("direction") or "(none was recorded)").strip(), 8000), "</direction>", "",
+              quoted(clip(str(previous.get("direction") or "(none was recorded)").strip(), 8000)), "</direction>", "",
               "## The author's response letter", "<response>",
-              clip(str(previous.get("response") or "(the author wrote no response letter)").strip(), 24000), "</response>"]
+              quoted(clip(str(previous.get("response") or "(the author wrote no response letter)").strip(), 24000)), "</response>"]
     return "\n".join(lines)
 
 

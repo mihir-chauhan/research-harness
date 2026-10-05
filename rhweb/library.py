@@ -26,6 +26,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 from rh import knowledge
 
+from . import security
 from .db import DB, now
 from .github import git
 from .pipeline import PROVENANCE_PHRASE, TRANSCRIPT, byline, codename, commit_all, head_sha, require_pages, results_summary, verify_workspace
@@ -93,8 +94,9 @@ def _recorded_values(ws: Path, tex: str) -> str:
 
 
 def _section(ws: Path, name: str) -> str:
-    p = ws / "paper" / "sections" / f"{name}.tex"
-    return detex(_recorded_values(ws, p.read_text(errors="ignore"))) if p.exists() else ""
+    # the workspace is agent-written: a section that is a link to some other file of this machine is not a section
+    p = security.inside(ws, ws / "paper" / "sections" / f"{name}.tex")
+    return detex(_recorded_values(ws, p.read_text(errors="ignore"))) if p else ""
 
 
 def _pdf_text(pdf: Path) -> str:
@@ -131,7 +133,10 @@ def _checked(settings, ws: Path, resolver, checks: dict | None) -> dict:
 
 def _write_files(ws: Path, dest: Path) -> None:
     """The files of one version, at the top level of the paper's library directory."""
-    shutil.copy2(ws / "paper" / "main.pdf", dest / "paper.pdf")
+    pdf = security.inside(ws, ws / "paper" / "main.pdf")
+    if not pdf:
+        raise PublishError("This paper cannot be published: paper/main.pdf is not a file of the study.")
+    shutil.copy2(pdf, dest / "paper.pdf")
     text = _pdf_text(dest / "paper.pdf")
     if not text.strip():                    # no pdftotext on this host: the sections, de-TeXed, instead of an empty file
         parts = [_section(ws, n) for n in ("title", "abstract", "introduction", "related", "method", "setup", "results",
@@ -357,6 +362,9 @@ def cite_as(p: dict, base: str) -> str:
 
 
 def bibtex(p: dict, base: str, brand: str = "Stemma") -> str:
+    def plain(text) -> str:                 # a name or title is data inside a BibTeX field: it cannot close the field or open another
+        return " ".join(re.sub(r"[{}\\@]", "", str(text or "")).split())
+    p = {**p, "title": plain(p["title"]), "authors": [{**a, "name": plain(a.get("name")) or "Unnamed"} for a in p["authors"]] or [{"name": "Unnamed"}]}
     first = p["authors"][0]
     if first.get("codename") or first.get("ai"):
         authors = ["{" + first["name"] + "}"]        # a codename is one unit, not "Surname, Given"

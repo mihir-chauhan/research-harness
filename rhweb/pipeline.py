@@ -618,6 +618,23 @@ def integrity_reasons(integ: dict) -> list[str]:
     return reasons
 
 
+def paper_fingerprint(ws: Path) -> str:
+    """One hash over the built PDF, the paper's sources and the run registry (names and bytes; links are
+    recorded as links, never followed)."""
+    pp = ProjectPaths(ws)
+    h = hashlib.sha256()
+    files = [pp.paper / "main.pdf", pp.runs] + sorted(f for pat in ("*.tex", "*.bib", "*.bst", "*.cls", "*.sty")
+                                                      for f in pp.paper.rglob(pat) if "generated" not in f.parts or f.suffix == ".tex")
+    for f in files:
+        h.update(str(f.relative_to(ws) if f.is_relative_to(ws) else f).encode() + b"\0")
+        try:
+            h.update(b"link:" + os.readlink(f).encode() if f.is_symlink() else f.read_bytes())
+        except OSError:
+            h.update(b"<missing>")
+        h.update(b"\0")
+    return h.hexdigest()
+
+
 def verify_workspace(ws: Path, resolver=None) -> dict:
     """The platform's own final check, independent of what the agent says: the PDF exists, the run
     registry has real rows, every cited reference resolves, every number in the paper is traced to
@@ -627,6 +644,7 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
     # The PDF that is checked and published is one the platform compiled, now, from the sources it is
     # about to verify. A PDF the agent left behind may predate a removed citation or a regenerated table.
     built, build_note = build_paper(ws)
+    sealed = paper_fingerprint(ws)          # what is being checked; the checks below run the study's own code again
     out: dict = {"pdf": built and pdf.exists() and pdf.stat().st_size > 5000, "pages": pdf_pages(pdf) if pdf.exists() else None,
                  "pdf_built_by_platform": built}
     out["disclosure"] = has_disclosure(pp.paper) if out["pdf"] else None     # None: no PDF to read it in
@@ -650,9 +668,14 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
     fails, warns = rh_checks.run(pp, min_seeds=3)
     out["rh_check"] = {"ready": not fails, "fails": fails[:30], "warns": warns[:30]}
     out["unsupported_numbers"] = rh_checks.prose_numbers(pp, df)
+    # Re-executed runs are the study's code: if the PDF, its sources or the run registry are not byte for byte what
+    # was checked, the paper that would be published is not the paper that passed.
+    out["unchanged_during_checks"] = paper_fingerprint(ws) == sealed
     out["passed"] = bool(out["pdf"] and out["disclosure"] is True and out["rh_check"]["ready"] and out["citations"].get("ok")
-                         and len(out["systems"]) >= 2 and out["integrity"]["ok"])
+                         and len(out["systems"]) >= 2 and out["integrity"]["ok"] and out["unchanged_during_checks"])
     reasons = []
+    if not out["unchanged_during_checks"]:
+        reasons.append("the paper, its sources or the run registry changed while they were being checked (a re-executed run wrote to them)")
     if not out["pdf"]:
         reasons.append("paper/main.pdf was not built" + (f" ({build_note})" if build_note else ""))
     if out["disclosure"] is False:

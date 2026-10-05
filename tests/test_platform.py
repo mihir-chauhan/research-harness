@@ -58,9 +58,10 @@ def test_requires_sign_in(client):
 def test_dev_code_is_checked_and_rate_limited(client):
     for _ in range(8):
         r = sign_in(client, "wrong-code")
-        assert "not+right" in r.headers["location"]
+        assert r.headers["location"] == "/login?error=code"
     r = sign_in(client)                                   # the right code is refused once the limit is hit
-    assert "Too+many" in r.headers["location"]
+    assert r.headers["location"] == "/login?error=attempts"
+    assert "Too many attempts" in client.get(r.headers["location"]).text
     assert client.get("/projects", follow_redirects=False).status_code == 303
 
 

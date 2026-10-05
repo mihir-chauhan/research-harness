@@ -148,6 +148,19 @@ def harness_env(extra: dict | None = None) -> dict:
 # only reach a process of the same sandbox: enforced by the kernel for the agent and everything it starts.
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 SIGNAL_SANDBOX = "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))"
+PROTECTED: list[str] = []          # files and folders no guarded process may read or write (set by `protect`)
+
+
+def protect(paths) -> None:
+    """Name the files model-written commands must not touch: the platform's keys, database and settings,
+    and this machine's credentials for other services (rhweb/security.py, `protected_paths`). The kernel
+    then refuses them to the agent and to everything it starts. This is not full confinement (issue #2)."""
+    PROTECTED[:] = sorted({str(p) for p in paths if '"' not in str(p) and "\\" not in str(p)})
+
+
+def sandbox_profile() -> str:
+    deny = "".join(f'(deny file-read* file-write* (subpath "{p}"))' for p in PROTECTED)
+    return SIGNAL_SANDBOX + deny
 KILL_SHIM = ("#!/bin/sh\n"
              'echo "$(basename "$0") is not available here: other programs run on this machine. Stop only a process you started," >&2\n'
              'echo "by the PID you saved (cmd & pid=\\$!; ...; kill \\$pid). Signals outside this job are blocked." >&2\n'
@@ -157,7 +170,7 @@ KILL_SHIM = ("#!/bin/sh\n"
 def signal_guard() -> list[str]:
     """Command prefix that confines signals to the agent's own processes; empty where there is none."""
     if sys.platform == "darwin" and os.access(SANDBOX_EXEC, os.X_OK):
-        return [SANDBOX_EXEC, "-p", SIGNAL_SANDBOX]
+        return [SANDBOX_EXEC, "-p", sandbox_profile()]
     return []
 
 
@@ -689,7 +702,11 @@ def _tidy_command(cmd: str, ctx: RunContext) -> str:
 def _claude_env(extra: dict | None = None) -> dict:
     """Environment for the model subprocess: no API key (subscription login), no repo tokens."""
     env = {**os.environ, **(extra or {})}
-    for k in ("GH_TOKEN", "GITHUB_TOKEN", "RH_GITHUB_CLIENT_SECRET", "RH_SESSION_SECRET", "RH_DEV_CODE", "ANTHROPIC_API_KEY"):
+    for k in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "RH_GITHUB_CLIENT_SECRET", "RH_SESSION_SECRET", "RH_DEV_CODE",
+              "RH_CAMPUS_KEY", "ANTHROPIC_API_KEY"):
+        env.pop(k, None)
+    # the agent runs shell commands: no provider key, password or secret of this server goes with it
+    for k in [k for k in env if re.search(r"_API_KEY$|SECRET|PASSWORD|^AWS_|^STRIPE_", k, re.IGNORECASE)]:
         env.pop(k, None)
     return env
 

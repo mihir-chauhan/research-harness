@@ -57,6 +57,16 @@ class Settings:
     dev_code: str = ""
     campus_key: str = ""                   # opens /campus (QR placements and their analytics); rhweb/campus.py
     campus_base: str = ""                  # the address printed in the QR codes; empty = this site's own address
+    # ---- limits per account and per address (rhweb/security.py); docs/SECURITY.md
+    daily_studies: int = 3                 # new studies one account may start in 24 hours (0: no limit)
+    daily_chats: int = 60                  # questions to the study assistant per account in 24 hours
+    daily_revisions: int = 6               # revisions and review rounds an account may start in 24 hours
+    daily_checkouts: int = 2               # test-mode credit top-ups per account in 24 hours
+    max_active_studies: int = 2            # studies one account may have in progress at once
+    quota_exempt: set[str] = field(default_factory=set)    # logins the daily limits do not apply to (the owner)
+    test_checkout: bool = False            # the no-card top-up button; off with a model backend unless switched on
+    github_scopes: str = "repo read:user"  # what the GitHub sign-in asks for
+    scans_per_hour: int = 30               # scans one address can add to the QR counter in an hour
 
     @property
     def db_path(self) -> Path:
@@ -157,6 +167,15 @@ def load_settings(env: dict | None = None) -> Settings:
         dev_code=e.get("RH_DEV_CODE") or sec["dev_code"],
         campus_key=e.get("RH_CAMPUS_KEY") or sec["campus_key"],
         campus_base=(e.get("RH_CAMPUS_BASE") or "").rstrip("/"),
+        daily_studies=max(0, int(e.get("RH_DAILY_STUDIES", "3"))),
+        daily_chats=max(0, int(e.get("RH_DAILY_CHATS", "60"))),
+        daily_revisions=max(0, int(e.get("RH_DAILY_REVISIONS", "6"))),
+        daily_checkouts=max(0, int(e.get("RH_DAILY_CHECKOUTS", "2"))),
+        max_active_studies=max(0, int(e.get("RH_MAX_ACTIVE_STUDIES", "2"))),
+        quota_exempt=_split(e.get("RH_QUOTA_EXEMPT")),
+        test_checkout=e.get("RH_TEST_CHECKOUT", "1" if e.get("RH_AGENT", "mock") == "mock" else "0") in ("1", "true", "yes"),
+        github_scopes=" ".join((e.get("RH_GITHUB_SCOPES") or "repo read:user").split()),
+        scans_per_hour=max(0, int(e.get("RH_SCANS_PER_HOUR", "30"))),
     )
     for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)

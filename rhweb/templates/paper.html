@@ -24,7 +24,7 @@
     <p class="abstract">{{ p.abstract }}</p>
     <div class="actions">
       <a class="btn" href="/papers/{{ p.id }}/pdf">Read the PDF</a>
-      {% if p.repo_url %}<a class="btn ghost" href="{{ p.repo_url }}">Code and runs on GitHub</a>{% endif %}
+      {% if p.repo_url|http_url %}<a class="btn ghost" href="{{ p.repo_url|http_url }}">Code and runs on GitHub</a>{% endif %}
       <a class="btn ghost" href="/papers/{{ p.id }}/source.tar.gz">Download source</a>
     </div>
     {% include "_reviews.html" %}
@@ -42,7 +42,7 @@
 
     {% if p.citations %}
     <h2>References ({{ p.citations | length }}, each checked against arXiv, Crossref, DataCite or OpenAlex)</h2>
-    <ol class="refs">{% for r in p.citations %}<li>{{ (r.authors or [])[:3] | join(', ') }}{% if (r.authors or []) | length > 3 %} et al.{% endif %} {% if r.url %}<a href="{{ r.url }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}{% if r.year %} ({{ r.year }}){% endif %}</li>{% endfor %}</ol>
+    <ol class="refs">{% for r in p.citations %}<li>{{ (r.authors or [])[:3] | join(', ') }}{% if (r.authors or []) | length > 3 %} et al.{% endif %} {% if r.url|http_url %}<a href="{{ r.url|http_url }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}{% if r.year %} ({{ r.year }}){% endif %}</li>{% endfor %}</ol>
     {% endif %}
   </div>
   <aside>

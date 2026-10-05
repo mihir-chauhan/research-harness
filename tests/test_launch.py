@@ -65,13 +65,16 @@ def test_request_budget_per_address(make_client):
     r = c.get("/library", headers={"accept": "text/html"})
     assert r.status_code == 429 and int(r.headers["retry-after"]) >= 1 and "Slow down" in r.text
     assert "content-security-policy" in r.headers and r.headers["x-frame-options"] == "SAMEORIGIN"     # the refusal is guarded too
-    v6 = [c.get("/library", headers={"cf-connecting-ip": f"2001:db8:1:2::{i:x}"}).status_code for i in range(1, 8)]
+    from fastapi.testclient import TestClient
+    at = lambda address: TestClient(c.app_ref, base_url="http://testserver", client=(address, 50000))      # the address the server sees
+    v6 = [at(f"2001:db8:1:2::{i:x}").get("/library").status_code for i in range(1, 8)]
     assert v6 == [200] * 5 + [429] * 2                                       # one budget for a whole IPv6 /64
     assert c.get("/api/v1/papers").json()["error"].startswith("Too many requests")
     assert c.get("/static/style.css").status_code == 200 and c.get("/healthz").status_code == 200       # not counted
-    other = {"cf-connecting-ip": "203.0.113.9"}                              # another visitor has their own budget
-    assert c.get("/library", headers=other).status_code == 200
-    assert [c.post("/access", data={"email": "x"}, headers=other, follow_redirects=False).status_code for _ in range(3)] == [303, 303, 429]
+    other = at("203.0.113.9")                                                # another visitor has their own budget
+    assert other.get("/library").status_code == 200
+    assert [other.post("/access", data={"email": "x"}, follow_redirects=False).status_code for _ in range(3)] == [303, 303, 429]
+    assert c.get("/library", headers={"cf-connecting-ip": "198.51.100.7"}).status_code == 429       # a typed header buys no new budget
 
 
 def test_oversized_bodies_are_refused(client):
