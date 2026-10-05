@@ -1,6 +1,6 @@
 """Attacks that worked against a staging copy before rhweb/security.py, kept as tests: spoofed
 addresses, sessions that outlived sign-out, cross-site posts, free credits, unlimited studies and
-questions, invented QR scans, links out of an agent-written workspace, and what reaches an agent."""
+questions, links out of an agent-written workspace, and what reaches an agent."""
 from __future__ import annotations
 
 import os
@@ -288,27 +288,6 @@ def test_another_account_gets_404_for_every_study_address(site, github_users):
         assert b.post(f"/api/projects/{pid}/{action}", json={}).status_code == 404, action
 
 
-# ---------------------------------------------------------------------- the QR counter
-def test_one_address_cannot_invent_a_crowd_of_scans(make_client):
-    c = make_client(scans_per_hour=5)
-    for _ in range(10):
-        c.get("/q/3", headers=BROWSER, follow_redirects=False)                        # one honest browser, scanning again and again
-    for _ in range(40):
-        c.cookies.clear()                                                             # a new "visitor" every time
-        c.get("/q/7", headers=BROWSER, follow_redirects=False)
-    count = lambda n: c.app_ref.state.db.one("SELECT COUNT(*) AS n FROM campus_events WHERE n=? AND kind='scan'", (n,))["n"]
-    assert count(3) == 1 and count(7) == 4                                            # repeats cost the address nothing; 5 in all
-    rows = c.app_ref.state.db.all("SELECT * FROM campus_events")
-    assert all("testclient" not in str(v) for r in rows for v in r.values())          # still no address on disk
-
-
-def test_campus_pages_and_their_api_stay_hidden_without_the_key(client):
-    for path in ("/campus", "/campus/stats", "/campus/data.json", "/campus?key=wrong"):
-        assert client.get(path).status_code == 404
-    assert client.post("/campus/api/place", json={"n": 1, "building": "x"}).status_code == 404
-    assert client.post("/campus/api/remove", json={"n": 1}).status_code == 404
-
-
 # ---------------------------------------------------------------------- files an agent could plant
 def test_a_link_out_of_the_workspace_is_never_read_or_served(client, settings):
     sign_in(client)
@@ -411,7 +390,7 @@ def test_the_api_explorer_is_boxed_in_and_pages_with_a_new_cookie_are_not_cached
     assert csp.startswith("sandbox allow-scripts") and "allow-same-origin" not in csp and "default-src 'none'" in csp
     assert client.get("/docs/oauth2-redirect").status_code == 404
     assert client.get("/openapi.json").headers["access-control-allow-origin"] == "*"
-    r = client.get("/how?src=q012", headers=BROWSER)
+    r = client.post("/start", data={"seed": SEED}, follow_redirects=False)      # a visitor's seed waits for sign-in: a new cookie
     assert "set-cookie" in r.headers and "no-store" in r.headers["cache-control"]
 
 
