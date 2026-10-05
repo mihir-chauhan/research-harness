@@ -38,6 +38,7 @@ change a result. Before every push the platform asks the remote which commit its
 | the workspace's HEAD | in line | nothing to send |
 | the commit the platform pushed last, or an older commit of the platform's own history | ours, behind | pushed |
 | any other commit | **changed from outside** | rejected: `main` is overwritten with the workspace (forced push); the study's activity log names the rejected commit |
+| an older commit than the one the platform pushed last | **moved back from outside** | set to the workspace again; logged |
 | missing, though the platform pushed before | **removed from outside** | put back; logged |
 
 After the push the platform reads the remote again and requires its `main` to be the workspace's
@@ -105,6 +106,8 @@ Not in place yet (it needs the owner, in a browser):
 - Between two checks the repository can hold an outside change. Nothing reads it, so no result can
   depend on it, but a visitor to the repository would see it until the next stage or the next
   `rhweb mirror`.
+- The platform overwrites `main`. A person can make another branch the repository's default on GitHub, and a
+  visitor then sees that branch first. Nothing reads it.
 - A person can delete their repository. The study is unaffected; the next push fails and is logged
   (the platform does not recreate a repository a person deleted).
 - The workspace's own `.git/config` is writable by the agent (file confinement, issue #2). The

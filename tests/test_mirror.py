@@ -49,6 +49,7 @@ def test_the_first_push_and_a_later_one_are_ordinary(study):
     first = mirror.sync(ws, str(remote))
     assert first["pushed"] and not first["tampered"] and first["sha"] == run(["rev-parse", "main"], remote)
     assert mirror.sync(ws, str(remote), expected=first["sha"]) == {**first, "pushed": False}      # nothing new: nothing sent
+    assert first["moved_back"] is None and first["rejected"] is None
     new = commit(ws, "results.txt", "0.5\n", "results")
     second = mirror.sync(ws, str(remote), expected=first["sha"])
     assert second["pushed"] and not second["tampered"] and run(["rev-parse", "main"], remote) == new
@@ -82,6 +83,26 @@ def test_an_older_commit_of_the_platform_is_not_an_outside_change(study):
     commit(ws, "results.txt", "0.5\n", "results")
     result = mirror.sync(ws, str(remote), expected=None)       # the record was lost; the remote holds our earlier commit
     assert not result["tampered"] and result["pushed"] and old != result["sha"]
+
+
+def test_a_branch_moved_back_to_an_older_commit_is_set_right_and_reported(study):
+    ws, remote = study
+    old = mirror.sync(ws, str(remote))["sha"]
+    new = commit(ws, "results.txt", "0.5\n", "results")
+    assert mirror.sync(ws, str(remote), expected=old)["sha"] == new
+    run(["update-ref", "refs/heads/main", old], remote)        # somebody resets the repository to before the results
+    result = mirror.sync(ws, str(remote), expected=new)
+    assert result["tampered"] and result["moved_back"] == old and result["rejected"] is None
+    assert run(["rev-parse", "main"], remote) == new
+    assert "moved back to an older commit" in mirror.describe(result, "x")
+
+
+def test_a_repository_without_a_commit_is_refused_in_plain_words(tmp_path):
+    ws = tmp_path / "empty"
+    ws.mkdir()
+    run(["init", "-q", "--initial-branch", "main"], ws)
+    with pytest.raises(GitHubError, match="no commit to mirror"):
+        mirror.sync(ws, str(tmp_path / "remote.git"))
 
 
 def test_a_deleted_branch_is_put_back(study):

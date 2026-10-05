@@ -783,6 +783,7 @@ import json, os, sys
 argv = sys.argv[1:]
 prompt = sys.stdin.read()
 json.dump({"argv": argv, "cwd": os.getcwd(), "prompt": prompt, "schema": json.load(open(argv[argv.index("--output-schema") + 1])),
+           "tmpdir": os.environ.get("TMPDIR"),
            "keys": sorted(k for k in os.environ if k.endswith("_API_KEY"))}, open(os.environ["FAKE_LOG"], "w"))
 sys.stderr.write("OpenAI Codex v0.0\n--------\nworkdir: x\nmodel: gpt-test-7\nprovider: openai\n--------\n")
 open(argv[argv.index("-o") + 1], "w").write(json.dumps(REVIEW))
@@ -887,10 +888,18 @@ def test_the_codex_reviewer_reads_the_review_copy_and_reruns_in_a_copy_of_its_ow
     # a reviewer: codex's workspace-write sandbox (no network, no signals outside it), with one added directory, the rerun copy
     assert argv[0] == "exec" and argv[argv.index("--sandbox") + 1] == "workspace-write" and argv[-1] == "-"
     assert Path(argv[argv.index("-C") + 1]).resolve() == m.root.resolve() and Path(seen["cwd"]).resolve() == m.root.resolve()
-    rerun = Path(argv[argv.index("--add-dir") + 1])
-    assert argv.count("--add-dir") == 1 and rerun.name == "submission" and m.root.resolve() not in rerun.resolve().parents
-    assert not rerun.exists() and not rerun.parent.exists()                 # removed when the reviewer has answered
-    assert str(rerun) in seen["prompt"] and "Where to run the code again" in seen["prompt"]
+    scratch = Path(argv[argv.index("--add-dir") + 1])
+    assert argv.count("--add-dir") == 1 and m.root.resolve() not in scratch.resolve().parents and scratch.resolve() != m.root.resolve()
+    assert not scratch.exists()                                             # removed when the reviewer has answered
+    assert str(scratch / "submission") in seen["prompt"] and "Where to run the code again" in seen["prompt"]
+    # the machine's temporary directories are closed to what the model runs: the platform keeps the reply there
+    for setting in ("sandbox_workspace_write.exclude_tmpdir_env_var=true", "sandbox_workspace_write.exclude_slash_tmp=true",
+                    "sandbox_workspace_write.network_access=false"):
+        assert argv[argv.index(setting) - 1] == "-c"
+    assert seen["tmpdir"] == str(scratch / "tmp")                           # temporary files of a rerun go to its own place
+    reply = Path(argv[argv.index("-o") + 1]).resolve()
+    for writable in (m.root.resolve(), scratch.resolve(), Path(seen["tmpdir"]).resolve()):
+        assert writable not in reply.parents, "the reply file is in a place the sandbox can write"
     for flag in ("--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules"):
         assert flag in argv
     assert not any("danger" in a for a in argv) and "-m" not in argv
@@ -931,6 +940,7 @@ def test_the_codex_command_line_always_asks_for_a_closed_sandbox(tmp_path, monke
                 i = cmd.index("--sandbox")
                 assert cmd[i + 1] == ("read-only" if rerun is None else "workspace-write") and cmd.count("--sandbox") == 1
                 assert (cmd[cmd.index("--add-dir") + 1] == str(rerun)) if rerun else ("--add-dir" not in cmd)
+                assert ("sandbox_workspace_write.exclude_tmpdir_env_var=true" in cmd) == (rerun is not None)
                 assert not any(a == "danger-full-access" or a.startswith("--dangerously") or a == "--approve-for-me" for a in cmd)
                 assert cmd[cmd.index("-C") + 1] == str(tmp_path / "copy")
     with pytest.raises(TypeError):
@@ -1042,6 +1052,10 @@ def test_the_reproduction_check_is_normalised_like_the_number_check():
     assert listed["status"] == "fail" and listed["mismatches"][0]["rerun_value"] == "0.84"     # a listed mismatch is a failure
     claimed = rv.normalize_review(raw_review(reproduction={"status": "Passed", "runs_rerun": 0, "compared": 4}), who, 1)["reproduction"]
     assert claimed["status"] == "not_run"                                    # a pass that ran nothing reproduced nothing
+    idle = rv.normalize_review(raw_review(reproduction={"status": "pass", "runs_rerun": 3, "compared": 0}), who, 1)["reproduction"]
+    assert idle["status"] == "not_run"                                       # nor one that compared nothing
+    huge = rv.normalize_review(raw_review(reproduction={"status": "pass", "runs_rerun": 10 ** 30, "compared": 2}), who, 1)["reproduction"]
+    assert huge["runs_rerun"] == 10 ** 6
     raw = raw_review()
     raw.pop("reproduction")
     assert rv.normalize_review(raw, who, 1)["reproduction"]["status"] == "not_run"      # a reply without the check
@@ -1104,7 +1118,38 @@ def test_an_agent_reviewer_gets_a_writable_copy_that_is_gone_afterwards(tmp_path
         (copy / "results").mkdir(exist_ok=True)
         (copy / "results" / "rerun.json").write_text("{}")                  # writable, unlike the review copy
         text = R.rerun_access(copy, 3600)
-        assert str(copy) in text and "24 minutes" in text and "no network" in text
+        assert str(copy) in text and "24 minutes" in text and "Do not use the network" in text and "RH_METRICS_FILE" in text
+        assert str(copy.parent / "tmp") in text and (copy.parent / "tmp").is_dir()
+        assert "is not in it" in text and "is not a mismatch" in text       # no input data was given: the reviewer is told
         kept = copy
-    assert not kept.exists() and rv.materials_unchanged(m)                  # and the review copy is as it was
+    assert not kept.exists() and not kept.parent.exists() and rv.materials_unchanged(m)     # and the review copy is as it was
     assert R.ClaudeReviewer.runs_code and R.CodexReviewer.runs_code and not R.OpenAICompatibleReviewer.runs_code
+
+
+def test_the_rerun_copy_gets_the_studys_untracked_input_data_and_startable_scripts(tmp_path):
+    root = tmp_path / "copy"
+    (root / "method").mkdir(parents=True)
+    (root / "method" / "run.sh").write_text("#!/bin/sh\necho ok\n")
+    (root / "method" / "train.py").write_text("print(1)\n")
+    (root / "data").mkdir()
+    (root / "data" / "tracked.csv").write_text("submitted\n")
+    data = tmp_path / "workspace" / "data"
+    (data / "sub").mkdir(parents=True)
+    (data / "sub" / "big.npy").write_text("numbers")
+    (data / "tracked.csv").write_text("changed in the workspace after submission\n")
+    (tmp_path / "secret").write_text("not the study's")
+    os.symlink(tmp_path / "secret", data / "link")
+    m = rv.Materials(root=root, title="T", abstract="A", integrity={"ok": True}, inputs=str(data))
+    with R.rerun_copy(m) as copy:
+        assert (copy / "data" / "sub" / "big.npy").read_text() == "numbers"
+        assert (copy / "data" / "tracked.csv").read_text() == "submitted\n"            # a submitted file is never replaced
+        assert not (copy / "data" / "link").exists()                                    # nothing comes in through a link
+        assert os.access(copy / "method" / "run.sh", os.X_OK) and not os.access(copy / "method" / "train.py", os.X_OK)
+        assert "was copied into the writable copy" in R.rerun_access(copy, 1800)
+    assert (data / "sub" / "big.npy").exists() and not (root / "data" / "sub").exists()     # the workspace and the review copy are untouched
+    R.MAX_INPUT_BYTES, kept = 3, R.MAX_INPUT_BYTES
+    try:
+        with R.rerun_copy(m) as copy:                                                   # too large: not copied, and the reviewer is told
+            assert not (copy / "data" / "sub").exists() and "is not in it" in R.rerun_access(copy, 1800)
+    finally:
+        R.MAX_INPUT_BYTES = kept

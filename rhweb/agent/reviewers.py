@@ -60,9 +60,18 @@ RERUN_ACCESS = """## Where to run the code again (the reproduction check)
 A writable copy of the submission, made for you alone, is at `{rerun}`. Run the recorded commands
 there, from the working directory each run records, and nowhere else; the current directory stays as
 it is. The interpreter the study's experiments ran with is `{python}`: use it wherever a recorded
-command says `python`. Set `RH_PROJECT` to the writable copy and `RH_SEED` to the run's seed, as the
-recorded runs had them. There is no network. You have about {minutes} minutes for reruns in total;
-`provenance.duration_s` says how long each run took. The copy is deleted when you have answered."""
+command says `python`. Give each run the environment its registry row records: `RH_PROJECT` is the
+writable copy, `RH_SEED` the run's seed, `RH_METRICS_FILE` the row's `provenance.metrics_file` (inside
+the copy; delete the old file first, so that you read what your run wrote), and the variables in
+`provenance.env`. Use `{tmp}` for temporary files. Do not use the network. {inputs}
+You have about {minutes} minutes for reruns in total; `provenance.duration_s` says how long each run
+took. The copy is deleted when you have answered."""
+INPUTS_COPIED = ("The study's input data that is not part of the repository (`data/`) was copied into the writable copy "
+                 "from the study's workspace.")
+INPUTS_MISSING = ("The copy holds the files of the study's repository. Input data the study kept outside the repository "
+                  "(`data/`, which is not tracked) is not in it: a run that cannot start only because such a file is missing "
+                  "is not a mismatch. Name it in `notes` as a run you could not execute, and do not count it.")
+MAX_INPUT_BYTES = 2 * 1024 ** 3         # input data copied for one reviewer's reruns
 
 INLINE_ACCESS = """## The submission
 
@@ -99,12 +108,13 @@ def reviewer_env(extra: dict | None = None) -> dict:
     return env
 
 
-def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = None, what: str = "the reviewer") -> tuple[int, str, str, float]:
+def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = None, what: str = "the reviewer",
+            env: dict | None = None) -> tuple[int, str, str, float]:
     """Run a reviewer process in its own session, with a time limit. On the limit the whole process
     tree is stopped; whatever it left running is stopped when it ends. -> (exit code, stdout, stderr, seconds)."""
     started = time.time()
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(env), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as e:
         raise ReviewError(f"{what} could not be started: {e}") from e
@@ -134,16 +144,53 @@ def experiment_python() -> str:
     return exe if exe and Path(exe).exists() else sys.executable
 
 
+def _copy_inputs(src: Path, dest: Path) -> bool:
+    """The study's untracked input data into a rerun copy: regular files only, nothing through a link, and nothing at
+    all when it is larger than MAX_INPUT_BYTES. Returns whether it was copied."""
+    src = Path(src)
+    if not src.is_dir() or src.is_symlink():
+        return False
+    files, total = [], 0
+    for dirpath, dirs, names in os.walk(src):
+        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(dirpath, d)))
+        for n in sorted(names):
+            p = Path(dirpath) / n
+            if p.is_symlink() or not p.is_file():
+                continue
+            total += p.stat().st_size
+            if total > MAX_INPUT_BYTES:
+                return False
+            files.append(p)
+    for p in files:
+        out = dest / p.relative_to(src)
+        if out.exists():                    # a tracked file of the same name: the submitted one stays
+            continue
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(p, out)
+    return bool(files)
+
+
 @contextmanager
 def rerun_copy(materials: Materials):
-    """A writable copy of the review copy, for one reviewer's reproduction check; removed afterwards. It lives outside the
-    review copy and the study, so nothing a rerun writes can reach either."""
+    """A writable place for one reviewer's reproduction check, removed afterwards: `<scratch>/submission`, a copy of
+    the review copy (plus the study's untracked input data, when the platform knows where it is: `materials.inputs`),
+    and `<scratch>/tmp` for temporary files. It lives outside the review copy and the study. Yields the copy; the
+    scratch directory is `copy.parent`."""
     scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="rh-rerun-")))
     try:
         copy = scratch / "submission"
         try:
             shutil.copytree(materials.root, copy, symlinks=True)
             rv._set_mode(copy, writable=True)
+            for p in copy.rglob("*"):       # the snapshot keeps no mode bits: a script a recorded command starts must be startable
+                if p.is_file() and not p.is_symlink():
+                    with p.open("rb") as f:
+                        if f.read(2) == b"#!":
+                            os.chmod(p, 0o755)
+            (scratch / "tmp").mkdir()
+            inputs = getattr(materials, "inputs", None)
+            if inputs and _copy_inputs(Path(inputs), copy / "data"):
+                (scratch / "inputs_copied").write_text("1\n")       # what `rerun_access` tells the reviewer
         except (OSError, shutil.Error) as e:
             raise ReviewError(f"the copy for the reproduction check could not be made: {str(e)[:200]}") from e
         yield copy
@@ -154,7 +201,10 @@ def rerun_copy(materials: Materials):
 
 
 def rerun_access(copy: Path, timeout_s: int) -> str:
-    return RERUN_ACCESS.format(rerun=copy, python=experiment_python(), minutes=max(5, int(timeout_s * RERUN_SHARE // 60)))
+    scratch = Path(copy).parent
+    return RERUN_ACCESS.format(rerun=copy, python=experiment_python(), tmp=scratch / "tmp",
+                               inputs=INPUTS_COPIED if (scratch / "inputs_copied").exists() else INPUTS_MISSING,
+                               minutes=max(5, int(timeout_s * RERUN_SHARE // 60)))
 
 
 class _Base:
@@ -203,6 +253,7 @@ class ClaudeReviewer(_Base):
             cmd = self.command(prompt)
         except AgentError as e:
             raise ReviewError(str(e)) from e
+        # this seat's reply is the process's own output, so nothing a rerun leaves behind can stand in for it
         rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what=self.label)
         if rc != 0:
             raise ReviewError(f"claude exited {rc}: {(err or out)[-300:]}")
@@ -240,8 +291,9 @@ def codex_guard(cmd: list[str]) -> list[str]:
     sandbox: no writes anywhere, and signals only to its own processes (tried on this machine,
     2026-10-02: `kill <pid of an outside process>` fails with "operation not permitted"; `touch` in the
     working directory fails). `--sandbox workspace-write` (a reviewer's reproduction check) differs in one
-    thing: writes are allowed in the working directory, the temporary directory and the directories added
-    with `--add-dir`; signals and the network are as closed (tried 2026-10-05). macOS does not allow a
+    thing: writes are allowed in the working directory and the directory added with `--add-dir` (the
+    temporary directories are excluded by `CodexReviewer.command`); signals and the network are as closed
+    (tried 2026-10-05). macOS does not allow a
     sandbox inside a sandbox, so behind the platform's
     signal guard those commands all fail (`sandbox_apply: Operation not permitted`). Where the platform
     has a signal guard, codex's sandbox is therefore the guard; elsewhere the host's policy applies
@@ -253,11 +305,13 @@ class CodexReviewer(_Base):
     """The OpenAI family through the `codex` CLI (non-interactive `codex exec`, the machine's ChatGPT
     login). Working directory = the review copy, no user configuration or rules, no session kept; the
     reply is constrained to the review's JSON schema. The chair runs in codex's read-only sandbox. A
-    reviewer runs in its workspace-write sandbox with one extra writable directory, its own copy for the
-    reproduction check: tried on this machine (2026-10-05, codex 0.157.1), in that sandbox a write outside
-    the working directory, the extra directory and the temporary directory fails, a signal to a process
-    outside it fails ("operation not permitted"), and there is no network. The review copy itself is
-    read-only on disk and its digest is checked after the round."""
+    reviewer runs in its workspace-write sandbox with one extra writable directory, its own scratch
+    directory for the reproduction check, and with the machine's temporary directories taken out of the
+    writable set: tried on this machine (2026-10-05, codex 0.157.1, `codex sandbox` with the same
+    settings), in that sandbox a write to $TMPDIR, to /tmp and to the home directory fails, a write to the
+    added directory succeeds, a signal to a process outside it fails ("operation not permitted"), and there
+    is no network. The working directory is the review copy, read-only on disk, its digest checked after
+    the round. The reply file the platform reads is in a directory the sandbox cannot write."""
     family = "openai"
     access = "agent with file access: reads the paper, tables, run registry and logs; can run the code again in a copy of its own"
     runs_code = True
@@ -271,9 +325,14 @@ class CodexReviewer(_Base):
         return _on_path(self.bin, env)
 
     def command(self, root: Path, last_message: Path, schema: Path | None = None, rerun: Path | None = None) -> list[str]:
-        """`rerun`: the reviewer's writable copy for the reproduction check. Only with it is the sandbox
-        workspace-write (and that copy the one directory added to it); otherwise it is read-only."""
-        sandbox = ["--sandbox", "workspace-write", "--add-dir", str(rerun)] if rerun is not None else ["--sandbox", "read-only"]
+        """`rerun`: the reviewer's writable place for the reproduction check (the scratch directory that holds its copy
+        of the submission and its temporary files). Only with it is the sandbox workspace-write, and then that directory
+        is the one place added to it: the machine's temporary directories are taken out of the sandbox's writable set,
+        because the platform keeps its own files there (this reviewer's reply, the other reviewers' copies)."""
+        sandbox = ["--sandbox", "read-only"] if rerun is None else [
+            "--sandbox", "workspace-write", "--add-dir", str(rerun),
+            "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+            "-c", "sandbox_workspace_write.network_access=false"]
         cmd = [self.bin, "exec", *sandbox, "-C", str(root), "--skip-git-repo-check", "--ephemeral",
                "--ignore-user-config", "--ignore-rules", "--color", "never", "-c", f'model_reasoning_effort="{self.effort}"',
                "-o", str(last_message)]
@@ -293,8 +352,9 @@ class CodexReviewer(_Base):
             if schema is not None:
                 schema_file = Path(tmp) / "schema.json"
                 schema_file.write_text(json.dumps(schema))
+            # with a rerun directory, temporary files of whatever the model runs go there, not where `last` lives
             rc, out, err, seconds = run_cli(self.command(cwd, last, schema_file, rerun), cwd=cwd, timeout_s=self.timeout_s,
-                                            stdin=prompt, what=self.label)
+                                            stdin=prompt, what=self.label, env={"TMPDIR": str(rerun / "tmp")} if rerun else None)
             text = last.read_text(errors="replace") if last.exists() else ""
         if rc != 0:
             raise ReviewError(f"codex exited {rc}: {(err or out).strip()[-300:]}")
@@ -304,7 +364,7 @@ class CodexReviewer(_Base):
     def review(self, materials: Materials, *, round: int, previous: dict | None, rubric_prompt: str) -> dict:
         with rerun_copy(materials) as copy:
             text, model, seconds = self._ask(rubric_prompt + "\n\n" + AGENT_ACCESS + "\n\n" + rerun_access(copy, self.timeout_s),
-                                             Path(materials.root), rv.review_schema(), rerun=copy)
+                                             Path(materials.root), rv.review_schema(), rerun=copy.parent)
         return self._stamp(rv.parse_json_reply(text), model, seconds)
 
     def meta_review(self, materials: Materials, reviews: list[dict], rule_preview: dict, *, previous: dict | None = None) -> dict:

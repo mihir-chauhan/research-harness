@@ -65,7 +65,7 @@ class FakeGitHub:
 
     def mirror(self, workspace, clone_url, expected=None, branch="main"):
         self.push(workspace, clone_url, branch)
-        return {"sha": None, "pushed": True, "tampered": False, "rejected": None, "restored": False, "other_branches": []}
+        return {"sha": None, "pushed": True, "tampered": False, "rejected": None, "moved_back": None, "restored": False, "other_branches": []}
 
     def set_private(self, full_name, private):
         self.visibility[full_name] = private

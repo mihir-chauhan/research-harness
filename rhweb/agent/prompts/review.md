@@ -119,7 +119,8 @@ do the work yourself, by hand, in that copy:
 4. Report it in `reproduction`: `runs_rerun` is how many runs you executed again, `compared` how
    many values you compared with the paper or the registry. List every value that did not reproduce
    (what the paper or the registry says, what your rerun gave, and where), and every command that
-   failed, as a mismatch. `status` is "fail" if there is at least one mismatch, "pass" if you reran
+   failed, as a mismatch (unless it failed only for a reason these instructions name as not being
+   one, such as input data that was not given to you). `status` is "fail" if there is at least one mismatch, "pass" if you reran
    at least one run and everything you compared reproduced, and "not_run" only if you could not run
    anything at all. In `notes`, say which runs you executed, which you did not and why (time, a
    missing dataset), so that a reader knows how far the check went.

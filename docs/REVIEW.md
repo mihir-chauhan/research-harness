@@ -202,12 +202,14 @@ trace are recomputed from the run registry). `RH_MOCK_REVIEW` picks the flow: `a
 - A reviewer runs the study's code, which the author agent wrote. It does so in a copy made for that reviewer alone,
   outside the review copy and the study. The same code already ran on this host during the study and in the
   platform's own re-execution, under the same guard.
-- The codex chair runs with `--sandbox read-only`. A codex reviewer runs with `--sandbox workspace-write` and one
-  added directory, its rerun copy. Tried on 2026-10-05 with codex 0.157.1 (`codex sandbox`): in that sandbox a write
-  outside the working directory, the temporary directory and the added directory fails, a signal to a process outside
-  it fails ("operation not permitted"), and there is no network. The working directory is the review copy, which is
-  read-only on disk and whose digest is checked after the round. No other sandbox mode can be asked for (a test pins
-  this).
+- The codex chair runs with `--sandbox read-only`. A codex reviewer runs with `--sandbox workspace-write`, one added
+  directory (its own scratch directory: the rerun copy and a place for temporary files) and the machine's temporary
+  directories taken out of the writable set, because the platform keeps its own files there (this reviewer's reply,
+  the other reviewers' copies). Tried on 2026-10-05 with codex 0.157.1 (`codex sandbox`, same settings): a write to
+  `$TMPDIR`, to `/tmp` and to the home directory fails, a write to the added directory succeeds, a signal to a
+  process outside the sandbox fails ("operation not permitted"), and there is no network. The working directory is
+  the review copy, which is read-only on disk and whose digest is checked after the round. No other sandbox mode can
+  be asked for (a test pins this).
 - For both codex seats that sandbox is the guard on macOS.
   macOS does not allow a sandbox inside a sandbox: behind the platform's signal guard every command
   codex runs fails (`sandbox_apply: Operation not permitted`). Tried on 2026-10-02 with codex
@@ -302,6 +304,11 @@ rounds in flight start again on restart; a revision in flight resumes like a stu
 - **Reviews by models are not peer review by experts.** The rule is fixed and public, the scores
   are the models' judgement. Two families by default is a small panel; a third family needs an API
   key and, without tools, sees only the text and tables.
+- **Reruns need the study's inputs.** A rerun copy holds the submitted repository. Input data a study keeps outside
+  it (`data/`, not tracked) is copied in from the study's workspace when the platform has that workspace (studies
+  made on the site; up to 2 GB), and is absent otherwise (papers submitted from the command line). A run that
+  cannot start for that reason alone is not counted as a mismatch, but a reviewer that could rerun nothing reports
+  `not_run`, and that blocks acceptance: a paper nobody could reproduce is not accepted.
 - **The reproduction check goes as far as the time allows.** A reviewer reruns the runs behind the headline numbers
   first and says in its notes which runs it did not get to. A study whose runs take longer than the reviewer's time
   is reproduced in part. The reviewers' reruns are their own account: the platform does not re-check them.

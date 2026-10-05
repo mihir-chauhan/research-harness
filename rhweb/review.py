@@ -344,10 +344,10 @@ def _reproduction(v, required: bool) -> dict:
             return max(0, int(_num(v.get(key, 0) or 0, f"reproduction.{key}")))
         except MalformedReview:
             return 0
-    runs, compared_ = count("runs_rerun"), count("compared")
+    runs, compared_ = min(count("runs_rerun"), 10 ** 6), min(count("compared"), 10 ** 6)
     if mismatches:
         status = "fail"
-    elif status == "pass" and runs == 0:        # nothing was run: nothing was reproduced
+    elif status == "pass" and (runs == 0 or compared_ == 0):     # nothing was run, or nothing compared: nothing was reproduced
         status = "not_run"
     return {"status": status, "runs_rerun": runs, "compared": max(compared_, len(mismatches)), "mismatches": mismatches,
             "notes": _text(v.get("notes"), 2000), "required": bool(required)}
@@ -593,6 +593,7 @@ class Materials:
     integrity: dict = dc_field(default_factory=dict)   # the platform's deterministic check: {"ok": bool, "summary": str, ...}
     venue: str = "this venue"
     commit: str | None = None                       # the commit of the study repository that was copied
+    inputs: str | None = None                       # the study's untracked input data (its workspace's data/), for reruns
     files: list[str] = dc_field(default_factory=list)
     skipped: list[str] = dc_field(default_factory=list)
     digest: str = ""                                # sha256 over the copy; `materials_unchanged` compares against it
@@ -871,7 +872,8 @@ def rule_text(st: ReviewSettings) -> str:
             f"no reviewer's number check failed, and every reviewer actually compared the paper's numbers with the logs (a review "
             f"that checked none, when the paper reports numbers, blocks acceptance); no reviewer's reproduction check failed, and "
             f"every reviewer that can run code ran the study's code again and compared the results with the paper within the "
-            f"reported error (a reviewer that could and did not blocks acceptance); the platform's own integrity check passed; at "
+            f"reported error (a reviewer that could and did not blocks acceptance, and so does a panel on which nobody ran the "
+            f"code); the platform's own integrity check passed; at "
             f"least {st.min_reviews} reviews were returned. Otherwise, before the final round, the outcome is 'revise' when the mean "
             f"overall is at least {st.revise_floor:g} and 'reject' below that; either way the paper gets one revision, carried out "
             f"as a person directs, and then the final round. In the final round a paper that does not meet every condition is "

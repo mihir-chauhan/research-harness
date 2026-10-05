@@ -127,11 +127,11 @@ def main(argv=None) -> None:
             last = (db.one("SELECT MAX(id) AS n FROM events WHERE project_id=?", (p["id"],)) or {}).get("n") or 0
             ok = mirror.mirror_project(db, settings, p["id"], ws, github.GitHub(tok) if tok and url else None, url)
             notes = [e["message"] for e in db.all("SELECT message FROM events WHERE project_id=? AND id>? ORDER BY id", (p["id"], last))]
-            changed += sum("changed outside" in n or "had been removed" in n for n in notes)
+            changed += sum("outside the platform" in n or "had been removed" in n for n in notes)
             print(f"{p['id']}  {'in line with the platform' if ok and not notes else 'REPAIRED' if ok else 'COULD NOT BE WRITTEN'}  {url or ''}")
             for n in notes:
                 print(f"    {n}")
-        print(f"{len(rows)} studies checked, {changed} outside change(s) rejected")
+        print(f"{len(rows)} studies checked, {changed} outside change(s) undone")
     elif a.cmd == "grant":
         u = user_for(a.login)
         billing.Ledger(db).add(u["id"], a.credits, "grant", note="granted from the command line")

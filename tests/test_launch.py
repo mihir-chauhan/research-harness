@@ -14,7 +14,7 @@ def test_how_page_explains_the_site_and_the_review_in_the_owners_words(make_clie
     for part in ('id="made"', 'id="review"', 'id="read"', 'id="start"', 'id="trust"', "No human expert has checked them", 'href="/library',
                  "Stemma is a panel of rigorous reviewers that score your paper from 1 to 10 for 6 things: novelty, contribution, "
                  "soundness, significance, baselines, clarity.",
-                 "runs the experiments again by hand", "within the reported error", "What the labels mean"):
+                 "runs the experiments again itself", "within the reported error", "What the labels mean"):
         assert part in html, part
     review = html[html.index('id="review"'):html.index("What the labels mean")]
     for gone in ("Every paper is read by", "fixed rule", "or higher", "area chair", "The bar is high on purpose"):

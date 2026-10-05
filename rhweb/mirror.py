@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from .github import GitHubError, git
@@ -28,7 +29,10 @@ class MirrorError(GitHubError):
 
 def remote_heads(ws: Path, url: str, token: str | None = None) -> dict[str, str]:
     """{branch: commit} of the remote, from `git ls-remote --heads` (no objects are transferred)."""
-    r = git(["ls-remote", "--heads", url], ws, token=token, check=False)
+    try:
+        r = git(["ls-remote", "--heads", url], ws, token=token, check=False)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        raise MirrorError(f"the mirror did not answer: {type(e).__name__}") from None
     if r.returncode != 0:
         raise MirrorError(f"the mirror could not be read: {(r.stderr or r.stdout).strip()[-300:]}")
     heads = {}
@@ -52,29 +56,37 @@ def sync(ws: Path, url: str, *, token: str | None = None, expected: str | None =
 
     `expected` is the commit the platform pushed last time (None when it has no record). The remote's
     branch is foreign when it points at a commit that is neither that one nor part of the platform's
-    history; it was removed when the platform pushed before and the branch is gone.
+    history; it was moved back when it points at a commit older than the one the platform pushed last;
+    it was removed when the platform pushed before and the branch is gone.
     -> {"sha": HEAD, "pushed": bool, "tampered": bool, "rejected": foreign commit | None,
-        "restored": bool (the branch had been deleted), "other_branches": [...]}"""
+        "moved_back": the older commit | None, "restored": bool (the branch had been deleted), "other_branches": [...]}"""
     ws = Path(ws)
-    local = git(["rev-parse", "HEAD"], ws, check=False).stdout.strip()
+    r = git(["rev-parse", "--verify", "-q", "HEAD^{commit}"], ws, check=False)
+    local = r.stdout.strip() if r.returncode == 0 else ""
     if not local:
         raise MirrorError("the study has no commit to mirror")
     heads = remote_heads(ws, url, token)
     remote = heads.get(branch)
     restored = remote is None and bool(expected)
     foreign = remote is not None and remote not in (local, expected) and not _ours(ws, remote)
+    moved_back = (remote is not None and not foreign and bool(expected) and remote not in (local, expected)
+                  and git(["merge-base", "--is-ancestor", remote, expected], ws, check=False).returncode == 0)
     pushed = False
     if remote != local:
         # forced on purpose: the platform's copy wins over anything the remote holds
-        r = git(["push", "--force", url, f"HEAD:refs/heads/{branch}"], ws, token=token, check=False)
+        try:
+            r = git(["push", "--force", url, f"HEAD:refs/heads/{branch}"], ws, token=token, check=False)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            raise MirrorError(f"git push did not finish: {type(e).__name__}") from None
         if r.returncode != 0:
             raise MirrorError(f"git push failed: {(r.stderr or r.stdout).strip()[-300:]}")
         pushed = True
         after = remote_heads(ws, url, token).get(branch)
         if after != local:
             raise MirrorError(f"the mirror does not hold the platform's commit after the push ({after or 'no branch'} instead of {local})")
-    return {"sha": local, "pushed": pushed, "tampered": foreign or restored, "rejected": remote if foreign else None,
-            "restored": restored, "other_branches": sorted(h for h in heads if h != branch)}
+    return {"sha": local, "pushed": pushed, "tampered": foreign or restored or moved_back, "rejected": remote if foreign else None,
+            "moved_back": remote if moved_back else None, "restored": restored,
+            "other_branches": sorted(h for h in heads if h != branch)}
 
 
 # ------------------------------------------------------------------ plain git remotes
@@ -106,6 +118,9 @@ def describe(result: dict, where: str) -> str | None:
     if result.get("rejected"):
         return (f"The repository {where} was changed outside the platform (commit {result['rejected'][:10]} on {BRANCH} is not "
                 f"the platform's). The platform's copy is the source: the change was rejected and the repository was overwritten.")
+    if result.get("moved_back"):
+        return (f"The branch {BRANCH} of the repository {where} had been moved back to an older commit ({result['moved_back'][:10]}) "
+                f"outside the platform. It was set to the platform's copy again.")
     if result.get("restored"):
         return f"The branch {BRANCH} of the repository {where} had been removed. It was put back from the platform's copy."
     return None
@@ -132,7 +147,7 @@ def mirror_project(db, settings, pid: str, ws: Path, gh, clone_url: str | None) 
                 if is_local(url):
                     ensure_local(url)
                 result = sync(ws, os.path.expanduser(url) if is_local(url) else url, expected=state.get(url))
-        except GitHubError as e:            # a mirror that cannot be reached never fails the study
+        except (GitHubError, subprocess.TimeoutExpired, OSError) as e:      # a mirror that cannot be reached never fails the study
             ok = False
             db.event(pid, "log", f"push failed (will retry): {str(e)[:200]}")
             continue

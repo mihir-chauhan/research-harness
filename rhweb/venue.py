@@ -197,6 +197,11 @@ def run_review(db: DB, settings, paper_id: str, *, panel=None, chair=None, force
                                                commit=p.get("commit_sha"), title=p["title"], abstract=p["abstract"],
                                                field=" / ".join(x for x in (p.get("field"), p.get("subfield")) if x),
                                                integrity=integrity, venue=settings.brand)
+        # input data the study keeps outside its repository (data/ is not tracked): the reviewers' reruns need it, as the
+        # platform's own re-execution had it
+        project = db.project(p["project_id"]) if p.get("project_id") else None
+        data = Path((project or {}).get("workspace") or "/nonexistent") / "data"
+        materials.inputs = str(data) if data.is_dir() and not data.is_symlink() else None
         if panel is None:
             if getattr(settings, "agent_backend", None) == "mock" and (p.get("ai") or {}).get("backend") != "mock":
                 # the demo panel returns fixed scores: it must never decide a paper a real agent wrote
