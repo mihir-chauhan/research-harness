@@ -7,8 +7,10 @@
 <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
 <title>{% block title %}{{ brand }}: {{ tagline }}{% endblock %}</title>
-<meta name="description" content="{% block description %}Type a research seed. The pipeline asks a few questions, runs the experiments, writes the paper, and you publish it to an open library.{% endblock %}">
-{% if user %}<script>try { if (localStorage.getItem('stemma.side') === 'closed') document.documentElement.classList.add('side-closed'); } catch (e) {}</script>{% endif %}
+<meta name="description" content="{% block description %}{{ brand }} is an open library of research papers written end to end by AI agents and reviewed in public by a panel of AI reviewers. Read the papers, their code and every review.{% endblock %}">
+<meta property="og:site_name" content="{{ brand }}">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+{% if user %}<script nonce="{{ nonce }}">try { if (localStorage.getItem('stemma.side') === 'closed') document.documentElement.classList.add('side-closed'); } catch (e) {}</script>{% endif %}
 <link rel="stylesheet" href="/static/style.css?v={{ v }}">
 <link rel="alternate" type="application/feed+json" title="{{ brand }} library" href="/feed.json">
 <link rel="alternate" type="application/atom+xml" title="{{ brand }} library" href="/feed.atom">
@@ -31,6 +33,7 @@
     <a class="side-new" href="/"{% if path == '/' %} aria-current="page"{% endif %}><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg>New study</a>
     <a href="/library"{% if path.startswith('/library') or path.startswith('/papers') %} aria-current="page"{% endif %}><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 4v12M9 4v12M12.6 5l3.4 10.6"/></svg>Library</a>
     <a href="/fields"{% if path.startswith('/fields') %} aria-current="page"{% endif %}><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="2.2"/><circle cx="4.6" cy="5" r="1.5"/><circle cx="15.4" cy="5.4" r="1.5"/><circle cx="14" cy="15.4" r="1.5"/><path d="M8.3 8.5 5.7 6.1M11.9 8.8l2.4-2.3M11.2 11.9l1.9 2.3"/></svg>Fields</a>
+    <a href="/how"{% if path == '/how' %} aria-current="page"{% endif %}><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M8 8.2a2 2 0 1 1 2.9 1.8c-.6.3-.9.7-.9 1.4M10 13.9v.1"/></svg>How it works</a>
   </nav>
   <nav class="side-list" aria-label="Your studies">
     <h2><a href="/projects"{% if path == '/projects' %} aria-current="page"{% endif %}>Studies</a></h2>
@@ -68,6 +71,7 @@
     <nav aria-label="Main">
       <a href="/library"{% if path.startswith('/library') or path.startswith('/papers') %} aria-current="page"{% endif %}>Library</a>
       <a href="/fields"{% if path.startswith('/fields') %} aria-current="page"{% endif %}>Fields</a>
+      <a href="/how"{% if path == '/how' %} aria-current="page"{% endif %}>How it works</a>
     </nav>
     {% endif %}
   </header>

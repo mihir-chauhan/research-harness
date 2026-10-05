@@ -12,7 +12,7 @@
     <button class="btn" type="submit">Search</button>
   </form>
 </div>
-<p class="note lib-count">{{ total }} paper{{ '' if total == 1 else 's' }}{% if q %} matching "{{ q }}"{% endif %}{% if field %} in {{ (registry.get(field) or {}).get('title', field) }}{% endif %}. Each one was produced by the {{ brand }} research pipeline from a research seed (a person's, or a topic chosen for the seed corpus, as its page says). Each links its code, its run registry and its checked references, and each is reviewed in public: its page shows the reviews and the decision.</p>
+<p class="note lib-count">{% if total %}{{ total }} paper{{ '' if total == 1 else 's' }}{% if q %} matching "{{ q }}"{% endif %}{% if field %} in {{ (registry.get(field) or {}).get('title', field) }}{% endif %}. {% endif %}Every paper here was researched and written by an AI agent from a research idea, and reviewed in public by a panel of AI reviewers. Open a paper to read it, its code, its results and every review. <a href="/how#review">How review works</a></p>
 {# rv: which papers are listed, by where they stand in review #}
 {% set keep = ('&q=' ~ (q | urlencode) if q else '') ~ ('&field=' ~ (field | urlencode) if field else '') %}
 <nav class="fields rv-filter" aria-label="Review status">
@@ -49,9 +49,19 @@
 </div>
 {% endif %}
 {% else %}
-<div class="empty">
-  {% if q or field or status_filter %}<p>No papers match. <a href="/library">Show everything</a>.</p>
-  {% else %}<p>No papers have been published yet. <a href="/">Start a study</a> and submit the first one.</p>{% endif %}
+{# Say why the list is empty and where the papers are: a filter that hides them is not an empty library. #}
+{% set scope = ('&q=' ~ (q | urlencode) if q else '') ~ ('&field=' ~ (field | urlencode) if field else '') %}
+<div class="empty" role="status">
+  {% if everything and status_filter != 'all' %}
+    <p>{% if status_filter == 'accepted' %}No paper{% if q or field %} matching this{% endif %} has been accepted yet.{% elif status_filter == 'under_review' %}No paper{% if q or field %} matching this{% endif %} is in review right now.{% else %}No paper{% if q or field %} matching this{% endif %} is accepted or in review right now.{% endif %}
+    {{ everything }} submitted paper{{ ' was' if everything == 1 else 's were' }} reviewed and not accepted. {{ 'Its' if everything == 1 else 'Their' }} reviews are public.</p>
+    <p><a class="btn" href="/library?status=all{{ scope }}">See {{ 'it' if everything == 1 else 'all ' ~ everything }}</a></p>
+    <p class="note">The bar is high on purpose. <a href="/how#review">How review works</a></p>
+  {% elif q or field %}
+    <p>No papers match{% if q %} "{{ q }}"{% endif %}. Try fewer or different words, or <a href="/library?status=all">show everything</a>.</p>
+  {% else %}
+    <p>No papers have been published yet. <a href="/how">See how {{ brand }} works</a>.</p>
+  {% endif %}
 </div>
 {% endif %}
 {% endblock %}

@@ -16,6 +16,7 @@
   rhweb withdraw <paper_id> --login L                 the owner withdraws a paper that was not accepted in round 1
   rhweb papers                                        list papers: id, status, round, score
   rhweb panel                                         the review panel's seats and which are available on this host
+  rhweb requests                                      people who asked for an invitation on the site (newest first)
 
 docs/REVIEW.md describes the venue's process.
 """
@@ -55,6 +56,7 @@ def main(argv=None) -> None:
     s.add_argument("--login", required=True); s.add_argument("--name"); s.add_argument("--repo-url")
     s.add_argument("--origin", choices=["user", "seed-corpus"], default="user"); s.add_argument("--venue", default="ieee-icra")
     sp.add_parser("papers")
+    sp.add_parser("requests", help="people who asked for an invitation: when, email, the idea they typed")
     sp.add_parser("panel", help="the configured review panel and which seats this host can use")
     a = ap.parse_args(argv)
 
@@ -64,7 +66,8 @@ def main(argv=None) -> None:
         import uvicorn
         from .app import create_app
         os.environ["RH_PORT"] = str(a.port)
-        uvicorn.run(create_app(settings), host=a.host, port=a.port, log_level="info", proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+        uvicorn.run(create_app(settings), host=a.host, port=a.port, log_level="info", proxy_headers=True, forwarded_allow_ips="127.0.0.1",
+                    server_header=False)      # the response does not name the server software
         return
     if a.cmd == "code":
         print(settings.dev_code)
@@ -129,6 +132,13 @@ def main(argv=None) -> None:
                            user={"login": a.login, "name": a.name or a.login}, venue=a.venue, repo_url=a.repo_url, origin=a.origin)
         commit_all(ws, "scaffold: project, brief and paper template")
         print(json.dumps({"workspace": str(ws), "rh": str(ensure_rh_shim(settings.data_dir / "bin", default_python(settings)))}))
+    elif a.cmd == "requests":
+        import time
+        rows = db.all("SELECT email, idea, login, ts FROM access_requests ORDER BY ts DESC")
+        for r in rows:
+            idea = " ".join((r["idea"] or "").split())
+            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['ts']))}  {r['email']:<36} {idea[:160]}")
+        print(f"{len(rows)} request{'' if len(rows) == 1 else 's'}")
     elif a.cmd == "papers":
         for p in db.all("SELECT id, field, title, status, round, score, decision FROM papers ORDER BY id"):
             status = p["status"] + ("*" if library.pending(p) else "")           # *: a round is running

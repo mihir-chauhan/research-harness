@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import re
 import secrets
 import threading
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
@@ -38,6 +44,64 @@ EXAMPLE_SEEDS = [
     "Does a physics-informed loss help a neural network extrapolate a damped pendulum beyond its training window?",
 ]
 MAX_SEED = 4000
+MAX_BODY = 100_000                     # bytes a request may send: every form and JSON body here is small
+EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]{1,63}(\.[^@\s.]{1,63})+")
+FAMILY_NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "deepseek": "DeepSeek", "gemini": "Google Gemini", "xai": "xAI", "mistral": "Mistral"}
+log = logging.getLogger("rhweb")
+
+
+class BodyLimit:
+    """Refuses a request body larger than `limit` bytes, whether or not it declares its length."""
+
+    def __init__(self, app, limit: int = MAX_BODY):
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
+            return await self.app(scope, receive, send)
+        declared = dict(scope["headers"]).get(b"content-length", b"")
+        if declared.isdigit() and int(declared) > self.limit:
+            return await PlainTextResponse("That request is too large.", status_code=413)(scope, receive, send)
+        seen = 0
+
+        async def counted():
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > self.limit:
+                    raise HTTPException(413, "That request is too large.")
+            return message
+
+        await self.app(scope, counted, send)
+
+
+class RateLimit:
+    """Requests per minute per address, kept in memory: one budget for reading and a smaller one for
+    anything that changes state. A limit of 0 turns that budget off."""
+
+    def __init__(self, read: int, write: int, window: float = 60.0):
+        self.limits, self.window = {"read": read, "write": write}, window
+        self.hits: dict[tuple[str, str], deque] = {}
+        self.lock = threading.Lock()
+
+    def retry_after(self, ip: str, kind: str) -> int:
+        """0 when the request may go ahead (and is counted); otherwise the seconds to wait."""
+        limit = self.limits[kind]
+        if limit <= 0:
+            return 0
+        t = time.monotonic()
+        with self.lock:
+            if len(self.hits) > 20000:                    # many addresses at once: forget the idle ones
+                for k in [k for k, q in self.hits.items() if not q or t - q[-1] > self.window]:
+                    del self.hits[k]
+            q = self.hits.setdefault((ip, kind), deque())
+            while q and t - q[0] > self.window:
+                q.popleft()
+            if len(q) >= limit:
+                return max(1, int(self.window - (t - q[0])) + 1)
+            q.append(t)
+        return 0
 
 
 def create_app(settings: Settings | None = None, backend=None, github_for=None, resolver=None, dev_identity=None) -> FastAPI:
@@ -74,6 +138,48 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                   description="Public, read-only API of the research library, plus the knowledge registry.")
     app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
                        https_only=s.cookie_secure, max_age=60 * 60 * 24 * 30)
+    app.add_middleware(BodyLimit)
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
+    limiter = RateLimit(s.rate_read, s.rate_write)
+    invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
+    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access")
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        """Every response: the per-address request budget, then the headers a browser needs to keep the
+        page to itself (no framing by other sites, no scripts but ours, no sniffing)."""
+        path = request.url.path
+        forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for")
+        local = not forwarded and (request.client.host if request.client else "") in ("127.0.0.1", "::1")
+        if not local and not path.startswith("/static/") and path != "/healthz":     # this machine's own tools are not counted
+            wait = limiter.retry_after(client_ip(request), "read" if request.method in ("GET", "HEAD", "OPTIONS") else "write")
+            if wait:
+                message = f"Too many requests from your address. Try again in {wait} seconds."
+                if path.startswith("/api/") or "text/html" not in request.headers.get("accept", ""):
+                    return JSONResponse({"error": message}, status_code=429, headers={"Retry-After": str(wait)})
+                return HTMLResponse(PLAIN_PAGE.format(brand=s.brand, title="Slow down a little", message=message), status_code=429,
+                                    headers={"Retry-After": str(wait)})
+        request.state.nonce = secrets.token_urlsafe(16)
+        response = await call_next(request)
+        h = response.headers
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("X-Frame-Options", "SAMEORIGIN")
+        h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        if s.cookie_secure:
+            h.setdefault("Strict-Transport-Security", "max-age=31536000")
+        if h.get("content-type", "").startswith("text/html") and not path.startswith("/api/docs"):
+            h.setdefault("Content-Security-Policy",
+                         f"default-src 'self'; script-src 'self' 'nonce-{request.state.nonce}'; style-src 'self'; img-src 'self' data:; "
+                         "font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; "
+                         "form-action 'self'; object-src 'none'")
+        if path.startswith("/static/"):
+            h["Cache-Control"] = "public, max-age=31536000, immutable" if request.query_params.get("v") else "public, max-age=3600"
+        elif path.startswith(PRIVATE) or request.cookies.get("rh_session"):
+            h.setdefault("Cache-Control", "private, no-store")
+        return response
+
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=str(HERE / "templates"))
     tpl.env.filters["status_label"] = library.status_label
@@ -143,7 +249,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         studies = db.all("SELECT id, title, seed, status, updated FROM projects WHERE user_id=? ORDER BY updated DESC LIMIT 60",
                          (u["id"],)) if u else []          # the signed-in person's studies, newest first (the sidebar)
         ctx.update(brand=s.brand, tagline=s.tagline, user=u, base=base_url(request), v=ver, studies=studies,
-                   balance=ledger.balance(u["id"]) if u else None, can_run=can_run(u))
+                   balance=ledger.balance(u["id"]) if u else None, can_run=can_run(u), invite_only=invite_only,
+                   nonce=getattr(request.state, "nonce", ""))
         return tpl.TemplateResponse(request, name, ctx, status_code=status)
 
     def upsert_user(login: str, name: str | None, avatar: str | None, auth: str, token: str | None = None) -> dict:
@@ -172,20 +279,86 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return (request.headers.get("cf-connecting-ip") or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
                 or (request.client.host if request.client else "unknown"))
 
-    @app.exception_handler(HTTPException)
-    async def http_error(request: Request, exc: HTTPException):
-        if request.url.path.startswith("/api/") or "application/json" in request.headers.get("accept", ""):
-            return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+    def wants_json(request: Request) -> bool:
+        return request.url.path.startswith("/api/") or "application/json" in request.headers.get("accept", "")
+
+    @app.exception_handler(StarletteHTTPException)          # also an address no route answers, not only our own refusals
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        if wants_json(request):
+            return JSONResponse({"error": exc.detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
         if exc.status_code == 401:
             request.session["next"] = request.url.path
             return RedirectResponse("/login", status_code=303)
-        return page(request, "error.html", status=exc.status_code, code=exc.status_code, message=exc.detail)
+        message = "There is no page at this address." if exc.status_code == 404 and exc.detail == "Not Found" else exc.detail
+        return page(request, "error.html", status=exc.status_code, code=exc.status_code, message=message)
+
+    @app.exception_handler(RequestValidationError)          # ?page_n=abc and the like
+    async def bad_value(request: Request, exc: RequestValidationError):
+        fields = sorted({str(e["loc"][-1]) for e in exc.errors() if e.get("loc")})
+        message = "The address has a value the site cannot read" + (f" ({', '.join(fields)})." if fields else ".")
+        if wants_json(request):
+            return JSONResponse({"error": message}, status_code=400)
+        return page(request, "error.html", status=400, code=400, message=message)
+
+    @app.exception_handler(Exception)                       # a fault of ours: say so plainly, show nothing of the inside
+    async def server_error(request: Request, exc: Exception):
+        log.error("unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+        message = "Something went wrong on our side. It has been logged. Try again in a moment."
+        if wants_json(request):
+            return JSONResponse({"error": message}, status_code=500)
+        return HTMLResponse(PLAIN_PAGE.format(brand=s.brand, title="That did not work", message=message), status_code=500)
 
     # ------------------------------------------------------------------ pages
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request):
         rows, total = library.list_papers(db, s, limit=3)
         return page(request, "home.html", examples=EXAMPLE_SEEDS, recent=rows, total=total)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return FileResponse(HERE / "static" / "favicon.svg", media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+    @app.get("/how", response_class=HTMLResponse)
+    def how_page(request: Request):
+        """What the site is, how a paper is made and reviewed, and how to read the library, for a first visit.
+        The numbers of the review rule are the configured ones, so the page cannot drift from the rule."""
+        total, accepted, in_review = (library.count_papers(db, s, st) for st in ("all", "accepted", "under_review"))
+        families = [FAMILY_NAMES.get(f, f.capitalize()) for f in dict.fromkeys(x.split(":")[0].strip().lower() for x in s.review_panel.split(",") if x.strip())]
+        return page(request, "how.html", criteria=venue.rv.CRITERIA, families=families, total=total, accepted=accepted, in_review=in_review,
+                    rule={"accept": s.accept_threshold, "revise": s.revise_floor, "criterion": s.criterion_floor,
+                          "soundness": max(s.soundness_floor, s.criterion_floor), "rounds": s.max_rounds, "min_reviews": s.min_reviews,
+                          "min_pages": s.min_pages}, github_enabled=s.github_enabled)
+
+    # ------------------------------------------------------------------ asking for access (studies are invite-only)
+    @app.get("/access", response_class=HTMLResponse)
+    def access_page(request: Request, sent: int = 0, error: str = ""):
+        seed = (pending_seeds.get(request.session.get("pending_seed") or "") or ("",))[0]
+        errors = {"email": "That does not look like an email address. Check it and try again.",
+                  "busy": "Too many requests from your address. Try again in an hour."}
+        return page(request, "access.html", sent=bool(sent), error=errors.get(error, ""), seed=seed, github_enabled=s.github_enabled)
+
+    @app.post("/access")
+    async def access_request(request: Request):
+        """A visitor leaves an email address (and, if they like, the idea) to be invited. Nothing is sent:
+        the owner reads the list with `rhweb requests`."""
+        check_origin(request)
+        form = await request.form()
+        email, idea = str(form.get("email", "")).strip()[:254], str(form.get("idea", "")).strip()[:MAX_SEED]
+        if str(form.get("website", "")).strip():            # a field people cannot see: only a script fills it in
+            return RedirectResponse("/access?sent=1", status_code=303)
+        if not EMAIL.fullmatch(email):
+            return RedirectResponse("/access?error=email", status_code=303)
+        ip, t = client_ip(request), time.time()
+        if (db.one("SELECT COUNT(*) AS n FROM access_requests WHERE ip=? AND ts > ?", (ip, t - 3600))["n"] >= 5
+                or db.one("SELECT COUNT(*) AS n FROM access_requests")["n"] >= 20000):
+            return RedirectResponse("/access?error=busy", status_code=303)
+        u = current_user(request)
+        if db.one("SELECT id FROM access_requests WHERE email=?", (email.lower(),)):
+            db.run("UPDATE access_requests SET idea=CASE WHEN ?='' THEN idea ELSE ? END, ts=?, ip=? WHERE email=?", (idea, idea, t, ip, email.lower()))
+        else:
+            db.run("INSERT INTO access_requests(email, idea, login, ip, ts) VALUES (?,?,?,?,?)", (email.lower(), idea, u["login"] if u else None, ip, t))
+        pending_seeds.pop(request.session.pop("pending_seed", None) or "", None)
+        return RedirectResponse("/access?sent=1", status_code=303)
 
     @app.get("/healthz")
     def healthz():
@@ -320,7 +493,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 pending_seeds.pop(k, None)
             pending_seeds[token] = (seed, now_t)
             request.session["pending_seed"] = token
-            return RedirectResponse("/login", status_code=303)
+            # with no public sign-in there is nothing a visitor could do on the log-in page: offer the invitation instead
+            return RedirectResponse("/login" if s.github_enabled or not invite_only else "/access", status_code=303)
         if not can_run(u):
             return RedirectResponse("/?error=access", status_code=303)
         return RedirectResponse(f"/p/{runner.create_project(u, seed)}", status_code=303)
@@ -650,8 +824,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         per = 25
         page_n = max(1, page_n)
         status = status if status in library.STATUS_FILTERS else ""
+        page_n = min(page_n, 100000)
         rows, total = library.list_papers(db, s, q=q[:200], field=field[:60], status=status, limit=per, offset=(page_n - 1) * per)
-        return page(request, "library.html", papers=rows, total=total, q=q, field=field, status_filter=status,
+        everything = total if status == "all" else library.list_papers(db, s, q=q[:200], field=field[:60], status="all", limit=1)[1]
+        return page(request, "library.html", papers=rows, total=total, everything=everything, q=q[:200], field=field[:60], status_filter=status,
                     fields=library.fields_with_counts(db, s, status), page_n=page_n, pages=max(1, -(-total // per)),
                     registry=knowledge.load_all())
 
@@ -805,7 +981,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/robots.txt", include_in_schema=False)
     def robots(request: Request):
         b = base_url(request)
-        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\n\n"
+        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /access\n\n"
                                  f"# AI crawlers and agents are welcome. Start at {b}/llms.txt\nSitemap: {b}/sitemap.xml\n")
 
     @app.get("/feed.json", include_in_schema=False)
@@ -816,4 +992,16 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def feed_atom(request: Request):
         return Response(library.atom_feed(db, s, base_url(request)), media_type="application/atom+xml")
 
+    for route in app.routes:               # /api/docs documents the public read-only API, not the site's own forms
+        if isinstance(route, APIRoute) and not route.tags:
+            route.include_in_schema = False
     return app
+
+
+PLAIN_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}: {brand}</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><div class="col"><header class="top"><a class="wordmark" href="/" aria-label="{brand} home">{brand}<i>.</i></a></header>
+<main id="main"><div class="page centred"><h1>{title}</h1><p>{message}</p>
+<p><a href="/">Go to the start</a> or <a href="/library">open the library</a>.</p></div></main></div></body></html>
+"""

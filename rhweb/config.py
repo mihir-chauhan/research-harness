@@ -48,6 +48,8 @@ class Settings:
     max_rounds: int = 2                    # rounds a paper gets: the last one is final (accept or reject)
     review_timeout_s: int = 1800           # per reviewer and per meta-review
     mock_review: str = "accept"            # flow of the demo backend's mock panel: accept | revise | reject | revise-reject | reject-accept
+    rate_read: int = 300                   # page and API reads per minute from one address (0: no limit)
+    rate_write: int = 40                   # form posts and other state changes per minute from one address (0: no limit)
     cookie_secure: bool = False            # send the session cookie over https only (set when served behind https)
     python_bin: str = ""                   # interpreter with the scientific stack for experiments
     session_secret: str = ""
@@ -131,6 +133,8 @@ def load_settings(env: dict | None = None) -> Settings:
         show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
         cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes"),
         min_pages=int(e.get("RH_MIN_PAGES", "4")),
+        rate_read=max(0, int(e.get("RH_RATE_READ", "300"))),
+        rate_write=max(0, int(e.get("RH_RATE_WRITE", "40"))),
         accept_threshold=float(e.get("RH_ACCEPT_THRESHOLD", "7.0")),
         revise_floor=float(e.get("RH_REVISE_FLOOR", "5.0")),
         criterion_floor=float(e.get("RH_CRITERION_FLOOR", "5.0")),

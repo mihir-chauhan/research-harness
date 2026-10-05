@@ -25,6 +25,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
 | `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
 | `RH_SIGNUP_CREDITS` | credits granted to a new account | `500` |
+| `RH_RATE_READ`, `RH_RATE_WRITE` | requests per minute one address may make: page and API reads, and form posts and other changes. `0` turns a limit off. Requests from this machine itself (the watchdog, study agents searching the library) are not counted | `300`, `40` |
 | `RH_MIN_PAGES` | shortest paper that can be submitted; there is no maximum | `4` |
 | `RH_REEXEC_RUNS` | how many logged runs the platform executes again and compares before a paper passes (0 turns it off) | `2` |
 | `RH_REVIEW_PANEL` | the review panel: comma list of `family:model`, one seat per model family; seats that are not available on this host are left out (docs/REVIEW.md) | `anthropic:opus,openai:codex` |
@@ -41,6 +42,31 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 
 Runtime data (`platform.db`, `workspaces/`, `library/`, `secrets.json`, logs) stays in the data
 directory and is not in git. `rhweb code` prints the owner's access code.
+
+## What a public visitor meets
+
+- `/how` explains the site, the review rule (with the configured thresholds) and how to read the library.
+- With a model backend or an allow-list, running a study is invite-only. A visitor who types an idea is taken to
+  `/access` and can leave an email address; `rhweb requests` lists them. Nothing is emailed by the platform.
+- Every response carries a content security policy (scripts only from this site, inline scripts by nonce), frame and
+  sniffing guards, and HSTS when `RH_COOKIE_SECURE=1`. Request bodies over 100 kB are refused. `/api/docs` lists only
+  the public read API.
+
+## Staying up on a Mac
+
+`scripts/serve.sh` starts the server and the tunnel; the watchdog in the link repository restarts them when the site
+stops answering. To have the watchdog itself come back after a reboot (once the user is logged in) or a crash:
+
+```
+scripts/install-keepalive.sh install <folder with watch.sh> <data dir>     # launchd job com.stemma.keepalive
+scripts/install-keepalive.sh status | remove
+```
+
+Installing it while the site is up changes nothing that is running: the job waits for the current watchdog to exit
+before it starts one, and it starts nothing while the watchdog's `STOP` file exists.
+
+Restart the server only when no review round is running (`rhweb papers` marks those with `*`): a round started
+from the command line is started again by a server that comes up while it is pending.
 
 The quick tunnel needs no Cloudflare account, and its address changes whenever the tunnel process
 restarts. For a stable address: buy a domain, add it to a (free) Cloudflare account, create a named

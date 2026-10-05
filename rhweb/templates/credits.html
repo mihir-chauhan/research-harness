@@ -19,7 +19,7 @@
 
   <h2>What a study costs</h2>
   <p>A quick study (CPU, about 30 minutes of experiments) is estimated at <span class="mono">{{ quick.total }}</span> credits (${{ '%.2f' % quick.usd }}): {{ quick.agent_fee }} for the agent and {{ quick.compute }} for compute. The estimate is held when the run starts; when it ends you are charged for what was used and the rest is returned.</p>
-  <div class="scroll-x"><table>
+  <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table>
     <thead><tr><th>Hardware</th><th>Credits per hour</th><th>USD per hour</th></tr></thead>
     <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td></tr>{% endfor %}</tbody>
   </table></div>
@@ -27,7 +27,7 @@
 
   <h2>History</h2>
   {% if history %}
-  <div class="scroll-x"><table>
+  <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table>
     <thead><tr><th>When</th><th>Change</th><th>What</th><th>Study</th></tr></thead>
     <tbody>{% for h in history %}<tr><td class="mono">{{ h.ts[:16].replace('T', ' ') }}</td><td class="mono">{{ '%+d' % h.delta }}</td><td>{{ h.note or h.kind }}</td><td>{% if h.project_id %}<a href="/p/{{ h.project_id }}" class="mono">{{ h.project_id[:6] }}</a>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
@@ -35,7 +35,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script>
+<script nonce="{{ nonce }}">
 document.querySelectorAll('[data-pack]').forEach(b => b.addEventListener('click', async () => {
   b.disabled = true;
   const r = await fetch('/api/credits/checkout', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({pack: b.dataset.pack})});
