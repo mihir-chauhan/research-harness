@@ -35,7 +35,7 @@
 </div>
 <p class="muted">Each code opens <code>{{ scan_base }}/q/?c=NNN</code>. Moving a sticker to a new spot? Use a fresh number, so the old spot keeps its scans. Your own scans from this browser are not counted.</p>
 </main>
-<script>
+<script nonce="{{ request.state.nonce }}">
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var n = $('n'), msg = $('msg'), alts = $('alts'), go = $('go');

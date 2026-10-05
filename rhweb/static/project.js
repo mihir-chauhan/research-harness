@@ -99,7 +99,7 @@
       return c;
     };
     const body = rows.filter(r => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
-    return h('div', {class: 'scroll-x'}, h('table', {},
+    return h('div', {class: 'scroll-x', tabindex: '0', role: 'region', 'aria-label': 'Table'}, h('table', {},
       h('thead', {}, h('tr', {}, cells(body[0]).map(c => h('th', {}, mark(c))))),
       h('tbody', {}, body.slice(1).map(r => h('tr', {}, cells(r).map(c => h('td', {}, mark(c))))))));
   }
@@ -221,7 +221,7 @@
         h('div', {class: 'actions'}, go('reviews', 'See the reviews', 'btn'),
           s.paper_listed === false ? null : h('a', {class: 'btn ghost', href: `/papers/${s.paper_id}`}, 'Open the library page')));
     }
-    const box = h('input', {type: 'checkbox', id: 'pubrepo', checked: !!s.repo_url});
+    const box = h('input', {type: 'checkbox', id: 'pubrepo'});        // off unless the owner ticks it: a repository is never made public by default
     const btn = h('button', {class: 'btn', type: 'button', onclick: async () => {
       btn.disabled = true;
       const r = await post('/publish', {make_repo_public: box.checked});

@@ -3,7 +3,7 @@
 <section class="paper-block rv" id="reviews">
   <h2>Reviews</h2>
   <p class="rv-status rv-{{ review.status }}">{{ review.label }}</p>
-  <p class="note">Every paper is reviewed by a panel of AI reviewers, one per model family, each writing on its own, and an area chair. No person reviews. A fixed rule on the panel's scores decides; the chair can make the outcome stricter, never more lenient. After a round that does not accept the paper, a person writes the direction for the one revision, and the author does what it says. Everything is public: <a href="/papers/{{ p.id }}/reviews.json">the record as JSON</a>.</p>
+  <p class="note">Every paper is reviewed by a panel of AI reviewers, one per model family, each writing on its own, and an area chair. No person reviews. A fixed rule on the panel's scores decides; the chair can make the outcome stricter, never more lenient. After a round that does not accept the paper, a person writes the direction for the one revision, and the author does what it says. Everything is public: <a href="/papers/{{ p.id }}/reviews.json">the record as JSON</a>. <a href="/how#review">How review works</a></p>
   {% set reviewed = review.rounds | selectattr('reviews') | list %}
   {% if not reviewed %}<p class="rv-none">No panel has reviewed this paper yet.</p>{% endif %}
 
@@ -16,7 +16,7 @@
     <div class="rv-decision rv-{{ d.decision }}">
       <p class="rv-outcome">Decision: {{ {'accept': 'accepted', 'revise': 'revision requested', 'reject': 'rejected'}.get(d.decision, d.decision) }}</p>
       <p>Mean overall score {{ '%.2f' % d.mean_overall }} of 10 from {{ d.n_reviews }} review{{ '' if d.n_reviews == 1 else 's' }}; {{ '%g' % d.thresholds.accept }} is needed to accept{% if not d.final_round %}, {{ '%g' % d.thresholds.revise_floor }} for "revise"{% endif %}. The rule alone gives "{{ d.rule_decision }}"{% if d.chair_recommendation %}; the area chair recommended "{{ d.chair_recommendation }}"{% endif %}.</p>
-      <div class="scroll-x"><table class="rv-means">
+      <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table class="rv-means">
         <thead><tr><th>Criterion</th><th>Panel mean</th><th>Needed</th></tr></thead>
         <tbody>{% for c in criteria %}
           <tr><td>{{ c }}</td><td class="mono">{{ '%.2f' % d.criterion_means[c] }}</td><td class="mono">{{ '%g' % ([d.thresholds.criterion_floor, d.thresholds.soundness_floor] | max if c == 'soundness' else d.thresholds.criterion_floor) }}</td></tr>{% endfor %}
@@ -58,7 +58,7 @@
     <details class="rv-review">
       <summary>Reviewer {{ rev.slot or loop.index }}: {{ rev.reviewer.label }}. Overall {{ '%g' % rev.overall }} of 10, {{ rev.recommendation }}</summary>
       <p class="rv-who">Model family <span class="mono">{{ rev.reviewer.family }}</span>, model <span class="mono">{{ rev.reviewer.model }}</span>{% if rev.access %}; access: {{ rev.access }}{% endif %}. Confidence {{ rev.confidence }} of 5. {{ rev.created[:10] }}</p>
-      <div class="scroll-x"><table class="rv-scores">
+      <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table class="rv-scores">
         <thead><tr>{% for c in criteria %}<th>{{ c }}</th>{% endfor %}<th>overall</th></tr></thead>
         <tbody><tr>{% for c in criteria %}<td class="mono">{{ rev.scores[c] }}</td>{% endfor %}<td class="mono">{{ '%g' % rev.overall }}</td></tr></tbody>
       </table></div>
@@ -69,7 +69,7 @@
       <h5>Number check</h5>
       <p>{{ 'Passed' if rev.number_check.status == 'pass' else 'Failed' }}: {{ rev.number_check.checked }} number{{ '' if rev.number_check.checked == 1 else 's' }} compared with the logs, {{ rev.number_check.mismatches | length }} mismatch{{ '' if rev.number_check.mismatches | length == 1 else 'es' }}.</p>
       {% if rev.number_check.mismatches %}
-      <div class="scroll-x"><table class="rv-mismatches">
+      <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table class="rv-mismatches">
         <thead><tr><th>Claim</th><th>In the paper</th><th>In the logs</th><th>Where</th></tr></thead>
         <tbody>{% for m in rev.number_check.mismatches %}<tr><td>{{ m.claim }}</td><td class="mono">{{ m.paper_value }}</td><td class="mono">{{ m.log_value }}</td><td>{{ m.where }}</td></tr>{% endfor %}</tbody>
       </table></div>

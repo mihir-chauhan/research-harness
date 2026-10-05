@@ -299,7 +299,7 @@ def test_phone_layout_rules_keep_wide_tables_inside_the_page(client):
     assert ".study { grid-template-columns: minmax(0, 1fr);" in phone and ".paper { grid-template-columns: minmax(0, 1fr); }" in phone
     assert ".scroll-x { overflow-x: auto; }" in css
     js = client.get("/static/project.js").text
-    assert "h('div', {class: 'scroll-x'}, h('table'" in js and "h('strong', {}, m[1])" in js and "h('u', {}, m[1])" in js
+    assert "h('div', {class: 'scroll-x', tabindex: '0', role: 'region', 'aria-label': 'Table'}, h('table'" in js and "h('strong', {}, m[1])" in js and "h('u', {}, m[1])" in js
 
 
 def test_byline_is_the_person_or_a_codename_and_the_provenance_note_stays():

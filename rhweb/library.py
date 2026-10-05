@@ -428,26 +428,37 @@ def _status_clause(status: str) -> str:
     return "1=1" if names is None else f"status IN ({quoted(names)})"
 
 
+def count_papers(db: DB, settings, status: str = "") -> int:
+    return db.one(f"SELECT COUNT(*) AS n FROM papers WHERE {_visible(settings)} AND {_status_clause(status)}")["n"]
+
+
 def list_papers(db: DB, settings, *, q: str = "", field: str = "", status: str = "", limit: int = 50,
                 offset: int = 0) -> tuple[list[dict], int]:
+    """One page of papers, newest first (or best match first for a search), and how many there are in all.
+    Only the rows of the page are read in full: the list stays quick as the library grows."""
     where, args = [_visible(settings), _status_clause(status)], []
     if field:
         where.append("field=?")
         args.append(field)
-    rows = db.all(f"SELECT * FROM papers WHERE {' AND '.join(where)} ORDER BY published_at DESC, id DESC", tuple(args))
+    cond = " AND ".join(where)
     terms = [t for t in re.sub(r"[^a-z0-9]+", " ", q.lower()).split() if len(t) > 1]
-    if terms:
-        scored = []
-        for r in rows:
-            title, body = r["title"].lower(), " ".join([r["abstract"], " ".join(r["keywords"] or []), r["field"] or "", r["subfield"] or ""]).lower()
-            score = sum(3 * title.count(t) + body.count(t) for t in terms)
-            if all(t in title or t in body for t in terms):
-                score += 5
-            if score > 0:
-                scored.append((score, r))
-        scored.sort(key=lambda x: (-x[0], x[1]["id"]))
-        rows = [r for _, r in scored]
-    return rows[offset:offset + limit], len(rows)
+    if not terms:
+        total = db.one(f"SELECT COUNT(*) AS n FROM papers WHERE {cond}", tuple(args))["n"]
+        rows = db.all(f"SELECT * FROM papers WHERE {cond} ORDER BY published_at DESC, id DESC LIMIT ? OFFSET ?",
+                      (*args, max(0, min(limit, 2 ** 62)), max(0, min(offset, 2 ** 62))))
+        return rows, total
+    scored = []
+    for r in db.all(f"SELECT id, title, abstract, keywords, field, subfield FROM papers WHERE {cond}", tuple(args)):
+        title, body = r["title"].lower(), " ".join([r["abstract"], " ".join(r["keywords"] or []), r["field"] or "", r["subfield"] or ""]).lower()
+        score = sum(3 * title.count(t) + body.count(t) for t in terms)
+        if all(t in title or t in body for t in terms):
+            score += 5
+        if score > 0:
+            scored.append((score, r["id"]))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    ids = [i for _, i in scored[offset:offset + limit]]
+    full = {r["id"]: r for r in db.all(f"SELECT * FROM papers WHERE id IN ({','.join('?' * len(ids))})", tuple(ids))} if ids else {}
+    return [full[i] for i in ids if i in full], len(scored)
 
 
 def get_paper(db: DB, settings, pid: str) -> dict | None:
@@ -527,7 +538,7 @@ def llms_full(db: DB, settings, base: str) -> str:
 
 def sitemap(db: DB, settings, base: str) -> str:
     rows, _ = list_papers(db, settings, limit=5000)
-    urls = [(f"{base}/", None), (f"{base}/library", None)]
+    urls = [(f"{base}/", None), (f"{base}/how", None), (f"{base}/library", None)]
     from . import ontology                  # here, not at the top: ontology imports this module
     urls += [(f"{base}/fields", None)] + [(f"{base}/fields/{nid}", None) for nid in ontology.page_ids()]
     urls += [(f"{base}/papers/{p['id']}", p["updated_at"]) for p in rows]

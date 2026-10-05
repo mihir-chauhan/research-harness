@@ -164,7 +164,7 @@ html.side-closed .has-side .col { margin-left: 0; }
 .send:hover { background: var(--red-dark); }
 .send:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .send[disabled] { opacity: 0.35; cursor: default; }
-input[type=text], input[type=search], input[type=password], textarea.plain { font: 400 1rem/1.4 var(--sans); padding: 0.62rem 0.8rem; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); color: var(--ink); width: 100%; }
+input[type=text], input[type=search], input[type=password], input[type=email], textarea.plain { font: 400 1rem/1.4 var(--sans); padding: 0.62rem 0.8rem; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); color: var(--ink); width: 100%; }
 input:focus-visible, textarea.plain:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 ::placeholder { color: var(--graphite); opacity: 1; }
 label { font-weight: 700; display: block; margin-bottom: 0.3rem; }
@@ -535,3 +535,36 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
 .rv-count { font-size: 0.8rem; color: var(--graphite); }
 .tabs [role="tab"][data-attention]::after { content: ""; display: inline-block; width: 0.42rem; height: 0.42rem; margin-left: 0.35rem; border-radius: 50%; background: var(--red); vertical-align: 0.12em; }
 /* ------------------------------------------------------------ rv: end */
+
+/* ------------------------------------------------------------ how it works, asking for an invitation */
+.page.how { padding-bottom: 2rem; }
+.page.how h2 { font-family: var(--serif); font-weight: 400; font-size: 1.7rem; margin: 2.6rem 0 0.7rem; scroll-margin-top: 1rem; }
+.page.how h3 { font-size: 1rem; margin: 1.6rem 0 0.5rem; }
+.how-lede { font-size: 1.08rem; text-align: center; text-wrap: balance; }
+.how-stats { text-align: center; color: var(--graphite); font-size: 0.92rem; }
+.how-stats strong { color: var(--ink); font-family: var(--mono); }
+.how-toc { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; margin: 1.4rem 0 0; font-size: 0.86rem; }
+.how-toc a { text-decoration: none; padding: 0.3rem 0.75rem; border: 1px solid var(--rule); border-radius: 999px; color: var(--graphite); }
+.how-toc a:hover { color: var(--ink); border-color: var(--edge); }
+.page ol.how-steps { list-style: none; counter-reset: step; padding-left: 0; margin: 0; }
+.how-steps li { counter-increment: step; position: relative; padding: 0.2rem 0 0.9rem 2.6rem; }
+.how-steps li::before { content: counter(step); position: absolute; left: 0; top: 0.15rem; width: 1.7rem; height: 1.7rem; display: grid; place-items: center; border: 1px solid var(--edge); border-radius: 50%; font: 700 0.8rem/1 var(--mono); }
+.how-labels { display: grid; grid-template-columns: minmax(9rem, auto) 1fr; gap: 0.35rem 1.2rem; margin: 0; }
+.how-labels dt { font-weight: 700; }
+.how-labels dd { margin: 0; color: var(--graphite); }
+.stack label { margin-top: 0.9rem; }
+.stack label:first-child { margin-top: 0; }
+.stack label .note { font-weight: 400; }
+.stack .actions { margin-top: 1rem; }
+.stack > .note { margin: 0.8rem 0 0; }
+.hp { position: absolute; left: -200vw; width: 1px; height: 1px; overflow: hidden; }
+.hint a, .latest a, .lede a { color: inherit; }
+.empty .btn { margin: 0.4rem 0; }
+@media (max-width: 860px) {
+  .how-labels { grid-template-columns: 1fr; gap: 0.1rem; }
+  .how-labels dt { margin-top: 0.6rem; }
+  .top nav { gap: 0.9rem; font-size: 0.84rem; white-space: nowrap; }
+}
+
+.scroll-x:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.page.auth > .card + .note { margin-top: 1rem; }
