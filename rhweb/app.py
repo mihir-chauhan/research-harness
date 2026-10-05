@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -21,7 +21,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, github, library, venue
+from . import billing, campus, github, library, venue
 from . import ontology
 from .agent.backends import make_backend
 from .config import Settings, load_settings
@@ -71,6 +71,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
 
     app = FastAPI(title=f"{s.brand} API", version="0.2.0", docs_url="/api/docs", redoc_url=None, lifespan=lifespan,
+                  dependencies=[Depends(campus.track_src)],
                   description="Public, read-only API of the research library, plus the knowledge registry.")
     app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
                        https_only=s.cookie_secure, max_age=60 * 60 * 24 * 30)
@@ -155,16 +156,21 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         else:
             db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created) VALUES (?,?,?,?,?,?)",
                    (login, name, avatar, auth, enc, now()))
+        new = u is None
         u = db.one("SELECT * FROM users WHERE login=?", (login,))
         ledger.grant_signup(u["id"], s.signup_credits)
+        u["new"] = new
         return u
 
     def finish_login(request: Request, user: dict) -> str:
         request.session["uid"] = user["id"]
         request.session["auth"] = user["auth"]
         user = {**user, "session_auth": user["auth"]}
+        if user.get("new"):
+            campus.record_conversion(request, db, "signup")
         seed = (pending_seeds.pop(request.session.pop("pending_seed", None) or "", None) or (None,))[0]
         if seed and can_run(user):
+            campus.record_conversion(request, db, "study")
             return f"/p/{runner.create_project(user, seed)}"
         return request.session.pop("next", None) or "/"
 
@@ -180,6 +186,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             request.session["next"] = request.url.path
             return RedirectResponse("/login", status_code=303)
         return page(request, "error.html", status=exc.status_code, code=exc.status_code, message=exc.detail)
+
+    app.include_router(campus.build_router(s, db, json_body, base_url))     # QR scans, placements and their analytics
 
     # ------------------------------------------------------------------ pages
     @app.get("/", response_class=HTMLResponse)
@@ -221,7 +229,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/logout")
     def logout(request: Request):
+        keep = {k: request.session[k] for k in campus.SESSION_KEYS if k in request.session}
         request.session.clear()
+        request.session.update(keep)           # still the same browser to the scan counter (rhweb/campus.py)
         return RedirectResponse("/", status_code=303)
 
     @app.get("/auth/github")
@@ -323,6 +333,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return RedirectResponse("/login", status_code=303)
         if not can_run(u):
             return RedirectResponse("/?error=access", status_code=303)
+        campus.record_conversion(request, db, "study")
         return RedirectResponse(f"/p/{runner.create_project(u, seed)}", status_code=303)
 
     @app.post("/api/projects")
@@ -334,6 +345,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         seed = str(body.get("seed", "")).strip()
         if len(seed) < 12:
             raise HTTPException(400, "Describe the research idea in a sentence or two.")
+        campus.record_conversion(request, db, "study")
         return {"id": runner.create_project(u, seed[:MAX_SEED])}
 
     @app.get("/projects", response_class=HTMLResponse)
@@ -805,7 +817,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/robots.txt", include_in_schema=False)
     def robots(request: Request):
         b = base_url(request)
-        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\n\n"
+        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /campus\nDisallow: /q/\n\n"
                                  f"# AI crawlers and agents are welcome. Start at {b}/llms.txt\nSitemap: {b}/sitemap.xml\n")
 
     @app.get("/feed.json", include_in_schema=False)
