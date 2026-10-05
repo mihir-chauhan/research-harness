@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>QR placements · {{ brand }}</title>
+{% include "_campus_head.html" %}
+</head>
+<body>
+<main>
+<header class="bar"><h1>{{ brand }}<i>.</i> placements</h1><nav><a href="/campus" aria-current="page">Mark</a><a href="/campus/stats">Stats</a></nav></header>
+
+<form class="card" id="f" autocomplete="off">
+  <label for="n">QR number (the one printed on the sticker)</label>
+  <div class="num"><button type="button" id="dec" aria-label="One lower">−</button><input id="n" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="{{ '%03d' % next_n }}"><button type="button" id="inc" aria-label="One higher">+</button></div>
+  <label for="label">Label (optional)</label>
+  <input id="label" maxlength="120" placeholder="e.g. 2nd floor board by the elevators">
+  <label for="notes">Notes (optional)</label>
+  <textarea id="notes" maxlength="1000" placeholder="Anything worth remembering about this spot"></textarea>
+  <label for="building">Building</label>
+  <select id="building"><option value="">Use my location (nearest building)</option>{% for b in buildings %}<option>{{ b }}</option>{% endfor %}</select>
+  <button class="go" id="go" type="submit">Mark placement</button>
+  <div class="msg" id="msg" role="status" aria-live="polite"></div>
+  <div class="chips" id="alts"></div>
+</form>
+
+<h2>Placed ({{ placed | length }})</h2>
+<div class="card">
+{% if placed %}
+<ul class="plain" id="list">
+{% for p in placed %}
+  <li data-n="{{ p.n }}"><span><b>#{{ '%03d' % p.n }}</b>{{ p.building }}{% if p.label %}<span class="muted"> · {{ p.label }}</span>{% endif %}{% if p.notes %}<br><span class="muted">{{ p.notes }}</span>{% endif %}</span>
+  <button type="button" class="rm" data-n="{{ p.n }}" aria-label="Remove placement {{ p.n }}">Remove</button></li>
+{% endfor %}
+</ul>
+{% else %}<p class="muted" style="margin:0">Nothing marked yet. Stick a code up, type its number, press the button.</p>{% endif %}
+</div>
+<p class="muted">Each code opens <code>{{ scan_base }}/q/?c=NNN</code>. Moving a sticker to a new spot? Use a fresh number, so the old spot keeps its scans. Your own scans from this browser are not counted.</p>
+</main>
+<script nonce="{{ request.state.nonce }}">
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var n = $('n'), msg = $('msg'), alts = $('alts'), go = $('go');
+  function pad(v) { v = Math.min(999, Math.max(1, parseInt(v, 10) || 1)); return ('00' + v).slice(-3); }
+  $('dec').onclick = function () { n.value = pad((parseInt(n.value, 10) || 1) - 1); };
+  $('inc').onclick = function () { n.value = pad((parseInt(n.value, 10) || 0) + 1); };
+  n.onblur = function () { n.value = pad(n.value); };
+  function say(text, cls) { msg.textContent = text; msg.className = 'msg ' + (cls || ''); }
+  function post(path, body) {
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('Error ' + r.status)); return j; }); });
+  }
+  function save(fix, building) {
+    var body = { n: n.value, label: $('label').value, notes: $('notes').value, building: building || '' };
+    if (fix) { body.lat = fix.latitude; body.lon = fix.longitude; body.accuracy = fix.accuracy; }
+    return post('/campus/api/place', body).then(function (j) {
+      var p = j.placement;
+      say('Saved #' + pad(p.n) + ' at ' + p.building + (fix ? ' (' + Math.round(p.distance_m) + ' m away, GPS ±' + Math.round(fix.accuracy) + ' m)' : '') + '.', 'ok');
+      alts.textContent = '';
+      (j.nearest || []).filter(function (b) { return b.name !== p.building; }).forEach(function (b) {
+        var c = document.createElement('button'); c.type = 'button'; c.textContent = 'Actually: ' + b.name + ' (' + b.distance_m + ' m)';
+        c.onclick = function () { save(fix, b.name); }; alts.appendChild(c);
+      });
+      var done = document.createElement('button'); done.type = 'button'; done.textContent = 'Next code →';
+      done.onclick = function () { location.reload(); }; alts.appendChild(done);
+    });
+  }
+  $('f').onsubmit = function (e) {
+    e.preventDefault(); go.disabled = true; alts.textContent = '';
+    var picked = $('building').value;
+    var finish = function () { go.disabled = false; };
+    var fail = function (err) { say(err.message, 'bad'); finish(); };
+    if (picked) { say('Saving…'); save(null, picked).then(finish, fail); return; }
+    if (!navigator.geolocation) { say('This browser has no location. Pick the building from the list.', 'bad'); finish(); return; }
+    say('Getting your location…');
+    navigator.geolocation.getCurrentPosition(function (pos) { save(pos.coords, '').then(finish, fail); },
+      function (err) { say((err.code === 1 ? 'Location is blocked for this page. Allow it in the browser settings' : 'Could not get a location fix') + ', or pick the building from the list.', 'bad'); finish(); },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('.rm'), function (b) {
+    b.onclick = function () {
+      if (!confirm('Remove placement #' + pad(b.dataset.n) + '? Its scans stay in the log.')) return;
+      post('/campus/api/remove', { n: b.dataset.n }).then(function () { location.reload(); }, function (err) { say(err.message, 'bad'); });
+    };
+  });
+})();
+</script>
+</body>
+</html>

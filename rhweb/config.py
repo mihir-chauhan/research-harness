@@ -55,6 +55,8 @@ class Settings:
     session_secret: str = ""
     token_key: str = ""
     dev_code: str = ""
+    campus_key: str = ""                   # opens /campus (QR placements and their analytics); rhweb/campus.py
+    campus_base: str = ""                  # the address printed in the QR codes; empty = this site's own address
 
     @property
     def db_path(self) -> Path:
@@ -104,6 +106,9 @@ def _load_secrets(data_dir: Path) -> dict:
         alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
         cur["dev_code"] = "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(3))
         changed = True
+    if not cur.get("campus_key"):
+        cur["campus_key"] = secrets.token_urlsafe(18)
+        changed = True
     if changed:
         p.write_text(json.dumps(cur, indent=2) + "\n")
         os.chmod(p, 0o600)
@@ -150,6 +155,8 @@ def load_settings(env: dict | None = None) -> Settings:
         session_secret=e.get("RH_SESSION_SECRET") or sec["session_secret"],
         token_key=sec["token_key"],
         dev_code=e.get("RH_DEV_CODE") or sec["dev_code"],
+        campus_key=e.get("RH_CAMPUS_KEY") or sec["campus_key"],
+        campus_base=(e.get("RH_CAMPUS_BASE") or "").rstrip("/"),
     )
     for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)
