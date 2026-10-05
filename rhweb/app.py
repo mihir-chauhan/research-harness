@@ -170,8 +170,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             campus.record_conversion(request, db, "signup")
         seed = (pending_seeds.pop(request.session.pop("pending_seed", None) or "", None) or (None,))[0]
         if seed and can_run(user):
+            pid = runner.create_project(user, seed)
             campus.record_conversion(request, db, "study")
-            return f"/p/{runner.create_project(user, seed)}"
+            return f"/p/{pid}"
         return request.session.pop("next", None) or "/"
 
     def client_ip(request: Request) -> str:
@@ -333,8 +334,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return RedirectResponse("/login", status_code=303)
         if not can_run(u):
             return RedirectResponse("/?error=access", status_code=303)
+        pid = runner.create_project(u, seed)
         campus.record_conversion(request, db, "study")
-        return RedirectResponse(f"/p/{runner.create_project(u, seed)}", status_code=303)
+        return RedirectResponse(f"/p/{pid}", status_code=303)
 
     @app.post("/api/projects")
     async def api_create_project(request: Request):
@@ -345,8 +347,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         seed = str(body.get("seed", "")).strip()
         if len(seed) < 12:
             raise HTTPException(400, "Describe the research idea in a sentence or two.")
+        pid = runner.create_project(u, seed[:MAX_SEED])
         campus.record_conversion(request, db, "study")
-        return {"id": runner.create_project(u, seed[:MAX_SEED])}
+        return {"id": pid}
 
     @app.get("/projects", response_class=HTMLResponse)
     def projects_page(request: Request):

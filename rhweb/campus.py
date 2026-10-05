@@ -7,11 +7,13 @@ a new study in a session that came in through a code is logged as a conversion f
 (secrets.json, `campus_key`); without it they answer 404. docs/CAMPUS.md has the how-to."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import math
 import re
 import secrets
+import sqlite3
 import time
 from pathlib import Path
 
@@ -24,6 +26,8 @@ from .db import DB, now
 HERE = Path(__file__).resolve().parent
 MAX_N = 999
 SCAN_WINDOW_S = 30 * 60            # the same browser scanning the same code again within this counts once
+MAX_SCANS_PER_HOUR = 3000          # past this nothing more is logged for the hour: a flood cannot fill the shared database
+MAX_DAYS = 3650
 SRC = re.compile(r"q0*(\d{1,3})")
 # link previews and crawlers fetch the address without anyone standing at the poster (checked, never stored)
 BOT = re.compile(r"bot|crawl|spider|preview|facebookexternalhit|slack|whatsapp|telegram|discord|curl|wget|python|httpx|"
@@ -61,6 +65,15 @@ def code_label(n: int) -> str:
 
 
 # ---------------------------------------------------------------------- tracking
+def _ago(seconds: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+
+
+def key_mark(key: str) -> str:
+    """What an unlocked session carries: tied to the key, so changing the key locks every browser out."""
+    return hashlib.sha256(("campus:" + key).encode()).hexdigest()[:24]
+
+
 def record_scan(request: Request, db: DB, n: int) -> bool:
     """Log a scan of code n for this browser session. False when it was not counted (a crawler, the
     owner's own campus session, or a repeat within the window)."""
@@ -72,11 +85,14 @@ def record_scan(request: Request, db: DB, n: int) -> bool:
     if not visitor:
         visitor = request.session["cv"] = secrets.token_urlsafe(9)
     request.session["src"] = n                 # last code scanned gets the credit for what this session does next
-    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - SCAN_WINDOW_S))
-    if db.one("SELECT id FROM campus_events WHERE n=? AND kind='scan' AND visitor=? AND ts>=?", (n, visitor, since)):
+    since = _ago(SCAN_WINDOW_S)
+    if db.one("SELECT COUNT(*) AS c FROM campus_events WHERE kind='scan' AND ts>=?", (_ago(3600),))["c"] >= MAX_SCANS_PER_HOUR:
         return False
-    db.run("INSERT INTO campus_events(ts, n, kind, visitor) VALUES (?,?,?,?)", (now(), n, "scan", visitor))
-    return True
+    with db.conn() as c:                       # one statement: two requests at once from one browser count once
+        cur = c.execute("INSERT INTO campus_events(ts, n, kind, visitor) SELECT ?,?,'scan',? WHERE NOT EXISTS "
+                        "(SELECT 1 FROM campus_events WHERE n=? AND kind='scan' AND visitor=? AND ts>=?)",
+                        (now(), n, visitor, n, visitor, since))
+        return cur.rowcount == 1
 
 
 def record_conversion(request: Request, db: DB, kind: str) -> None:
@@ -84,8 +100,11 @@ def record_conversion(request: Request, db: DB, kind: str) -> None:
     n, visitor = request.session.get("src"), request.session.get("cv")
     if kind not in ("signup", "study") or not isinstance(n, int) or not visitor:
         return
-    if not db.one("SELECT id FROM campus_events WHERE n=? AND kind=? AND visitor=?", (n, kind, visitor)):
-        db.run("INSERT INTO campus_events(ts, n, kind, visitor) VALUES (?,?,?,?)", (now(), n, kind, visitor))
+    try:
+        if not db.one("SELECT id FROM campus_events WHERE n=? AND kind=? AND visitor=?", (n, kind, visitor)):
+            db.run("INSERT INTO campus_events(ts, n, kind, visitor) VALUES (?,?,?,?)", (now(), n, kind, visitor))
+    except sqlite3.Error:                      # counting never gets in the way of signing in or starting a study
+        pass
 
 
 def track_src(request: Request) -> None:
@@ -94,15 +113,19 @@ def track_src(request: Request) -> None:
     if src and request.method == "GET" and not request.url.path.startswith(("/campus", "/q/", "/api/", "/static/")):
         m = SRC.fullmatch(src.strip().lower())
         if m and 1 <= int(m.group(1)) <= MAX_N:
-            record_scan(request, request.app.state.db, int(m.group(1)))
+            try:
+                record_scan(request, request.app.state.db, int(m.group(1)))
+            except sqlite3.Error:              # the page still opens when the counter cannot write
+                pass
 
 
 # ---------------------------------------------------------------------- numbers
 def stats(db: DB, days: int = 0) -> dict:
     """Per code and per building: scans, unique visitors, signups, studies, conversion rate; best first."""
     where, args = "", ()
+    days = max(0, min(int(days), MAX_DAYS))
     if days > 0:
-        where, args = " WHERE ts>=?", (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400)),)
+        where, args = " WHERE ts>=?", (_ago(days * 86400),)
     events = db.all(f"SELECT n, kind, visitor, ts FROM campus_events{where}", args)
     placed = {p["n"]: p for p in db.all("SELECT * FROM campus_placements")}
 
@@ -124,7 +147,7 @@ def stats(db: DB, days: int = 0) -> dict:
     def close(r: dict) -> dict:
         v, sg = len(r["_v"]), len(r["_s"])
         out = {k: x for k, x in r.items() if not k.startswith("_")}
-        out.update(visitors=v, signups=sg, studies=len(r["_p"]), conversion=round(sg / v, 4) if v else 0.0)
+        out.update(visitors=v, signups=sg, studies=len(r["_p"]), conversion=round(min(1.0, sg / v), 4) if v else 0.0)
         return out
 
     def rank(rows: list[dict]) -> list[dict]:
@@ -179,13 +202,17 @@ def build_router(s, db: DB, json_body, base_url) -> APIRouter:
         return s.campus_base or base_url(request)
 
     def guard(request: Request) -> None:
-        if not s.campus_key or not request.session.get("campus"):
+        mark = request.session.get("campus")
+        if not s.campus_key or not isinstance(mark, str) or not hmac.compare_digest(mark, key_mark(s.campus_key)):
             raise HTTPException(404, "Not found.")
 
     def scanned(request: Request, code: str | None) -> RedirectResponse:
         n = parse_code(code)
         if n:
-            record_scan(request, db, n)
+            try:
+                record_scan(request, db, n)
+            except sqlite3.Error:
+                pass
         return RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
 
     @r.get("/q/{code}")
@@ -200,8 +227,9 @@ def build_router(s, db: DB, json_body, base_url) -> APIRouter:
     @r.get("/campus", response_class=HTMLResponse)
     def campus_page(request: Request, key: str = ""):
         if key:
-            if s.campus_key and hmac.compare_digest(key.encode(), s.campus_key.encode()):
-                request.session["campus"] = True
+            if not s.campus_key or not hmac.compare_digest(key.encode(), s.campus_key.encode()):
+                raise HTTPException(404, "Not found.")
+            request.session["campus"] = key_mark(s.campus_key)
             return RedirectResponse("/campus", status_code=303)      # the key does not stay in the address bar
         guard(request)
         placed = db.all("SELECT * FROM campus_placements ORDER BY n")
@@ -213,14 +241,14 @@ def build_router(s, db: DB, json_body, base_url) -> APIRouter:
     @r.get("/campus/stats", response_class=HTMLResponse)
     def campus_stats(request: Request, days: int = 0):
         guard(request)
-        st = stats(db, max(0, days))
+        st = stats(db, days)
         return tpl.TemplateResponse(request, "campus_stats.html", {"brand": s.brand, "st": st, "map": map_points(st["placements"])},
                                     headers={"Cache-Control": "no-store"})
 
     @r.get("/campus/data.json")
     def campus_data(request: Request, days: int = 0):
         guard(request)
-        return JSONResponse({"placements": db.all("SELECT * FROM campus_placements ORDER BY n"), "stats": stats(db, max(0, days))},
+        return JSONResponse({"placements": db.all("SELECT * FROM campus_placements ORDER BY n"), "stats": stats(db, days)},
                             headers={"Cache-Control": "no-store"})
 
     @r.post("/campus/api/place")
@@ -231,7 +259,10 @@ def build_router(s, db: DB, json_body, base_url) -> APIRouter:
         if not n:
             raise HTTPException(400, f"Give a code number from 1 to {MAX_N}.")
         lat, lon, acc = b.get("lat"), b.get("lon"), b.get("accuracy")
-        has_fix = isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and -90 <= lat <= 90 and -180 <= lon <= 180
+        def number(x) -> bool:
+            return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+        has_fix = number(lat) and number(lon) and -90 <= lat <= 90 and -180 <= lon <= 180
         near = nearest(lat, lon) if has_fix else []
         building = str(b.get("building") or "").strip()
         if building and building not in _BY_NAME:
@@ -247,7 +278,7 @@ def build_router(s, db: DB, json_body, base_url) -> APIRouter:
                "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(n) DO UPDATE SET lat=excluded.lat, lon=excluded.lon, "
                "accuracy_m=excluded.accuracy_m, building=excluded.building, distance_m=excluded.distance_m, label=excluded.label, "
                "notes=excluded.notes, updated=excluded.updated",
-               (n, lat, lon, float(acc) if isinstance(acc, (int, float)) else None, chosen, dist,
+               (n, lat, lon, float(acc) if number(acc) and 0 <= acc < 1e6 else None, chosen, dist,
                 str(b.get("label") or "").strip()[:120], str(b.get("notes") or "").strip()[:1000], t, t))
         return {"placement": db.one("SELECT * FROM campus_placements WHERE n=?", (n,)), "nearest": near,
                 "url": f"{scan_base(request)}/q/?c={code_label(n)}"}

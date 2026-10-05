@@ -25,7 +25,11 @@ Two tables in `platform.db`:
 - `campus_events`: timestamp, code number, kind (`scan`, `signup`, `study`), and a random id that lives
   in the visitor's session cookie. No IP address, no user agent, no account id.
 
-Rules: the same browser scanning the same code again within 30 minutes counts once; link previews
+The database is the only place this feature writes. The web server's own access log
+(`<data dir>/run/server.log`) lists every request with the client address as before, scans included,
+and the one request that carries the campus key; it stays on this machine.
+
+Rules: at most 3,000 scans are logged per hour in total (a flood cannot fill the database); the same browser scanning the same code again within 30 minutes counts once; link previews
 and crawlers are skipped; a browser that has opened `/campus` (you) is never counted. A new account,
 or a study started, in a session that arrived through a code is credited to the last code scanned,
 once per browser and code.

@@ -101,7 +101,7 @@ def test_campus_pages_need_the_key(site):
     for path in ("/campus", "/campus/stats", "/campus/data.json"):
         assert c.get(path).status_code == 404
     assert c.post("/campus/api/place", json={"n": 1, "building": "Lawson Hall (LWSN)"}).status_code == 404
-    assert c.get("/campus?key=wrong").status_code == 303 and c.get("/campus").status_code == 404
+    assert c.get("/campus?key=wrong").status_code == 404 and c.get("/campus").status_code == 404
     o = owner(browser)
     page = o.get("/campus")
     assert page.status_code == 200 and "Mark placement" in page.text and "https://example.org/stemma/q/?c=NNN" in page.text
@@ -123,8 +123,13 @@ def test_mark_rank_and_remove(site):
     # no location at all: by hand
     assert o.post("/campus/api/place", json={"n": 2, "building": "Lawson Hall (LWSN)"}).json()["placement"]["distance_m"] == 0
     assert o.post("/campus/api/place", json={"n": 3, "lat": WALC[0], "lon": WALC[1]}).status_code == 200
-    for bad in ({"n": 4}, {"n": 0, "building": "Lawson Hall (LWSN)"}, {"n": 4, "building": "Nowhere Hall"}, {"n": 4, "lat": "x", "lon": 1}):
+    for bad in ({"n": 4}, {"n": 0, "building": "Lawson Hall (LWSN)"}, {"n": 4, "building": "Nowhere Hall"}, {"n": 4, "lat": "x", "lon": 1},
+                {"n": 4, "lat": True, "lon": True}):
         assert o.post("/campus/api/place", json=bad).status_code == 400
+    r = o.post("/campus/api/place", content='{"n": 4, "lat": 40.4274, "lon": -86.9132, "accuracy": 1e999}', headers={"Content-Type": "application/json"})
+    assert r.status_code == 200 and r.json()["placement"]["accuracy_m"] is None       # a nonsense accuracy is dropped, not stored
+    assert o.post("/campus/api/remove", json={"n": 4}).status_code == 200
+    assert o.get("/campus/stats?days=99999999999").status_code == 200
     assert o.post("/campus/api/place", json={"n": 5, "building": "Lawson Hall (LWSN)"}, headers={"Origin": "https://evil.example"}).status_code == 403
 
     o.get("/q/1")                                                 # the owner's own test scan is not a visit
@@ -144,3 +149,26 @@ def test_mark_rank_and_remove(site):
     assert o.post("/campus/api/remove", json={"n": 3}).json() == {"removed": 3}
     st = campus.stats(app.state.db)
     assert st["totals"]["placed"] == 2 and st["totals"]["scans"] == 8        # the scans of a removed placement stay
+
+
+def test_changing_the_key_locks_browsers_out_and_a_flood_is_capped(site, monkeypatch):
+    app, browser = site
+    o = owner(browser)
+    assert o.get("/campus").status_code == 200
+    monkeypatch.setattr(app.state.settings, "campus_key", "another-key")
+    assert o.get("/campus").status_code == 404
+    monkeypatch.setattr(campus, "MAX_SCANS_PER_HOUR", 3)
+    for _ in range(6):
+        browser().get("/q/1")
+    assert len(events(app)) == 3
+
+
+def test_a_page_opens_even_when_the_counter_cannot_write(site, monkeypatch):
+    import sqlite3
+    _app, browser = site
+
+    def broken(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(campus, "record_scan", broken)
+    assert browser().get("/?src=q004").status_code == 200
+    assert browser().get("/q/4").status_code == 303
