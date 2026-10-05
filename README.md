@@ -43,6 +43,7 @@ and a final round decides.
 | Field graph | `rhweb/ontology.py`, `/fields`, `/api/v1/ontology` | domains, fields, subfields and topics with their papers |
 | Citation gate | `rh/citations.py`, `rh lit verify` | every cited reference must resolve on arXiv, Crossref, DataCite or OpenAlex with a matching title |
 | Venue templates | `rh/venues.py`, `templates/paper/` | `ieee-icra` (default), `preprint`; ICLR / ICML / NeurIPS / CoRL are slots |
+| GitHub and git as a mirror | [docs/GITHUB.md](docs/GITHUB.md), `rhweb/mirror.py` | the platform's copy is the source; an outside change to a repository is rejected and overwritten |
 | Deployment and GitHub OAuth setup | [docs/DEPLOY.md](docs/DEPLOY.md), `scripts/serve.sh` | settings, tunnel, who may start compute |
 
 Honesty rules the platform enforces rather than trusts: a study only reaches "done" when the PDF

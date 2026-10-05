@@ -44,7 +44,9 @@
    a key or a CLI login is configured (paid APIs need the owner's approval).
 4. **Citing library papers** from new papers (resolve `lib-...` ids against the platform).
 5. **Stronger guarantees**: a container per study so run records cannot be forged consistently (issue #2); re-run
-   every result run, not a sample; reviewers re-running experiments in their own sandbox.
+   every result run, not a sample. (Reviewers run the experiments again in their own copy since 2026-10-06:
+   docs/REVIEW.md, "The reproduction check". The study repository is a mirror that cannot change a study:
+   docs/GITHUB.md.)
 6. **Chat that can act**: today the assistant only reads; changes go through "Change the setup" before approval and
    through the revision direction after reviews.
 7. Open items from earlier reviews: issue #12.

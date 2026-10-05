@@ -8,12 +8,17 @@ from conftest import sign_in
 SEED = "Does heavy-ball momentum help on badly conditioned least squares problems?"
 
 
-def test_how_page_explains_the_site_with_the_configured_rule(make_client):
+def test_how_page_explains_the_site_and_the_review_in_the_owners_words(make_client):
     c = make_client(accept_threshold=7.5, soundness_floor=6.5)
     html = c.get("/how").text
-    for part in ('id="made"', 'id="review"', 'id="read"', 'id="start"', 'id="trust"', "7.5 or higher", "soundness not below 6.5",
-                 "No human expert has checked them", "Anthropic and OpenAI", 'href="/library'):
+    for part in ('id="made"', 'id="review"', 'id="read"', 'id="start"', 'id="trust"', "No human expert has checked them", 'href="/library',
+                 "Stemma is a panel of rigorous reviewers that score your paper from 1 to 10 for 6 things: novelty, contribution, "
+                 "soundness, significance, baselines, clarity.",
+                 "runs the experiments again by hand", "within the reported error", "What the labels mean"):
         assert part in html, part
+    review = html[html.index('id="review"'):html.index("What the labels mean")]
+    for gone in ("Every paper is read by", "fixed rule", "or higher", "area chair", "The bar is high on purpose"):
+        assert gone not in review, gone
     assert "<strong>0</strong> papers submitted" in html
     assert "/how</loc>" in c.get("/sitemap.xml").text
     assert c.get("/about").status_code == 404                              # still gone: /how is the one explanation
@@ -88,7 +93,7 @@ def test_oversized_bodies_are_refused(client):
 def test_a_visitor_who_cannot_sign_in_is_offered_an_invitation(make_client):
     c = make_client(login="stranger", allowed_users={"mihir-chauhan"})     # invite-only, and no public sign-in configured
     home = c.get("/").text
-    assert "Running a study is by invitation" in home and "You will log in next" not in home
+    assert "by invitation" not in home and "Reading is open to everyone" not in home and "You will log in next" not in home
     r = c.post("/start", data={"seed": SEED}, follow_redirects=False)
     assert r.headers["location"] == "/access"
     page = c.get("/access").text
@@ -105,7 +110,10 @@ def test_a_visitor_who_cannot_sign_in_is_offered_an_invitation(make_client):
     assert db.one("SELECT COUNT(*) AS n FROM access_requests")["n"] == 1
     assert c.post("/access", data={"email": "a@b.co"}, headers={"origin": "https://evil.example"}).status_code == 403
     login = c.get("/login").text
-    assert "README" not in login and "OAuth" not in login and 'href="/access"' in login
+    assert "README" not in login and "OAuth" not in login
+    assert 'Don\'t have an access code? <a href="/access">Ask for an invitation</a>' in login
+    for gone in ("For the person who runs this site", "You do not need an account", "invite-only for now"):
+        assert gone not in login, gone
 
 
 def test_access_requests_are_limited_per_address_and_listed_by_the_cli(make_client, settings, monkeypatch, capsys):

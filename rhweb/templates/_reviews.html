@@ -74,6 +74,18 @@
         <tbody>{% for m in rev.number_check.mismatches %}<tr><td>{{ m.claim }}</td><td class="mono">{{ m.paper_value }}</td><td class="mono">{{ m.log_value }}</td><td>{{ m.where }}</td></tr>{% endfor %}</tbody>
       </table></div>
       {% endif %}
+      {% set rp = rev.reproduction %}
+      {% if rp %}
+      <h5>Reproduction check</h5>
+      <p>{% if rp.status == 'not_run' %}Not run{% if not rp.required %}: this reviewer cannot run code{% endif %}.{% else %}{{ 'Passed' if rp.status == 'pass' else 'Failed' }}: {{ rp.runs_rerun }} run{{ '' if rp.runs_rerun == 1 else 's' }} executed again, {{ rp.compared }} value{{ '' if rp.compared == 1 else 's' }} compared with the paper, {{ rp.mismatches | length }} outside the reported error.{% endif %}</p>
+      {% if rp.notes %}<p class="rv-text">{{ rp.notes }}</p>{% endif %}
+      {% if rp.mismatches %}
+      <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table class="rv-mismatches">
+        <thead><tr><th>Result</th><th>In the paper</th><th>When run again</th><th>Where</th></tr></thead>
+        <tbody>{% for m in rp.mismatches %}<tr><td>{{ m.claim }}</td><td class="mono">{{ m.paper_value }}</td><td class="mono">{{ m.rerun_value }}</td><td>{{ m.where }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% endif %}
+      {% endif %}
     </details>
     {% endfor %}
 

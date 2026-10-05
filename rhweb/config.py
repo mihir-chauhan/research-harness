@@ -46,7 +46,7 @@ class Settings:
     review_chair: str = "anthropic:opus"   # the area chair, its own session
     max_reviews: int = 2                   # review rounds running at once (model calls; separate from study slots)
     max_rounds: int = 2                    # rounds a paper gets: the last one is final (accept or reject)
-    review_timeout_s: int = 1800           # per reviewer and per meta-review
+    review_timeout_s: int = 3600           # per reviewer (reading, and running the code again) and per meta-review
     mock_review: str = "accept"            # flow of the demo backend's mock panel: accept | revise | reject | revise-reject | reject-accept
     rate_read: int = 300                   # page and API reads per minute from one address (0: no limit)
     rate_write: int = 40                   # form posts and other state changes per minute from one address (0: no limit)
@@ -64,6 +64,8 @@ class Settings:
     quota_exempt: set[str] = field(default_factory=set)    # logins the daily limits do not apply to (the owner)
     test_checkout: bool = False            # the no-card top-up button; off with a model backend unless switched on
     github_scopes: str = "repo read:user"  # what the GitHub sign-in asks for
+    git_mirror: str = ""                   # a plain git remote per study, mirrored like the GitHub repository: a path or URL
+                                           # template with {login}, {slug}, {id} (docs/GITHUB.md)
 
     @property
     def db_path(self) -> Path:
@@ -153,7 +155,7 @@ def load_settings(env: dict | None = None) -> Settings:
         review_chair=e.get("RH_REVIEW_CHAIR") or "anthropic:opus",
         max_reviews=max(1, int(e.get("RH_MAX_REVIEWS", "2"))),
         max_rounds=max(1, int(e.get("RH_MAX_ROUNDS", "2"))),
-        review_timeout_s=int(e.get("RH_REVIEW_TIMEOUT", "1800")),
+        review_timeout_s=int(e.get("RH_REVIEW_TIMEOUT", "3600")),
         mock_review=(e.get("RH_MOCK_REVIEW") or "accept").strip().lower(),
         python_bin=e.get("RH_PYTHON") or "",
         session_secret=e.get("RH_SESSION_SECRET") or sec["session_secret"],
@@ -167,6 +169,7 @@ def load_settings(env: dict | None = None) -> Settings:
         quota_exempt=_split(e.get("RH_QUOTA_EXEMPT")),
         test_checkout=e.get("RH_TEST_CHECKOUT", "1" if e.get("RH_AGENT", "mock") == "mock" else "0") in ("1", "true", "yes"),
         github_scopes=" ".join((e.get("RH_GITHUB_SCOPES") or "repo read:user").split()),
+        git_mirror=(e.get("RH_GIT_MIRROR") or "").strip(),
     )
     for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)

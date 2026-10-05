@@ -1,4 +1,5 @@
-"""GitHub: sign-in (OAuth web flow and device flow), repository creation, and pushing a workspace.
+"""GitHub: sign-in (OAuth web flow and device flow), repository creation, and mirroring a workspace
+(the repository is a mirror of the platform's copy and is never read back: rhweb/mirror.py, docs/GITHUB.md).
 
 Tokens never go into .git/config or a process argument list: pushes pass the credential through
 GIT_CONFIG_* environment variables for that one command."""
@@ -60,6 +61,12 @@ class GitHub:
 
     def push(self, workspace: Path, clone_url: str, branch: str = "main") -> None:
         git_push(workspace, clone_url, self.token, branch)
+
+    def mirror(self, workspace: Path, clone_url: str, expected: str | None = None, branch: str = "main") -> dict:
+        """Make the repository's branch equal to the workspace, rejecting anything put there from outside
+        (rhweb/mirror.py: the repository is a mirror, the platform's copy is the source)."""
+        from . import mirror
+        return mirror.sync(workspace, clone_url, token=self.token, expected=expected, branch=branch)
 
 
 def git_env(token: str | None) -> dict:

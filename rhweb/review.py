@@ -6,6 +6,8 @@ thresholds, every reviewer's number check and the platform's own deterministic i
 area chair writes the meta-review and may make the outcome stricter than the rule, never more
 lenient (`combine`).
 
+  every review:   scores, a number check against the logs, and a reproduction check (the reviewer runs
+                  the study's code again and compares the results with the paper, within the reported error)
   round 1:        reviews -> meta-review -> accept | revise | reject
   not accepted:   round 1 is never the end. A person reads the reviews and writes the direction (or
                   withdraws); the author agent carries out that direction and nothing else
@@ -314,6 +316,43 @@ def _number_check(v) -> dict:
     return {"status": status, "checked": max(checked, len(mismatches)), "mismatches": mismatches}
 
 
+REPRODUCTION_STATUS = {"pass": "pass", "passed": "pass", "ok": "pass", "reproduced": "pass", "fail": "fail", "failed": "fail",
+                       "mismatch": "fail", "not_run": "not_run", "not run": "not_run", "notrun": "not_run", "skipped": "not_run"}
+
+
+def _reproduction(v, required: bool) -> dict:
+    """The reviewer's reproduction check in the venue's shape: the reviewer ran the study's code again and compared
+    what came out with what the paper reports. `required` says whether this reviewer could run code at all (an agent
+    with a shell; a text-only reviewer cannot). A reply without the check, and a "pass" that ran nothing, are
+    `not_run`; a listed mismatch is a failed check, whatever the status line says."""
+    v = v if isinstance(v, dict) else {}
+    status = REPRODUCTION_STATUS.get(re.sub(r"[\s_\-]+", " ", str(v.get("status") or "").strip().lower()).replace(" ", "_"), "not_run")
+    raw = v.get("mismatches") or []
+    if not isinstance(raw, (list, tuple)):
+        raw = [raw]
+    mismatches = []
+    for m in raw[:100]:
+        if isinstance(m, dict):
+            row = {k: _text(m.get(k), 600) for k in ("claim", "paper_value", "rerun_value", "where")}
+        else:
+            row = {"claim": _text(m, 600), "paper_value": "", "rerun_value": "", "where": ""}
+        if any(row.values()):
+            mismatches.append(row)
+
+    def count(key: str) -> int:
+        try:
+            return max(0, int(_num(v.get(key, 0) or 0, f"reproduction.{key}")))
+        except MalformedReview:
+            return 0
+    runs, compared_ = count("runs_rerun"), count("compared")
+    if mismatches:
+        status = "fail"
+    elif status == "pass" and runs == 0:        # nothing was run: nothing was reproduced
+        status = "not_run"
+    return {"status": status, "runs_rerun": runs, "compared": max(compared_, len(mismatches)), "mismatches": mismatches,
+            "notes": _text(v.get("notes"), 2000), "required": bool(required)}
+
+
 def normalize_review(raw, reviewer, round: int) -> dict:
     """Validate a reviewer's raw output and return the review in the venue's shape. Scores are
     rounded and clamped to 1-10, the overall score to 1-10 (one decimal), confidence to 1-5. Raises
@@ -355,6 +394,7 @@ def normalize_review(raw, reviewer, round: int) -> dict:
            "recommendation": rec, "summary": summary, "strengths": _items(raw.get("strengths")),
            "weaknesses": _items(raw.get("weaknesses")), "questions": _items(raw.get("questions")),
            "required_changes": _items(raw.get("required_changes")), "number_check": _number_check(raw.get("number_check")),
+           "reproduction": _reproduction(raw.get("reproduction"), bool(backend.get("runs_code"))),
            "created": now_iso()}
     if isinstance(backend.get("duration_s"), (int, float)):
         out["duration_s"] = round_to(float(backend["duration_s"]), 1)
@@ -403,7 +443,12 @@ def review_schema(final_round: bool = False) -> dict:
         "required_changes": strings,
         "number_check": _obj({"status": {"type": "string", "enum": ["pass", "fail"]}, "checked": {"type": "integer"},
                               "mismatches": {"type": "array", "items": _obj({k: {"type": "string"} for k in
-                                                                              ("claim", "paper_value", "log_value", "where")})}})})
+                                                                              ("claim", "paper_value", "log_value", "where")})}}),
+        "reproduction": _obj({"status": {"type": "string", "enum": ["pass", "fail", "not_run"]}, "runs_rerun": {"type": "integer"},
+                              "compared": {"type": "integer"},
+                              "mismatches": {"type": "array", "items": _obj({k: {"type": "string"} for k in
+                                                                              ("claim", "paper_value", "rerun_value", "where")})},
+                              "notes": {"type": "string"}})})
 
 
 def meta_schema(final_round: bool = False) -> dict:
@@ -436,8 +481,10 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
     Accept needs all of: mean overall >= the acceptance threshold; every criterion's panel mean >= the
     criterion floor and soundness >= the soundness floor; no reviewer's number check failed; when the
     paper reports numbers (`traced` > 0, the count from the platform's integrity report), every
-    reviewer actually compared some of them with the logs (`number_check.checked` > 0); the platform's
-    own integrity check passed (`integrity_ok`); at least `min_reviews` reviews.
+    reviewer actually compared some of them with the logs (`number_check.checked` > 0); no reviewer's
+    reproduction check failed and, when the paper reports numbers, every reviewer that can run code ran
+    the study's code again and at least one reviewer did (`reproduction`); the platform's own integrity
+    check passed (`integrity_ok`); at least `min_reviews` reviews.
     Otherwise: in the final round, reject; before it, revise when the mean overall reaches the revise
     floor, else reject. The area chair's recommendation can only make this stricter (`combine`).
 
@@ -467,6 +514,17 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
     if unchecked:
         blockers.append(f"number check not done: {', '.join(r['reviewer']['label'] for r in unchecked)} compared none of the paper's "
                         f"{traced} reported numbers with the logs")
+    repro = [r.get("reproduction") or {"status": "not_run", "mismatches": [], "required": False} for r in reviews]
+    not_reproduced = [r for r, p in zip(reviews, repro) if p["status"] == "fail"]
+    if not_reproduced:
+        count = sum(len((r.get("reproduction") or {}).get("mismatches") or []) for r in not_reproduced)
+        blockers.append(f"reproduction failed: {', '.join(r['reviewer']['label'] for r in not_reproduced)} ran the code again and the "
+                        "results did not reproduce within the reported error" + (f" ({count} listed)" if count else ""))
+    not_rerun = [r for r, p in zip(reviews, repro) if p["status"] == "not_run" and p.get("required")] if traced > 0 else []
+    if not_rerun:
+        blockers.append(f"reproduction not done: {', '.join(r['reviewer']['label'] for r in not_rerun)} did not run the study's code again")
+    elif traced > 0 and not any(p["status"] in ("pass", "fail") for p in repro):
+        blockers.append("reproduction not done: no reviewer on this panel ran the study's code again")
     if not integrity_ok:
         blockers.append("integrity check failed: the platform's deterministic check of the paper's numbers against the run "
                         "registry did not pass, or was never run on this version")
@@ -475,7 +533,8 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
     if not blockers:
         rule = "accept"
         reasons.append(f"mean overall score {mean_overall:.2f} meets the acceptance threshold {st.accept_threshold:g}; every "
-                       f"criterion is at or above its floor; all {n} number checks and the platform's integrity check passed")
+                       f"criterion is at or above its floor; all {n} number checks, the reproduction checks and the platform's "
+                       "integrity check passed")
     elif final_round:
         rule = "reject"
         reasons.append("final round: a paper that does not meet every acceptance condition is rejected")
@@ -499,7 +558,9 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
             "thresholds": st.thresholds(), "reasons": reasons, "final": decision == "accept" or bool(final_round),
             "final_round": bool(final_round), "n_reviews": n, "integrity_ok": bool(integrity_ok), "traced": int(traced),
             "number_check_failed": [r["reviewer"]["label"] for r in failed],
-            "number_check_not_done": [r["reviewer"]["label"] for r in unchecked]}
+            "number_check_not_done": [r["reviewer"]["label"] for r in unchecked],
+            "reproduction_failed": [r["reviewer"]["label"] for r in not_reproduced],
+            "reproduction_not_done": [r["reviewer"]["label"] for r in not_rerun]}
 
 
 # ============================================================================= materials
@@ -808,7 +869,9 @@ def rule_text(st: ReviewSettings) -> str:
     return (f"A paper is accepted only if all of these hold: the mean of the panel's overall scores is at least {st.accept_threshold:g}; "
             f"the panel mean of every criterion is at least {st.criterion_floor:g}, and of soundness at least {st.floor('soundness'):g}; "
             f"no reviewer's number check failed, and every reviewer actually compared the paper's numbers with the logs (a review "
-            f"that checked none, when the paper reports numbers, blocks acceptance); the platform's own integrity check passed; at "
+            f"that checked none, when the paper reports numbers, blocks acceptance); no reviewer's reproduction check failed, and "
+            f"every reviewer that can run code ran the study's code again and compared the results with the paper within the "
+            f"reported error (a reviewer that could and did not blocks acceptance); the platform's own integrity check passed; at "
             f"least {st.min_reviews} reviews were returned. Otherwise, before the final round, the outcome is 'revise' when the mean "
             f"overall is at least {st.revise_floor:g} and 'reject' below that; either way the paper gets one revision, carried out "
             f"as a person directs, and then the final round. In the final round a paper that does not meet every condition is "
@@ -870,6 +933,17 @@ def integrity_passed(integrity) -> bool:
     return False
 
 
+def reproduction_label(rp: dict | None) -> str:
+    """One line for a review's reproduction check (also for the public page)."""
+    if not rp:
+        return "not part of this review (it was written before reviewers ran the code again)"
+    if rp["status"] == "not_run":
+        return "not run" + ("" if rp.get("required") else " (this reviewer cannot run code)")
+    runs, n, bad = rp["runs_rerun"], rp["compared"], len(rp["mismatches"])
+    return (f"{'passed' if rp['status'] == 'pass' else 'failed'} ({runs} run{'' if runs == 1 else 's'} executed again, {n} "
+            f"value{'' if n == 1 else 's'} compared with the paper, {bad} outside the reported error)")
+
+
 def render_review_md(review: dict, heading: str = "###") -> str:
     """One review as markdown (for prompts, the study repository and the public record)."""
     who = review["reviewer"]
@@ -881,6 +955,13 @@ def render_review_md(review: dict, heading: str = "###") -> str:
              f"Number check: {nc['status']} ({nc['checked']} numbers checked, {len(nc['mismatches'])} mismatches)."]
     for m in nc["mismatches"]:
         lines.append(f"- mismatch: {m['claim']} | paper: {m['paper_value']} | logs: {m['log_value']} | where: {m['where']}")
+    rp = review.get("reproduction")
+    if rp:                                  # reviews written before the venue asked for it carry none
+        lines.append(f"Reproduction check: {reproduction_label(rp)}.")
+        for m in rp["mismatches"]:
+            lines.append(f"- not reproduced: {m['claim']} | paper: {m['paper_value']} | rerun: {m['rerun_value']} | where: {m['where']}")
+        if rp.get("notes"):
+            lines.append(f"- reviewer's note on the reruns: {rp['notes']}")
     lines += ["", "Summary: " + review["summary"]]
     for key, head in (("strengths", "Strengths"), ("weaknesses", "Weaknesses"), ("questions", "Questions"),
                       ("required_changes", "Required changes")):
