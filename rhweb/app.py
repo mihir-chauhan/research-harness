@@ -15,6 +15,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -45,7 +46,7 @@ EXAMPLE_SEEDS = [
 ]
 MAX_SEED = 4000
 MAX_BODY = 100_000                     # bytes a request may send: every form and JSON body here is small
-EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]{1,63}(\.[^@\s.]{1,63})+")
+EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]{1,64}@[^@\s.\x00-\x1f\x7f]{1,63}(\.[^@\s.\x00-\x1f\x7f]{1,63})+")
 FAMILY_NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "deepseek": "DeepSeek", "gemini": "Google Gemini", "xai": "xAI", "mistral": "Mistral"}
 log = logging.getLogger("rhweb")
 
@@ -83,7 +84,7 @@ class RateLimit:
     def __init__(self, read: int, write: int, window: float = 60.0):
         self.limits, self.window = {"read": read, "write": write}, window
         self.hits: dict[tuple[str, str], deque] = {}
-        self.lock = threading.Lock()
+        self.lock, self.purged = threading.Lock(), 0.0
 
     def retry_after(self, ip: str, kind: str) -> int:
         """0 when the request may go ahead (and is counted); otherwise the seconds to wait."""
@@ -91,8 +92,11 @@ class RateLimit:
         if limit <= 0:
             return 0
         t = time.monotonic()
+        if ":" in ip:                                     # IPv6: one budget for the /64 a single customer holds
+            ip = ":".join(ip.split(":")[:4])
         with self.lock:
-            if len(self.hits) > 20000:                    # many addresses at once: forget the idle ones
+            if len(self.hits) > 20000 and t - self.purged > 5:      # many addresses at once: forget the idle ones, now and then
+                self.purged = t
                 for k in [k for k, q in self.hits.items() if not q or t - q[-1] > self.window]:
                     del self.hits[k]
             q = self.hits.setdefault((ip, kind), deque())
@@ -156,13 +160,16 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             wait = limiter.retry_after(client_ip(request), "read" if request.method in ("GET", "HEAD", "OPTIONS") else "write")
             if wait:
                 message = f"Too many requests from your address. Try again in {wait} seconds."
+                request.state.nonce = secrets.token_urlsafe(16)
                 if path.startswith("/api/") or "text/html" not in request.headers.get("accept", ""):
-                    return JSONResponse({"error": message}, status_code=429, headers={"Retry-After": str(wait)})
-                return HTMLResponse(PLAIN_PAGE.format(brand=s.brand, title="Slow down a little", message=message), status_code=429,
-                                    headers={"Retry-After": str(wait)})
+                    return harden(request, JSONResponse({"error": message}, status_code=429, headers={"Retry-After": str(wait)}))
+                return harden(request, HTMLResponse(PLAIN_PAGE.format(brand=s.brand, title="Slow down a little", message=message),
+                                                    status_code=429, headers={"Retry-After": str(wait)}))
         request.state.nonce = secrets.token_urlsafe(16)
-        response = await call_next(request)
-        h = response.headers
+        return harden(request, await call_next(request))
+
+    def harden(request: Request, response):
+        path, h = request.url.path, response.headers
         h.setdefault("X-Content-Type-Options", "nosniff")
         h.setdefault("X-Frame-Options", "SAMEORIGIN")
         h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -177,7 +184,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                          "font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; "
                          "form-action 'self'; object-src 'none'")
         if path.startswith("/static/"):
-            h["Cache-Control"] = "public, max-age=31536000, immutable" if request.query_params.get("v") else "public, max-age=3600"
+            if response.status_code == 200:
+                h["Cache-Control"] = "public, max-age=31536000, immutable" if request.query_params.get("v") else "public, max-age=3600"
         elif path.startswith(PRIVATE) or request.cookies.get("rh_session"):
             h.setdefault("Cache-Control", "private, no-store")
         return response
@@ -304,8 +312,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     async def bad_value(request: Request, exc: RequestValidationError):
         fields = sorted({str(e["loc"][-1]) for e in exc.errors() if e.get("loc")})
         message = "The address has a value the site cannot read" + (f" ({', '.join(fields)})." if fields else ".")
-        if wants_json(request):
-            return JSONResponse({"error": message}, status_code=400)
+        if wants_json(request):                             # the API keeps the status and the detail list its clients know
+            return JSONResponse({"error": message, "detail": jsonable_encoder(exc.errors())}, status_code=422)
         return page(request, "error.html", status=400, code=400, message=message)
 
     @app.exception_handler(Exception)                       # a fault of ours: say so plainly, show nothing of the inside
@@ -314,7 +322,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         message = "Something went wrong on our side. It has been logged. Try again in a moment."
         if wants_json(request):
             return JSONResponse({"error": message}, status_code=500)
-        return HTMLResponse(PLAIN_PAGE.format(brand=s.brand, title="That did not work", message=message), status_code=500)
+        return HTMLResponse(PLAIN_PAGE.format(brand=s.brand, title="That did not work", message=message), status_code=500,
+                            headers={"X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN",
+                                     "Content-Security-Policy": "default-src 'self'; frame-ancestors 'self'; object-src 'none'"})
 
     app.include_router(campus.build_router(s, db, json_body, base_url))     # QR scans, placements and their analytics
 
@@ -363,10 +373,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 or db.one("SELECT COUNT(*) AS n FROM access_requests")["n"] >= 20000):
             return RedirectResponse("/access?error=busy", status_code=303)
         u = current_user(request)
-        if db.one("SELECT id FROM access_requests WHERE email=?", (email.lower(),)):
-            db.run("UPDATE access_requests SET idea=CASE WHEN ?='' THEN idea ELSE ? END, ts=?, ip=? WHERE email=?", (idea, idea, t, ip, email.lower()))
-        else:
-            db.run("INSERT INTO access_requests(email, idea, login, ip, ts) VALUES (?,?,?,?,?)", (email.lower(), idea, u["login"] if u else None, ip, t))
+        db.run("INSERT INTO access_requests(email, idea, login, ip, ts) VALUES (?,?,?,?,?) "
+               "ON CONFLICT(email) DO UPDATE SET idea=CASE WHEN excluded.idea='' THEN idea ELSE excluded.idea END, ts=excluded.ts, ip=excluded.ip",
+               (email.lower(), idea, u["login"] if u else None, ip, t))
         pending_seeds.pop(request.session.pop("pending_seed", None) or "", None)
         return RedirectResponse("/access?sent=1", status_code=303)
 

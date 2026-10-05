@@ -136,8 +136,9 @@ def main(argv=None) -> None:
         import time
         rows = db.all("SELECT email, idea, login, ts FROM access_requests ORDER BY ts DESC")
         for r in rows:
-            idea = " ".join((r["idea"] or "").split())
-            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['ts']))}  {r['email']:<36} {idea[:160]}")
+            # what a stranger typed goes to the owner's terminal: printable characters only
+            clean = lambda text: "".join(ch for ch in " ".join((text or "").split()) if ch.isprintable())
+            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['ts']))}  {clean(r['email']):<36} {clean(r['idea'])[:160]}")
         print(f"{len(rows)} request{'' if len(rows) == 1 else 's'}")
     elif a.cmd == "papers":
         for p in db.all("SELECT id, field, title, status, round, score, decision FROM papers ORDER BY id"):

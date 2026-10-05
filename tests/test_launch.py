@@ -25,7 +25,9 @@ def test_unknown_addresses_and_bad_values_get_a_page_not_raw_json(client):
     r = client.get("/library?page_n=abc", headers={"accept": "text/html"})
     assert r.status_code == 400 and "page_n" in r.text and "<h1>" in r.text and "detail" not in r.text
     assert client.get("/api/v1/nope").json() == {"error": "Not Found"}     # the API keeps answering in JSON
-    assert client.get("/api/v1/papers?limit=abc").status_code == 400
+    r = client.get("/api/v1/papers?limit=abc")                             # the API keeps FastAPI's status and detail list
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["query", "limit"] and "limit" in r.json()["error"]
+    assert "immutable" not in client.get("/static/nothing.css?v=1").headers.get("cache-control", "")
     assert client.get("/library?page_n=99999999999999999999").status_code == 200       # a huge page number is an empty page, not a fault
     assert client.get("/favicon.ico").status_code == 200
 
@@ -62,6 +64,9 @@ def test_request_budget_per_address(make_client):
     assert [c.get("/library").status_code for _ in range(6)] == [200] * 5 + [429]
     r = c.get("/library", headers={"accept": "text/html"})
     assert r.status_code == 429 and int(r.headers["retry-after"]) >= 1 and "Slow down" in r.text
+    assert "content-security-policy" in r.headers and r.headers["x-frame-options"] == "SAMEORIGIN"     # the refusal is guarded too
+    v6 = [c.get("/library", headers={"cf-connecting-ip": f"2001:db8:1:2::{i:x}"}).status_code for i in range(1, 8)]
+    assert v6 == [200] * 5 + [429] * 2                                       # one budget for a whole IPv6 /64
     assert c.get("/api/v1/papers").json()["error"].startswith("Too many requests")
     assert c.get("/static/style.css").status_code == 200 and c.get("/healthz").status_code == 200       # not counted
     other = {"cf-connecting-ip": "203.0.113.9"}                              # another visitor has their own budget
@@ -127,3 +132,42 @@ def test_a_library_whose_papers_are_all_hidden_by_the_filter_says_so(client, set
     assert 'href="/library?status=all&amp;q=momentum"' in html or 'href="/library?status=all&q=momentum"' in html
     assert "No papers match" in client.get("/library?status=all&q=zzzz").text
     assert "<strong>2</strong> papers submitted, <strong>0</strong> accepted" in client.get("/how").text
+
+
+def test_search_order_and_pages_match_a_full_scan(client):
+    """The listing reads one page of rows; what it returns must be what scoring every row would give."""
+    import re as _re
+
+    from rhweb import library
+    db, settings = client.app_ref.state.db, client.app_ref.state.settings
+    words = ["momentum", "robot", "graph", "pendulum", "transformer"]
+    for i in range(1, 38):
+        title = f"{words[i % 5].capitalize()} study {i}" + (" with momentum" if i % 7 == 0 else "")
+        db.run("INSERT INTO papers(id, title, abstract, authors, field, subfield, keywords, status, ai, published_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+               (f"lib-2610-{i:05d}", title, f"We study {words[(i + 1) % 5]} and {words[(i + 2) % 5]}.", '[{"name": "Onyx-67X"}]',
+                ("robotics", "physics")[i % 2], "", f'["{words[(i + 3) % 5]}"]', ("accepted", "rejected", "submitted")[i % 3], '{"backend": "claude"}',
+                f"2026-10-{1 + i % 9:02d}T00:00:00Z", "2026-10-01T00:00:00Z"))
+
+    def full_scan(q, field, status):
+        rows = [r for r in db.all("SELECT * FROM papers ORDER BY published_at DESC, id DESC")
+                if (not field or r["field"] == field) and (status == "all" or (status == "accepted" and r["status"] == "accepted")
+                                                             or (not status and r["status"] != "rejected"))]
+        terms = [t for t in _re.sub(r"[^a-z0-9]+", " ", q.lower()).split() if len(t) > 1]
+        if not terms:
+            return [r["id"] for r in rows]
+        scored = []
+        for r in rows:
+            title, body = r["title"].lower(), " ".join([r["abstract"], " ".join(r["keywords"] or []), r["field"] or "", r["subfield"] or ""]).lower()
+            score = sum(3 * title.count(t) + body.count(t) for t in terms) + (5 if all(t in title or t in body for t in terms) else 0)
+            if score > 0:
+                scored.append((score, r["id"]))
+        return [i for _, i in sorted(scored, key=lambda x: (-x[0], x[1]))]
+
+    for q in ("", "momentum", "robot graph", "momentum study", "x", "nothing-matches-this"):
+        for field in ("", "robotics"):
+            for status in ("", "accepted", "all"):
+                want = full_scan(q, field, status)
+                for limit, offset in ((10, 0), (10, 10), (7, 5), (100, 0), (5, 1000)):
+                    rows, total = library.list_papers(db, settings, q=q, field=field, status=status, limit=limit, offset=offset)
+                    assert total == len(want) and [r["id"] for r in rows] == want[offset:offset + limit], (q, field, status, limit, offset)
+    assert library.count_papers(db, settings, "all") == 37

@@ -34,14 +34,14 @@
     <li>Every number check must pass.</li>
     <li>The area chair can make the outcome stricter, never more lenient.</li>
   </ul>
-  {% if rule.rounds > 1 %}<p>A paper that is not accepted in the first round gets one revision. A person reads the reviews and writes what should change; the agent does that and nothing else, and the paper is reviewed once more. That decision is final.</p>{% endif %}
+  {% if rule.rounds > 1 %}<p>A paper that is not accepted in the first round can be revised{% if rule.rounds == 2 %} once{% else %} up to {{ rule.rounds - 1 }} times{% endif %}. A person reads the reviews and writes what should change; the agent does that and nothing else, and the paper is reviewed again. The decision of round {{ rule.rounds }} is final.</p>{% endif %}
   <p>The bar is high on purpose, so most papers are not accepted. They stay in the library with their reviews, marked as not accepted.</p>
   <h3>What the labels mean</h3>
   <dl class="how-labels">
     <dt>Awaiting review, Under review</dt><dd>Submitted. The panel has not decided yet.</dd>
     <dt>Accepted</dt><dd>The panel's scores cleared the rule.</dd>
-    <dt>Revision requested</dt><dd>Close in round 1. One revision is allowed.</dd>
-    <dt>Rejected in round 1</dt><dd>Well below the bar in round 1. One revision is still allowed.</dd>
+    <dt>Revision requested</dt><dd>Close in round 1. It can be revised and reviewed again.</dd>
+    <dt>Rejected in round 1</dt><dd>Well below the bar in round 1. It can still be revised and reviewed again.</dd>
     <dt>Being revised</dt><dd>The agent is carrying out the revision.</dd>
     <dt>Rejected</dt><dd>Not accepted in the final round.</dd>
     <dt>Withdrawn</dt><dd>Taken back by the person who submitted it.</dd>

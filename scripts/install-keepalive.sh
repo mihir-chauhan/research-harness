@@ -4,7 +4,9 @@
 #   scripts/install-keepalive.sh install <watch dir> <data dir>
 #   scripts/install-keepalive.sh remove | status
 # Installing while the site is up changes nothing that is running: the job waits for the current
-# watchdog to exit before it starts one.
+# watchdog to exit before it starts one. AbandonProcessGroup keeps launchd from stopping the server and
+# the tunnel (which the watchdog starts through serve.sh) when the watchdog exits or the job is removed
+# or installed again: only the watchdog itself belongs to the job.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LABEL="com.stemma.keepalive"
@@ -17,6 +19,7 @@ case "${1:-}" in
     DATA_DIR="$(cd "${3:?the platform data directory}" && pwd)"
     [ -x "$WATCH_DIR/watch.sh" ] || { echo "no executable watch.sh in $WATCH_DIR"; exit 1; }
     [ -f "$DATA_DIR/platform.db" ] || { echo "no platform.db in $DATA_DIR"; exit 1; }
+    case "$WATCH_DIR$DATA_DIR$ROOT" in *[\&\<\>]*) echo "paths with &, < or > cannot be written into the job file"; exit 1 ;; esac
     mkdir -p "$(dirname "$PLIST")"
     cat >"$PLIST" <<P
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,6 +34,7 @@ case "${1:-}" in
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>AbandonProcessGroup</key><true/>
   <key>ThrottleInterval</key><integer>60</integer>
   <key>ProcessType</key><string>Background</string>
   <key>StandardOutPath</key><string>$WATCH_DIR/keepalive.log</string>

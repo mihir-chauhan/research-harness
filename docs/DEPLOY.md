@@ -63,7 +63,8 @@ scripts/install-keepalive.sh status | remove
 ```
 
 Installing it while the site is up changes nothing that is running: the job waits for the current watchdog to exit
-before it starts one, and it starts nothing while the watchdog's `STOP` file exists.
+before it starts one, and it starts nothing while the watchdog's `STOP` file exists. Only the watchdog belongs to
+the job: removing or reinstalling the job, or a watchdog crash, leaves the server and the tunnel running.
 
 Restart the server only when no review round is running (`rhweb papers` marks those with `*`): a round started
 from the command line is started again by a server that comes up while it is pending.
