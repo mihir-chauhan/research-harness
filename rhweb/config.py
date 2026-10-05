@@ -66,7 +66,7 @@ class Settings:
     quota_exempt: set[str] = field(default_factory=set)    # logins the daily limits do not apply to (the owner)
     test_checkout: bool = False            # the no-card top-up button; off with a model backend unless switched on
     github_scopes: str = "repo read:user"  # what the GitHub sign-in asks for
-    scans_per_hour: int = 30               # scans one address can add to the QR counter in an hour
+    scans_per_hour: int = 60               # scans one address can add to the QR counter in an hour (a campus network shares addresses)
 
     @property
     def db_path(self) -> Path:
@@ -175,7 +175,7 @@ def load_settings(env: dict | None = None) -> Settings:
         quota_exempt=_split(e.get("RH_QUOTA_EXEMPT")),
         test_checkout=e.get("RH_TEST_CHECKOUT", "1" if e.get("RH_AGENT", "mock") == "mock" else "0") in ("1", "true", "yes"),
         github_scopes=" ".join((e.get("RH_GITHUB_SCOPES") or "repo read:user").split()),
-        scans_per_hour=max(0, int(e.get("RH_SCANS_PER_HOUR", "30"))),
+        scans_per_hour=max(0, int(e.get("RH_SCANS_PER_HOUR", "60"))),
     )
     for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)

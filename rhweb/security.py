@@ -24,7 +24,8 @@ log = logging.getLogger("rhweb.security")
 
 SESSION_IDLE_S = 30 * 24 * 3600        # a session nobody used for this long is over
 SESSION_MAX_S = 90 * 24 * 3600         # and no session outlives this, used or not
-ACTIVE = ("clarifying", "awaiting_answers", "briefing", "awaiting_approval", "queued", "running")
+ACTIVE = ("clarifying", "briefing", "queued", "running")       # states in which a study holds a model or the machine; a draft
+                                                                # waiting for its owner holds nothing and is not counted
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")       # what GitHub allows; the login becomes a folder name
 HOST = re.compile(r"[A-Za-z0-9.-]{1,253}(:\d{1,5})?|\[[0-9A-Fa-f:]{2,45}\](:\d{1,5})?")
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
@@ -181,19 +182,28 @@ class Quotas:
         return self.db.one("SELECT COUNT(*) AS n FROM quota_events WHERE user_id=? AND kind=? AND ts > ?",
                            (user_id, kind, time.time() - 86400))["n"]
 
+    def unlimited(self, user: dict) -> bool:
+        """The owner's own session (signed in with the access code) and the logins named in RH_QUOTA_EXEMPT."""
+        return user["login"].lower() in self.exempt or user.get("session_auth") == "dev"
+
+    def room(self, user: dict) -> None:
+        """Raise QuotaExceeded when the account already has as many studies at work as one account may."""
+        if self.unlimited(user) or self.max_active <= 0:
+            return
+        marks = ",".join("?" * len(ACTIVE))
+        active = self.db.one(f"SELECT COUNT(*) AS n FROM projects WHERE user_id=? AND status IN ({marks})", (user["id"], *ACTIVE))["n"]
+        if active >= self.max_active:
+            raise QuotaExceeded("active", self.max_active, f"You have {active} studies at work, which is the most one account can have "
+                                "running at once. Wait for one to finish, or stop one.")
+
     def take(self, user: dict, kind: str) -> None:
-        """Count one `kind` against the account, or raise QuotaExceeded. The owner's own session
-        (signed in with the access code) and the logins named in RH_QUOTA_EXEMPT are not limited."""
-        if user["login"].lower() in self.exempt or user.get("session_auth") == "dev":
+        """Count one `kind` against the account, or raise QuotaExceeded."""
+        if self.unlimited(user):
             return
         limit = int(self.limits.get(kind, 0))
         with self.lock:
-            if kind == "study" and self.max_active > 0:
-                marks = ",".join("?" * len(ACTIVE))
-                active = self.db.one(f"SELECT COUNT(*) AS n FROM projects WHERE user_id=? AND status IN ({marks})", (user["id"], *ACTIVE))["n"]
-                if active >= self.max_active:
-                    raise QuotaExceeded("active", self.max_active, f"You have {active} studies in progress, which is the most one account "
-                                        "can have open at once. Finish or stop one first.")
+            if kind == "study":
+                self.room(user)
             if limit > 0 and self.used(user["id"], kind) >= limit:
                 raise QuotaExceeded(kind, limit, f"You have reached today's limit of {limit} {self.WHAT.get(kind, kind)}. "
                                     "It frees up again within 24 hours.")
@@ -202,6 +212,8 @@ class Quotas:
 
     def give_back(self, user: dict, kind: str) -> None:
         """Undo the latest `take` (the action it paid for was refused for another reason)."""
+        if self.unlimited(user):                   # its take counted nothing
+            return
         self.db.run("DELETE FROM quota_events WHERE id=(SELECT MAX(id) FROM quota_events WHERE user_id=? AND kind=?)", (user["id"], kind))
 
 
@@ -215,6 +227,7 @@ class Budget:
         self.salt, self.hits, self.lock = secrets.token_bytes(16), {}, threading.Lock()
 
     def allow(self, key: str) -> bool:
+        """True, and counted, when `key` still has room in this window."""
         if self.limit <= 0:
             return True
         if ":" in key:                             # IPv6: one budget for the /64 a single customer holds

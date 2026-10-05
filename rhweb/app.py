@@ -155,6 +155,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     app.add_middleware(BodyLimit)
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     limiter = RateLimit(s.rate_read, s.rate_write)
+    refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
     PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access")
 
@@ -168,7 +169,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not local and not path.startswith("/static/") and path != "/healthz":     # this machine's own tools are not counted
             wait = limiter.retry_after(client_ip(request), "read" if request.method in ("GET", "HEAD", "OPTIONS") else "write")
             if wait:
-                security.audit("rate_limit", request, wait=wait)
+                if refusal_log.allow(client_ip(request)):
+                    security.audit("rate_limit", request, wait=wait)
                 message = f"Too many requests from your address. Try again in {wait} seconds."
                 request.state.nonce = secrets.token_urlsafe(16)
                 if path.startswith("/api/") or "text/html" not in request.headers.get("accept", ""):
@@ -459,7 +461,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/logout")
     def logout(request: Request):
-        if request.headers.get("sec-fetch-site") == "cross-site":      # another site's link or image must not sign anyone out
+        if request.headers.get("sec-fetch-site") not in (None, "same-origin", "none"):      # another site's link or image must not sign anyone out
             return RedirectResponse("/", status_code=303)
         sessions.close(request.session.get("sid"))             # over on the server too: a copy of the cookie is worth nothing now
         keep = {k: request.session[k] for k in campus.SESSION_KEYS if k in request.session}
@@ -588,7 +590,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if len(seed) < 12:
             raise HTTPException(400, "Describe the research idea in a sentence or two.")
         spend(request, u, "study")
-        pid = runner.create_project(u, seed[:MAX_SEED])
+        try:
+            pid = runner.create_project(u, seed[:MAX_SEED])
+        except Exception:
+            quotas.give_back(u, "study")            # nothing was started
+            raise
         campus.record_conversion(request, db, "study")
         return {"id": pid}
 
@@ -698,6 +704,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         note = str(body.get("note", "")).strip()
         if len(note) < 5:
             raise HTTPException(400, "Say what should change.")
+        spend(request, u, "chat")                   # the brief is rewritten by a model: it counts like a question to the assistant
         runner.revise_brief(pid, note[:1500])
         return {"ok": True}
 
@@ -719,12 +726,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         with chat_lock:
             if pid in chatting:
                 raise HTTPException(409, "The assistant is still answering your last question.")
-        spend(request, u, "chat")
-        with chat_lock:
-            if pid in chatting:
-                raise HTTPException(409, "The assistant is still answering your last question.")
             chatting.add(pid)
         try:
+            spend(request, u, "chat")               # counted only once the question is really going to be asked
             history = db.messages(pid, limit=24)
             db.add_message(pid, "user", message[:2000])
             info = {"status": p["status"], "title": p["title"], "seed": p["seed"]}
@@ -748,6 +752,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(403, "Compute is invite-only during the preview.")
         if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"] or p["paper_id"]:
             raise HTTPException(409, "This project cannot be started now.")     # a submitted study changes only through a revision
+        try:
+            quotas.room(u)                          # as many at work as one account may have: this one waits its turn
+        except security.QuotaExceeded as e:
+            raise HTTPException(429, str(e))
         try:
             runner.start(pid)
         except billing.InsufficientCredits as e:
@@ -907,7 +915,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/credits", response_class=HTMLResponse)
     def credits_page(request: Request):
         u = require_user(request)
-        return page(request, "credits.html", packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
+        return page(request, "credits.html", can_buy=s.test_checkout or u.get("session_auth") == "dev", packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
                     history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30))
 
     @app.post("/api/credits/checkout")

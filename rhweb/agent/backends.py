@@ -12,6 +12,7 @@ platform can be tested and demonstrated offline and deterministically.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -146,6 +147,7 @@ def harness_env(extra: dict | None = None) -> dict:
 # to stop its own `cat`, and SIGTERM went to every process of the user whose command line contained "cat"
 # ("/System/Applications/...", other agents). So the agent is started inside a sandbox in which a signal can
 # only reach a process of the same sandbox: enforced by the kernel for the agent and everything it starts.
+log = logging.getLogger("rhweb.agent")
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 SIGNAL_SANDBOX = "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))"
 PROTECTED: list[str] = []          # files and folders no guarded process may read or write (set by `protect`)
@@ -155,10 +157,16 @@ def protect(paths) -> None:
     """Name the files model-written commands must not touch: the platform's keys, database and settings,
     and this machine's credentials for other services (rhweb/security.py, `protected_paths`). The kernel
     then refuses them to the agent and to everything it starts. This is not full confinement (issue #2)."""
-    PROTECTED[:] = sorted({str(p) for p in paths if '"' not in str(p) and "\\" not in str(p)})
+    ok = {str(p) for p in paths if '"' not in str(p) and "\\" not in str(p)}
+    for p in sorted({str(p) for p in paths} - ok):     # cannot be written into the profile: say so rather than leave it open in silence
+        log.warning("sandbox: cannot protect a path with a quote or backslash in it: %r", p)
+    PROTECTED[:] = sorted(ok)
 
 
 def sandbox_profile() -> str:
+    if not PROTECTED:                      # a process that never built the web app (a command-line run): the same list, from the environment
+        from .. import security
+        protect(security.protected_paths(Path(os.environ.get("RH_DATA_DIR") or HARNESS_ROOT / "data").expanduser()))
     deny = "".join(f'(deny file-read* file-write* (subpath "{p}"))' for p in PROTECTED)
     return SIGNAL_SANDBOX + deny
 KILL_SHIM = ("#!/bin/sh\n"
@@ -199,7 +207,7 @@ def ensure_rh_shim(bin_dir: Path, python: str) -> Path:
 
 def rh(python: str, workspace: Path, *args: str, env: dict | None = None, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
     """Run an `rh` subcommand against a workspace."""
-    e = harness_env({**(env or {}), "RH_PROJECT": str(workspace)})
+    e = _claude_env(harness_env({**(env or {}), "RH_PROJECT": str(workspace)}))      # it reads agent-written files: none of the server's secrets go along
     r = subprocess.run([python, "-P", "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True, timeout=timeout)
     if check and r.returncode != 0:
         raise AgentError(f"rh {' '.join(args[:3])} failed: {(r.stdout + r.stderr).strip()[-600:]}")
@@ -705,8 +713,10 @@ def _claude_env(extra: dict | None = None) -> dict:
     for k in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "RH_GITHUB_CLIENT_SECRET", "RH_SESSION_SECRET", "RH_DEV_CODE",
               "RH_CAMPUS_KEY", "ANTHROPIC_API_KEY"):
         env.pop(k, None)
-    # the agent runs shell commands: no provider key, password or secret of this server goes with it
-    for k in [k for k in env if re.search(r"_API_KEY$|SECRET|PASSWORD|^AWS_|^STRIPE_", k, re.IGNORECASE)]:
+    # the agent runs shell commands: no provider key, token, password or secret of this server goes with it.
+    # Kept: the model CLI's own subscription login (CLAUDE_*, ANTHROPIC_AUTH_*) and the literature-search key `rh lit` reads.
+    keep = re.compile(r"^(CLAUDE_|ANTHROPIC_AUTH_|S2_API_KEY$)")
+    for k in [k for k in env if re.search(r"_API_KEY$|_TOKEN$|SECRET|PASSWORD|^AWS_|^STRIPE_", k, re.IGNORECASE) and not keep.match(k)]:
         env.pop(k, None)
     return env
 

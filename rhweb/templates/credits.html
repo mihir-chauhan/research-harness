@@ -4,14 +4,18 @@
 <div class="page">
   <h1>Credits</h1>
   <p>You have <strong class="mono" id="bal">{{ balance }}</strong> credits. One credit is one US cent. You pay for the compute a study uses: a fee for the agent's model usage plus machine time at the rate of the hardware.</p>
+  {% if can_buy %}
   <p class="alert"><span class="stamp">Test mode</span> Payments are not connected. Adding credits here charges nothing and no card is asked for.</p>
+  {% else %}
+  <p class="alert">Buying credits is not open yet. Your welcome credits are yours to use; the prices below are what a study will cost.</p>
+  {% endif %}
 
-  <h2>Add credits</h2>
+  <h2>{% if can_buy %}Add credits{% else %}Credit packs{% endif %}</h2>
   <ul class="packs">
     {% for p in packs %}
     <li>
       <p><strong>{{ p.id | capitalize }}</strong>: <span class="mono">{{ p.credits }}</span> credits for ${{ p.usd }}{% if p.note %} <span class="note">({{ p.note }})</span>{% endif %}</p>
-      <button class="btn ghost small" data-pack="{{ p.id }}" type="button">Add {{ p.credits }} credits</button>
+      {% if can_buy %}<button class="btn ghost small" data-pack="{{ p.id }}" type="button">Add {{ p.credits }} credits</button>{% endif %}
     </li>
     {% endfor %}
   </ul>

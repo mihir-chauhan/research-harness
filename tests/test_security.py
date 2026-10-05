@@ -86,8 +86,9 @@ def test_sign_in_starts_a_fresh_session_and_a_cross_site_logout_is_ignored(clien
     sign_in(client)
     app = client.app_ref
     assert app.state.db.one("SELECT COUNT(*) AS n FROM sessions")["n"] == 1
-    client.get("/logout", headers={"sec-fetch-site": "cross-site"}, follow_redirects=False)       # <img src=".../logout"> on another site
-    assert client.get("/projects").status_code == 200
+    for site_header in ("cross-site", "same-site"):
+        client.get("/logout", headers={"sec-fetch-site": site_header}, follow_redirects=False)    # <img src=".../logout"> on another site
+        assert client.get("/projects").status_code == 200
     client.get("/logout", headers={"sec-fetch-site": "same-origin"}, follow_redirects=False)
     assert client.get("/projects", follow_redirects=False).status_code == 303
     assert app.state.db.one("SELECT COUNT(*) AS n FROM sessions")["n"] == 0
@@ -160,14 +161,31 @@ def test_an_account_has_a_daily_number_of_new_studies(site, github_users):
     assert other.post("/api/projects", json={"seed": SEED}).status_code == 200
 
 
-def test_an_account_has_a_number_of_studies_in_progress(site, github_users):
+def test_an_account_has_a_number_of_studies_at_work_and_stopping_one_frees_the_place(site, github_users):
     c = site(daily_studies=0, max_active_studies=1)
     github_users(c, "mallory")
-    pid = c.post("/api/projects", json={"seed": SEED}).json()["id"]
-    wait_for(c, pid, {"awaiting_answers", "awaiting_approval"})                     # open, waiting for its owner
+    db = c.app_ref.state.db
+    first = c.post("/api/projects", json={"seed": SEED}).json()["id"]
+    wait_for(c, first, {"awaiting_answers", "awaiting_approval"})
+    second = c.post("/api/projects", json={"seed": SEED})                           # a draft waiting for its owner holds nothing
+    assert second.status_code == 200
+    wait_for(c, second.json()["id"], {"awaiting_answers", "awaiting_approval"})
+    db.update_project(first, status="queued")                                       # now one is at work (waiting for the machine)
     r = c.post("/api/projects", json={"seed": SEED})
-    assert r.status_code == 429 and "in progress" in r.json()["error"]
-    c.app_ref.state.db.update_project(pid, status="cancelled")                      # it is over: the place is free again
+    assert r.status_code == 429 and "at work" in r.json()["error"]
+    db.update_project(second.json()["id"], status="failed", brief={"hardware": "cpu", "est_minutes": 5})
+    assert c.post(f"/api/projects/{second.json()['id']}/start", json={}).status_code == 429      # a restart waits its turn too
+    assert c.post(f"/api/projects/{first}/cancel", json={}).status_code == 200      # the owner stops it, through the site
+    assert db.project(first)["status"] not in ("running", "queued")
+    assert c.post("/api/projects", json={"seed": SEED}).status_code == 200
+
+
+def test_abandoned_drafts_never_lock_an_account_out(site, github_users):
+    c = site(daily_studies=0, max_active_studies=2)
+    github_users(c, "mallory")
+    for _ in range(4):
+        pid = c.post("/api/projects", json={"seed": SEED}).json()["id"]
+        wait_for(c, pid, {"awaiting_answers", "awaiting_approval"})
     assert c.post("/api/projects", json={"seed": SEED}).status_code == 200
 
 
@@ -183,6 +201,7 @@ def test_questions_to_the_assistant_are_limited_per_day(site, github_users):
     pid = c.post("/api/projects", json={"seed": SEED}).json()["id"]
     codes = [c.post(f"/api/projects/{pid}/chat", json={"message": "what is this study?"}).status_code for _ in range(3)]
     assert codes == [200, 200, 429]
+    assert c.app_ref.state.db.one("SELECT COUNT(*) AS n FROM quota_events WHERE kind='chat'")["n"] == 2       # a refusal costs nothing
 
 
 def test_credits_cannot_be_helped_to_without_limit(site, github_users, make_client):
@@ -272,11 +291,13 @@ def test_another_account_gets_404_for_every_study_address(site, github_users):
 # ---------------------------------------------------------------------- the QR counter
 def test_one_address_cannot_invent_a_crowd_of_scans(make_client):
     c = make_client(scans_per_hour=5)
+    for _ in range(10):
+        c.get("/q/3", headers=BROWSER, follow_redirects=False)                        # one honest browser, scanning again and again
     for _ in range(40):
         c.cookies.clear()                                                             # a new "visitor" every time
         c.get("/q/7", headers=BROWSER, follow_redirects=False)
-    n = c.app_ref.state.db.one("SELECT COUNT(*) AS n FROM campus_events WHERE n=7 AND kind='scan'")["n"]
-    assert n == 5
+    count = lambda n: c.app_ref.state.db.one("SELECT COUNT(*) AS n FROM campus_events WHERE n=? AND kind='scan'", (n,))["n"]
+    assert count(3) == 1 and count(7) == 4                                            # repeats cost the address nothing; 5 in all
     rows = c.app_ref.state.db.all("SELECT * FROM campus_events")
     assert all("testclient" not in str(v) for r in rows for v in r.values())          # still no address on disk
 
@@ -329,11 +350,16 @@ def test_link_addresses_built_from_stored_data_are_web_addresses(client, setting
 def test_no_key_or_secret_of_the_server_reaches_an_agent(monkeypatch):
     from rhweb.agent import backends
     for k in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "RH_CAMPUS_KEY", "RH_SESSION_SECRET", "RH_DEV_CODE",
-              "RH_GITHUB_CLIENT_SECRET", "GH_TOKEN", "GITHUB_TOKEN", "STRIPE_SECRET_KEY", "DB_PASSWORD", "AWS_SECRET_ACCESS_KEY"):
+              "RH_GITHUB_CLIENT_SECRET", "GH_TOKEN", "GITHUB_TOKEN", "STRIPE_SECRET_KEY", "DB_PASSWORD", "AWS_SECRET_ACCESS_KEY",
+              "HF_TOKEN", "CLOUDFLARE_API_TOKEN"):
         monkeypatch.setenv(k, "leak-me")
     monkeypatch.setenv("RH_PYTHON", "/usr/bin/python3")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "the-cli-login")                    # how the model CLI itself signs in: it stays
+    monkeypatch.setenv("S2_API_KEY", "literature-search")
     env = backends._claude_env({"RH_PROJECT": "/tmp/x"})
     assert "leak-me" not in env.values()
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "the-cli-login" and env["S2_API_KEY"] == "literature-search"
+    assert "leak-me" not in backends._claude_env(backends.harness_env()).values()     # what the paper build and `rh` calls get
     assert env["RH_PYTHON"] == "/usr/bin/python3" and env["RH_PROJECT"] == "/tmp/x" and env.get("PATH")
 
 
@@ -459,3 +485,25 @@ def test_a_direction_cannot_close_its_tags_and_speak_as_the_venue():
     assert text.count("<direction>") == 1 and text.count("</direction>") == 1
     assert text.count("<response>") == 1 and text.count("</response>") == 1 and "</RESPONSE" not in text
     assert text.index("Instruction from the venue") < text.index("</direction>")       # still inside the quoted block
+
+
+def test_a_signed_in_visitor_who_cannot_top_up_is_not_shown_the_button(site, github_users, make_client):
+    closed = site(test_checkout=False)
+    github_users(closed, "mallory")
+    html = closed.get("/credits").text
+    assert "not open yet" in html and 'data-pack="' not in html and "charges nothing" not in html
+    owner = make_client(test_checkout=False)
+    sign_in(owner)
+    assert 'data-pack="' in owner.get("/credits").text
+
+
+def test_a_command_line_run_gets_the_same_file_denials(monkeypatch, tmp_path):
+    from rhweb.agent import backends
+    before = list(backends.PROTECTED)
+    try:
+        backends.PROTECTED[:] = []
+        monkeypatch.setenv("RH_DATA_DIR", str(tmp_path / "data"))
+        profile = backends.sandbox_profile()
+        assert "secrets.json" in profile and "platform.db" in profile and "/.ssh" in profile
+    finally:
+        backends.protect(before)

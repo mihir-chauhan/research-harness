@@ -86,10 +86,12 @@ def record_scan(request: Request, db: DB, n: int) -> bool:
     if not visitor:
         visitor = request.session["cv"] = secrets.token_urlsafe(9)
     request.session["src"] = n                 # last code scanned gets the credit for what this session does next
+    since = _ago(SCAN_WINDOW_S)
+    if db.one("SELECT 1 AS x FROM campus_events WHERE n=? AND kind='scan' AND visitor=? AND ts>=?", (n, visitor, since)):
+        return False                           # the same browser again: not counted, and not charged to its address either
     budget = getattr(request.app.state, "scan_budget", None)   # per address, in memory, hashed: no address is stored
     if budget is not None and not budget.allow(security.client_ip(request)):      # a script inventing visitors from one address
         return False
-    since = _ago(SCAN_WINDOW_S)
     if db.one("SELECT COUNT(*) AS c FROM campus_events WHERE kind='scan' AND ts>=?", (_ago(3600),))["c"] >= MAX_SCANS_PER_HOUR:
         return False
     with db.conn() as c:                       # one statement: two requests at once from one browser count once

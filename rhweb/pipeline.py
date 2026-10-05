@@ -28,7 +28,7 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing
-from .agent.backends import AgentError, Cancelled, RunContext, default_python, harness_env, rh, signal_guard, stop_tree
+from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, signal_guard, stop_tree
 from .db import DB
 from .github import GitHub, GitHubError, git
 
@@ -251,7 +251,7 @@ def _run_build(ws: Path, timeout: int) -> tuple[int, str]:
     `rh`), so nothing writes a PDF after the previous one was put back."""
     # -P: the workspace (cwd) is not on the import path, so agent-written files cannot stand in for the harness
     proc = subprocess.Popen(signal_guard() + [sys.executable, "-P", "-m", "rh.cli", "paper", "build"], cwd=ws,
-                            env=harness_env({"RH_PROJECT": str(ws)}), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            env=_claude_env(harness_env({"RH_PROJECT": str(ws)})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             start_new_session=True)
     try:
         output, _ = proc.communicate(timeout=timeout)
