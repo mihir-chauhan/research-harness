@@ -32,17 +32,23 @@ def _clean_env(monkeypatch):
         monkeypatch.delenv(k, raising=False)
 
 
-def raw_review(overall=7.5, scores=None, rec="accept", number_check=None, **extra) -> dict:
+REPRODUCED = {"status": "pass", "runs_rerun": 4, "compared": 9, "mismatches": [], "notes": "Reran the four main runs."}
+
+
+def raw_review(overall=7.5, scores=None, rec="accept", number_check=None, reproduction=None, **extra) -> dict:
     s = {c: 7 for c in CRITERIA}
     s.update(scores or {})
     return {"scores": s, "overall": overall, "confidence": 4, "recommendation": rec, "summary": "A summary.",
             "strengths": ["s"], "weaknesses": ["w"], "questions": [], "required_changes": [],
-            "number_check": number_check or {"status": "pass", "checked": 12, "mismatches": []}, **extra}
+            "number_check": number_check or {"status": "pass", "checked": 12, "mismatches": []},
+            "reproduction": dict(reproduction or REPRODUCED), **extra}
 
 
-def review(overall=7.5, scores=None, family="anthropic", label=None, number_check=None, round=1) -> dict:
+def review(overall=7.5, scores=None, family="anthropic", label=None, number_check=None, round=1, reproduction=None, runs_code=True) -> dict:
     who = {"family": family, "model": "m", "label": label or f"{family} reviewer"}
-    return rv.normalize_review(raw_review(overall, scores, number_check=number_check), who, round)
+    raw = raw_review(overall, scores, number_check=number_check, reproduction=reproduction)
+    raw["_backend"] = {"runs_code": runs_code}      # what the backend that ran says about itself (set after parsing)
+    return rv.normalize_review(raw, who, round)
 
 
 FAIL = {"status": "fail", "checked": 9, "mismatches": [{"claim": "accuracy of 91.2%", "paper_value": "91.2", "log_value": "88.7",
@@ -235,8 +241,8 @@ def test_scores_are_clamped_and_messy_values_are_read():
     assert out["scores"] == {"novelty": 1, "contribution": 10, "soundness": 7, "significance": 7, "baselines": 8, "clarity": 7}
     assert out["overall"] == 10.0 and out["confidence"] == 5 and out["recommendation"] == "accept" and out["round"] == 2
     assert out["strengths"] == ["one string, not a list"] and out["weaknesses"] == ["real", "3"]
-    assert list(out)[:13] == ["reviewer", "round", "scores", "overall", "confidence", "recommendation", "summary", "strengths",
-                              "weaknesses", "questions", "required_changes", "number_check", "created"]
+    assert list(out)[:14] == ["reviewer", "round", "scores", "overall", "confidence", "recommendation", "summary", "strengths",
+                              "weaknesses", "questions", "required_changes", "number_check", "reproduction", "created"]
     assert out["created"].endswith("Z") and out["reviewer"] == who
 
     low = rv.normalize_review(raw_review(overall=-3, rec="major revision"), who, 1)
@@ -777,6 +783,7 @@ import json, os, sys
 argv = sys.argv[1:]
 prompt = sys.stdin.read()
 json.dump({"argv": argv, "cwd": os.getcwd(), "prompt": prompt, "schema": json.load(open(argv[argv.index("--output-schema") + 1])),
+           "tmpdir": os.environ.get("TMPDIR"),
            "keys": sorted(k for k in os.environ if k.endswith("_API_KEY"))}, open(os.environ["FAKE_LOG"], "w"))
 sys.stderr.write("OpenAI Codex v0.0\n--------\nworkdir: x\nmodel: gpt-test-7\nprovider: openai\n--------\n")
 open(argv[argv.index("-o") + 1], "w").write(json.dumps(REVIEW))
@@ -868,7 +875,7 @@ def test_no_reviewer_process_without_a_guard_unless_the_operator_opted_in(tmp_pa
         R.CodexReviewer(None, str(codex)).review(m, round=1, previous=None, rubric_prompt="p")
 
 
-def test_the_codex_reviewer_runs_in_its_read_only_sandbox_in_the_review_copy(tmp_path, monkeypatch):
+def test_the_codex_reviewer_reads_the_review_copy_and_reruns_in_a_copy_of_its_own(tmp_path, monkeypatch):
     monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")
     monkeypatch.setenv("FAKE_LOG", str(tmp_path / "codex.json"))
     monkeypatch.setenv("OPENAI_API_KEY", "sk-openai")
@@ -878,11 +885,24 @@ def test_the_codex_reviewer_runs_in_its_read_only_sandbox_in_the_review_copy(tmp
     raw = reviewer.review(m, round=1, previous=None, rubric_prompt="RUBRIC-PROMPT")
     seen = json.loads((tmp_path / "codex.json").read_text())
     argv = seen["argv"]
-    assert argv[0] == "exec" and argv[argv.index("--sandbox") + 1] == "read-only" and argv[-1] == "-"
+    # a reviewer: codex's workspace-write sandbox (no network, no signals outside it), with one added directory, the rerun copy
+    assert argv[0] == "exec" and argv[argv.index("--sandbox") + 1] == "workspace-write" and argv[-1] == "-"
     assert Path(argv[argv.index("-C") + 1]).resolve() == m.root.resolve() and Path(seen["cwd"]).resolve() == m.root.resolve()
+    scratch = Path(argv[argv.index("--add-dir") + 1])
+    assert argv.count("--add-dir") == 1 and m.root.resolve() not in scratch.resolve().parents and scratch.resolve() != m.root.resolve()
+    assert not scratch.exists()                                             # removed when the reviewer has answered
+    assert str(scratch / "submission") in seen["prompt"] and "Where to run the code again" in seen["prompt"]
+    # the machine's temporary directories are closed to what the model runs: the platform keeps the reply there
+    for setting in ("sandbox_workspace_write.exclude_tmpdir_env_var=true", "sandbox_workspace_write.exclude_slash_tmp=true",
+                    "sandbox_workspace_write.network_access=false"):
+        assert argv[argv.index(setting) - 1] == "-c"
+    assert seen["tmpdir"] == str(scratch / "tmp")                           # temporary files of a rerun go to its own place
+    reply = Path(argv[argv.index("-o") + 1]).resolve()
+    for writable in (m.root.resolve(), scratch.resolve(), Path(seen["tmpdir"]).resolve()):
+        assert writable not in reply.parents, "the reply file is in a place the sandbox can write"
     for flag in ("--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules"):
         assert flag in argv
-    assert not any("danger" in a or a == "workspace-write" for a in argv) and "-m" not in argv
+    assert not any("danger" in a for a in argv) and "-m" not in argv
     assert m.root.resolve() not in Path(argv[argv.index("-o") + 1]).resolve().parents      # nothing is written into the copy
     assert seen["prompt"].startswith("RUBRIC-PROMPT") and seen["schema"] == rv.review_schema() and seen["keys"] == []
     out = rv.normalize_review(raw, reviewer, 1)
@@ -896,12 +916,16 @@ def test_the_codex_reviewer_runs_in_its_read_only_sandbox_in_the_review_copy(tmp
                                                                            "reasons": [], "required_changes": []})))
     meta = rv.normalize_meta_review(reviewer.meta_review(m, [out, out], preview), reviewer, 1)
     assert meta["recommendation"] == "reject" and meta["chair"]["model"] == "gpt-test-7"
-    assert json.loads((tmp_path / "codex.json").read_text())["schema"] == rv.meta_schema(final_round=True)
+    chair_run = json.loads((tmp_path / "codex.json").read_text())
+    assert chair_run["schema"] == rv.meta_schema(final_round=True)
+    chair_argv = chair_run["argv"]              # the chair runs nothing: read-only, and no writable directory
+    assert chair_argv[chair_argv.index("--sandbox") + 1] == "read-only" and "--add-dir" not in chair_argv
 
 
-def test_the_codex_command_line_always_asks_for_the_read_only_sandbox(tmp_path, monkeypatch):
+def test_the_codex_command_line_always_asks_for_a_closed_sandbox(tmp_path, monkeypatch):
     """codex's own sandbox is the guard on macOS (a sandbox cannot be nested there): the flag may never be missing,
-    whatever the model, the effort, the schema or the seat (reviewer, chair, default panel)."""
+    whatever the model, the effort, the schema or the seat (reviewer, chair, default panel). It is read-only, and
+    workspace-write only together with the one directory a reviewer reruns the study in."""
     monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")
     bins = tmp_path / "bin"
     exe = fake_bin(bins, "codex")
@@ -911,11 +935,14 @@ def test_the_codex_command_line_always_asks_for_the_read_only_sandbox(tmp_path, 
     assert len(seats_) == 2
     for reviewer in (*seats_, R.CodexReviewer(None, str(exe)), R.CodexReviewer("gpt-y", str(exe), effort="medium")):
         for schema in (None, tmp_path / "schema.json"):
-            cmd = reviewer.command(tmp_path / "copy", tmp_path / "last.txt", schema)
-            i = cmd.index("--sandbox")
-            assert cmd[i + 1] == "read-only" and cmd.count("--sandbox") == 1
-            assert not any(a in ("workspace-write", "danger-full-access") or a.startswith("--dangerously") or a == "--approve-for-me" for a in cmd)
-            assert cmd[cmd.index("-C") + 1] == str(tmp_path / "copy")
+            for rerun in (None, tmp_path / "rerun"):
+                cmd = reviewer.command(tmp_path / "copy", tmp_path / "last.txt", schema, rerun)
+                i = cmd.index("--sandbox")
+                assert cmd[i + 1] == ("read-only" if rerun is None else "workspace-write") and cmd.count("--sandbox") == 1
+                assert (cmd[cmd.index("--add-dir") + 1] == str(rerun)) if rerun else ("--add-dir" not in cmd)
+                assert ("sandbox_workspace_write.exclude_tmpdir_env_var=true" in cmd) == (rerun is not None)
+                assert not any(a == "danger-full-access" or a.startswith("--dangerously") or a == "--approve-for-me" for a in cmd)
+                assert cmd[cmd.index("-C") + 1] == str(tmp_path / "copy")
     with pytest.raises(TypeError):
         R.CodexReviewer(sandbox="danger-full-access")       # there is no way to ask for another sandbox
 
@@ -1008,3 +1035,121 @@ def test_the_api_reviewer_gets_the_paper_in_the_prompt_and_never_leaks_its_key(w
             r.review(m, round=1, previous=None, rubric_prompt="p")
         assert "sk-secret-123" not in str(err.value)
         assert "sk-secret-123" not in repr(err.value.__cause__) + repr(err.value.__context__)
+
+
+# ============================================================================= the reproduction check
+NOT_REPRODUCED = {"status": "pass", "runs_rerun": 3, "compared": 5, "notes": "",
+                  "mismatches": [{"claim": "Table 1, ours, accuracy", "paper_value": "0.91 +/- 0.01", "rerun_value": "0.84",
+                                  "where": "results section; run r-0007, python method/train.py --seed 2"}]}
+NOT_RUN = {"status": "not_run", "runs_rerun": 0, "compared": 0, "mismatches": [], "notes": "I have no shell."}
+
+
+def test_the_reproduction_check_is_normalised_like_the_number_check():
+    who = {"family": "f", "model": "m", "label": "l"}
+    ok = rv.normalize_review(raw_review(), who, 1)["reproduction"]
+    assert ok == {**REPRODUCED, "required": False}                           # nothing says this backend can run code
+    listed = rv.normalize_review(raw_review(reproduction=NOT_REPRODUCED), who, 1)["reproduction"]
+    assert listed["status"] == "fail" and listed["mismatches"][0]["rerun_value"] == "0.84"     # a listed mismatch is a failure
+    claimed = rv.normalize_review(raw_review(reproduction={"status": "Passed", "runs_rerun": 0, "compared": 4}), who, 1)["reproduction"]
+    assert claimed["status"] == "not_run"                                    # a pass that ran nothing reproduced nothing
+    idle = rv.normalize_review(raw_review(reproduction={"status": "pass", "runs_rerun": 3, "compared": 0}), who, 1)["reproduction"]
+    assert idle["status"] == "not_run"                                       # nor one that compared nothing
+    huge = rv.normalize_review(raw_review(reproduction={"status": "pass", "runs_rerun": 10 ** 30, "compared": 2}), who, 1)["reproduction"]
+    assert huge["runs_rerun"] == 10 ** 6
+    raw = raw_review()
+    raw.pop("reproduction")
+    assert rv.normalize_review(raw, who, 1)["reproduction"]["status"] == "not_run"      # a reply without the check
+    raw = raw_review(reproduction={"status": "nonsense", "runs_rerun": "many", "mismatches": "the main result did not reproduce"})
+    odd = rv.normalize_review(raw, who, 1)["reproduction"]
+    assert odd["status"] == "fail" and odd["compared"] == 1 and odd["runs_rerun"] == 0
+    stamped = raw_review()
+    stamped["_backend"] = {"runs_code": True}
+    assert rv.normalize_review(stamped, who, 1)["reproduction"]["required"] is True
+
+
+def test_results_that_do_not_reproduce_block_acceptance_and_the_reviewer_is_named():
+    reviews = [review(9.0, label="A"), review(9.0, label="B", reproduction=NOT_REPRODUCED)]
+    d = rv.decide(reviews, final_round=False, integrity_ok=True, traced=10)
+    assert d["decision"] == "revise" and d["reproduction_failed"] == ["B"] and d["reproduction_not_done"] == []
+    assert any("did not reproduce within the reported error (1 listed)" in r and "B" in r for r in d["reasons"])
+    assert rv.decide(reviews, final_round=True, integrity_ok=True, traced=10)["decision"] == "reject"
+    fine = rv.decide([review(9.0, label="A"), review(9.0, label="B")], final_round=False, integrity_ok=True, traced=10)
+    assert fine["decision"] == "accept" and "the reproduction checks" in fine["reasons"][0]
+
+
+def test_a_reviewer_that_could_run_the_code_and_did_not_blocks_acceptance():
+    lazy = [review(9.0, label="A"), review(9.0, label="Lazy", reproduction=NOT_RUN)]
+    d = rv.decide(lazy, final_round=False, integrity_ok=True, traced=10)
+    assert d["decision"] == "revise" and d["reproduction_not_done"] == ["Lazy"]
+    # a reviewer with no shell (a chat API) cannot run code: it does not block, as long as somebody on the panel did
+    mixed = [review(9.0, label="Agent"), review(9.0, label="Text only", reproduction=NOT_RUN, runs_code=False)]
+    assert rv.decide(mixed, final_round=False, integrity_ok=True, traced=10)["decision"] == "accept"
+    nobody = [review(9.0, label="T1", reproduction=NOT_RUN, runs_code=False), review(9.0, label="T2", reproduction=NOT_RUN, runs_code=False)]
+    d = rv.decide(nobody, final_round=False, integrity_ok=True, traced=10)
+    assert d["decision"] == "revise" and any("no reviewer on this panel ran the study's code again" in r for r in d["reasons"])
+    # a paper that reports no numbers has nothing to reproduce
+    assert rv.decide(nobody, final_round=False, integrity_ok=True, traced=0)["decision"] == "accept"
+
+
+def test_reviews_from_before_the_reproduction_check_still_render_and_cannot_accept():
+    old = review(9.0, label="Old")
+    old.pop("reproduction")
+    assert "Reproduction check" not in rv.render_review_md(old)
+    assert rv.decide([old, dict(old)], final_round=False, integrity_ok=True, traced=4)["decision"] == "revise"
+    new = rv.render_review_md(review(9.0, reproduction=NOT_REPRODUCED))
+    assert "Reproduction check: failed (3 runs executed again, 5 values compared with the paper, 1 outside the reported error)." in new
+    assert "- not reproduced: Table 1, ours, accuracy | paper: 0.91 +/- 0.01 | rerun: 0.84" in new
+
+
+def test_the_reviewer_is_told_to_run_the_code_and_the_rule_says_so(tmp_path):
+    m = materials(tmp_path)
+    prompt = rv.build_review_prompt(m, round=1, final_round=False)
+    for part in ("## Reproduction check", "Run the recorded commands again", "within that reported error", '"reproduction": {"status"',
+                 "edit the code to make it run", "no reviewer's reproduction check failed"):
+        assert part in prompt, part
+    assert set(rv.review_schema()["properties"]["reproduction"]["properties"]) == {"status", "runs_rerun", "compared", "mismatches", "notes"}
+
+
+def test_an_agent_reviewer_gets_a_writable_copy_that_is_gone_afterwards(tmp_path):
+    m = materials(tmp_path)
+    with R.rerun_copy(m) as copy:
+        assert copy.is_dir() and m.root.resolve() not in copy.resolve().parents and Path(m.root).resolve() != copy.resolve()
+        assert sorted(p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file()) == sorted(m.files)
+        (copy / "results").mkdir(exist_ok=True)
+        (copy / "results" / "rerun.json").write_text("{}")                  # writable, unlike the review copy
+        text = R.rerun_access(copy, 3600)
+        assert str(copy) in text and "24 minutes" in text and "Do not use the network" in text and "RH_METRICS_FILE" in text
+        assert str(copy.parent / "tmp") in text and (copy.parent / "tmp").is_dir()
+        assert "is not in it" in text and "is not a mismatch" in text       # no input data was given: the reviewer is told
+        kept = copy
+    assert not kept.exists() and not kept.parent.exists() and rv.materials_unchanged(m)     # and the review copy is as it was
+    assert R.ClaudeReviewer.runs_code and R.CodexReviewer.runs_code and not R.OpenAICompatibleReviewer.runs_code
+
+
+def test_the_rerun_copy_gets_the_studys_untracked_input_data_and_startable_scripts(tmp_path):
+    root = tmp_path / "copy"
+    (root / "method").mkdir(parents=True)
+    (root / "method" / "run.sh").write_text("#!/bin/sh\necho ok\n")
+    (root / "method" / "train.py").write_text("print(1)\n")
+    (root / "data").mkdir()
+    (root / "data" / "tracked.csv").write_text("submitted\n")
+    data = tmp_path / "workspace" / "data"
+    (data / "sub").mkdir(parents=True)
+    (data / "sub" / "big.npy").write_text("numbers")
+    (data / "tracked.csv").write_text("changed in the workspace after submission\n")
+    (tmp_path / "secret").write_text("not the study's")
+    os.symlink(tmp_path / "secret", data / "link")
+    m = rv.Materials(root=root, title="T", abstract="A", integrity={"ok": True}, inputs=str(data))
+    with R.rerun_copy(m) as copy:
+        assert (copy / "data" / "sub" / "big.npy").read_text() == "numbers"
+        assert (copy / "data" / "tracked.csv").read_text() == "submitted\n"            # a submitted file is never replaced
+        assert not (copy / "data" / "link").exists()                                    # nothing comes in through a link
+        assert os.access(copy / "method" / "run.sh", os.X_OK) and not os.access(copy / "method" / "train.py", os.X_OK)
+        assert "was copied into the writable copy" in R.rerun_access(copy, 1800)
+    assert (data / "sub" / "big.npy").exists() and not (root / "data" / "sub").exists()     # the workspace and the review copy are untouched
+    R.MAX_INPUT_BYTES, kept = 3, R.MAX_INPUT_BYTES
+    try:
+        with R.rerun_copy(m) as copy:                                                   # too large: not copied, and the reviewer is told
+            assert not (copy / "data" / "sub").exists() and "is not in it" in R.rerun_access(copy, 1800)
+    finally:
+        R.MAX_INPUT_BYTES = kept

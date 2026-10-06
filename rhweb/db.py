@@ -90,11 +90,12 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
 );
 """
 JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
-             "decision", "author", "body"}
+             "decision", "author", "body", "mirror_state"}
 # Columns added after the first release: (table, column, declaration). Added in place when missing, so a live database upgrades on open.
 ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the paper is in (1, then 2 after a revision)
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
-                 ("papers", "score", "REAL")]          # the latest mean overall score of the panel
+                 ("papers", "score", "REAL"),          # the latest mean overall score of the panel
+                 ("projects", "mirror_state", "TEXT")] # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
 
 
 def now() -> str:

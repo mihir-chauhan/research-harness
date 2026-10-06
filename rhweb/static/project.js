@@ -248,7 +248,8 @@
 
   function reviewList(rv) {                         // one line per reviewer and the chair; the public page has every word
     const kids = (rv.reviews || []).map((r, i) => h('li', {},
-      h('strong', {}, `Reviewer ${i + 1}: ${r.label}. `), `Overall ${r.overall} of 10, ${r.recommendation}; number check: ${r.number_check}.`,
+      h('strong', {}, `Reviewer ${i + 1}: ${r.label}. `), `Overall ${r.overall} of 10, ${r.recommendation}; number check: ${r.number_check}` +
+        (r.reproduction ? `; reproduction: ${r.reproduction.replace('_', ' ')}.` : '.'),
       (r.required_changes || []).length ? h('ul', {}, r.required_changes.map(x => h('li', {class: 'rv-text'}, x))) : null));
     if (rv.meta_review) kids.push(h('li', {}, h('strong', {}, `Area chair (${rv.meta_review.label}): ${rv.meta_review.recommendation}. `),
       h('span', {class: 'rv-text'}, rv.meta_review.text)));

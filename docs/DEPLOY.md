@@ -20,6 +20,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_PYTHON` | interpreter with the scientific stack, used for experiments and `rh` | the server's own |
 | `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `Stemma`, `Research has changed.` |
 | `RH_GITHUB_CLIENT_ID`, `RH_GITHUB_CLIENT_SECRET` | GitHub OAuth app (see below) | unset: access-code sign-in only |
+| `RH_GIT_MIRROR` | a plain git remote per study, mirrored like the GitHub repository: path or URL with `{login}`, `{slug}`, `{id}` (docs/GITHUB.md) | unset |
 | `RH_DEV_LOGIN` | `0` disables the owner's access-code sign-in | `1` |
 | `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
@@ -35,7 +36,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_MIN_REVIEWS` | valid reviews a round needs to decide anything | `2` |
 | `RH_MAX_ROUNDS` | review rounds per paper; the last is final | `2` |
 | `RH_MAX_REVIEWS` | review rounds running at once (model calls, separate from `RH_MAX_JOBS`) | `2` |
-| `RH_REVIEW_TIMEOUT` | seconds per review and per meta-review | `1800` |
+| `RH_REVIEW_TIMEOUT` | seconds per review (reading, and running the code again) and per meta-review | `3600` |
 | `RH_CODEX_BIN`, `RH_CODEX_EFFORT` | the `codex` CLI of the OpenAI seat and its reasoning effort | `codex`, `high` |
 | `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY` | keys of the families reached through a chat API; a family joins the panel when it is named in `RH_REVIEW_PANEL` and its key is set | unset |
 | `RH_MOCK_REVIEW` | with `RH_AGENT=mock`: what the mock panel decides (`accept`, `revise`, `reject`, `revise-reject`, `reject-accept`) | `accept` |

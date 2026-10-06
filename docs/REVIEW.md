@@ -92,6 +92,29 @@ Each review also carries an overall score (1-10, not an average of the criteria)
 **number check**: every number in the abstract, the results and the conclusion compared with
 `results/tables`, `results/runs.jsonl` and the run logs, with every mismatch listed.
 
+### The reproduction check
+
+The number check asks whether the paper says what the logs say. The reproduction check asks whether
+the logs say what the code does. Each reviewer that can run code gets a writable copy of the
+submission of its own (`reviewers.rerun_copy`, deleted afterwards) and is told to work by hand: read
+the run registry, run the recorded commands again with the experiment interpreter (`RH_PYTHON`),
+starting with the runs behind the headline numbers, and compare what comes out with the registry and
+with the paper. A seeded run must give its logged value again; a number reported with an error
+(standard deviation, standard error, confidence interval) reproduces when the reruns fall within
+that error; wall-clock time and throughput are exempt. A command that fails as recorded has not
+reproduced, and the reviewer may not edit the code to make it run.
+
+The review carries the result as `reproduction`: `status` (`pass`, `fail`, `not_run`), `runs_rerun`,
+`compared`, the list of values that did not reproduce (`claim`, `paper_value`, `rerun_value`,
+`where`), the reviewer's `notes` on which runs it executed and which not, and `required` (whether
+this reviewer could run code). A "pass" that ran nothing is stored as `not_run`; a listed mismatch
+is a `fail` whatever the status says. A reviewer reached through a chat API has no shell and reports
+`not_run`. Reviews written before the check existed (October 2026) have no `reproduction`.
+
+This is separate from the platform's own re-execution of a sample of runs before submission
+(docs/INTEGRITY.md), which stays as it is: that one is the same code every time, this one is each
+reviewer's own reading and running of the study.
+
 ## The decision rule
 
 `review.decide`, in code. A paper is **accepted** only if all of these hold:
@@ -103,6 +126,8 @@ Each review also carries an overall score (1-10, not an average of the criteria)
 | panel mean of soundness | at least 6.0 | `RH_SOUNDNESS_FLOOR` |
 | no reviewer's number check failed | | |
 | when the paper reports numbers, every reviewer compared some of them with the logs (`number_check.checked` > 0) | | |
+| no reviewer's reproduction check failed | | |
+| when the paper reports numbers, every reviewer that can run code ran the study's code again, and at least one reviewer did | | |
 | the platform's own integrity check passed for this version | | |
 | valid reviews | at least 2 | `RH_MIN_REVIEWS` |
 
@@ -135,8 +160,8 @@ only if it is available on the host.
 
 | Family | Seat | How it reads the paper | Available when |
 |---|---|---|---|
-| `anthropic` | `anthropic:opus` (default seat) | headless Claude Code in the review copy: Read, Glob, Grep, Bash; the Write, Edit, web and sub-agent tools are off (Bash itself is not confined to the copy, issue #2) | the `claude` CLI is on PATH |
-| `openai` | `openai:codex` (default seat) | `codex exec` in the review copy, read-only sandbox | the `codex` CLI is on PATH (logged in) |
+| `anthropic` | `anthropic:opus` (default seat) | headless Claude Code in the review copy: Read, Glob, Grep, Bash; the Write, Edit, web and sub-agent tools are off (Bash itself is not confined to the copy, issue #2). Runs the code again in its own writable copy | the `claude` CLI is on PATH |
+| `openai` | `openai:codex` (default seat) | `codex exec` in the review copy; as a reviewer in codex's workspace-write sandbox with its own writable copy for the reruns, as chair in the read-only sandbox | the `codex` CLI is on PATH (logged in) |
 | `deepseek`, `google`, `xai`, `mistral` | e.g. `deepseek:deepseek-chat` | no tools: the sections, tables, number trace, integrity report and the head of the run registry are put in the prompt; the review's label says so | the family's API key is set (`DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`) |
 
 Defaults: panel `anthropic:opus,openai:codex`, chair `RH_REVIEW_CHAIR=anthropic:opus` (its own
@@ -174,7 +199,18 @@ trace are recomputed from the run registry). `RH_MOCK_REVIEW` picks the flow: `a
   does), with provider API keys, repository tokens and platform secrets removed from its
   environment. It has a shell, and files and network are not confined (issue #2): it can read what
   the host user can read.
-- The codex reviewer runs with `--sandbox read-only`, and that sandbox is its guard on macOS.
+- A reviewer runs the study's code, which the author agent wrote. It does so in a copy made for that reviewer alone,
+  outside the review copy and the study. The same code already ran on this host during the study and in the
+  platform's own re-execution, under the same guard.
+- The codex chair runs with `--sandbox read-only`. A codex reviewer runs with `--sandbox workspace-write`, one added
+  directory (its own scratch directory: the rerun copy and a place for temporary files) and the machine's temporary
+  directories taken out of the writable set, because the platform keeps its own files there (this reviewer's reply,
+  the other reviewers' copies). Tried on 2026-10-05 with codex 0.157.1 (`codex sandbox`, same settings): a write to
+  `$TMPDIR`, to `/tmp` and to the home directory fails, a write to the added directory succeeds, a signal to a
+  process outside the sandbox fails ("operation not permitted"), and there is no network. The working directory is
+  the review copy, which is read-only on disk and whose digest is checked after the round. No other sandbox mode can
+  be asked for (a test pins this).
+- For both codex seats that sandbox is the guard on macOS.
   macOS does not allow a sandbox inside a sandbox: behind the platform's signal guard every command
   codex runs fails (`sandbox_apply: Operation not permitted`). Tried on 2026-10-02 with codex
   0.157.1: inside codex's read-only sandbox a write to the working directory fails, a signal to a
@@ -260,7 +296,7 @@ decision (directions and responses are kept).
 
 Settings are in docs/DEPLOY.md. Rounds run in their own slots (`RH_MAX_REVIEWS`, default 2),
 separate from study compute. A reviewer or meta-review call is stopped after `RH_REVIEW_TIMEOUT`
-seconds (default 1800). When the server stops, reviewer processes are stopped with it and the
+seconds (default 3600); a reviewer is told it may spend about 40% of that on reruns. When the server stops, reviewer processes are stopped with it and the
 rounds in flight start again on restart; a revision in flight resumes like a study.
 
 ## Limits
@@ -268,6 +304,14 @@ rounds in flight start again on restart; a revision in flight resumes like a stu
 - **Reviews by models are not peer review by experts.** The rule is fixed and public, the scores
   are the models' judgement. Two families by default is a small panel; a third family needs an API
   key and, without tools, sees only the text and tables.
+- **Reruns need the study's inputs.** A rerun copy holds the submitted repository. Input data a study keeps outside
+  it (`data/`, not tracked) is copied in from the study's workspace when the platform has that workspace (studies
+  made on the site; up to 2 GB), and is absent otherwise (papers submitted from the command line). A run that
+  cannot start for that reason alone is not counted as a mismatch, but a reviewer that could rerun nothing reports
+  `not_run`, and that blocks acceptance: a paper nobody could reproduce is not accepted.
+- **The reproduction check goes as far as the time allows.** A reviewer reruns the runs behind the headline numbers
+  first and says in its notes which runs it did not get to. A study whose runs take longer than the reviewer's time
+  is reproduced in part. The reviewers' reruns are their own account: the platform does not re-check them.
 - **Novelty is judged from what the reviewers know and what the paper cites.** Reviewers have no
   web access.
 - **Reviewer file confinement** is as for the author agent (issue #2).

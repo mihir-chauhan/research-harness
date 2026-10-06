@@ -28,7 +28,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, github, library, security, venue
+from . import billing, github, library, mirror, security, venue
 from . import ontology
 from .agent import backends
 from .agent.backends import make_backend
@@ -655,7 +655,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 "decision": {k: d.get(k) for k in ("round", "decision", "rule_decision", "chair_recommendation", "mean_overall",
                                                    "criterion_means", "thresholds", "reasons", "n_reviews", "final")} if d else None,
                 "reviews": [{"label": r["reviewer"]["label"], "overall": r["overall"], "recommendation": r["recommendation"],
-                             "number_check": r["number_check"]["status"], "required_changes": r["required_changes"][:8]}
+                             "number_check": r["number_check"]["status"],
+                             "reproduction": (r.get("reproduction") or {}).get("status"), "required_changes": r["required_changes"][:8]}
                             for r in this.get("reviews") or []],
                 "meta_review": {"label": this["meta_review"]["chair"]["label"], "recommendation": this["meta_review"]["recommendation"],
                                 "text": this["meta_review"]["text"][:4000]} if this.get("meta_review") else None,
@@ -781,14 +782,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 except venue.VenueError as e:
                     db.event(pid, "error", f"the review round could not be started: {str(e)[:300]}", "publish")
             pushed = True
-            if p["repo_full_name"]:             # the published commit must exist in the study repository
-                try:
-                    gh0 = gh_for(u)
-                    if gh0:
-                        gh0.push(Path(p["workspace"]), f"https://github.com/{p['repo_full_name']}.git")
-                except github.GitHubError as e:
-                    pushed = False
-                    db.event(pid, "log", f"push after publishing failed: {str(e)[:200]}", "publish")
+            # the published commit must exist in the study repository, and nothing that was put there from outside
+            pushed = mirror.mirror_project(db, s, pid, Path(p["workspace"]), gh_for(u) if p["repo_full_name"] else None,
+                                           f"https://github.com/{p['repo_full_name']}.git" if p["repo_full_name"] else None)
             made_public, repo_note = False, ""
             if body.get("make_repo_public") and p["repo_full_name"] and not pushed:
                 repo_note = "The repository was left private: the last push to it failed, so what it holds could not be confirmed."

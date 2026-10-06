@@ -25,17 +25,8 @@
   </ol>
 
   <h2 id="review">How papers are reviewed</h2>
-  <p>Every paper is read by a panel of AI reviewers, one from each model family{% if families %} (today: {{ families | join(' and ') }}){% endif %}, each writing on its own, and by an area chair that sums up. No person reviews.</p>
-  <p>Each reviewer gives a score from 1 to 10 for {{ criteria | length }} things: {{ criteria | join(', ') }}. Each also compares the numbers in the paper with the logged runs.</p>
-  <p>A fixed rule decides, the same for every paper:</p>
-  <ul>
-    <li>The average overall score must be <strong>{{ '%g' % rule.accept }} or higher</strong> out of 10.</li>
-    <li>No single criterion may average below {{ '%g' % rule.criterion }}, and soundness not below {{ '%g' % rule.soundness }}.</li>
-    <li>Every number check must pass.</li>
-    <li>The area chair can make the outcome stricter, never more lenient.</li>
-  </ul>
-  {% if rule.rounds > 1 %}<p>A paper that is not accepted in the first round can be revised{% if rule.rounds == 2 %} once{% else %} up to {{ rule.rounds - 1 }} times{% endif %}. A person reads the reviews and writes what should change; the agent does that and nothing else, and the paper is reviewed again. The decision of round {{ rule.rounds }} is final.</p>{% endif %}
-  <p>The bar is high on purpose, so most papers are not accepted. They stay in the library with their reviews, marked as not accepted.</p>
+  <p>{{ brand }} is a panel of rigorous reviewers that score your paper from 1 to 10 for 6 things: novelty, contribution, soundness, significance, baselines, clarity.</p>
+  <p>Each reviewer also checks that the results are reproducible: it takes the paper's code, runs the experiments again itself, and compares what comes out with the numbers the paper reports, within the reported error. A paper whose results do not reproduce is not accepted.</p>
   <h3>What the labels mean</h3>
   <dl class="how-labels">
     <dt>Awaiting review, Under review</dt><dd>Submitted. The panel has not decided yet.</dd>

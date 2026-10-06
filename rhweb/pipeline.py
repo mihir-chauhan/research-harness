@@ -30,6 +30,7 @@ from rh.stats import aggregate
 from . import billing
 from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, signal_guard, stop_tree
 from .db import DB
+from . import mirror
 from .github import GitHub, GitHubError, git
 
 STATIONS = ["clarify", "brief", "repo", "literature", "experiments", "results", "paper", "publish"]     # "publish": submission and review
@@ -884,7 +885,7 @@ class Runner:
                     repo = gh.create_repo(p["slug"], description=f"{p['title']} ({self.s.brand} study)"[:340], private=True)
                     full, repo_url = repo["full_name"], repo["html_url"]
                     self.db.event(pid, "artifact", f"Repository created: {repo_url}", "repo")
-                elif not gh:
+                elif not gh and not mirror.plain_url(self.s, user["login"], p["slug"], pid):
                     self.db.event(pid, "log", "No GitHub credential for this account: working in a local repository only", "repo")
                 clone_url = f"https://github.com/{full}.git" if full else None
                 self.db.update_project(pid, workspace=str(ws), repo_url=repo_url, repo_full_name=full)
@@ -1114,12 +1115,9 @@ class Runner:
         return int(os.environ.get("RH_PORT", "8787"))
 
     def _push(self, pid: str, gh: GitHub | None, ws: Path, clone_url: str | None) -> None:
-        if not gh or not clone_url:
-            return
-        try:
-            gh.push(ws, clone_url)
-        except GitHubError as e:  # a failed push never fails the study; the next push retries
-            self.db.event(pid, "log", f"push failed (will retry): {str(e)[:200]}")
+        """Mirror the workspace to the study's repositories; a change made there from outside is rejected (rhweb/mirror.py).
+        A failed push never fails the study: the next push retries."""
+        mirror.mirror_project(self.db, self.s, pid, ws, gh, clone_url)
 
 
 def _now() -> str:

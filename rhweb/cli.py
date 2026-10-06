@@ -17,6 +17,8 @@
   rhweb papers                                        list papers: id, status, round, score
   rhweb panel                                         the review panel's seats and which are available on this host
   rhweb requests                                      people who asked for an invitation on the site (newest first)
+  rhweb mirror [project_id]                           check every study repository against the platform's copy; a change made
+                                                      there from outside is rejected and overwritten (docs/GITHUB.md)
 
 docs/REVIEW.md describes the venue's process.
 """
@@ -58,6 +60,8 @@ def main(argv=None) -> None:
     sp.add_parser("papers")
     sp.add_parser("requests", help="people who asked for an invitation: when, email, the idea they typed")
     sp.add_parser("panel", help="the configured review panel and which seats this host can use")
+    s = sp.add_parser("mirror", help="check the study repositories against the platform's copy and overwrite outside changes")
+    s.add_argument("project_id", nargs="?")
     a = ap.parse_args(argv)
 
     from .config import load_settings
@@ -100,7 +104,35 @@ def main(argv=None) -> None:
             u["name"] = name
         return u
 
-    if a.cmd == "grant":
+    if a.cmd == "mirror":
+        from cryptography.fernet import Fernet, InvalidToken
+        from . import github, mirror
+        rows = db.all("SELECT * FROM projects WHERE workspace IS NOT NULL" + (" AND id=?" if a.project_id else "") + " ORDER BY created",
+                      (a.project_id,) if a.project_id else ())
+        changed = 0
+        for p in rows:
+            ws = Path(p["workspace"])
+            u = db.one("SELECT * FROM users WHERE id=?", (p["user_id"],)) or {}
+            if u.get("auth") == "dev":
+                tok = github.gh_cli_token()
+            else:
+                try:
+                    tok = Fernet(settings.token_key.encode()).decrypt(u["token_enc"].encode()).decode() if u.get("token_enc") else None
+                except InvalidToken:
+                    tok = None
+            url = f"https://github.com/{p['repo_full_name']}.git" if p["repo_full_name"] else None
+            if not (ws / ".git").exists() or not ((tok and url) or mirror.plain_url(settings, u.get("login"), p["slug"], p["id"])):
+                print(f"{p['id']}  no mirror ({'no repository' if not url else 'no credential' if not tok else 'no workspace'})")
+                continue
+            last = (db.one("SELECT MAX(id) AS n FROM events WHERE project_id=?", (p["id"],)) or {}).get("n") or 0
+            ok = mirror.mirror_project(db, settings, p["id"], ws, github.GitHub(tok) if tok and url else None, url)
+            notes = [e["message"] for e in db.all("SELECT message FROM events WHERE project_id=? AND id>? ORDER BY id", (p["id"], last))]
+            changed += sum("outside the platform" in n or "had been removed" in n for n in notes)
+            print(f"{p['id']}  {'in line with the platform' if ok and not notes else 'REPAIRED' if ok else 'COULD NOT BE WRITTEN'}  {url or ''}")
+            for n in notes:
+                print(f"    {n}")
+        print(f"{len(rows)} studies checked, {changed} outside change(s) undone")
+    elif a.cmd == "grant":
         u = user_for(a.login)
         billing.Ledger(db).add(u["id"], a.credits, "grant", note="granted from the command line")
         print(f"{a.login}: balance {billing.Ledger(db).balance(u['id'])}")

@@ -6,7 +6,7 @@
   {% if pending_seed %}<p class="note">Your seed is saved and the study starts right after you log in.</p>{% endif %}
   {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
-  {% if invite_only %}<p class="note">You do not need an account to read the <a href="/library">library</a>. Running a study is invite-only for now: <a href="/access">ask for an invitation</a>.</p>{% endif %}
+  {% if invite_only %}<p class="note">Don't have an access code? <a href="/access">Ask for an invitation</a></p>{% endif %}
   {% if github_enabled %}
   <section class="card">
   <h2>GitHub</h2>
@@ -27,10 +27,9 @@
   {% if dev_login %}
   <section class="card">
   <h2>Access code</h2>
-  <p class="note" id="code-help">For the person who runs this site. If you were not given a code, <a href="/access">ask for an invitation</a> instead.</p>
   <form class="inline-form" method="post" action="/auth/dev">
     <label for="code" class="sr">Access code</label>
-    <input id="code" name="code" type="password" autocomplete="off" autocapitalize="off" placeholder="xxxx-xxxx-xxxx" required aria-describedby="code-help">
+    <input id="code" name="code" type="password" autocomplete="off" autocapitalize="off" placeholder="xxxx-xxxx-xxxx" required>
     <button class="btn" type="submit">Log in</button>
   </form>
   </section>

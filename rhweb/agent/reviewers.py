@@ -6,9 +6,11 @@ Every backend answers two calls and states who it is (`family`, `model`, `label`
   meta_review(materials, reviews, rule_preview, *, previous)  -> {"recommendation", "meta_review", ...}
 
 `claude` (Anthropic) and `codex` (OpenAI) are headless coding agents: they run in the read-only copy
-of the submission and read the paper, the tables and the run registry themselves. A family reached
-through an OpenAI-style chat API has no tools: it is given the paper's text and tables in the prompt,
-and its label says so. `MockReviewer` uses no model.
+of the submission and read the paper, the tables and the run registry themselves, and for the
+reproduction check each gets a writable copy of its own in which it runs the study's code again
+(`rerun_copy`). A family reached through an OpenAI-style chat API has no tools: it is given the
+paper's text and tables in the prompt, cannot run code, and its label says so. `MockReviewer` uses
+no model.
 
 The raw reply is validated by `review.normalize_review`; which family and model wrote a review is
 recorded from the backend that ran, never from what the reply claims.
@@ -20,9 +22,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .. import review as rv
@@ -31,7 +35,8 @@ from .backends import AgentError, _claude_env, guarded, signal_guard, stop_group
 
 DEFAULT_PANEL = "anthropic:opus,openai:codex"       # one seat per model family
 DEFAULT_CHAIR = "anthropic:opus"
-DEFAULT_TIMEOUT_S = 1800
+DEFAULT_TIMEOUT_S = 3600               # a review includes running the study's code again
+RERUN_SHARE = 0.4                       # of the time limit: what a reviewer is told it may spend on reruns
 
 # Families reached through an OpenAI-style chat completions API: base URL, and the environment variable holding the key.
 # Another family can be added without code: RH_REVIEW_<FAMILY>_BASE_URL and RH_REVIEW_<FAMILY>_KEY_ENV.
@@ -50,13 +55,31 @@ them, `paper/number_trace.json` and `results/integrity_report.json`. Read what y
 Nothing can be written here. When you have finished, reply with the JSON object described above and
 nothing else."""
 
+RERUN_ACCESS = """## Where to run the code again (the reproduction check)
+
+A writable copy of the submission, made for you alone, is at `{rerun}`. Run the recorded commands
+there, from the working directory each run records, and nowhere else; the current directory stays as
+it is. The interpreter the study's experiments ran with is `{python}`: use it wherever a recorded
+command says `python`. Give each run the environment its registry row records: `RH_PROJECT` is the
+writable copy, `RH_SEED` the run's seed, `RH_METRICS_FILE` the row's `provenance.metrics_file` (inside
+the copy; delete the old file first, so that you read what your run wrote), and the variables in
+`provenance.env`. Use `{tmp}` for temporary files. Do not use the network. {inputs}
+You have about {minutes} minutes for reruns in total; `provenance.duration_s` says how long each run
+took. The copy is deleted when you have answered."""
+INPUTS_COPIED = ("The study's input data that is not part of the repository (`data/`) was copied into the writable copy "
+                 "from the study's workspace.")
+INPUTS_MISSING = ("The copy holds the files of the study's repository. Input data the study kept outside the repository "
+                  "(`data/`, which is not tracked) is not in it: a run that cannot start only because such a file is missing "
+                  "is not a mismatch. Name it in `notes` as a run you could not execute, and do not count it.")
+MAX_INPUT_BYTES = 2 * 1024 ** 3         # input data copied for one reviewer's reruns
+
 INLINE_ACCESS = """## The submission
 
 You have no file access. The brief, the paper's sections, the result tables, the number trace, the
 integrity report and the head of the run registry follow; where a file was cut, a note says so. You
-cannot open the run logs or the code. Check the numbers against what you were given, count only the
-numbers you actually compared, and in the weaknesses name what you could not check. Lower your
-confidence accordingly.
+cannot open the run logs or the code, and you cannot run anything: report the reproduction check as
+"not_run". Check the numbers against what you were given, count only the numbers you actually
+compared, and in the weaknesses name what you could not check. Lower your confidence accordingly.
 
 {materials}
 
@@ -85,12 +108,13 @@ def reviewer_env(extra: dict | None = None) -> dict:
     return env
 
 
-def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = None, what: str = "the reviewer") -> tuple[int, str, str, float]:
+def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = None, what: str = "the reviewer",
+            env: dict | None = None) -> tuple[int, str, str, float]:
     """Run a reviewer process in its own session, with a time limit. On the limit the whole process
     tree is stopped; whatever it left running is stopped when it ends. -> (exit code, stdout, stderr, seconds)."""
     started = time.time()
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(env), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as e:
         raise ReviewError(f"{what} could not be started: {e}") from e
@@ -114,18 +138,88 @@ def _on_path(binary: str, env: dict | None = None) -> bool:
     return shutil.which(binary, path=(env or os.environ).get("PATH")) is not None
 
 
+def experiment_python() -> str:
+    """The interpreter studies run their experiments with (RH_PYTHON) when it is configured and exists, else this one."""
+    exe = os.environ.get("RH_PYTHON") or ""
+    return exe if exe and Path(exe).exists() else sys.executable
+
+
+def _copy_inputs(src: Path, dest: Path) -> bool:
+    """The study's untracked input data into a rerun copy: regular files only, nothing through a link, and nothing at
+    all when it is larger than MAX_INPUT_BYTES. Returns whether it was copied."""
+    src = Path(src)
+    if not src.is_dir() or src.is_symlink():
+        return False
+    files, total = [], 0
+    for dirpath, dirs, names in os.walk(src):
+        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(dirpath, d)))
+        for n in sorted(names):
+            p = Path(dirpath) / n
+            if p.is_symlink() or not p.is_file():
+                continue
+            total += p.stat().st_size
+            if total > MAX_INPUT_BYTES:
+                return False
+            files.append(p)
+    for p in files:
+        out = dest / p.relative_to(src)
+        if out.exists():                    # a tracked file of the same name: the submitted one stays
+            continue
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(p, out)
+    return bool(files)
+
+
+@contextmanager
+def rerun_copy(materials: Materials):
+    """A writable place for one reviewer's reproduction check, removed afterwards: `<scratch>/submission`, a copy of
+    the review copy (plus the study's untracked input data, when the platform knows where it is: `materials.inputs`),
+    and `<scratch>/tmp` for temporary files. It lives outside the review copy and the study. Yields the copy; the
+    scratch directory is `copy.parent`."""
+    scratch = Path(os.path.realpath(tempfile.mkdtemp(prefix="rh-rerun-")))
+    try:
+        copy = scratch / "submission"
+        try:
+            shutil.copytree(materials.root, copy, symlinks=True)
+            rv._set_mode(copy, writable=True)
+            for p in copy.rglob("*"):       # the snapshot keeps no mode bits: a script a recorded command starts must be startable
+                if p.is_file() and not p.is_symlink():
+                    with p.open("rb") as f:
+                        if f.read(2) == b"#!":
+                            os.chmod(p, 0o755)
+            (scratch / "tmp").mkdir()
+            inputs = getattr(materials, "inputs", None)
+            if inputs and _copy_inputs(Path(inputs), copy / "data"):
+                (scratch / "inputs_copied").write_text("1\n")       # what `rerun_access` tells the reviewer
+        except (OSError, shutil.Error) as e:
+            raise ReviewError(f"the copy for the reproduction check could not be made: {str(e)[:200]}") from e
+        yield copy
+    finally:
+        if scratch.is_dir():
+            rv._set_mode(scratch, writable=True)       # a rerun may have left read-only files behind
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def rerun_access(copy: Path, timeout_s: int) -> str:
+    scratch = Path(copy).parent
+    return RERUN_ACCESS.format(rerun=copy, python=experiment_python(), tmp=scratch / "tmp",
+                               inputs=INPUTS_COPIED if (scratch / "inputs_copied").exists() else INPUTS_MISSING,
+                               minutes=max(5, int(timeout_s * RERUN_SHARE // 60)))
+
+
 class _Base:
     family = ""
     model = ""
     label = ""
     access = ""
+    runs_code = False       # whether this reviewer can run the study's code again (the reproduction check)
 
     def identity(self) -> dict:
         return rv.reviewer_identity(self)
 
     def _stamp(self, raw: dict, model: str | None, seconds: float) -> dict:
         # set after parsing, so nothing in the model's reply can stand in for it
-        raw["_backend"] = {"model": model or self.model, "duration_s": seconds, "access": self.access}
+        raw["_backend"] = {"model": model or self.model, "duration_s": seconds, "access": self.access, "runs_code": self.runs_code}
         return raw
 
 
@@ -138,7 +232,8 @@ class ClaudeReviewer(_Base):
     family = "anthropic"
     TOOLS = "Read,Glob,Grep,Bash"
     DENIED = "Write,Edit,NotebookEdit,Agent,WebFetch,WebSearch"
-    access = "agent with file access: read the paper, tables, run registry and logs"
+    access = "agent with file access: reads the paper, tables, run registry and logs; can run the code again in a copy of its own"
+    runs_code = True
 
     def __init__(self, model: str = "opus", bin_path: str = "claude", timeout_s: int = DEFAULT_TIMEOUT_S):
         self.model, self.bin, self.timeout_s = model, bin_path, timeout_s
@@ -158,6 +253,7 @@ class ClaudeReviewer(_Base):
             cmd = self.command(prompt)
         except AgentError as e:
             raise ReviewError(str(e)) from e
+        # this seat's reply is the process's own output, so nothing a rerun leaves behind can stand in for it
         rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what=self.label)
         if rc != 0:
             raise ReviewError(f"claude exited {rc}: {(err or out)[-300:]}")
@@ -170,7 +266,9 @@ class ClaudeReviewer(_Base):
         return str(reply.get("result") or ""), _claude_model(reply), seconds
 
     def review(self, materials: Materials, *, round: int, previous: dict | None, rubric_prompt: str) -> dict:
-        text, model, seconds = self._ask(rubric_prompt + "\n\n" + AGENT_ACCESS, Path(materials.root))
+        with rerun_copy(materials) as copy:
+            text, model, seconds = self._ask(rubric_prompt + "\n\n" + AGENT_ACCESS + "\n\n" + rerun_access(copy, self.timeout_s),
+                                             Path(materials.root))
         return self._stamp(rv.parse_json_reply(text), model, seconds)
 
     def meta_review(self, materials: Materials, reviews: list[dict], rule_preview: dict, *, previous: dict | None = None) -> dict:
@@ -192,7 +290,11 @@ def codex_guard(cmd: list[str]) -> list[str]:
     """`codex exec --sandbox read-only` runs every command the model writes inside codex's own kernel
     sandbox: no writes anywhere, and signals only to its own processes (tried on this machine,
     2026-10-02: `kill <pid of an outside process>` fails with "operation not permitted"; `touch` in the
-    working directory fails). macOS does not allow a sandbox inside a sandbox, so behind the platform's
+    working directory fails). `--sandbox workspace-write` (a reviewer's reproduction check) differs in one
+    thing: writes are allowed in the working directory and the directory added with `--add-dir` (the
+    temporary directories are excluded by `CodexReviewer.command`); signals and the network are as closed
+    (tried 2026-10-05). macOS does not allow a
+    sandbox inside a sandbox, so behind the platform's
     signal guard those commands all fail (`sandbox_apply: Operation not permitted`). Where the platform
     has a signal guard, codex's sandbox is therefore the guard; elsewhere the host's policy applies
     (`guarded`: refused unless the operator opted in)."""
@@ -201,10 +303,18 @@ def codex_guard(cmd: list[str]) -> list[str]:
 
 class CodexReviewer(_Base):
     """The OpenAI family through the `codex` CLI (non-interactive `codex exec`, the machine's ChatGPT
-    login). Read-only sandbox, working directory = the review copy, no user configuration or rules,
-    no session kept; the reply is constrained to the review's JSON schema."""
+    login). Working directory = the review copy, no user configuration or rules, no session kept; the
+    reply is constrained to the review's JSON schema. The chair runs in codex's read-only sandbox. A
+    reviewer runs in its workspace-write sandbox with one extra writable directory, its own scratch
+    directory for the reproduction check, and with the machine's temporary directories taken out of the
+    writable set: tried on this machine (2026-10-05, codex 0.157.1, `codex sandbox` with the same
+    settings), in that sandbox a write to $TMPDIR, to /tmp and to the home directory fails, a write to the
+    added directory succeeds, a signal to a process outside it fails ("operation not permitted"), and there
+    is no network. The working directory is the review copy, read-only on disk, its digest checked after
+    the round. The reply file the platform reads is in a directory the sandbox cannot write."""
     family = "openai"
-    access = "agent with file access: read the paper, tables, run registry and logs"
+    access = "agent with file access: reads the paper, tables, run registry and logs; can run the code again in a copy of its own"
+    runs_code = True
 
     def __init__(self, model: str | None = None, bin_path: str = "codex", timeout_s: int = DEFAULT_TIMEOUT_S, effort: str = "high"):
         self.model_arg, self.bin, self.timeout_s, self.effort = model, bin_path, timeout_s, effort
@@ -214,8 +324,16 @@ class CodexReviewer(_Base):
     def available(self, env: dict | None = None) -> bool:
         return _on_path(self.bin, env)
 
-    def command(self, root: Path, last_message: Path, schema: Path | None = None) -> list[str]:
-        cmd = [self.bin, "exec", "--sandbox", "read-only", "-C", str(root), "--skip-git-repo-check", "--ephemeral",
+    def command(self, root: Path, last_message: Path, schema: Path | None = None, rerun: Path | None = None) -> list[str]:
+        """`rerun`: the reviewer's writable place for the reproduction check (the scratch directory that holds its copy
+        of the submission and its temporary files). Only with it is the sandbox workspace-write, and then that directory
+        is the one place added to it: the machine's temporary directories are taken out of the sandbox's writable set,
+        because the platform keeps its own files there (this reviewer's reply, the other reviewers' copies)."""
+        sandbox = ["--sandbox", "read-only"] if rerun is None else [
+            "--sandbox", "workspace-write", "--add-dir", str(rerun),
+            "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+            "-c", "sandbox_workspace_write.network_access=false"]
+        cmd = [self.bin, "exec", *sandbox, "-C", str(root), "--skip-git-repo-check", "--ephemeral",
                "--ignore-user-config", "--ignore-rules", "--color", "never", "-c", f'model_reasoning_effort="{self.effort}"',
                "-o", str(last_message)]
         if schema is not None:
@@ -227,15 +345,16 @@ class CodexReviewer(_Base):
         except AgentError as e:
             raise ReviewError(str(e)) from e
 
-    def _ask(self, prompt: str, cwd: Path, schema: dict | None) -> tuple[str, str | None, float]:
+    def _ask(self, prompt: str, cwd: Path, schema: dict | None, rerun: Path | None = None) -> tuple[str, str | None, float]:
         with tempfile.TemporaryDirectory(prefix="rh-review-") as tmp:      # outside the review copy
             last = Path(tmp) / "last_message.txt"
             schema_file = None
             if schema is not None:
                 schema_file = Path(tmp) / "schema.json"
                 schema_file.write_text(json.dumps(schema))
-            rc, out, err, seconds = run_cli(self.command(cwd, last, schema_file), cwd=cwd, timeout_s=self.timeout_s, stdin=prompt,
-                                            what=self.label)
+            # with a rerun directory, temporary files of whatever the model runs go there, not where `last` lives
+            rc, out, err, seconds = run_cli(self.command(cwd, last, schema_file, rerun), cwd=cwd, timeout_s=self.timeout_s,
+                                            stdin=prompt, what=self.label, env={"TMPDIR": str(rerun / "tmp")} if rerun else None)
             text = last.read_text(errors="replace") if last.exists() else ""
         if rc != 0:
             raise ReviewError(f"codex exited {rc}: {(err or out).strip()[-300:]}")
@@ -243,7 +362,9 @@ class CodexReviewer(_Base):
         return text.strip() or out, (m.group(1) if m else None), seconds
 
     def review(self, materials: Materials, *, round: int, previous: dict | None, rubric_prompt: str) -> dict:
-        text, model, seconds = self._ask(rubric_prompt + "\n\n" + AGENT_ACCESS, Path(materials.root), rv.review_schema())
+        with rerun_copy(materials) as copy:
+            text, model, seconds = self._ask(rubric_prompt + "\n\n" + AGENT_ACCESS + "\n\n" + rerun_access(copy, self.timeout_s),
+                                             Path(materials.root), rv.review_schema(), rerun=copy.parent)
         return self._stamp(rv.parse_json_reply(text), model, seconds)
 
     def meta_review(self, materials: Materials, reviews: list[dict], rule_preview: dict, *, previous: dict | None = None) -> dict:
@@ -364,14 +485,17 @@ class MockReviewer(_Base):
     (`trace_check`), unless a fixed one is given."""
     family = "mock"
     access = "none: fixed scores, no model read the paper"
+    runs_code = True        # so the mock panel exercises the rule; its reproduction result is a fixed value, like its scores
 
     def __init__(self, scores: dict | None = None, recommendation: str | None = None, number_check: dict | None = None, *,
                  overall: float | None = None, confidence: int = 3, label: str = "Mock reviewer (no model)", model: str = "none",
                  revised: dict | None = None, error: Exception | None = None, raw: object = None,
-                 chair_recommendation: str | None = None):
+                 chair_recommendation: str | None = None, reproduction: dict | None = None):
         self.scores = dict(scores) if scores is not None else {c: 6 for c in rv.CRITERIA}
         self.overall, self.recommendation, self.confidence = overall, recommendation, confidence
         self.number_check = number_check            # None: recompute the traced means from the registry (`trace_check`)
+        self.reproduction = reproduction or {"status": "pass", "runs_rerun": 1, "compared": 1, "mismatches": [],
+                                             "notes": "Mock reviewer: a fixed value. No code was run."}
         self.label, self.model = label, model
         self.revised = revised or {}                # values used from round 2 on: scores, overall, recommendation, number_check
         self.error, self.raw, self.chair_recommendation = error, raw, chair_recommendation
@@ -387,7 +511,7 @@ class MockReviewer(_Base):
         if self.raw is not None:
             return self.raw if isinstance(self.raw, dict) else rv.parse_json_reply(self.raw)
         use = {"scores": self.scores, "overall": self.overall, "recommendation": self.recommendation,
-               "number_check": self.number_check, **(self.revised if round > 1 else {})}
+               "number_check": self.number_check, "reproduction": self.reproduction, **(self.revised if round > 1 else {})}
         if use["number_check"] is None:
             use["number_check"] = trace_check(materials)
         overall = use["overall"] if use["overall"] is not None else sum(use["scores"].values()) / len(use["scores"])
@@ -395,10 +519,12 @@ class MockReviewer(_Base):
         return {"scores": dict(use["scores"]), "overall": overall, "confidence": self.confidence, "recommendation": rec,
                 "summary": "Mock review: no model read this paper. The scores are fixed values that exercise the venue's review "
                            "process (reviews, meta-review, decision, revision round); they say nothing about the paper. The number "
-                           "check is real: the means in the study's number trace were recomputed from the run registry.",
+                           "check is real: the means in the study's number trace were recomputed from the run registry. The "
+                           "reproduction check is a fixed value: no code was run.",
                 "strengths": [], "weaknesses": ["Not assessed: this is a mock review."], "questions": [],
                 "required_changes": [] if rec == "accept" else ["Mock required change: none was derived from the paper."],
-                "number_check": dict(use["number_check"])}
+                "number_check": dict(use["number_check"]), "reproduction": dict(use["reproduction"]),
+                "_backend": {"runs_code": True}}
 
     def meta_review(self, materials: Materials, reviews: list[dict], rule_preview: dict, *, previous: dict | None = None) -> dict:
         self.calls.append({"kind": "meta_review", "reviews": reviews, "rule_preview": rule_preview, "previous": previous})
