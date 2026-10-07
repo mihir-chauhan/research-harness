@@ -46,8 +46,8 @@ AUTONOMY = {"hands_on": ("Hands-on", "Confirm at every gate: the questions, the 
             "balanced": ("Balanced", "Answer the questions and approve the brief. After that the study stops only when the literature "
                                      "search finds the idea already done, or the results do not support the predictions."),
             "autopilot": ("Autopilot", "Runs end to end without asking: the questions are skipped, the brief is approved and credits are held "
-                                       "automatically, and a low-novelty or failed-prediction result is recorded and the study carries on. It "
-                                       "stops only for a hard failure. A summary of what was decided for you is shown at the end.")}
+                                       "automatically, and a low-novelty result, a literature search that could not be completed or a "
+                                       "failed-prediction result is recorded and the study carries on. It stops only for a hard failure. A summary of what was decided for you is shown at the end.")}
 DEFAULT_AUTONOMY = "balanced"
 ALPHA = 0.05
 URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
@@ -123,18 +123,19 @@ def autonomy_of(user: dict | None) -> str:
 def autopilot_summary(project: dict) -> list[str]:
     """What was decided without asking the owner, in the order it happened: shown at the end of an Autopilot study."""
     out = []
+    novelty = project.get("novelty") or {}
     if isinstance(project.get("answers"), dict) and project["answers"].get("autopilot"):
-        out.append("The clarifying questions were skipped: the brief was written from the seed alone.")
-    for i, r in enumerate(((project.get("novelty") or {}).get("rounds") or []), 1):
+        out.append("The clarifying questions were skipped: the first brief was written from the seed alone.")
+    for i, r in enumerate((novelty.get("rounds") or []), 1):
         if r.get("by") == "autopilot":
             out.append(f"Novelty check (search {i}): judged {r.get('verdict')}"
                        + (f"; closest: {', '.join(c['label'] for c in (r.get('closest') or [])[:3])}" if r.get("closest") else "")
                        + ". The study was continued without asking.")
+    if novelty.get("auto_started"):
+        out.append("The brief was approved and the credits were held automatically.")
     for i, r in enumerate(((project.get("theory") or {}).get("rounds") or []), 1):
         if r.get("by") == "autopilot":
             out.append(f"Theory check (round {i}): {str(r.get('verdict')).replace('_', ' ')}. The study was finished as the result it is, without asking.")
-    if (project.get("novelty") or {}).get("auto_started"):
-        out.insert(1 if out and out[0].startswith("The clarifying") else 0, "The brief was approved and the credits were held automatically.")
     return out
 
 
@@ -617,7 +618,8 @@ def novelty_md(novelty: dict, brand: str = "the platform") -> str:
                if decided.get("by") == "autopilot" else
                f"**The owner chose to continue with this idea although the check stopped the study** ({decided.get('by', 'owner')}, ")
         out += ["", who + f"{decided.get('decided', '')})" + (f": {decided['note']}" if decided.get("note") and decided.get("by") != "autopilot" else "."),
-                "The paper must say what the closest work already showed and where this study differs."]
+                "The paper must say what the closest work already showed and where this study differs." if r.get("closest") else
+                "No prior work was read for this idea: the paper must not claim that none exists."]
     if r.get("reasoning"):
         out += ["", "## Judgement", r["reasoning"]]
     if r.get("gap"):

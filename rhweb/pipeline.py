@@ -825,16 +825,33 @@ class Runner:
                 self.db.event(pid, "phase", f"Autopilot: the novelty check judged this idea {last.get('verdict')}; the study continues "
                                             "without asking, and that is recorded with the prior-work report", "brief")
                 self._prestudy(pid)
-        elif (level == "hands_on" and p["status"] == "awaiting_approval" and last and not last.get("stop") and not last.get("hold")
-              and not last.get("action") and getattr(self.s, "novelty_gate", True)):
-            rounds[-1] = {**last, "hold": "hands_on"}
-            novelty["rounds"] = rounds
-            if self.db.changed("UPDATE projects SET status='awaiting_novelty', novelty=?, updated=? WHERE id=? AND status='awaiting_approval'",
-                               (json.dumps(novelty), _now(), pid)):
-                self.db.event(pid, "phase", "Hands-on: read the prior-work report and confirm before the brief is put to you", "brief")
+        elif level == "hands_on":
+            self.confirm_first(pid)
         p = self.db.project(pid)
         if level == "autopilot" and p["status"] == "awaiting_approval" and p["brief"] and not p["paper_id"]:
             self._auto_start(pid)
+
+    def confirm_first(self, pid: str) -> bool:
+        """Hands-on: a prior-work report that did not stop the study and that its owner has not answered yet waits to be
+        confirmed. True when the study is (now) waiting for that; also called before a start, so an unconfirmed report
+        cannot be started past."""
+        p = self.db.project(pid)
+        novelty = dict((p or {}).get("novelty") or {})
+        rounds = list(novelty.get("rounds") or [])
+        if (not p or not rounds or not getattr(self.s, "novelty_gate", True) or self.autonomy(p["user_id"]) != "hands_on"
+                or rounds[-1].get("stop") or rounds[-1].get("action")):
+            return False
+        if p["status"] == "awaiting_novelty":
+            return True
+        if p["status"] != "awaiting_approval" or rounds[-1].get("hold"):
+            return False
+        rounds[-1] = {**rounds[-1], "hold": "hands_on"}
+        novelty["rounds"] = rounds
+        if not self.db.changed("UPDATE projects SET status='awaiting_novelty', novelty=?, updated=? WHERE id=? AND status='awaiting_approval'",
+                               (json.dumps(novelty), _now(), pid)):
+            return False
+        self.db.event(pid, "phase", "Hands-on: read the prior-work report and confirm before the brief is put to you", "brief")
+        return True
 
     def _auto_start(self, pid: str) -> None:
         """Autopilot: approve the brief for the owner. The same limits apply as to a click on "Approve": the account's
@@ -849,7 +866,8 @@ class Runner:
             self.db.event(pid, "log", f"Autopilot did not start the study: {why} Approve it on this page when you are ready.", "brief")
             return
         try:
-            self.start(pid)
+            if not self.start(pid, expect="awaiting_approval"):
+                return                          # the owner got there first, or the study moved on: nothing was approved for them
         except billing.InsufficientCredits as e:
             self.db.event(pid, "log", f"Autopilot did not start the study: it needs {e.needed} credits and the account has {e.balance}. "
                                       "Add credits, then approve it on this page.", "brief")
@@ -942,8 +960,10 @@ class Runner:
                       "also_read": [], "dropped": {}, "judge": "", "why_unverified": f"The search broke down ({type(e).__name__})."}
         p = self.db.project(pid)
         novelty = dict(p["novelty"] or {})
+        if not report["stop"] and self.autonomy(p["user_id"]) == "hands_on":
+            report["hold"] = "hands_on"         # decided in the write that makes the status visible: there is no moment in which it can be started
         novelty["rounds"] = list(novelty.get("rounds") or []) + [report]
-        status = "awaiting_novelty" if report["stop"] else "awaiting_approval"
+        status = "awaiting_novelty" if report["stop"] or report.get("hold") else "awaiting_approval"
         if not self.db.changed("UPDATE projects SET status=?, novelty=?, updated=? WHERE id=? AND status='surveying'",
                                (status, json.dumps(novelty), _now(), pid)):
             return                              # dropped or changed while the search ran
@@ -956,7 +976,7 @@ class Runner:
             self.db.event(pid, "phase", "Novelty check: the literature search could not be completed. " + report.get("why_unverified", ""), "brief")
         else:
             self.db.event(pid, "phase", f"Novelty check: no paper that already does this among the {report['read']} read ({names}). "
-                                        "Brief ready for approval", "brief")
+                          + ("Hands-on: read the report and confirm before the brief is put to you" if report.get("hold") else "Brief ready for approval"), "brief")
         if settle:                              # a search started on its own (search again, a restart): the autonomy setting applies here
             self._settle_novelty(pid)
 
@@ -1020,12 +1040,13 @@ class Runner:
         return status
 
     # ------------------------------------------------------------ run
-    def start(self, pid: str) -> None:
-        """Hold the estimate and queue the run. Raises billing.InsufficientCredits."""
+    def start(self, pid: str, expect: str | None = None) -> bool:
+        """Hold the estimate and queue the run; True when this call queued it. Raises billing.InsufficientCredits.
+        `expect`: start only from that status (Autopilot approves a brief, never a study that has moved on meanwhile)."""
         with self.lock:                     # two start requests for one project: the second is a no-op
             p = self.db.project(pid)
-            if p["status"] in ("queued", "running"):
-                return
+            if p["status"] in ("queued", "running") or (expect and p["status"] != expect):
+                return False
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
             self.notes[pid] = p["error"] or ""      # a rerun is told why the last attempt ended
             self.user_cancelled.discard(pid)
@@ -1033,6 +1054,7 @@ class Runner:
             self.cancels[pid] = threading.Event()
         self.db.event(pid, "phase", "Queued", "repo")
         self._spawn(self._run, pid)
+        return True
 
     def shutdown(self, timeout: float = 25) -> None:
         """The server is stopping: stop every agent with it (they would otherwise keep running with no
@@ -1157,8 +1179,7 @@ class Runner:
                                  emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": f"http://127.0.0.1:{self.s_port()}"},
-                                 gate={**{k: pending[k] for k in ("decision", "direction", "round") if pending.get(k)},
-                                       **({"until": "experiments"} if staged else {"cleared": True} if theory.get("cleared") and not pending else {})})
+                                 gate=author_gate(theory, staged))
                 result = self.backend.run(ctx)
                 if staged:
                     # --- the theory check: the registered predictions against the run registry, before anything is built on them
@@ -1186,7 +1207,7 @@ class Runner:
                     else:
                         theory["cleared"] = True
                         self.db.update_project(pid, theory=theory)
-                        ctx.gate, ctx.resume, ctx.note = ({"decision": "continue"} if auto else {"cleared": True}), True, ""
+                        ctx.gate, ctx.resume, ctx.note = author_gate(theory, False), True, ""
                         # the two sessions share the study's time limit (at least ten minutes are left for the second)
                         ctx.timeout_s = max(600, int(self.s.job_timeout_s - (time.time() - started)))
                         result = self.backend.run(ctx)
@@ -1313,8 +1334,8 @@ class Runner:
             if action == "abort":
                 self.db.update_project(pid, theory=theory, status="cancelled", error="Stopped at the theory check by its owner.")
             else:
-                if action == "revise" or rounds[-1].get("pause"):      # (continuing after a check that held has nothing to tell the author)
-                    theory["pending"] = {"decision": action, "direction": text, "round": len(rounds)}
+                if action == "revise":      # (a continue is read back from the stored round: see `author_gate`)
+                    theory["pending"] = {"decision": action, "direction": text, "round": len(rounds), "held": not rounds[-1].get("pause")}
                 if action == "continue":
                     theory["cleared"] = True
                 self.notes[pid] = ""
@@ -1509,6 +1530,22 @@ class Runner:
         """Mirror the workspace to the study's repositories; a change made there from outside is rejected (rhweb/mirror.py).
         A failed push never fails the study: the next push retries."""
         mirror.mirror_project(self.db, self.s, pid, ws, gh, clone_url)
+
+
+def author_gate(theory: dict, staged: bool) -> dict:
+    """What the author agent is told about the theory check for the session being started, from what is stored (so a
+    session that is resumed or run again is told the same): a direction still to be carried out; that the run stops
+    after the main experiments; or how the last check ended: it held, or it failed and the study was continued (by
+    the owner, or automatically on Autopilot)."""
+    pending = dict(theory.get("pending") or {})
+    gate = {k: pending[k] for k in ("decision", "direction", "round", "held") if pending.get(k)}
+    if staged:
+        return {**gate, "until": "experiments"}
+    rounds = theory.get("rounds") or []
+    last = rounds[-1] if rounds else {}
+    if theory.get("cleared") and last.get("pause") and last.get("action") == "continue":
+        return {"decision": "continue", "auto": last.get("by") == "autopilot"}
+    return {"cleared": True} if theory.get("cleared") else gate
 
 
 def prestudy_dir(settings, pid: str) -> Path:

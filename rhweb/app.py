@@ -215,7 +215,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
 
     def autopilot_may_start(user: dict) -> str | None:
-        """Why an Autopilot study may not be approved for its owner right now (the same limit a click on "Approve" meets)."""
+        """Why an Autopilot study may not be approved for its owner right now: what a click on "Approve" would meet. Where
+        the right to start compute belongs to a signed-in session rather than to the account (no allow-list, a model
+        backend), nothing is approved automatically."""
+        if s.allowed_users:
+            if user["login"].lower() not in s.allowed_users:
+                return "This account may not start compute."
+        elif backend.name != "mock":
+            return "On this server a study is started from a signed-in session."
         try:
             quotas.room(user)
         except security.QuotaExceeded as e:
@@ -697,6 +704,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     async def api_answers(request: Request, pid: str):
         body = await json_body(request)
         u, p = own_project(request, pid)
+        if not can_run(u):                          # an answer leads to a brief, a search and, on Autopilot, a run: all model work
+            raise HTTPException(403, "Compute is invite-only during the preview.")
         if p["status"] != "awaiting_answers":
             raise HTTPException(409, "This project is not waiting for answers.")
         raw = body.get("answers") if isinstance(body.get("answers"), dict) else {}
@@ -824,6 +833,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             quotas.room(u)                          # as many at work as one account may have: this one waits its turn
         except security.QuotaExceeded as e:
             raise HTTPException(429, str(e))
+        if runner.confirm_first(pid):               # Hands-on: the prior-work report is confirmed before anything starts
+            raise HTTPException(409, "Your setting is Hands-on: confirm the prior-work report first.")
         if runner.search_before_start(pid):         # the brief changed after the last search (a search that broke down): search first
             return {"ok": True, "status": "surveying"}
         try:

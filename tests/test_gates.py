@@ -207,7 +207,8 @@ def test_nothing_close_goes_on_to_approval_with_the_report_attached(client, sear
     assert n["sources"]["answered"] == ["arxiv", "openalex", "openreview", "s2"]
     urls = {c["url"] for c in n["closest"]}
     assert urls == {"https://arxiv.org/abs/1412.6980", "https://arxiv.org/abs/1609.04747", "https://doi.org/10.1016/0041-5553(64)90137-5"}
-    assert any("Novelty check" in e["message"] for e in s["events"])
+    client.app_ref.state.runner.wait_idle()             # the status is visible a moment before the event is written
+    assert any("Novelty check" in e["message"] for e in client.get(f"/api/projects/{pid}?after=0").json()["events"])
 
 
 def test_low_novelty_stops_the_study_until_its_owner_answers(client, searcher):

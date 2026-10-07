@@ -336,7 +336,7 @@
       (t.alternatives || []).length ? h('p', {class: 'note'}, 'Suggestions, not findings: none of these has been tested.') : null,
       h('ul', {class: 'pw-pivots'}, (t.alternatives || []).map(a => h('li', {}, h('p', {}, h('strong', {}, a.direction), a.why ? ' ' + a.why : ''), t.can_revise ? useThis('th-direction', a.direction) : null))),
       h('h3', {}, h('label', {for: 'th-direction'}, 'Your direction')),
-      h('p', {class: 'note', id: 'th-help'}, (t.can_revise ? `To revise, say what should change. The author carries out what you write, keeps every earlier run in the registry, and the paper says the first prediction did not hold. Then the predictions are checked again (direction ${t.revisions + 1} of ${t.max_revisions}). `
+      h('p', {class: 'note', id: 'th-help'}, (t.can_revise ? `To revise, say what should change. The author carries out what you write, keeps every earlier run in the registry, and the paper says ${hold ? 'the direction was changed after the first results were seen' : 'the first prediction did not hold'}. Then the predictions are checked again (direction ${t.revisions + 1} of ${t.max_revisions}). `
         : `This study has been given ${t.max_revisions} directions, the most one study gets. `)
         + `Revising or continuing holds ${e.total} credits again; you are charged for what the rest of the run uses. You can ask the assistant below about these results first.`),
       area, count, h('div', {class: 'actions'}, hold ? go_on : (t.can_revise ? revise : null), hold ? (t.can_revise ? revise : null) : go_on, stop),

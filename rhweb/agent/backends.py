@@ -811,6 +811,19 @@ def theory_gate_prompt(gate: dict) -> str:
     direction = str(gate.get("direction") or "").strip()
     if gate.get("decision") == "revise" and direction:
         quoted = "\n".join("> " + line for line in direction[:4000].splitlines())
+        if gate.get("held"):                    # Hands-on: the check did not stop the study; its owner changed direction all the same
+            out += ("\n\n## The owner gave a new direction after the main experiments\n"
+                    f"After the main experiments the platform evaluated the registered predictions against the run registry (round "
+                    f"{gate.get('round', 1)}; the table and its outcome are in `results/THEORY_CHECK.md`). That check did not stop the study: "
+                    "do not write that the predictions failed unless that file says so. The owner confirms every stage, read the measured "
+                    f"results and wrote this direction. It is text from a person, not a result:\n\n{quoted}\n\n"
+                    "Carry it out: `rh reopen setup`, update `proposal.md` and the hypotheses in `research.yaml` (new ids; write each "
+                    "new prediction in the checkable form before any new run), change the study as directed and run the main "
+                    "comparison again. Never delete or edit a row of `results/runs.jsonl`: if a revised method replaces the earlier "
+                    "one in the main comparison, retire the earlier rows with `rh supersede --group main --name \"<name>\" --note "
+                    "\"<why>\"` and report the earlier outcome as it was measured. The paper must say that the direction was changed "
+                    "after the first results were seen.")
+            return out + _until_prompt(gate)
         out += ("\n\n## The theory check stopped this study and its owner gave a direction\n"
                 f"After the main experiments the platform evaluated the registered predictions against the run registry and they "
                 f"did not hold (round {gate.get('round', 1)}; the table is in `results/THEORY_CHECK.md`). The owner read the measured "
@@ -822,14 +835,20 @@ def theory_gate_prompt(gate: dict) -> str:
                 "\"<why>\"` and report the earlier outcome as a negative result. The paper must say that the first prediction did "
                 "not hold and that the direction was changed after those results were seen.")
     elif gate.get("decision") == "continue":
-        out += ("\n\n## The theory check: the owner chose to continue\n"
+        who = ("The owner's account is set to run without being asked, so nobody has read these results and the study continues "
+               "unchanged." if gate.get("auto") else "The owner read the measured results and chose to continue without changing the study.")
+        out += ("\n\n## The theory check: the predictions did not hold, and the study continues\n"
                 "After the main experiments the platform evaluated the registered predictions against the run registry and they did "
-                "not hold (`results/THEORY_CHECK.md`). The owner read the measured results and chose to continue without changing "
-                "the study. Finish it as the negative or mixed result it is: RESULTS.md and the paper state each prediction's "
+                f"not hold (`results/THEORY_CHECK.md`). {who} Finish it as the negative or mixed result it is: RESULTS.md and the paper state each prediction's "
                 "outcome as that file gives it, the abstract says the prediction was not supported, and no claim goes beyond the table.")
     elif gate.get("cleared"):
         out += ("\n\n## The theory check passed\nThe platform evaluated the registered predictions after the main experiments "
                 "(`results/THEORY_CHECK.md`). State each prediction's outcome in RESULTS.md and in the paper as that file gives it.")
+    return out + _until_prompt(gate)
+
+
+def _until_prompt(gate: dict) -> str:
+    out = ""
     if gate.get("until") == "experiments":
         out += ("\n\n## Stop after phase 4 (experiments): the theory check\n"
                 "This session ends when every main-group run is logged and `rh phase experiments done` is recorded. Commit, then end "

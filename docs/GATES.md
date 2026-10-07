@@ -22,16 +22,29 @@ next gate. Changing it never answers a gate that is already waiting.
 |---|---|---|---|
 | Hands-on | asked, approved by the owner | always waits: also when nothing close was found (`hold`), the owner confirms or revises | always waits: also when the predictions hold (`hold`), the owner continues, revises or stops |
 | Balanced (default) | asked, approved by the owner | waits on low novelty or an undone search | waits when a prediction is contradicted or none is supported |
-| Autopilot | questions skipped (the brief is written from the seed); the brief is approved and the credits held automatically | never waits: a stopped gate is continued and recorded as continued automatically | never waits: the study is finished as the result it is, recorded the same way; no account is asked of the model |
+| Autopilot | questions skipped (the brief is written from the seed); the brief is approved and the credits held automatically | never waits: a stopped gate (low novelty, or a search that could not be done) is continued and recorded as continued automatically | never waits: the study is finished as the result it is, recorded the same way; no sample of runs is executed again and no account is asked of the model, since nobody is about to read them (the final checks still re-execute a sample) |
 
 What Autopilot does not change: the searches and the check still run and their reports are still
 written into the study (`literature/novelty_gate.md`, `results/THEORY_CHECK.md`), each marked
 "continued automatically ... nobody was asked"; the author agent is still told that the predictions
 did not hold and writes the paper as that result. The study page lists what was decided without
 asking ("Decided for you on Autopilot") when the study ends. Autopilot stops for hard reasons only:
-an error, the final checks failing, not enough credits, or the account already having as many studies
-at work as it may (`Runner._auto_start`; the study then waits for a click on Approve, with the
-reason in its log). Submitting a paper for review is never automatic.
+an error, the final checks failing, not enough credits, the account already having as many studies
+at work as it may, or the account no longer being allowed to start compute (`Runner._auto_start`,
+`autopilot_may_start`; the study then waits for a click on Approve, with the reason in its log).
+On a server with a model backend and no allow-list, where the right to start compute belongs to the
+owner's signed-in session, nothing is approved automatically. Submitting a paper for review is
+never automatic.
+
+Hands-on details: the hold is decided in the same write that makes the search's outcome visible, and
+`/start` checks it again (`Runner.confirm_first`), so an unconfirmed report cannot be started past.
+A direction given at a check that held is passed to the author as such: the author is not told the
+predictions failed. If the theory check itself could not be computed there is nothing to confirm and
+the study does not wait there.
+
+What the author is told about the check is rebuilt from the stored round at every session
+(`pipeline.author_gate`), so a session that is resumed after a restart, or run again after a
+failure, gets the same instruction.
 
 Code: `Runner.autonomy`, `_clarify`, `_settle_novelty`, `_auto_start`, the theory block of `_run`;
 `gates.autopilot_summary`; `GET/POST /settings`.
