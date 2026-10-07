@@ -83,6 +83,13 @@ def test_a_quantity_however_it_is_written_must_be_in_the_abstract():
                                          "pivots": [{"direction": "Test where earlier work reports .93 accuracy instead.", "why": ""}]}, papers, BRIEF)
         assert out["closest"][0]["reading_by"] == "abstract" and not out["pivots"], invented
         assert out["dropped"]["unsupported_numbers"] == 2
+    for words in ("Seven of the ten tasks were won by it.", "It gives a two-fold gain.", "It is three times faster.", "It wins by an order of magnitude.",
+                  "About a third of the tasks improve.", "It takes hundreds of steps.", "It is faster by a factor of four.", "It reaches 93 steps."):
+        out = gates.validate_assessment({"novelty": "moderate", "closest": [{"ref": ref, "what_it_did": words}]}, papers, BRIEF)
+        assert out["closest"][0]["reading_by"] == "abstract", words
+    decimal = shortlisted([dict(TWIN, abstract="Momentum reaches 93.1 accuracy in 1,000 steps on least squares problems.")])
+    out = gates.validate_assessment({"novelty": "moderate", "closest": [{"ref": decimal[0]["id"], "what_it_did": "It reaches 93 accuracy in 1 step."}]}, decimal, BRIEF)
+    assert out["closest"][0]["reading_by"] == "abstract"            # 93 and 1 are not numbers of that abstract; 93.1 and 1,000 are
     kept = gates.validate_assessment({"novelty": "moderate", "closest": [
         {"ref": ref, "what_it_did": "Momentum needs 300 steps and gradient descent 400 on ill-conditioned least squares."}]}, papers, BRIEF)
     assert kept["closest"][0]["reading_by"] == "model" and kept["dropped"]["unsupported_numbers"] == 0
@@ -101,6 +108,18 @@ def test_work_named_from_memory_is_not_shown():
         assert c["reading_by"] == "abstract" and c["overlap"] == ""
         shown = json.dumps(out)
         assert not any(x in shown for x in ("Vaswani", "Attention Is All", "Smith", "Sutskever", "1706", "NeurIPS")), memory
+    # an abstract that itself cites someone does not license the model to cite anyone else
+    citing = shortlisted(PRIOR_WORK + [dict(TWIN, abstract="Following Polyak et al. (1964) and work at NeurIPS, " + TWIN["abstract"])])
+    ref = next(p for p in citing if p["title"].startswith("A Pipeline"))["id"]
+    for memory in ("Sutskever et al. showed momentum matters, and Goh et al. explained why.", "Nothing like the Lookahead Optimizer or AdamW exists here.",
+                   "Kingma and Ba did this already.", "It follows Loshchilov in decoupling weight decay.", "Presented at ICML by others.",
+                   "Wilson ET AL covered it.", "Zhang's lookahead work is closer.", "Fast Momentum for Everyone covers this."):
+        out = gates.validate_assessment({"novelty": "low", "reasoning": memory, "gap": memory, "pivots": [{"direction": memory, "why": ""}],
+                                         "closest": [{"ref": ref, "what_it_did": memory, "overlap": memory}]}, citing, BRIEF)
+        assert "not shown" in out["reasoning"] and not out["gap"] and not out["pivots"] and out["dropped"]["named_from_memory"] == 5, memory
+        assert out["closest"][0]["reading_by"] == "abstract" and not out["closest"][0]["overlap"]
+    assert gates.names_other_work("Sutskever et al. showed it.", "Following Polyak et al. we compare momentum.")
+    assert not gates.names_other_work("It uses the Polyak et al. setup.", "Following Polyak et al. we compare momentum.")
     fine = gates.validate_assessment({"novelty": "low", "reasoning": f"{twin['id']} compares heavy-ball momentum with gradient descent on the same problem."},
                                      papers, BRIEF)
     assert fine["reasoning"].startswith("Example et al. 2024 compares") and fine["dropped"]["named_from_memory"] == 0
@@ -114,6 +133,9 @@ def test_a_quoted_result_is_the_whole_sentence_never_a_clause_of_it():
     assert out["closest"][0]["reported"] == "We show momentum does not improve accuracy on the hard task."
     assert gates.quote_in("momentum. We show momentum does not improve", paper["abstract"]) == "We study momentum. We show momentum does not improve accuracy on the hard task."
     assert gates.quote_in("momentum improves accuracy on the hard task", paper["abstract"]) is None
+    fig = "Momentum does not help, see Fig. 3 where it is faster than GD by 20 steps. Code is released."
+    assert gates.quote_in("it is faster than GD by 20 steps", fig) == "Momentum does not help, see Fig. 3 where it is faster than GD by 20 steps."
+    assert gates.quote_in("it is faster than GD", "Momentum does not help " + "and so on " * 80 + "where it is faster than GD.") is None   # too long to show whole
 
 
 def test_a_paper_judged_the_same_makes_the_novelty_low_whatever_the_headline_says():
@@ -286,6 +308,31 @@ def test_a_study_gets_a_limited_number_of_searches(client, searcher):
         assert r.status_code == 409 and "searched" in r.json()["error"]
     assert not state(client, pid)["novelty"]["can_search_again"]
     assert client.post(f"/api/projects/{pid}/novelty", json={"action": "proceed"}).status_code == 200     # continuing is always possible
+    # with no search left, a brief that now describes another idea is not waved through on the old report: it waits, marked as not searched
+    runner = client.app_ref.state.runner
+    p = db.project(pid)
+    assert p["status"] == "awaiting_approval"
+    db.update_project(pid, status="briefing", brief=dict(p["brief"], title="Sharpness-Aware Minimisation on Label Noise", question="Another question"))
+    runner._after_brief(pid)
+    s = state(client, pid)
+    assert s["status"] == "awaiting_novelty" and s["novelty"]["verdict"] == "unverified" and s["novelty"]["repeated"] == "no_searches_left"
+    assert "has not been searched for this idea" in s["novelty"]["why_unverified"] and s["novelty"]["blocks"] and not s["novelty"]["closest"]
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 409
+
+
+def test_a_brief_the_literature_was_not_searched_for_is_searched_before_it_starts(client, searcher):
+    """A search that broke down after the brief was rewritten leaves a report about another brief: starting searches first."""
+    sign_in(client)
+    pid = start(client)
+    answer(client, pid, {"awaiting_approval"})
+    db = client.app_ref.state.db
+    p = db.project(pid)
+    db.update_project(pid, status="failed", brief=dict(p["brief"], title="Sharpness-Aware Minimisation on Label Noise", question="Another question"))
+    asked = len(searcher.queries)
+    r = client.post(f"/api/projects/{pid}/start", json={})
+    assert r.status_code == 200 and r.json()["status"] == "surveying"
+    s = wait_for(client, pid, {"awaiting_approval", "awaiting_novelty"})
+    assert s["status"] == "awaiting_approval" and s["novelty"]["rounds"] == 2 and len(searcher.queries) > asked and s["charged_credits"] == 0
 
 
 def test_the_assistant_reads_the_prior_work_report_before_the_study_has_run(client, searcher):
@@ -371,8 +418,14 @@ def test_an_account_with_a_number_that_was_not_measured_is_replaced():
     allowed, names = gates.report_numbers(report)
     assert gates.numbers_supported("H1 failed on cond1000: 300 vs 400, p = 0.05", allowed, names)
     for invented in ("Momentum was .97 accurate with p = .001", "an improvement of x47", "Momentum was 2.5x slower", "GD took twice as long",
-                     "a ninety percent gap", "H3 failed", "it reached 300.5 steps", "version 1.2.3 of the runs"):
+                     "a ninety percent gap", "H3 failed", "it reached 300.5 steps", "version 1.2.3 of the runs",
+                     "p = 4.69", "p = 4.7", "GD needed 30000 steps", "GD needed 40000 steps", "seventeen times faster than GD",
+                     "almost eighteen-fold fewer steps", "an order of magnitude slower", "it lost in seven of ten tasks", "eleven seeds would help",
+                     "hundreds of steps", "by a factor of four", "about a third fewer steps"):
         assert not gates.numbers_supported(invented, allowed, names), invented
+    assert gates.numbers_supported("the three seeds agree: 300 against 400, a gap of 100", allowed, names)        # 3 is n, written as a word
+    named = dict(true, explanation=true["explanation"] + " This matches what Sutskever reported for momentum.")
+    assert gates.validate_explanation(named, report)["explanation_by"] == "platform"                              # a name the report does not have
 
 
 # =============================================================================== theory: the study's path through the check
@@ -534,6 +587,20 @@ def test_a_prediction_rewritten_after_the_runs_does_not_pass_the_check(make_clie
     t = s["theory"]
     assert t["verdict"] == "contradicted" and t["registration"]["changed_since"] and t["registration"]["by_platform_snapshot"]
     assert all(r["expect"] == "higher" for p in t["predictions"] for r in p["rows"])
+
+
+def test_predictions_that_appear_only_after_the_runs_are_not_treated_as_registered(make_client):
+    """The platform's copy from before the runs held no checkable prediction; research.yaml has some now."""
+    c, pid, s = paused_study(make_client)
+    assert s["status"] == "awaiting_theory", s.get("error")
+    ws = Path(c.app_ref.state.db.project(pid)["workspace"])
+    empty = {"at": "2026-10-07T00:00:00Z", "hypotheses": [], "main_runs_at_registration": 0}
+    out = gates.theory_check(ws, empty)
+    assert out["source"] == "default" and out["registration"] == {"registered_at": empty["at"], "by_platform_snapshot": True, "changed_since": True, "after_main_runs": False}
+    assert all(p["id"].startswith("D") for p in out["predictions"])            # H1 and H2 from the file were not evaluated
+    none = gates.theory_check(ws, None)
+    assert not none["registration"]["by_platform_snapshot"] and {p["id"] for p in none["predictions"]} == {"H1", "H2"}
+    assert "no copy of the predictions from before the runs" in gates.theory_md({"rounds": [none]})
 
 
 def test_only_runs_the_harness_executed_count(make_client):
