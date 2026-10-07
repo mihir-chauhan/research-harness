@@ -1,0 +1,34 @@
+# Render blueprint for the Stemma site (docs/CLOUD.md). A background worker, not a web service: it has no
+# public port; visitors arrive through the Cloudflare tunnel the container opens itself.
+services:
+  - type: worker
+    name: stemma-web
+    runtime: docker
+    plan: standard            # 1 CPU, 2 GB. The server with the library loaded uses about 450 MB under load.
+    region: ohio
+    branch: main
+    autoDeploy: true          # every merge to main is built and deployed
+    dockerfilePath: ./Dockerfile
+    disk:
+      name: stemma-data
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - key: TUNNEL_TOKEN     # typed in the dashboard, never in git
+        sync: false
+      - key: RH_PUBLIC_URL
+        value: https://stemma.pub
+      - key: RH_COOKIE_SECURE
+        value: "1"
+      - key: RH_AGENT         # the model backend's rules (studies by invitation) without a model on this host
+        value: claude
+      - key: RH_ALLOWED_USERS
+        value: mihir-chauhan
+      - key: RH_DEV_LOGIN     # no owner access code on a public host
+        value: "0"
+      - key: RH_SIGNUP_CREDITS
+        value: "0"
+      - key: RH_RATE_READ
+        value: "1500"
+      - key: RH_MAX_JOBS
+        value: "1"
