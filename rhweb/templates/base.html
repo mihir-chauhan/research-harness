@@ -40,8 +40,8 @@
     {% if studies %}
     <ul>
       {% for s in studies %}
-      {% set working = s.status in ('clarifying', 'briefing', 'queued', 'running') %}
-      {% set waiting = s.status in ('awaiting_answers', 'awaiting_approval') %}
+      {% set working = s.status in ('clarifying', 'briefing', 'surveying', 'queued', 'running') %}
+      {% set waiting = s.status in ('awaiting_answers', 'awaiting_approval', 'awaiting_novelty', 'awaiting_theory') %}
       <li><a href="/p/{{ s.id }}"{% if path == '/p/' ~ s.id %} aria-current="page"{% endif %} title="{{ s.title or s.seed[:200] }}"><span class="t">{{ s.title or s.seed[:80] }}</span>{% if working %}<span class="dot busy" title="The agent is working"><span class="sr">, the agent is working</span></span>{% elif waiting %}<span class="dot waiting" title="Waiting for you"><span class="sr">, waiting for you</span></span>{% endif %}</a></li>
       {% endfor %}
     </ul>
@@ -53,6 +53,7 @@
     <span class="avatar" aria-hidden="true">{{ (user.name or user.login)[:1] | upper }}</span>
     <span class="who"><span class="name">{{ user.name or user.login }}</span>
       <a class="credits-pill" href="/credits" title="Compute credits: {{ balance }}" aria-label="{{ balance }} compute credits">{{ balance }} credits</a></span>
+    <a class="out" href="/settings"{% if path == '/settings' %} aria-current="page"{% endif %}>Settings</a>
     <a class="out" href="/logout">Log out</a>
   </div>
 </aside>

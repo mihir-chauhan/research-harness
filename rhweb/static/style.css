@@ -568,3 +568,29 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
 
 .scroll-x:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .page.auth > .card + .note { margin-top: 1rem; }
+
+/* the two gates on the study page: prior work before the run, measured results against the predictions during it */
+.gate h3 { margin: 1.3rem 0 0.4rem; font-size: 1rem; }
+.gate textarea { display: block; width: 100%; resize: vertical; }
+.pw-list { padding-left: 1.2rem; margin: 0.6rem 0; }
+.pw-list > li { padding: 0.7rem 0; border-top: 1px solid var(--rule); }
+.pw-list > li:first-child { border-top: 0; }
+.pw-list p { margin: 0.25rem 0; overflow-wrap: anywhere; }
+.pw-title { font-weight: 700; }
+.pw-quote { margin: 0.5rem 0; padding: 0.1rem 0 0.1rem 0.8rem; border-left: 3px solid var(--rule); overflow-wrap: anywhere; }
+.pw-quote footer { color: var(--graphite); font-size: 0.85rem; margin-top: 0.2rem; }
+.pw-pivots { list-style: none; padding: 0; margin: 0.4rem 0; }
+.pw-pivots > li { display: flex; gap: 0.8rem; align-items: flex-start; justify-content: space-between; padding: 0.55rem 0; border-top: 1px solid var(--rule); }
+.pw-pivots p { margin: 0; overflow-wrap: anywhere; }
+.pw-more { padding-left: 1.2rem; }
+.pw-more li { overflow-wrap: anywhere; }
+.btn.small { padding: 0.25rem 0.6rem; font-size: 0.85rem; flex: none; }
+.th-preds { padding-left: 1.2rem; margin: 0.6rem 0; }
+.th-table { list-style: none; padding: 0; margin: 0.5rem 0; }
+.th-table > li { padding: 0.6rem 0; border-top: 1px solid var(--rule); }
+.th-table p { margin: 0.15rem 0; overflow-wrap: anywhere; }
+.th-vals { font-variant-numeric: tabular-nums; }
+.th-out { display: inline-block; margin-left: 0.3rem; padding: 0.05rem 0.5rem; border: 1px solid var(--rule); border-radius: 999px; font-size: 0.82rem; font-weight: 700; }
+.th-out.th-contradicted { color: var(--red); border-color: var(--red); }
+.th-out.th-inconclusive, .th-out.th-untestable { color: var(--graphite); font-weight: 400; }
+.auto-sum h3 { margin: 1rem 0 0.3rem; font-size: 1rem; }

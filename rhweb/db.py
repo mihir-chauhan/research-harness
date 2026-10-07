@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS projects (
   user_id INTEGER NOT NULL REFERENCES users(id),
   seed TEXT NOT NULL,
   title TEXT, slug TEXT, field TEXT, subfield TEXT,
-  status TEXT NOT NULL,            -- clarifying | awaiting_answers | briefing | awaiting_approval | queued | running | done | failed | cancelled
+  status TEXT NOT NULL,            -- clarifying | awaiting_answers | briefing | surveying | awaiting_novelty | awaiting_approval | queued | running | awaiting_theory | done | failed | cancelled
   phase TEXT,                      -- current pipeline station while running
   questions TEXT, answers TEXT, brief TEXT,
   venue TEXT NOT NULL DEFAULT 'ieee-icra',
@@ -90,12 +90,15 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
 );
 """
 JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
-             "decision", "author", "body", "mirror_state"}
+             "decision", "author", "body", "mirror_state", "novelty", "theory"}
 # Columns added after the first release: (table, column, declaration). Added in place when missing, so a live database upgrades on open.
 ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the paper is in (1, then 2 after a revision)
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
                  ("papers", "score", "REAL"),          # the latest mean overall score of the panel
-                 ("projects", "mirror_state", "TEXT")] # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
+                 ("projects", "mirror_state", "TEXT"), # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
+                 ("users", "autonomy", "TEXT"),        # hands_on | balanced | autopilot: how much the owner is asked (rhweb/gates.py); NULL = balanced
+                 ("projects", "novelty", "TEXT"),      # JSON: the rounds of the novelty gate and what the owner chose (rhweb/gates.py)
+                 ("projects", "theory", "TEXT")]       # JSON: the registered predictions and the rounds of the theory check
 
 
 def now() -> str:

@@ -64,6 +64,11 @@ class Settings:
     quota_exempt: set[str] = field(default_factory=set)    # logins the daily limits do not apply to (the owner)
     test_checkout: bool = False            # the no-card top-up button; off with a model backend unless switched on
     github_scopes: str = "repo read:user"  # what the GitHub sign-in asks for
+    # ---- the two gates that stop a study and ask its owner (rhweb/gates.py); docs/GATES.md
+    novelty_gate: bool = True              # search the literature after the brief; low novelty waits for the owner
+    theory_gate: bool = True               # check the registered predictions after the main experiments; a failed check waits for the owner
+    survey_deadline_s: int = 420           # how long one literature search may take before it is judged as it stands
+    mock_theory: str = "auto"              # the demo backend's predictions: auto (what its runs support) | fail (the opposite)
     git_mirror: str = ""                   # a plain git remote per study, mirrored like the GitHub repository: a path or URL
                                            # template with {login}, {slug}, {id} (docs/GITHUB.md)
 
@@ -170,6 +175,10 @@ def load_settings(env: dict | None = None) -> Settings:
         test_checkout=e.get("RH_TEST_CHECKOUT", "1" if e.get("RH_AGENT", "mock") == "mock" else "0") in ("1", "true", "yes"),
         github_scopes=" ".join((e.get("RH_GITHUB_SCOPES") or "repo read:user").split()),
         git_mirror=(e.get("RH_GIT_MIRROR") or "").strip(),
+        novelty_gate=e.get("RH_NOVELTY_GATE", "1") not in ("0", "false", "no"),
+        theory_gate=e.get("RH_THEORY_GATE", "1") not in ("0", "false", "no"),
+        survey_deadline_s=max(30, int(e.get("RH_SURVEY_DEADLINE", "420"))),
+        mock_theory=(e.get("RH_MOCK_THEORY") or "auto").strip().lower(),
     )
     for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)

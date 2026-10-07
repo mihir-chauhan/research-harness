@@ -7,6 +7,8 @@ browser ──HTTPS──▶ rhweb (FastAPI, one process)
                     ├─ SQLite: users, projects, events, ledger, papers, reviews
                     └─ Runner (background threads)
                          ├─ backend.clarify / backend.brief        (short model calls)
+                         ├─ novelty gate: platform searches the literature ─▶ low novelty waits for the owner
+                         │                (theory check inside the run: predictions vs registry ─▶ a failed check waits)
                          └─ run: GitHub repo ─▶ workspace (standalone rh project) ─▶ backend.run
                                    │                                         │
                                    │  push after every finished phase        ▼
@@ -24,6 +26,8 @@ browser ──HTTPS──▶ rhweb (FastAPI, one process)
 - An agent backend is the only component that needs a model. `claude` runs headless Claude Code
   with `rhweb/agent/prompts/quick_study.md`; `mock` runs a fixed numpy experiment through the same
   plumbing (tests, demos).
+- The two gates ([GATES.md](GATES.md)): `rhweb/gates.py` is the literature search, the checks on the model's judgement
+  and the evaluation of the registered predictions; `Runner` holds the states and the owner's answers.
 - The venue ([REVIEW.md](REVIEW.md)): `rhweb/review.py` is the rubric, the decision rule and one
   review round; `rhweb/agent/reviewers.py` the reviewer backends; `rhweb/venue.py` the paper's
   states, the stored record, the person's direction and the revision.
@@ -42,12 +46,31 @@ listed is refused with HTTP 409 or ignored; nothing changes.
 | 5 | clarifying | model error | - | failed | error shown; user starts again from the home page |
 | 6 | clarifying or briefing | server restart | - | failed | "interrupted, start again" (no compute was held) |
 | 7 | awaiting_answers | answers sent | - | briefing | answers stored (known question ids only); `backend.brief` starts |
-| 8 | briefing | brief returned | - | awaiting_approval | brief stored; credit estimate computed |
+| 8 | briefing | brief returned | novelty gate off, or this idea was already searched and passed | awaiting_approval | brief stored; credit estimate computed |
+| 8a | briefing | brief returned | novelty gate on | surveying | the platform searches arXiv, Semantic Scholar, OpenAlex and OpenReview and a model judges the records ([GATES.md](GATES.md)) |
+| 8b | surveying | search judged | not low, at least two indexes answered | awaiting_approval | report stored and shown above the brief |
+| 8c | surveying | search judged | novelty low, or the search could not be done | awaiting_novelty | report stored; nothing held; the owner is asked |
+| 8d | awaiting_novelty | revise (`POST .../novelty`) | owner, note of 5+ characters, searches left | briefing | note stored; brief rewritten; row 8a again (a brief with the same idea returns to awaiting_novelty without a search) |
+| 8e | awaiting_novelty | retry | owner, searches left | surveying | the same brief is searched again |
+| 8f | awaiting_novelty | proceed | owner | awaiting_approval | override stored with login and time; written into the study repository at the run |
+| 8g | awaiting_novelty | abandon | owner | cancelled | "run again" (row 20) is refused for this study |
+| 8i | awaiting_approval (from 8b) | owner's autonomy is Hands-on | report not yet confirmed | awaiting_novelty | the report waits for a confirmation (`hold`); proceed, revise or abandon as in 8d-8g |
+| 8j | awaiting_novelty | owner's autonomy is Autopilot | no answer recorded | awaiting_approval, then row 10 | continued and recorded as continued automatically; the brief is approved for the owner if the account has room and credits, else it waits |
+| 4a | clarifying | questions returned | owner's autonomy is Autopilot | briefing | questions skipped; the brief is written from the seed |
+| 8h | surveying | server restart | - | surveying | the search starts again (nothing was held) |
 | 9 | briefing | model error | - | failed | error shown |
 | 10 | awaiting_approval | approve | balance >= estimate | queued | estimate held on the ledger |
 | 11 | awaiting_approval | approve | balance < estimate | awaiting_approval | 402 "add credits"; nothing held |
 | 12 | queued | worker slot free | not cancelled | running | GitHub repo created (private), workspace scaffolded, first commit pushed, agent started |
 | 13 | queued | stop | - | cancelled | hold released |
+| 13a | running | main experiments finished | theory gate on; a registered prediction is contradicted, or none is supported | awaiting_theory | measured table, re-executed sample and account stored; report committed and pushed; compute used so far charged, hold released |
+| 13b | running | main experiments finished | theory gate on; predictions hold, or nothing could be tested | running | report stored; a second agent session continues with ablations, results and paper |
+| 13g | running | main experiments finished | predictions hold; owner's autonomy is Hands-on | awaiting_theory | waits for a confirmation (`hold`); 13c-13e apply |
+| 13h | running | main experiments finished | check failed; owner's autonomy is Autopilot | running | recorded as continued automatically; the second session finishes the study as the result it is |
+| 13c | awaiting_theory | revise (`POST .../theory`) | owner, direction of 20-4000 characters, fewer than 3 directions so far, balance >= estimate | queued | direction stored; estimate held; the author carries it out and row 13a/13b applies again |
+| 13d | awaiting_theory | continue | owner, balance >= estimate | queued | estimate held; the study is finished as the result it is |
+| 13e | awaiting_theory | abort | owner | cancelled | decision written to the repository; nothing more charged |
+| 13f | awaiting_theory | revise or continue | balance < estimate | awaiting_theory | 402; nothing changes |
 | 14 | running | agent finished | platform checks pass | done | verification report committed and pushed; hold released, usage charged |
 | 15 | running | agent finished | platform checks fail | failed | reasons stored and shown; usage charged; paper cannot be published |
 | 16 | running | agent error, timeout, or GitHub error | - | failed | agent process group killed on timeout; usage charged |

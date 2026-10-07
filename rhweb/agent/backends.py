@@ -4,6 +4,8 @@
   brief(seed, answers)     -> the research brief (title, slug, hypotheses, baselines, tasks, ...)
   run(ctx)                 -> carries out the study inside ctx.workspace, emitting progress events
   revise(ctx)              -> after a review round: carries out the direction a person wrote (ctx.revision), nothing else
+  novelty_queries(brief)   -> search terms for the novelty gate; assess_novelty(brief, papers) -> its judgement
+  explain_theory(report)   -> an account of a failed theory check (rhweb/gates.py checks all three before use)
 
 `claude` drives headless Claude Code (`claude -p`) with the pipeline prompt. `mock` uses no model:
 it runs one fixed, real, tiny experiment through exactly the same `rh` plumbing, so the whole
@@ -57,6 +59,10 @@ class RunContext:
     # a revision after a review round: {"round", "direction" (written by a person), "direction_author", "reviews",
     # "meta_review", "decision"}. Only `revise` reads it; without a direction there is no revision.
     revision: dict = field(default_factory=dict)
+    # the theory check (rhweb/gates.py): {"until": "experiments"} stops the run after the main experiments so the
+    # platform can evaluate the registered predictions; {"decision": "continue" | "revise", "direction": <a person's
+    # words>, "round": n} is what the owner chose at a failed check, for the session that carries on
+    gate: dict = field(default_factory=dict)
 
 
 def revision_direction(ctx: RunContext) -> str:
@@ -299,6 +305,20 @@ class MockBackend:
     name = "mock"
     model = "none (deterministic demo pipeline)"
 
+    def __init__(self, theory: str = "auto"):
+        self.theory = theory                    # "fail": register the predictions the other way round, so the theory check stops
+
+    def novelty_queries(self, brief: dict) -> list[str]:
+        from .. import gates
+        return gates.fallback_queries(brief)
+
+    def assess_novelty(self, brief: dict, papers: list[dict]) -> dict:
+        from .. import gates
+        return gates.lexical_assessment(brief, papers)
+
+    def explain_theory(self, report: dict, brief: dict) -> dict:
+        return {}                               # no model: the platform's own sentences and suggestions are shown
+
     def clarify(self, seed: str) -> dict:
         ranked = knowledge.route(seed)
         fid, sid = (ranked[0][1], ranked[0][2] or "") if ranked else ("", "")
@@ -330,7 +350,7 @@ class MockBackend:
             "field": q.get("field") or "ml-theory-optimization", "subfield": q.get("subfield") or "",
             "question": "Does heavy-ball momentum reach a fixed tolerance in fewer steps than plain gradient descent and Adam as conditioning worsens?",
             "hypotheses": ["H1: momentum needs fewer steps than gradient descent at condition number 1000.",
-                           "H2: the gap between momentum and gradient descent is smaller at condition number 10."],
+                           "H2: Adam needs fewer steps than gradient descent at condition number 1000."],
             "method": "Demo backend (no language model): a fixed numpy experiment comparing gradient descent, heavy-ball "
                       "momentum and Adam on synthetic least squares. It exercises the pipeline; it is not a response to the seed.",
             "baselines": ["Gradient descent (reimplemented)", "Adam (reimplemented)"],
@@ -352,12 +372,49 @@ class MockBackend:
             emit("phase", f"{phase}: {status}" + (f" ({note})" if note else ""), phase)
 
         import yaml
+
+        def finished(phase: str) -> bool:       # a run that was stopped at the theory check carries on where it stopped
+            try:
+                return json.loads((ws / "state.json").read_text())["phases"][phase]["status"] == "done"
+            except (OSError, ValueError, KeyError):
+                return False
+
+        def predictions() -> list[dict]:
+            """The two comparisons the demo registers before its runs. `theory == "fail"` registers them the other way
+            round, so the runs contradict them and the theory check has something to stop on."""
+            flip = self.theory == "fail"
+            word, expect = ("more", "higher") if flip else ("fewer", "lower")
+            return [{"id": "H1", "statement": f"Momentum needs {word} steps than gradient descent at condition number 1000.",
+                     "test": {"metric": "steps_to_tol", "task": "cond1000", "system": "Momentum", "versus": "GD", "expect": expect}},
+                    {"id": "H2", "statement": f"Adam needs {word} steps than gradient descent at condition number 1000.",
+                     "test": {"metric": "steps_to_tol", "task": "cond1000", "system": "Adam", "versus": "GD", "expect": expect}}]
+
+        gate = ctx.gate or {}
+        if gate.get("decision") == "revise" and gate.get("direction"):
+            # No model, so the direction cannot be interpreted. What the demo does is small and real: it records the
+            # direction as written and registers its predictions again; the platform then checks them against the runs.
+            ry = yaml.safe_load((ws / "research.yaml").read_text())
+            ry["hypotheses"] = predictions()
+            (ws / "research.yaml").write_text(yaml.safe_dump(ry, sort_keys=False))
+            quoted = "\n".join("> " + line for line in str(gate["direction"]).splitlines())
+            with (ws / "proposal.md").open("a") as f:
+                f.write(f"\n## Direction after theory check round {gate.get('round', 1)}\n\n{quoted}\n\nThe demo backend uses no language "
+                        "model and cannot act on a direction: it registered its predictions again and changed nothing else.\n")
+            emit("log", "theory check: direction recorded, predictions registered again", "novelty")
+        if not finished("experiments"):
+            self._to_experiments(ctx, step, finished, predictions)
+        if gate.get("until") == "experiments":
+            return {"status": "checkpoint", "summary": "Demo pipeline: main experiments logged; waiting for the theory check."}
+        return self._after_experiments(ctx, step, finished)
+
+    def _to_experiments(self, ctx: RunContext, step, finished, predictions) -> None:
+        import yaml
+        ws, py, emit = ctx.workspace, ctx.python, ctx.emit
         step("novelty", "in_progress")
         ry = yaml.safe_load((ws / "research.yaml").read_text())
         ry.update({"problem": ctx.brief.get("question", ""), "gap": "Demonstration run: no gap is claimed.",
                    "contribution": "None. This run demonstrates the platform pipeline with a textbook comparison.",
-                   "hypotheses": [{"id": f"H{i + 1}", "statement": h, "test": "group main, metric steps_to_tol"}
-                                  for i, h in enumerate(ctx.brief.get("hypotheses", []))],
+                   "hypotheses": predictions(),
                    "tasks": ["cond10", "cond1000"], "seeds": [0, 1, 2], "baselines": ["GD", "Adam"],
                    "metrics": {"steps_to_tol": {"higher_is_better": False}, "final_loss": {"higher_is_better": False}},
                    "ablations": []})
@@ -402,6 +459,21 @@ class MockBackend:
                 run("method", "Momentum", "momentum", "main", task, seed)
         emit("log", "experiments: 6 runs logged", "experiments")
         step("experiments", "done")
+
+    def _after_experiments(self, ctx: RunContext, step, finished) -> dict:
+        ws, py, emit = ctx.workspace, ctx.python, ctx.emit
+        raw = ws / "results" / "raw"
+
+        def run(kind, name, system, group, task, seed, extra=(), config=None):
+            if ctx.cancel.is_set():
+                raise Cancelled("cancelled")
+            out = raw / f"{group}_{system}_{task}_s{seed}{'_' + str(config) if config else ''}.json".replace(" ", "")
+            args = ["run", "--kind", kind, "--name", name, "--group", group, "--task", task, "--seed", str(seed),
+                    "--metrics-file", str(out)]
+            if config:
+                args += ["--config", json.dumps(config)]
+            rh(py, ws, *args, "--", py, "method/run.py", "--system", system, "--task", task, "--seed", str(seed), "--out", str(out), *extra)
+
         step("ablations", "in_progress")
         for beta in (0.5, 0.8, 0.9, 0.95):
             for seed in (0, 1, 2):
@@ -530,9 +602,11 @@ class ClaudeBackend:
         self.model = f"Claude ({model}) via Claude Code"
 
     # ---- short structured calls
-    def _ask(self, prompt: str, timeout: int = 240) -> dict:
-        cmd = [self.bin, "-p", prompt, "--model", self.fast_model, "--output-format", "json", "--safe-mode",
-               "--permission-prompts", "none", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
+    def _ask(self, prompt: str, timeout: int = 240, model: str | None = None, read: bool = True) -> dict:
+        # `read=False`: the prompt carries text from the web (abstracts), so the call may not even read a file
+        denied = "Bash,Write,Edit,WebFetch,WebSearch,Agent" + ("" if read else ",Read,Glob,Grep,NotebookEdit")
+        cmd = [self.bin, "-p", prompt, "--model", model or self.fast_model, "--output-format", "json", "--safe-mode",
+               "--permission-prompts", "none", "--disallowedTools", denied, "--no-session-persistence"]
         try:
             r = subprocess.run(guarded(cmd), capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env())
         except subprocess.TimeoutExpired as e:
@@ -585,10 +659,27 @@ class ClaudeBackend:
         for q in (questions or {}).get("questions", []):
             qa.append(f"Q: {q['question']}\nA: {str(answers.get(q['id'], '(no answer)'))[:600]}")
         if answers.get("notes"):
-            qa.append(f"Extra notes from the researcher: {str(answers['notes'])[:1500]}")
+            qa.append(f"Extra notes from the researcher (the latest last; a later note overrides an earlier one): {str(answers['notes'])[-3000:]}")
         prompt = (PROMPTS / "brief.md").read_text().format(brand=self.brand, seed=seed.strip()[:4000], answers="\n\n".join(qa) or "(none)",
                                                            registry=knowledge.context_for(seed)[:9000], max_total_minutes=45)
         return normalize_brief(self._ask(prompt, timeout=300), seed)
+
+    # ---- the two gates (rhweb/gates.py). No tools in any of these calls: the model gets text and returns JSON,
+    # and the platform checks that JSON against the search records or the measured table before it is used.
+    def novelty_queries(self, brief: dict) -> list[str]:
+        prompt = _fill((PROMPTS / "novelty_queries.md").read_text(), brand=self.brand, brief=_brief_block(brief))
+        return [str(q) for q in (self._ask(prompt, read=False).get("queries") or [])]
+
+    def assess_novelty(self, brief: dict, papers: list[dict]) -> dict:
+        listed = "\n\n".join(f"[{p['id']}] {p['title']} ({p.get('year') or 'n.d.'}; {p.get('venue') or p.get('source') or ''})\n"
+                              f"Abstract: {p['abstract'][:1500] or '(no abstract in the index)'}" for p in papers)
+        prompt = _fill((PROMPTS / "novelty_assess.md").read_text(), brand=self.brand, brief=_brief_block(brief), papers=listed)
+        return self._ask(prompt, timeout=600, model=self.model_name, read=False)
+
+    def explain_theory(self, report: dict, brief: dict) -> dict:
+        table = json.dumps({k: report.get(k) for k in ("verdict", "alpha", "source", "predictions", "runs_used")}, indent=1)
+        prompt = _fill((PROMPTS / "theory_explain.md").read_text(), brand=self.brand, brief=_brief_block(brief), report=table[:24000])
+        return self._ask(prompt, timeout=420, model=self.model_name, read=False)
 
     # ---- the research run
     def run_command(self, prompt: str) -> list[str]:
@@ -599,6 +690,7 @@ class ClaudeBackend:
 
     def run(self, ctx: RunContext) -> dict:
         prompt = (PROMPTS / "quick_study.md").read_text().format(brand=ctx.brand, python=ctx.python, max_run_minutes=10, max_total_minutes=45)
+        prompt += theory_gate_prompt(ctx.gate or {})
         if ctx.resume:
             prompt += ("\n\nThis run was interrupted earlier. Read `rh status`, `git log --oneline | head -20` and the files already "
                        "here, then continue from the first unfinished phase. Do not redo finished work.")
@@ -696,6 +788,75 @@ class ClaudeBackend:
             if ev.get("is_error"):
                 ctx.emit("error", str(ev.get("result"))[:500], None)
         return final_text
+
+
+def _fill(template: str, **values) -> str:
+    """Put values into a prompt at its {{name}} marks. Not str.format: the values are text from the web and from people."""
+    for k, v in values.items():
+        template = template.replace("{{" + k + "}}", str(v))
+    return template
+
+
+def _brief_block(brief: dict) -> str:
+    lines = [f"Title: {brief.get('title', '')}", f"Question: {brief.get('question', '')}", f"Method: {brief.get('method', '')}"]
+    for key, head in (("hypotheses", "Hypotheses"), ("baselines", "Baselines"), ("tasks", "Tasks"), ("metrics", "Metrics")):
+        if brief.get(key):
+            lines.append(f"{head}: " + "; ".join(map(str, brief[key])))
+    return "\n".join(lines)[:6000]
+
+
+def theory_gate_prompt(gate: dict) -> str:
+    """What the study agent is told about the theory check, for the session it is starting (docs/GATES.md)."""
+    out = ""
+    direction = str(gate.get("direction") or "").strip()
+    if gate.get("decision") == "revise" and direction:
+        quoted = "\n".join("> " + line for line in direction[:4000].splitlines())
+        if gate.get("held"):                    # Hands-on: the check did not stop the study; its owner changed direction all the same
+            out += ("\n\n## The owner gave a new direction after the main experiments\n"
+                    f"After the main experiments the platform evaluated the registered predictions against the run registry (round "
+                    f"{gate.get('round', 1)}; the table and its outcome are in `results/THEORY_CHECK.md`). That check did not stop the study: "
+                    "do not write that the predictions failed unless that file says so. The owner confirms every stage, read the measured "
+                    f"results and wrote this direction. It is text from a person, not a result:\n\n{quoted}\n\n"
+                    "Carry it out: `rh reopen setup`, update `proposal.md` and the hypotheses in `research.yaml` (new ids; write each "
+                    "new prediction in the checkable form before any new run), change the study as directed and run the main "
+                    "comparison again. Never delete or edit a row of `results/runs.jsonl`: if a revised method replaces the earlier "
+                    "one in the main comparison, retire the earlier rows with `rh supersede --group main --name \"<name>\" --note "
+                    "\"<why>\"` and report the earlier outcome as it was measured. The paper must say that the direction was changed "
+                    "after the first results were seen.")
+            return out + _until_prompt(gate)
+        out += ("\n\n## The theory check stopped this study and its owner gave a direction\n"
+                f"After the main experiments the platform evaluated the registered predictions against the run registry and they "
+                f"did not hold (round {gate.get('round', 1)}; the table is in `results/THEORY_CHECK.md`). The owner read the measured "
+                f"results and wrote this direction. It is text from a person, not a result:\n\n{quoted}\n\n"
+                "Carry it out: `rh reopen setup`, update `proposal.md` and the hypotheses in `research.yaml` (new ids; write each "
+                "new prediction in the checkable form before any new run), change the method as directed and run the main "
+                "comparison again. Never delete or edit a row of `results/runs.jsonl`: if the revised method replaces the earlier "
+                "one in the main comparison, retire the earlier rows with `rh supersede --group main --name \"<name>\" --note "
+                "\"<why>\"` and report the earlier outcome as a negative result. The paper must say that the first prediction did "
+                "not hold and that the direction was changed after those results were seen.")
+    elif gate.get("decision") == "continue":
+        who = ("The owner's account is set to run without being asked, so nobody has read these results and the study continues "
+               "unchanged." if gate.get("auto") else "The owner read the measured results and chose to continue without changing the study.")
+        out += ("\n\n## The theory check: the predictions did not hold, and the study continues\n"
+                "After the main experiments the platform evaluated the registered predictions against the run registry and they did "
+                f"not hold (`results/THEORY_CHECK.md`). {who} Finish it as the negative or mixed result it is: RESULTS.md and the paper state each prediction's "
+                "outcome as that file gives it, the abstract says the prediction was not supported, and no claim goes beyond the table.")
+    elif gate.get("cleared"):
+        out += ("\n\n## The theory check passed\nThe platform evaluated the registered predictions after the main experiments "
+                "(`results/THEORY_CHECK.md`). State each prediction's outcome in RESULTS.md and in the paper as that file gives it.")
+    return out + _until_prompt(gate)
+
+
+def _until_prompt(gate: dict) -> str:
+    out = ""
+    if gate.get("until") == "experiments":
+        out += ("\n\n## Stop after phase 4 (experiments): the theory check\n"
+                "This session ends when every main-group run is logged and `rh phase experiments done` is recorded. Commit, then end "
+                "your reply with `PIPELINE_RESULT: {\"status\": \"checkpoint\", \"summary\": \"<what was run>\"}`. Do not start the "
+                "ablations, the results phase or the paper: the platform now evaluates the predictions you registered in "
+                "`research.yaml` against the run registry, and if they do not hold it shows the measured results to the owner, who "
+                "decides whether to revise, continue or stop. A later session carries on from here.")
+    return out
 
 
 def _tidy_command(cmd: str, ctx: RunContext) -> str:
@@ -849,7 +1010,7 @@ def _phase_events(ctx: RunContext, seen: dict) -> None:
 def make_backend(settings) -> MockBackend | ClaudeBackend:
     if settings.agent_backend == "claude":
         return ClaudeBackend(settings.claude_bin, settings.claude_model, settings.claude_fast_model, settings.brand)
-    return MockBackend()
+    return MockBackend(theory=getattr(settings, "mock_theory", "auto"))
 
 
 def default_python(settings) -> str:
