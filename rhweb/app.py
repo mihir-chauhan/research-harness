@@ -156,7 +156,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     limiter = RateLimit(s.rate_read, s.rate_write)
     refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
-    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access")
+    PRIVATE = ("/p/", "/projects", "/credits", "/settings", "/api/projects", "/api/credits", "/auth/", "/login", "/access")
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -213,6 +213,16 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     tpl.env.filters["status_label"] = library.status_label
     tpl.env.filters["http_url"] = security.http_url         # a link built from stored data opens a web address or nothing
     app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
+
+    def autopilot_may_start(user: dict) -> str | None:
+        """Why an Autopilot study may not be approved for its owner right now (the same limit a click on "Approve" meets)."""
+        try:
+            quotas.room(user)
+        except security.QuotaExceeded as e:
+            return str(e)
+        return None
+
+    runner.may_start = autopilot_may_start
 
     # ------------------------------------------------------------------ helpers
     def base_url(request: Request) -> str:
@@ -619,6 +629,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
         if paper:
             out["review"] = review_state(p, paper)
+        out["autonomy"] = gates.autonomy_of(u)           # how much this owner is asked (the account's setting)
+        out["autopilot"] = gates.autopilot_summary(p)   # what was decided without asking, for the summary at the end
         out["novelty"] = novelty_state(p)               # the prior-work search, and whether the study waits on it
         out["theory"] = gates.theory_view(p["theory"])  # the check of the predictions against the logged runs
         if p["checks"]:
@@ -963,6 +975,24 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not f:
             raise HTTPException(404, "No such figure.")
         return FileResponse(f, media_type="image/png")
+
+    # ------------------------------------------------------------------ settings: how much the owner wants to be asked
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings_page(request: Request, saved: int = 0):
+        u = require_user(request)
+        return page(request, "settings.html", levels=gates.AUTONOMY, autonomy=gates.autonomy_of(u), saved=bool(saved))
+
+    @app.post("/settings")
+    async def settings_save(request: Request):
+        """The account's autonomy level (docs/GATES.md): hands_on, balanced or autopilot. It applies from the next gate a
+        study of this account reaches, also for studies already under way."""
+        check_origin(request)
+        u = require_user(request)
+        level = str((await request.form()).get("autonomy", ""))
+        if level not in gates.AUTONOMY:
+            raise HTTPException(400, "Choose one of the three levels.")
+        db.run("UPDATE users SET autonomy=? WHERE id=?", (level, u["id"]))
+        return RedirectResponse("/settings?saved=1", status_code=303)
 
     # ------------------------------------------------------------------ credits
     @app.get("/credits", response_class=HTMLResponse)

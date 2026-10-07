@@ -53,6 +53,7 @@
     <span class="avatar" aria-hidden="true">{{ (user.name or user.login)[:1] | upper }}</span>
     <span class="who"><span class="name">{{ user.name or user.login }}</span>
       <a class="credits-pill" href="/credits" title="Compute credits: {{ balance }}" aria-label="{{ balance }} compute credits">{{ balance }} credits</a></span>
+    <a class="out" href="/settings"{% if path == '/settings' %} aria-current="page"{% endif %}>Settings</a>
     <a class="out" href="/logout">Log out</a>
   </div>
 </aside>

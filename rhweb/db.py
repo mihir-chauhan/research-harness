@@ -96,6 +96,7 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
                  ("papers", "score", "REAL"),          # the latest mean overall score of the panel
                  ("projects", "mirror_state", "TEXT"), # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
+                 ("users", "autonomy", "TEXT"),        # hands_on | balanced | autopilot: how much the owner is asked (rhweb/gates.py); NULL = balanced
                  ("projects", "novelty", "TEXT"),      # JSON: the rounds of the novelty gate and what the owner chose (rhweb/gates.py)
                  ("projects", "theory", "TEXT")]       # JSON: the registered predictions and the rounds of the theory check
 

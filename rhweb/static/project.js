@@ -223,6 +223,7 @@
   function noveltyCard(s) {                         // the study waits here: revise the idea, search again, continue, or drop it
     const n = s.novelty;
     const low = n.verdict === 'low';
+    const hold = !!n.hold && !n.stop;               // Hands-on: nothing close was found, and the report still waits to be confirmed
     const area = h('textarea', {class: 'plain', id: 'nv-note', rows: 4, maxlength: 1500, 'aria-describedby': 'nv-help',
       placeholder: 'Test it where the closest paper did not: ...'});
     const revise = h('button', {class: 'btn', type: 'button', disabled: !n.can_search_again, onclick: () => {
@@ -231,15 +232,16 @@
       act(revise, '/novelty', {action: 'revise', note});
     }}, 'Revise the idea and search again');
     const retry = h('button', {class: 'btn ghost', type: 'button', disabled: !n.can_search_again, onclick: () => act(retry, '/novelty', {action: 'retry'})}, 'Search again');
-    const proceed = h('button', {class: 'btn ghost', type: 'button', onclick: () => {
-      if (!confirm(low ? 'Continue with this idea although existing papers cover much of it? Your choice is recorded with the prior-work report in the study.' : 'Continue without a completed literature search? Your choice is recorded in the study.')) return;
+    const proceed = h('button', {class: hold ? 'btn' : 'btn ghost', type: 'button', onclick: () => {
+      if (!hold && !confirm(low ? 'Continue with this idea although existing papers cover much of it? Your choice is recorded with the prior-work report in the study.' : 'Continue without a completed literature search? Your choice is recorded in the study.')) return;
       act(proceed, '/novelty', {action: 'proceed', note: area.value.trim()});
-    }}, 'Continue with this idea anyway');
+    }}, hold ? 'Continue to the brief' : 'Continue with this idea anyway');
     const drop = h('button', {class: 'btn ghost', type: 'button', onclick: () => { if (confirm('Drop this study? Nothing has run and nothing is charged.')) act(drop, '/novelty', {action: 'abandon'}); }}, 'Drop the study');
     const sec = h('section', {class: 'card gate'},
-      h('h2', {}, low ? 'Existing papers already cover much of this idea' : 'The literature search could not be completed'),
-      h('p', {}, low ? 'Nothing has run and nothing is charged. Read what exists, then change the idea so it adds something, or continue as it is.'
-        : (n.why_unverified || 'The search did not finish.') + ' Nothing has run. Search again, or continue without it.'),
+      h('h2', {}, hold ? 'Prior work: nothing that already does this was found' : low ? 'Existing papers already cover much of this idea' : 'The literature search could not be completed'),
+      h('p', {}, hold ? 'Your setting is Hands-on, so the study waits for you here. Read what the search found, then continue to the brief, or change the idea. Finding nothing close among the papers read is not proof that the idea is new.'
+        : low ? 'Nothing has run and nothing is charged. Read what exists, then change the idea so it adds something, or continue as it is.'
+        : (n.why_unverified || 'The search did not finish.') + (n.can_search_again ? ' Nothing has run. Search again, or continue without it.' : ' Nothing has run. Continue without it, or drop the study.')),
       n.repeated === 'same_idea' ? h('p', {class: 'alert'}, 'The rewritten brief asks the same question with the same method, so the search was not repeated. Say what should be different about the idea itself.') : null,
       n.reasoning ? h('p', {}, n.reasoning) : null,
       n.reasoning ? h('p', {class: 'note'}, 'The paragraph above is the model’s reading of the abstracts. The platform checked the figures and the names in it against the search records, not its interpretation.') : null,
@@ -254,14 +256,15 @@
     sec.append(h('h3', {}, h('label', {for: 'nv-note'}, 'How should the idea change?')),
       h('p', {class: 'note', id: 'nv-help'}, n.can_search_again ? `The brief is rewritten with your change and the literature is searched again (search ${n.rounds} of ${n.max_rounds} used). You can also ask the assistant below about these papers.`
         : `This study has used its ${n.max_rounds} searches. Continue with the idea as it is, or drop the study and start a new one.`),
-      area, h('div', {class: 'actions'}, revise, low ? null : retry, proceed, drop));
+      area, h('div', {class: 'actions'}, hold ? proceed : revise, hold ? revise : (low ? null : retry), hold ? null : proceed, drop));
+    if (hold) revise.className = 'btn ghost';
     if ((n.history || []).length) sec.append(fold('Earlier rounds', h('ul', {}, n.history.map(r =>
       h('li', {}, `Round ${r.round}: novelty ${r.verdict}` + (r.action ? `; you chose to ${r.action}` : '') + (r.note ? `: ${r.note}` : ''))))));
     return sec;
   }
 
   function noveltyFolded(n) {                       // after the gate: the report stays one click away
-    const chose = n.action === 'proceed' ? ' (you chose to continue)' : n.action === 'abandon' ? ' (you dropped the study)' : '';
+    const chose = n.action === 'proceed' ? (n.by === 'autopilot' ? ' (continued automatically: Autopilot)' : ' (you chose to continue)') : n.action === 'abandon' ? ' (you dropped the study)' : '';
     const word = ({low: 'low', moderate: 'moderate', high: 'high', unverified: 'not verified'}[n.verdict] || n.verdict) + (n.stop ? chose : '');
     return h('section', {}, fold(`Prior work: ${n.read} papers read, novelty judged ${word}`,
       n.verdict === 'moderate' || n.verdict === 'high' ? h('p', {class: 'note'}, 'No paper that already does this was found among the ones read. That is not proof the idea is new.') : null,
@@ -302,6 +305,7 @@
 
   function theoryCard(s) {                          // the study is paused: revise it, continue, or stop
     const t = s.theory, lim = t.direction_limits, e = s.estimate || {total: s.est_credits};
+    const hold = !!t.hold && !t.pause;              // Hands-on: the check did not stop the study, and it still waits to be confirmed
     const area = h('textarea', {class: 'plain', id: 'th-direction', rows: 6, maxlength: lim.max, 'aria-describedby': 'th-help th-count'});
     const count = h('span', {class: 'rv-count', id: 'th-count'}, `0 of ${lim.max} characters; at least ${lim.min}`);
     const revise = h('button', {class: 'btn', type: 'button', disabled: true, onclick: () => {
@@ -314,31 +318,35 @@
       count.textContent = `${n} of ${lim.max} characters` + (n < lim.min ? `; at least ${lim.min}` : '');
       revise.disabled = n < lim.min || !t.can_revise;
     });
-    const go_on = h('button', {class: 'btn ghost', type: 'button', onclick: () => {
-      if (confirm('Continue without changing the study? It is finished and written up as the negative or mixed result it is.')) act(go_on, '/theory', {action: 'continue'});
-    }}, 'Continue as it is');
+    const go_on = h('button', {class: hold ? 'btn' : 'btn ghost', type: 'button', onclick: () => {
+      if (hold || confirm('Continue without changing the study? It is finished and written up as the negative or mixed result it is.')) act(go_on, '/theory', {action: 'continue'});
+    }}, hold ? 'Continue the study' : 'Continue as it is');
     const stop = h('button', {class: 'btn ghost', type: 'button', onclick: () => {
       if (confirm('Stop this study here? You have been charged for the compute used so far and nothing more is charged.')) act(stop, '/theory', {action: 'abort'});
     }}, 'Stop the study');
     return h('section', {class: 'card gate'},
-      h('h2', {}, t.verdict === 'contradicted' ? 'The results contradict the study’s predictions' : 'The results do not support the study’s predictions'),
-      h('p', {}, 'The main experiments have run and the study is paused. Nothing more runs until you choose.'),
+      h('h2', {}, hold ? (t.verdict === 'holding' ? 'The results support the study’s predictions so far' : 'The main experiments have run')
+        : t.verdict === 'contradicted' ? 'The results contradict the study’s predictions' : 'The results do not support the study’s predictions'),
+      h('p', {}, hold ? 'Your setting is Hands-on, so the study waits for you here before the ablations and the paper. Nothing more runs until you choose.'
+        : 'The main experiments have run and the study is paused. Nothing more runs until you choose.'),
       h('h3', {}, 'What was measured'), theoryTable(t), ...theoryFacts(t),
-      h('h3', {}, 'What failed'), h('p', {}, t.explanation || ''),
+      h('h3', {}, hold ? 'What the check found' : 'What failed'), h('p', {}, t.explanation || ''),
       h('p', {class: 'note'}, t.explanation_by === 'model' ? 'Written by the model from the table above; the platform checked that every number in it is in the table.' : 'Written by the platform from the table above.'),
-      h('h3', {}, 'What you could do instead'), h('p', {class: 'note'}, 'Suggestions, not findings: none of these has been tested.'),
+      (t.alternatives || []).length ? h('h3', {}, 'What you could do instead') : null,
+      (t.alternatives || []).length ? h('p', {class: 'note'}, 'Suggestions, not findings: none of these has been tested.') : null,
       h('ul', {class: 'pw-pivots'}, (t.alternatives || []).map(a => h('li', {}, h('p', {}, h('strong', {}, a.direction), a.why ? ' ' + a.why : ''), t.can_revise ? useThis('th-direction', a.direction) : null))),
       h('h3', {}, h('label', {for: 'th-direction'}, 'Your direction')),
       h('p', {class: 'note', id: 'th-help'}, (t.can_revise ? `To revise, say what should change. The author carries out what you write, keeps every earlier run in the registry, and the paper says the first prediction did not hold. Then the predictions are checked again (direction ${t.revisions + 1} of ${t.max_revisions}). `
         : `This study has been given ${t.max_revisions} directions, the most one study gets. `)
         + `Revising or continuing holds ${e.total} credits again; you are charged for what the rest of the run uses. You can ask the assistant below about these results first.`),
-      area, count, h('div', {class: 'actions'}, t.can_revise ? revise : null, go_on, stop),
+      area, count, h('div', {class: 'actions'}, hold ? go_on : (t.can_revise ? revise : null), hold ? (t.can_revise ? revise : null) : go_on, stop),
       (t.history || []).length ? fold('Earlier rounds', h('ul', {}, t.history.map(r => h('li', {}, `Round ${r.round}: ${String(r.verdict).replace('_', ' ')}` + (r.action ? `; you chose to ${r.action}` : '') + (r.direction ? `: ${r.direction}` : ''))))) : null);
   }
 
   function theoryFolded(t) {
     const word = {holding: 'the results support the predictions', contradicted: 'the results contradict a prediction', not_supported: 'the results support none of the predictions', not_tested: 'no prediction could be tested'}[t.verdict] || t.verdict;
-    return h('section', {}, fold(`Theory check: ${word}` + (t.action ? ` (you chose to ${t.action})` : ''), theoryTable(t), ...theoryFacts(t)));
+    const chose = !t.action ? '' : t.by === 'autopilot' ? ' (continued automatically: Autopilot)' : ` (you chose to ${t.action})`;
+    return h('section', {}, fold(`Theory check: ${word}` + chose, theoryTable(t), ...theoryFacts(t)));
   }
 
   function results(s) {
@@ -367,6 +375,8 @@
     const c = s.checks || {};
     return h('section', {}, h('h2', {}, c.passed ? 'The study finished and passed its checks' : 'The study finished without passing its checks'),
       c.agent_summary ? h('p', {}, c.agent_summary) : null,
+      (s.autopilot || []).length ? h('div', {class: 'auto-sum'}, h('h3', {}, 'Decided for you on Autopilot'), list(s.autopilot),
+        h('p', {class: 'note'}, 'Each of these is recorded in the study’s repository. Change how much you are asked in ', h('a', {href: '/settings'}, 'Settings'), '.')) : null,
       h('div', {class: 'actions'}, go('results', 'See the results', 'btn'), s.has_pdf ? go('paper', 'Read the paper') : null,
         (s.status === 'done' && !s.paper_id) ? go('publish', 'Submit for review') : null));
   }
@@ -624,7 +634,7 @@
     }
     head(s);
     const rv = s.review || {}, nv = s.novelty || {}, th = s.theory || {};
-    const sig = [nv.rounds, nv.verdict, nv.action, th.rounds, th.verdict, th.action, s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, JSON.stringify(s.brief || '').length,
+    const sig = [nv.rounds, nv.verdict, nv.action, nv.hold, th.rounds, th.verdict, th.action, th.hold, (s.autopilot || []).length, s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, JSON.stringify(s.brief || '').length,
       JSON.stringify(s.answers || '').length, !!s.checks, s.balance,
       rv.status, rv.round, rv.version, rv.in_progress, rv.error, rv.waiting_for_direction, rv.can_start_review, (rv.reviews || []).length].join('|');
     if (sig !== signature) { signature = sig; render(s); }

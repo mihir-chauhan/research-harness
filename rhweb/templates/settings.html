@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Settings: {{ brand }}{% endblock %}
+{% block main %}
+<div class="page auth">
+  <h1>Settings</h1>
+  {% if saved %}<p class="note" role="status">Saved. It applies from the next point at which a study of yours would ask you, also for studies already under way.</p>{% endif %}
+  <section class="card">
+  <form class="stack" method="post" action="/settings">
+    <fieldset class="q">
+      <legend>How hands-on do you want to be?</legend>
+      <p class="why">A study can stop and ask you at several points. This decides at which of them it does.</p>
+      <div class="opts">
+        {% for key, (name, what) in levels.items() %}
+        <label><input type="radio" name="autonomy" value="{{ key }}"{% if key == autonomy %} checked{% endif %} required>
+          <span><strong>{{ name }}{% if key == 'balanced' %} (default){% endif %}.</strong> {{ what }}</span></label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <div class="actions"><button class="btn" type="submit">Save</button></div>
+    <p class="note">Whatever you choose, every number in a paper still comes from a run that was executed, and what was decided without asking you is written into the study and shown at its end. Submitting a paper for review is always your own click.</p>
+  </form>
+  </section>
+</div>
+{% endblock %}

@@ -593,3 +593,4 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
 .th-out { display: inline-block; margin-left: 0.3rem; padding: 0.05rem 0.5rem; border: 1px solid var(--rule); border-radius: 999px; font-size: 0.82rem; font-weight: 700; }
 .th-out.th-contradicted { color: var(--red); border-color: var(--red); }
 .th-out.th-inconclusive, .th-out.th-untestable { color: var(--graphite); font-weight: 400; }
+.auto-sum h3 { margin: 1rem 0 0.3rem; font-size: 1rem; }

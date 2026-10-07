@@ -54,6 +54,9 @@ listed is refused with HTTP 409 or ignored; nothing changes.
 | 8e | awaiting_novelty | retry | owner, searches left | surveying | the same brief is searched again |
 | 8f | awaiting_novelty | proceed | owner | awaiting_approval | override stored with login and time; written into the study repository at the run |
 | 8g | awaiting_novelty | abandon | owner | cancelled | "run again" (row 20) is refused for this study |
+| 8i | awaiting_approval (from 8b) | owner's autonomy is Hands-on | report not yet confirmed | awaiting_novelty | the report waits for a confirmation (`hold`); proceed, revise or abandon as in 8d-8g |
+| 8j | awaiting_novelty | owner's autonomy is Autopilot | no answer recorded | awaiting_approval, then row 10 | continued and recorded as continued automatically; the brief is approved for the owner if the account has room and credits, else it waits |
+| 4a | clarifying | questions returned | owner's autonomy is Autopilot | briefing | questions skipped; the brief is written from the seed |
 | 8h | surveying | server restart | - | surveying | the search starts again (nothing was held) |
 | 9 | briefing | model error | - | failed | error shown |
 | 10 | awaiting_approval | approve | balance >= estimate | queued | estimate held on the ledger |
@@ -62,6 +65,8 @@ listed is refused with HTTP 409 or ignored; nothing changes.
 | 13 | queued | stop | - | cancelled | hold released |
 | 13a | running | main experiments finished | theory gate on; a registered prediction is contradicted, or none is supported | awaiting_theory | measured table, re-executed sample and account stored; report committed and pushed; compute used so far charged, hold released |
 | 13b | running | main experiments finished | theory gate on; predictions hold, or nothing could be tested | running | report stored; a second agent session continues with ablations, results and paper |
+| 13g | running | main experiments finished | predictions hold; owner's autonomy is Hands-on | awaiting_theory | waits for a confirmation (`hold`); 13c-13e apply |
+| 13h | running | main experiments finished | check failed; owner's autonomy is Autopilot | running | recorded as continued automatically; the second session finishes the study as the result it is |
 | 13c | awaiting_theory | revise (`POST .../theory`) | owner, direction of 20-4000 characters, fewer than 3 directions so far, balance >= estimate | queued | direction stored; estimate held; the author carries it out and row 13a/13b applies again |
 | 13d | awaiting_theory | continue | owner, balance >= estimate | queued | estimate held; the study is finished as the result it is |
 | 13e | awaiting_theory | abort | owner | cancelled | decision written to the repository; nothing more charged |

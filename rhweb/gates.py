@@ -36,6 +36,19 @@ NOVELTY_MAX_ROUNDS = 6          # searches one study may ask for; after that its
 THEORY_MAX_REVISIONS = 3        # directions a person may give at the theory check of one study
 NOTE_MIN, DIRECTION_MIN, DIRECTION_MAX = 5, 20, 4000
 LEVELS = ("same", "close", "related")
+# How much the owner wants to be asked (users.autonomy; the account's setting, read each time a gate is reached):
+#   hands_on   every gate waits for a confirmation, also when the search found nothing close and the predictions hold
+#   balanced   the default: the gates stop only on low novelty (or an undone search) and on a failed theory check
+#   autopilot  nothing waits: questions are skipped, the brief is approved, a stopped gate is continued and recorded as
+#              continued automatically; only a hard failure (an error, missing credits, failed final checks) stops the study
+AUTONOMY = {"hands_on": ("Hands-on", "Confirm at every gate: the questions, the prior-work report even when nothing close was found, the "
+                                     "brief, and the check of the predictions even when they hold."),
+            "balanced": ("Balanced", "Answer the questions and approve the brief. After that the study stops only when the literature "
+                                     "search finds the idea already done, or the results do not support the predictions."),
+            "autopilot": ("Autopilot", "Runs end to end without asking: the questions are skipped, the brief is approved and credits are held "
+                                       "automatically, and a low-novelty or failed-prediction result is recorded and the study carries on. It "
+                                       "stops only for a hard failure. A summary of what was decided for you is shown at the end.")}
+DEFAULT_AUTONOMY = "balanced"
 ALPHA = 0.05
 URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 RUN = re.compile(r"[\w.,+\-]*\d[\w.,+\-]*")                 # anything written around a digit, up to the next space or bracket
@@ -100,6 +113,29 @@ class GateError(Exception):
     def __init__(self, message: str, code: int = 409):
         super().__init__(message)
         self.code = code
+
+
+def autonomy_of(user: dict | None) -> str:
+    level = (user or {}).get("autonomy")
+    return level if level in AUTONOMY else DEFAULT_AUTONOMY
+
+
+def autopilot_summary(project: dict) -> list[str]:
+    """What was decided without asking the owner, in the order it happened: shown at the end of an Autopilot study."""
+    out = []
+    if isinstance(project.get("answers"), dict) and project["answers"].get("autopilot"):
+        out.append("The clarifying questions were skipped: the brief was written from the seed alone.")
+    for i, r in enumerate(((project.get("novelty") or {}).get("rounds") or []), 1):
+        if r.get("by") == "autopilot":
+            out.append(f"Novelty check (search {i}): judged {r.get('verdict')}"
+                       + (f"; closest: {', '.join(c['label'] for c in (r.get('closest') or [])[:3])}" if r.get("closest") else "")
+                       + ". The study was continued without asking.")
+    for i, r in enumerate(((project.get("theory") or {}).get("rounds") or []), 1):
+        if r.get("by") == "autopilot":
+            out.append(f"Theory check (round {i}): {str(r.get('verdict')).replace('_', ' ')}. The study was finished as the result it is, without asking.")
+    if (project.get("novelty") or {}).get("auto_started"):
+        out.insert(1 if out and out[0].startswith("The clarifying") else 0, "The brief was approved and the credits were held automatically.")
+    return out
 
 
 def now() -> str:
@@ -542,7 +578,7 @@ def novelty_view(novelty: dict | None) -> dict | None:
     return {"rounds": len(rounds), "max_rounds": NOVELTY_MAX_ROUNDS, "can_search_again": len(rounds) < NOVELTY_MAX_ROUNDS,
             "note_min": NOTE_MIN, **{k: last.get(k) for k in (
                 "at", "queries", "sources", "found", "read", "verdict", "stop", "why_unverified", "reasoning", "gap", "closest",
-                "pivots", "also_read", "dropped", "judge", "action", "note", "repeated")},
+                "pivots", "also_read", "dropped", "judge", "action", "note", "repeated", "hold", "by")},
             "source_names": SOURCE_NAMES,
             "history": [{"round": i, "at": r.get("at"), "verdict": r.get("verdict"), "action": r.get("action"), "note": (r.get("note") or "")[:300],
                          "closest": [c.get("label") for c in (r.get("closest") or [])[:3]]} for i, r in enumerate(rounds[:-1], 1)]}
@@ -551,7 +587,12 @@ def novelty_view(novelty: dict | None) -> dict | None:
 def novelty_blocks(novelty: dict | None) -> bool:
     """True while the latest search stopped the study and its owner has not chosen to continue with the idea."""
     rounds = (novelty or {}).get("rounds") or []
-    return bool(rounds) and bool(rounds[-1].get("stop")) and rounds[-1].get("action") != "proceed"
+    if not rounds:
+        return False
+    last = rounds[-1]
+    if last.get("stop"):
+        return last.get("action") != "proceed"
+    return bool(last.get("hold")) and last.get("action") in (None, "abandon")     # Hands-on: the report waits to be confirmed
 
 
 def novelty_md(novelty: dict, brand: str = "the platform") -> str:
@@ -571,9 +612,11 @@ def novelty_md(novelty: dict, brand: str = "the platform") -> str:
     if r["sources"]["failed"]:
         out.append("- Indexes that did not answer: " + ", ".join(SOURCE_NAMES.get(s, s) for s in r["sources"]["failed"]))
     decided = next((x for x in reversed(rounds) if x.get("action") == "proceed"), None)
-    if decided:
-        out += ["", f"**The owner chose to continue with this idea although the check stopped the study** ({decided.get('by', 'owner')}, "
-                    f"{decided.get('decided', '')})" + (f": {decided['note']}" if decided.get("note") else "."),
+    if decided and decided.get("stop"):
+        who = ("**The study was continued automatically although the check stopped it** (the owner's autonomy setting is Autopilot, "
+               if decided.get("by") == "autopilot" else
+               f"**The owner chose to continue with this idea although the check stopped the study** ({decided.get('by', 'owner')}, ")
+        out += ["", who + f"{decided.get('decided', '')})" + (f": {decided['note']}" if decided.get("note") and decided.get("by") != "autopilot" else "."),
                 "The paper must say what the closest work already showed and where this study differs."]
     if r.get("reasoning"):
         out += ["", "## Judgement", r["reasoning"]]
@@ -907,7 +950,7 @@ def theory_view(theory: dict | None) -> dict | None:
             "direction_limits": {"min": DIRECTION_MIN, "max": DIRECTION_MAX}, "cleared": bool((theory or {}).get("cleared")),
             **{k: last.get(k) for k in ("at", "alpha", "source", "verdict", "pause", "predictions", "runs_used", "excluded", "registration",
                                         "explanation", "explanation_by", "alternatives", "alternatives_by", "reexecuted", "action", "direction",
-                                        "post_hoc")},
+                                        "post_hoc", "hold", "by")},
             "history": [{"round": i, "at": r.get("at"), "verdict": r.get("verdict"), "action": r.get("action"),
                          "direction": (r.get("direction") or "")[:400]} for i, r in enumerate(rounds[:-1], 1)]}
 
@@ -949,7 +992,11 @@ def theory_md(theory: dict, brand: str = "the platform") -> str:
         if rx:
             out += ["", f"Before asking the owner the platform ran {rx['runs']} logged run(s) again: "
                         + ("every compared metric matched the registry." if rx["ok"] else "NOT every metric matched the registry.")]
-        if r.get("action"):
+        if r.get("hold") and not r.get("pause"):
+            out += ["", "The owner's autonomy setting is Hands-on: the study waited for a confirmation although the check did not stop it."]
+        if r.get("action") and r.get("by") == "autopilot":
+            out += ["", f"**Continued automatically ({r.get('decided', '')}): the owner's autonomy setting is Autopilot. Nobody was asked.**"]
+        elif r.get("action"):
             out += ["", f"**Decision of the owner ({r.get('by', 'owner')}, {r.get('decided', '')}): {r['action']}.**"]
             if r.get("direction"):
                 out += ["", "\n".join("> " + line for line in str(r["direction"]).splitlines())]

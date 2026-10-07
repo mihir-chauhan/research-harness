@@ -12,6 +12,30 @@ search records, and it never supplies a number.
 
 Switches: `RH_NOVELTY_GATE=0`, `RH_THEORY_GATE=0`. Both are on by default.
 
+## How much the owner is asked: the autonomy setting
+
+Each account chooses a level on `/settings` (`users.autonomy`; `gates.AUTONOMY`). It is read every time
+a study of that account reaches a gate, so a change applies to studies already under way from their
+next gate. Changing it never answers a gate that is already waiting.
+
+| Level | Questions and brief | Novelty gate | Theory check |
+|---|---|---|---|
+| Hands-on | asked, approved by the owner | always waits: also when nothing close was found (`hold`), the owner confirms or revises | always waits: also when the predictions hold (`hold`), the owner continues, revises or stops |
+| Balanced (default) | asked, approved by the owner | waits on low novelty or an undone search | waits when a prediction is contradicted or none is supported |
+| Autopilot | questions skipped (the brief is written from the seed); the brief is approved and the credits held automatically | never waits: a stopped gate is continued and recorded as continued automatically | never waits: the study is finished as the result it is, recorded the same way; no account is asked of the model |
+
+What Autopilot does not change: the searches and the check still run and their reports are still
+written into the study (`literature/novelty_gate.md`, `results/THEORY_CHECK.md`), each marked
+"continued automatically ... nobody was asked"; the author agent is still told that the predictions
+did not hold and writes the paper as that result. The study page lists what was decided without
+asking ("Decided for you on Autopilot") when the study ends. Autopilot stops for hard reasons only:
+an error, the final checks failing, not enough credits, or the account already having as many studies
+at work as it may (`Runner._auto_start`; the study then waits for a click on Approve, with the
+reason in its log). Submitting a paper for review is never automatic.
+
+Code: `Runner.autonomy`, `_clarify`, `_settle_novelty`, `_auto_start`, the theory block of `_run`;
+`gates.autopilot_summary`; `GET/POST /settings`.
+
 ## 1. The novelty gate
 
 State `surveying`, then `awaiting_novelty` or `awaiting_approval` (`Runner._after_brief`, `_survey`,
