@@ -259,7 +259,7 @@
       area, h('div', {class: 'actions'}, hold ? proceed : revise, hold ? revise : (low ? null : retry), hold ? null : proceed, drop));
     if (hold) revise.className = 'btn ghost';
     if ((n.history || []).length) sec.append(fold('Earlier rounds', h('ul', {}, n.history.map(r =>
-      h('li', {}, `Round ${r.round}: novelty ${r.verdict}` + (r.action ? `; you chose to ${r.action}` : '') + (r.note ? `: ${r.note}` : ''))))));
+      h('li', {}, `Round ${r.round}: novelty ${r.verdict}` + (!r.action ? '' : r.by === 'autopilot' ? '; continued automatically (Autopilot)' : `; you chose to ${r.action}` + (r.note ? `: ${r.note}` : '')))))));
     return sec;
   }
 
@@ -371,12 +371,15 @@
     return sec;
   }
 
+  function autoSummary(s) {                         // what Autopilot decided without asking, at the end of the study however it ended
+    return (s.autopilot || []).length ? h('div', {class: 'auto-sum'}, h('h3', {}, 'Decided for you on Autopilot'), list(s.autopilot),
+      h('p', {class: 'note'}, 'Each of these is recorded in the study’s repository (BRIEF.md, literature/novelty_gate.md, results/THEORY_CHECK.md). Change how much you are asked in ', h('a', {href: '/settings'}, 'Settings'), '.')) : null;
+  }
+
   function outcome(s) {                             // the short version in the conversation; the Results panel has all of it
     const c = s.checks || {};
     return h('section', {}, h('h2', {}, c.passed ? 'The study finished and passed its checks' : 'The study finished without passing its checks'),
-      c.agent_summary ? h('p', {}, c.agent_summary) : null,
-      (s.autopilot || []).length ? h('div', {class: 'auto-sum'}, h('h3', {}, 'Decided for you on Autopilot'), list(s.autopilot),
-        h('p', {class: 'note'}, 'Each of these is recorded in the study’s repository. Change how much you are asked in ', h('a', {href: '/settings'}, 'Settings'), '.')) : null,
+      c.agent_summary ? h('p', {}, c.agent_summary) : null, autoSummary(s),
       h('div', {class: 'actions'}, go('results', 'See the results', 'btn'), s.has_pdf ? go('paper', 'Read the paper') : null,
         (s.status === 'done' && !s.paper_id) ? go('publish', 'Submit for review') : null));
   }
@@ -547,6 +550,7 @@
     if (st === 'awaiting_theory' && s.theory) late.push(theoryCard(s));
     else if (s.theory && !s.checks) late.push(theoryFolded(s.theory));
     if (s.checks) late.push(outcome(s));
+    else if ((st === 'failed' || st === 'cancelled') && (s.autopilot || []).length) late.push(h('section', {}, autoSummary(s)));
     if (s.brief && (st === 'failed' || st === 'cancelled') && !s.paper_id && !(nv && nv.blocks)) late.push(h('section', {}, approval(s)));
     if (s.paper_id) {
       const rv = s.review || {};

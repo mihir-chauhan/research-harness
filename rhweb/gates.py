@@ -581,7 +581,7 @@ def novelty_view(novelty: dict | None) -> dict | None:
                 "at", "queries", "sources", "found", "read", "verdict", "stop", "why_unverified", "reasoning", "gap", "closest",
                 "pivots", "also_read", "dropped", "judge", "action", "note", "repeated", "hold", "by")},
             "source_names": SOURCE_NAMES,
-            "history": [{"round": i, "at": r.get("at"), "verdict": r.get("verdict"), "action": r.get("action"), "note": (r.get("note") or "")[:300],
+            "history": [{"round": i, "at": r.get("at"), "verdict": r.get("verdict"), "action": r.get("action"), "by": r.get("by"), "note": (r.get("note") or "")[:300],
                          "closest": [c.get("label") for c in (r.get("closest") or [])[:3]]} for i, r in enumerate(rounds[:-1], 1)]}
 
 

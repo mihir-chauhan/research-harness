@@ -116,9 +116,17 @@ def byline(ws: Path) -> str:
     return re.sub(r"\\([&%$#_{}])", r"\1", m.group(1)).strip() if m else ""
 
 
-def brief_md(seed: str, brief: dict, answers: dict | None, questions: dict | None) -> str:
+def brief_md(seed: str, brief: dict, answers: dict | None, questions: dict | None, approved_automatically: str | None = None) -> str:
+    """BRIEF.md. What the owner's Autopilot setting decided without asking (the questions skipped, the brief approved
+    and the credits held) is said here, so the study's repository records it."""
     lines = [f"# {brief.get('title', 'Research brief')}", "", "## Seed", seed.strip(), ""]
-    if questions and answers:
+    if answers and answers.get("autopilot"):
+        lines += ["## Clarifications", "The clarifying questions were not asked: the owner's autonomy setting was Autopilot, and the first "
+                                       "brief was written from the seed alone."]
+        if answers.get("notes"):
+            lines.append(f"- **Notes added later by the owner:** {answers['notes']}")
+        lines.append("")
+    elif questions and answers:
         lines.append("## Clarifications")
         for q in questions.get("questions", []):
             lines += [f"- **{q['question']}** {answers.get(q['id'], '(no answer)')}"]
@@ -132,13 +140,16 @@ def brief_md(seed: str, brief: dict, answers: dict | None, questions: dict | Non
             lines += [f"## {head}"] + [f"- {x}" for x in brief[key]] + [""]
     if brief.get("method"):
         lines += ["## Method", brief["method"], ""]
+    if approved_automatically:
+        lines += [f"Approval: this brief was approved and the credits for the run were held automatically ({approved_automatically}): the "
+                  "owner's autonomy setting was Autopilot, and nobody clicked Approve.", ""]
     lines += [f"Field: {brief.get('field', '')} {brief.get('subfield', '')}".strip(),
               f"Scale: quick study, {brief.get('hardware', 'cpu')}, about {brief.get('est_minutes', 30)} minutes of experiments."]
     return "\n".join(lines) + "\n"
 
 
 def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: dict, answers: dict | None, questions: dict | None,
-                       user: dict, venue: str, repo_url: str | None, origin: str = "user") -> None:
+                       user: dict, venue: str, repo_url: str | None, origin: str = "user", approved_automatically: str | None = None) -> None:
     """Create the standalone harness project that becomes the user's repository."""
     ws.parent.mkdir(parents=True, exist_ok=True)
     if not (ws / "state.json").exists():
@@ -149,7 +160,7 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
         rh(python, ws, "paper", "init")
     name = user.get("name") or user["login"]
     (ws / "paper" / "sections" / "author.tex").write_text(author_tex(brand, name, user["login"], repo_url, origin, key=brief["slug"]))
-    (ws / "BRIEF.md").write_text(brief_md(seed, brief, answers, questions))
+    (ws / "BRIEF.md").write_text(brief_md(seed, brief, answers, questions, approved_automatically))
     (ws / "LICENSE").write_text(LICENSE_MIT.format(year=time.strftime("%Y"), holder=name))
     (ws / ".gitignore").write_text(GITIGNORE)
     (ws / "README.md").write_text(
@@ -849,7 +860,7 @@ class Runner:
         novelty["rounds"] = rounds
         if not self.db.changed("UPDATE projects SET status='awaiting_novelty', novelty=?, updated=? WHERE id=? AND status='awaiting_approval'",
                                (json.dumps(novelty), _now(), pid)):
-            return False
+            return (self.db.project(pid) or {}).get("status") == "awaiting_novelty"     # someone else applied it just now
         self.db.event(pid, "phase", "Hands-on: read the prior-work report and confirm before the brief is put to you", "brief")
         return True
 
@@ -861,20 +872,17 @@ class Runner:
         try:
             why = self.may_start(user) if self.may_start else None
         except Exception as e:
-            why = str(e)[:200]
+            why = str(e)[:200] or "the account's limits could not be checked."
         if why:
             self.db.event(pid, "log", f"Autopilot did not start the study: {why} Approve it on this page when you are ready.", "brief")
             return
         try:
-            if not self.start(pid, expect="awaiting_approval"):
+            if not self.start(pid, expect="awaiting_approval", auto=True):
                 return                          # the owner got there first, or the study moved on: nothing was approved for them
         except billing.InsufficientCredits as e:
             self.db.event(pid, "log", f"Autopilot did not start the study: it needs {e.needed} credits and the account has {e.balance}. "
                                       "Add credits, then approve it on this page.", "brief")
             return
-        novelty = dict(self.db.project(pid)["novelty"] or {})
-        novelty["auto_started"] = _now()
-        self.db.update_project(pid, novelty=novelty)
         self.db.event(pid, "log", "Autopilot: the brief was approved and the credits held automatically", "repo")
 
     def _novelty_gate(self, pid: str) -> None:
@@ -1040,9 +1048,10 @@ class Runner:
         return status
 
     # ------------------------------------------------------------ run
-    def start(self, pid: str, expect: str | None = None) -> bool:
+    def start(self, pid: str, expect: str | None = None, auto: bool = False) -> bool:
         """Hold the estimate and queue the run; True when this call queued it. Raises billing.InsufficientCredits.
-        `expect`: start only from that status (Autopilot approves a brief, never a study that has moved on meanwhile)."""
+        `expect`: start only from that status (Autopilot approves a brief, never a study that has moved on meanwhile).
+        `auto`: the approval is Autopilot's, not a click; that is stored with the queueing, so the run writes it into the study."""
         with self.lock:                     # two start requests for one project: the second is a no-op
             p = self.db.project(pid)
             if p["status"] in ("queued", "running") or (expect and p["status"] != expect):
@@ -1050,7 +1059,8 @@ class Runner:
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
             self.notes[pid] = p["error"] or ""      # a rerun is told why the last attempt ended
             self.user_cancelled.discard(pid)
-            self.db.update_project(pid, status="queued", phase="repo", error=None)
+            extra = {"novelty": {**(p["novelty"] or {}), "auto_started": _now()}} if auto else {}
+            self.db.update_project(pid, status="queued", phase="repo", error=None, **extra)
             self.cancels[pid] = threading.Event()
         self.db.event(pid, "phase", "Queued", "repo")
         self._spawn(self._run, pid)
@@ -1153,7 +1163,8 @@ class Runner:
                 clone_url = f"https://github.com/{full}.git" if full else None
                 self.db.update_project(pid, workspace=str(ws), repo_url=repo_url, repo_full_name=full)
                 scaffold_workspace(ws, python=python, brand=self.s.brand, seed=p["seed"], brief=p["brief"], answers=p["answers"],
-                                   questions=p["questions"], user=user, venue=p["venue"], repo_url=repo_url)
+                                   questions=p["questions"], user=user, venue=p["venue"], repo_url=repo_url,
+                                   approved_automatically=(p["novelty"] or {}).get("auto_started"))
                 # what the platform found and what the owner chose, where the author and the readers of the repository see it
                 gates.write_novelty_files(ws, p["novelty"], self.s.brand)
                 gates.write_theory_files(ws, theory, self.s.brand)

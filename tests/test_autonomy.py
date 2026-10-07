@@ -83,6 +83,8 @@ def test_hands_on_waits_at_every_gate_even_when_nothing_stops_the_study(client, 
     assert s["theory"]["action"] == "continue" and s["theory"]["cleared"] and s["autopilot"] == []
     assert "autonomy setting is Hands-on" in (ws / "results" / "THEORY_CHECK.md").read_text()
     assert gates_seen == [{"until": "experiments"}, {"cleared": True}]                  # the author was never told the predictions failed
+    brief = (ws / "BRIEF.md").read_text()
+    assert "held automatically" not in brief and "were not asked" not in brief          # nothing was decided for this owner
 
 
 def test_hands_on_a_direction_after_a_check_that_held_does_not_say_the_predictions_failed(client, searcher):
@@ -175,6 +177,9 @@ def test_autopilot_runs_end_to_end_and_says_what_it_decided(make_client, searche
     assert "continued automatically although the check stopped it" in (ws / "literature" / "novelty_gate.md").read_text()
     check = (ws / "results" / "THEORY_CHECK.md").read_text()
     assert "Continued automatically" in check and "Nobody was asked" in check and "Decision of the owner" not in check
+    brief = (ws / "BRIEF.md").read_text()                # the two decisions before the run are in the repository too
+    assert "The clarifying questions were not asked" in brief and "(no answer)" not in brief
+    assert "approved and the credits for the run were held automatically" in brief and "nobody clicked Approve" in brief
     said = " ".join(e["message"] for e in c.get(f"/api/projects/{pid}?after=0").json()["events"])
     assert "Autopilot: the questions are skipped" in said and "Autopilot: the novelty check judged this idea low" in said
     assert "Autopilot: the results do not support the predictions" in said
