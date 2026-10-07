@@ -1,7 +1,9 @@
 # The two gates: novelty and theory
 
-A study stops and asks its owner at two points. Both are rules in code (`rhweb/gates.py`); a model
-supplies words, never the decision and never a number.
+A study stops and asks its owner at two points. Both are rules in code (`rhweb/gates.py`). At the
+theory check a model supplies words only. At the novelty gate a model also supplies the level
+(low, moderate, high) the rule acts on; everything it says about a paper is checked against the
+search records, and it never supplies a number.
 
 | Gate | When | Stops when | The owner chooses |
 |---|---|---|---|
@@ -28,10 +30,18 @@ State `surveying`, then `awaiting_novelty` or `awaiting_approval` (`Runner._afte
    - a paper it names must be one of the records; anything else is dropped and counted;
    - title, authors, year, venue and link are taken from the record, never from the model's text;
      the link is built from the record's arXiv id or DOI when it has one;
-   - a "reported result" must stand in that paper's abstract word for word, and is shown as the
-     abstract writes it; otherwise it is dropped;
-   - a number in the model's summary must be a number in that abstract, else the summary is replaced
-     by the abstract's first sentence (and labelled as such);
+   - a "reported result" must stand in that paper's abstract word for word; what is shown is the
+     whole sentence of the abstract around it (a clause cut from a sentence can reverse it);
+     otherwise it is dropped;
+   - a quantity in the model's summary of a paper must be in that paper's abstract or the brief,
+     else the summary is replaced by the abstract's first sentence (and labelled as such). A
+     quantity is any token with a digit (`.93`, `x47` and `2.5x` included; a token that is not a
+     plain number passes only if the abstract writes it) and number words such as "ninety",
+     "percent", "twice";
+   - text that names work the way it is cited from memory ("et al.", a name with a year, a quoted
+     or capitalised title, a venue, an arXiv id or DOI) in words the records do not contain is
+     dropped: papers are named by record id only, and the id is replaced by the record's author
+     and year;
    - web addresses in model text are removed.
 5. **Rule.** The study stops when the judgement is `low`, when any paper is judged to do the same
    thing, or when the search is not a search: fewer than two indexes answered, no papers, or no
@@ -99,6 +109,16 @@ Every round and decision is written to `results/THEORY_CHECK.md` and `theory_che
 study repository.
 
 ## Where the enforcement stops
+
+- The checks on model text are pattern checks. They catch a paper named in the usual forms and a
+  quantity written with digits or common number words. A paper alluded to without a name, or a
+  quantity spelled in an unusual way ("three in four"), is not caught.
+- The overall reasoning, the gap and the suggested changes are checked against the numbers of all
+  the records read together, so a figure from one abstract could be attached to another paper
+  there. The per-paper fields are checked against that paper alone.
+- A theory check that cannot be computed at all (an unreadable registry) does not pause the run:
+  the final checks refuse such a study anyway. The novelty gate fails the other way: a search that
+  could not be done stops the study.
 
 - The novelty judgement reads abstracts. A quoted sentence is really the authors'; whether the model
   read the paper's contribution correctly is not checked, which is why the abstract's own words are

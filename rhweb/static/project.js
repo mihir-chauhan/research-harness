@@ -259,7 +259,8 @@
   }
 
   function noveltyFolded(n) {                       // after the gate: the report stays one click away
-    const word = {low: 'low (you chose to continue)', moderate: 'moderate', high: 'high', unverified: 'not verified'}[n.verdict] || n.verdict;
+    const chose = n.action === 'proceed' ? ' (you chose to continue)' : n.action === 'abandon' ? ' (you dropped the study)' : '';
+    const word = ({low: 'low', moderate: 'moderate', high: 'high', unverified: 'not verified'}[n.verdict] || n.verdict) + (n.stop ? chose : '');
     return h('section', {}, fold(`Prior work: ${n.read} papers read, novelty judged ${word}`,
       n.verdict === 'moderate' || n.verdict === 'high' ? h('p', {class: 'note'}, 'No paper that already does this was found among the ones read. That is not proof the idea is new.') : null,
       n.reasoning ? h('p', {}, n.reasoning) : null, searched(n), priorWork(n), n.gap ? h('p', {}, h('strong', {}, 'Left open: '), n.gap) : null, alsoRead(n)));

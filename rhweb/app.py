@@ -716,7 +716,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         the report) or `abandon`. Nothing has been held or run at this point."""
         body = await json_body(request)
         u, p = own_project(request, pid)
-        action = str(body.get("action", ""))
+        action = body.get("action") if isinstance(body.get("action"), str) else ""
+        if not isinstance(body.get("note", ""), str):
+            raise HTTPException(400, "The note must be text.")
         if action in ("revise", "retry", "proceed") and not can_run(u):
             raise HTTPException(403, "Compute is invite-only during the preview.")
         if p["status"] != "awaiting_novelty":
@@ -738,7 +740,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         `abort`. Revising and continuing hold the estimate again, as starting the study did."""
         body = await json_body(request)
         u, p = own_project(request, pid)
-        action = str(body.get("action", ""))
+        action = body.get("action") if isinstance(body.get("action"), str) else ""
+        if not isinstance(body.get("direction", ""), str):
+            raise HTTPException(400, "The direction must be text.")
         if p["status"] != "awaiting_theory":
             raise HTTPException(409, "This study is not waiting at the theory check.")
         if action in ("revise", "continue"):

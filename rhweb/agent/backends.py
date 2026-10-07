@@ -602,9 +602,11 @@ class ClaudeBackend:
         self.model = f"Claude ({model}) via Claude Code"
 
     # ---- short structured calls
-    def _ask(self, prompt: str, timeout: int = 240, model: str | None = None) -> dict:
+    def _ask(self, prompt: str, timeout: int = 240, model: str | None = None, read: bool = True) -> dict:
+        # `read=False`: the prompt carries text from the web (abstracts), so the call may not even read a file
+        denied = "Bash,Write,Edit,WebFetch,WebSearch,Agent" + ("" if read else ",Read,Glob,Grep,NotebookEdit")
         cmd = [self.bin, "-p", prompt, "--model", model or self.fast_model, "--output-format", "json", "--safe-mode",
-               "--permission-prompts", "none", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
+               "--permission-prompts", "none", "--disallowedTools", denied, "--no-session-persistence"]
         try:
             r = subprocess.run(guarded(cmd), capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env())
         except subprocess.TimeoutExpired as e:
@@ -666,18 +668,18 @@ class ClaudeBackend:
     # and the platform checks that JSON against the search records or the measured table before it is used.
     def novelty_queries(self, brief: dict) -> list[str]:
         prompt = _fill((PROMPTS / "novelty_queries.md").read_text(), brand=self.brand, brief=_brief_block(brief))
-        return [str(q) for q in (self._ask(prompt).get("queries") or [])]
+        return [str(q) for q in (self._ask(prompt, read=False).get("queries") or [])]
 
     def assess_novelty(self, brief: dict, papers: list[dict]) -> dict:
         listed = "\n\n".join(f"[{p['id']}] {p['title']} ({p.get('year') or 'n.d.'}; {p.get('venue') or p.get('source') or ''})\n"
                               f"Abstract: {p['abstract'][:1500] or '(no abstract in the index)'}" for p in papers)
         prompt = _fill((PROMPTS / "novelty_assess.md").read_text(), brand=self.brand, brief=_brief_block(brief), papers=listed)
-        return self._ask(prompt, timeout=600, model=self.model_name)
+        return self._ask(prompt, timeout=600, model=self.model_name, read=False)
 
     def explain_theory(self, report: dict, brief: dict) -> dict:
         table = json.dumps({k: report.get(k) for k in ("verdict", "alpha", "source", "predictions", "runs_used")}, indent=1)
         prompt = _fill((PROMPTS / "theory_explain.md").read_text(), brand=self.brand, brief=_brief_block(brief), report=table[:24000])
-        return self._ask(prompt, timeout=420, model=self.model_name)
+        return self._ask(prompt, timeout=420, model=self.model_name, read=False)
 
     # ---- the research run
     def run_command(self, prompt: str) -> list[str]:

@@ -778,7 +778,8 @@ class Runner:
         try:
             b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
         except AgentError as e:
-            self.db.update_project(pid, status="failed", error=f"Could not write the brief: {e}")
+            if not self._back_to_gate(pid, f"The brief could not be rewritten ({str(e)[:200]}). Nothing changed: answer again."):
+                self.db.update_project(pid, status="failed", error=f"Could not write the brief: {e}")
             self.db.event(pid, "error", str(e), "brief")
             return
         est = billing.estimate("quick", b.get("hardware", "cpu"), b.get("est_minutes", 30))
@@ -816,6 +817,21 @@ class Runner:
             return
         self.db.update_project(pid, status="surveying")
         self._survey(pid)
+
+    def _back_to_gate(self, pid: str, why: str) -> bool:
+        """A revision asked for at the novelty gate did not get as far as a new brief (the model failed, the server
+        restarted): the study waits at the gate again with its last report, rather than ending as failed with no way
+        on. False when the study did not come from the gate."""
+        p = self.db.project(pid)
+        novelty = dict((p or {}).get("novelty") or {})
+        rounds = list(novelty.get("rounds") or [])
+        if not rounds or not p["brief"] or rounds[-1].get("action") != "revise":
+            return False
+        rounds[-1] = {k: v for k, v in rounds[-1].items() if k not in ("action", "note", "by", "decided")}
+        novelty["rounds"] = rounds
+        self.db.update_project(pid, novelty=novelty, status="awaiting_novelty", error=None)
+        self.db.event(pid, "log", why, "brief")
+        return True
 
     def _survey(self, pid: str) -> None:
         """One round of the novelty gate. Whatever happens, the study ends up waiting for its owner: for the
@@ -895,7 +911,7 @@ class Runner:
                 closest = ", ".join(c["label"] for c in (rounds[-1].get("closest") or [])[:3])
                 rebrief = ("After the platform's search of prior work" + (f" (closest: {closest})" if closest else "")
                            + f", the owner changed the idea: {note}")
-                self.db.update_project(pid, novelty=novelty)
+                self.db.update_project(pid, novelty=novelty, status="briefing", phase="brief")   # inside the lock: a second answer finds it gone
                 status = "briefing"
         self._prestudy(pid)
         if action == "proceed":
@@ -975,6 +991,8 @@ class Runner:
         for p in self.db.all("SELECT id FROM projects WHERE status='surveying'"):       # nothing was held: search again
             self._spawn(self._survey, p["id"])
         for p in self.db.all("SELECT id FROM projects WHERE status IN ('clarifying','briefing')"):
+            if self._back_to_gate(p["id"], "The server restarted while the brief was being rewritten. Nothing changed: answer again."):
+                continue
             self.db.update_project(p["id"], status="failed", error="Interrupted by a server restart. Start again from the home page.")
         return n
 
@@ -1062,6 +1080,8 @@ class Runner:
                         theory["cleared"] = True
                         self.db.update_project(pid, theory=theory)
                         ctx.gate, ctx.resume, ctx.note = {"cleared": True}, True, ""
+                        # the two sessions share the study's time limit (at least ten minutes are left for the second)
+                        ctx.timeout_s = max(600, int(self.s.job_timeout_s - (time.time() - started)))
                         result = self.backend.run(ctx)
                 elif theory.get("pending"):
                     theory.pop("pending", None)     # the owner's choice has been carried out
@@ -1119,7 +1139,9 @@ class Runner:
         (kept only if its numbers are the table's). Returns the report; None when the check itself could not run."""
         self.db.update_project(pid, phase="experiments")
         self.db.event(pid, "phase", "Theory check: evaluating the registered predictions against the logged runs", "experiments")
-        post_hoc = bool(theory.get("rounds"))   # after a direction, the predictions were written with the earlier results known
+        # after a direction, the predictions were written with the earlier results known; a run that was only stopped and
+        # started again, or interrupted, is still held to the predictions registered before its runs
+        post_hoc = any(r.get("action") == "revise" for r in theory.get("rounds") or [])
         try:
             report = gates.theory_check(ws, None if post_hoc else theory.get("registered"))
         except Exception as e:                  # an unreadable registry is not a reason to stop here: the final checks will say so
@@ -1130,7 +1152,7 @@ class Runner:
         if report["pause"]:
             rerun = reexecute_runs(ws)
             report["reexecuted"] = {"runs": len({r.get("run_id") for r in rerun}),
-                                    "ok": bool(rerun) and all(r.get("match") is True for r in rerun if not r.get("skipped")),
+                                    "ok": bool(compared(rerun)) and all(r.get("match") is True for r in rerun if not r.get("skipped")),
                                     "values": [{k: r.get(k) for k in ("run_id", "system", "task", "seed", "metric", "logged", "rerun", "match", "error")}
                                                for r in rerun if not r.get("skipped")][:12]}
             try:

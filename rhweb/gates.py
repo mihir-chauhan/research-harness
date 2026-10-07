@@ -38,7 +38,15 @@ NOTE_MIN, DIRECTION_MIN, DIRECTION_MAX = 5, 20, 4000
 LEVELS = ("same", "close", "related")
 ALPHA = 0.05
 URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
-NUMBER = re.compile(r"(?<![A-Za-z\d.])\d+(?:[.,]\d+)*(?:[eE]-?\d+)?")
+RUN = re.compile(r"[\w.,+\-]*\d[\w.,+\-]*")                 # anything written around a digit, up to the next space or bracket
+NUMERIC = re.compile(r"[+\-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][+\-]?\d+)?")
+QUANTITY = re.compile(r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|percent|twice|thrice|"
+                      r"doubl\w*|tripl\w*|halv\w*|half|quarter|\w+fold)\b", re.IGNORECASE)   # a quantity written in words
+# how a paper is named from memory: the model is told to name papers by record id only, so none of these belongs in its text
+NAMED_WORK = re.compile(r"\bet\s+al\b|\b(?i:arxiv)\b|\b(?i:doi)\b|\(\s*(?:19|20)\d{2}[a-z]?\s*\)|\b[A-Z][\w'-]+\s+(?:and|&)\s+[A-Z][\w'-]+,?\s*\(?(?:19|20)\d{2}"
+                        r"|\b(?!(?:In|Since|By|From|Until|After|Before|During|Around|Between|Circa|And|To)\b)[A-Z][\w'-]+,?\s+\(?(?:19|20)\d{2}\)?|[\"\u201c][^\"\u201d]{12,}[\"\u201d]|(?<![\w])'[^']{12,}'(?![\w])"
+                        r"|\b(?:NeurIPS|NIPS|ICML|ICLR|CVPR|ICCV|ECCV|EMNLP|NAACL|AAAI|IJCAI|ICRA|IROS|CoRL|RSS|TMLR|JMLR)\b")
+TITLE_RUN = re.compile(r"(?:[A-Z][\w'-]*\s+(?:(?:of|the|a|an|in|on|for|and|is|to|with|by|from)\s+)?){3,}[A-Z][\w'-]*")
 STOP = set("a an the of on in for to and or with without by from at as is are be can do does we our this that these those it its "
            "using use via new study paper method methods approach based towards toward than then into over under between which "
            "what how when where why not no more less better worse quick small cpu reimplemented".split())
@@ -61,14 +69,57 @@ def plain(text, limit: int) -> str:
     return " ".join(URL.sub("", str(text or "")).split())[:limit].strip()
 
 
+def digit_tokens(text: str) -> list[str]:
+    """Everything in `text` that carries a digit, one token each: "0.047", ".93", "3,750", "1e-3", and also "x47",
+    "2.5x" or "1.2.3", which are not numbers and so can never be confirmed as one. "300-step" gives "300"."""
+    out = []
+    for run in RUN.findall(text or ""):
+        run = run.rstrip(".,+-").lstrip(",+")
+        if NUMERIC.fullmatch(run):
+            out.append(run)
+        else:
+            out += [p.strip(".,") for p in re.split(r"[+\-]", run) if re.search(r"\d", p)]
+    return [x for x in out if x]
+
+
+def as_number(tok: str) -> float | None:
+    if not NUMERIC.fullmatch(tok or ""):
+        return None
+    try:
+        return abs(float(tok.replace(",", "")))
+    except ValueError:
+        return None
+
+
 def numbers_in(text: str) -> set[float]:
-    out = set()
-    for tok in NUMBER.findall(text or ""):
-        try:
-            out.add(float(tok.replace(",", "")))
-        except ValueError:
-            continue
-    return out
+    return {v for v in (as_number(t) for t in digit_tokens(text)) if v is not None}
+
+
+def unsupported_quantities(text: str, source: str) -> list[str]:
+    """What `text` states as a quantity that `source` does not: a number whose value is not a number of the source,
+    a digit-bearing token that is neither a number nor a name the source uses ("x47"), a quantity in words
+    ("ninety", "twice", "percent") the source does not use."""
+    have, src = numbers_in(source), (source or "").lower()
+    bad = []
+    for tok in digit_tokens(text):
+        v = as_number(tok)
+        if (v is None or v not in have) and not re.search(r"(?<![\w.])" + re.escape(tok.lower()) + r"(?![\w])", src):
+            bad.append(tok)
+    return bad + [w for w in QUANTITY.findall(text or "") if w.lower() not in src]
+
+
+def names_other_work(text: str, source: str) -> bool:
+    """True when `text` names a paper the way one is cited from memory (authors and a year, "et al.", a quoted or
+    capitalised title, a venue, an arXiv id or DOI) in words the source does not contain."""
+    src = " ".join((source or "").lower().split())
+    for m in NAMED_WORK.finditer(text or ""):
+        if " ".join(m.group(0).lower().strip("\"'\u201c\u201d").split()) not in src:
+            return True
+    for m in TITLE_RUN.finditer(text or ""):    # a run of capitalised words: a title, unless the source writes it (a sentence's first word aside)
+        run = " ".join(m.group(0).lower().split())
+        if run not in src and run.split(" ", 1)[-1] not in src:
+            return True
+    return False
 
 
 def words(text: str) -> list[str]:
@@ -204,25 +255,35 @@ def _sentences(text: str) -> list[str]:
 
 
 def quote_in(quote: str, source: str) -> str | None:
-    """`quote` if it stands in `source` word for word (spacing, case and typographic quotes aside): returned as
-    the source writes it. Otherwise None."""
+    """The sentence(s) of `source` in which `quote` stands word for word (spacing, case and typographic quotes aside),
+    as the source writes them; None when it does not. Whole sentences, because a clause cut out of one can say the
+    opposite of it ("does not improve accuracy" -> "improve accuracy")."""
     def squash(s: str) -> str:
-        s = s.translate(str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-"}))
-        return " ".join(s.split()).lower()
+        s = s.translate(str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"}))
+        return s.lower()
 
-    q, src = squash(str(quote or "")).strip(" .\"'"), " ".join(str(source or "").split())
+    q, src = " ".join(squash(str(quote or "")).split()).strip(" .\"'"), " ".join(str(source or "").split())
     if len(q) < 12:
         return None
     at = squash(src).find(q)
-    return src[at:at + len(q)] if at >= 0 and len(squash(src)) == len(src) else None
+    if at < 0:
+        return None
+    start, spans = 0, []
+    for s in _sentences(src):                   # the sentences in order, with where each stands
+        i = src.find(s, start)
+        spans.append((i, i + len(s)))
+        start = i + len(s)
+    inside = [(i, j) for i, j in spans if i < at + len(q) and j > at]
+    return src[inside[0][0]:inside[-1][1]][:700] if inside else None
 
 
 def validate_assessment(raw: dict, papers: list[dict], brief: dict) -> dict:
     """The model's judgement, kept only where the search records bear it out. Returns the assessment that may be
     shown, with `dropped` counting what was removed and why."""
     by_id = {p["id"]: p for p in papers}
-    dropped = {"unknown_papers": 0, "unquoted_results": 0, "unsupported_numbers": 0}
-    corpus_numbers = numbers_in(brief_text(brief)) | {n for p in papers for n in numbers_in(p["title"] + " " + p["abstract"])}
+    dropped = {"unknown_papers": 0, "unquoted_results": 0, "unsupported_numbers": 0, "named_from_memory": 0}
+    brief_src = brief_text(brief) + " " + " ".join(map(str, (brief.get("baselines") or []) + (brief.get("tasks") or []) + (brief.get("metrics") or [])))
+    corpus = brief_src + " " + " ".join(p["title"] + " " + p["abstract"] for p in papers)
 
     def cite(text: str) -> str:
         """Paper ids in running text become author and year; an id the search did not return is taken out."""
@@ -234,9 +295,14 @@ def validate_assessment(raw: dict, papers: list[dict], brief: dict) -> dict:
             return label(p)
         return re.sub(r"\bP\d{1,3}\b", sub, text)
 
-    def checked(text, limit: int, allowed: set[float], fallback: str = "") -> str:
+    def checked(text, limit: int, source: str, fallback: str = "") -> str:
+        """Model text, or `fallback` when it states a quantity the source does not or names work from memory."""
         text = plain(text, limit)
-        if numbers_in(re.sub(r"\bP\d{1,3}\b", "", text)) - allowed:
+        bare = re.sub(r"\bP\d{1,3}\b", " ", text)
+        if names_other_work(bare, source):
+            dropped["named_from_memory"] += 1
+            return fallback
+        if unsupported_quantities(bare, source):
             dropped["unsupported_numbers"] += 1
             return fallback
         return cite(text)
@@ -251,7 +317,7 @@ def validate_assessment(raw: dict, papers: list[dict], brief: dict) -> dict:
         if p["id"] in seen:
             continue
         seen.add(p["id"])
-        own = numbers_in(p["title"] + " " + p["abstract"]) | numbers_in(brief_text(brief))
+        own = p["title"] + " " + p["abstract"] + " " + brief_src
         first = (_sentences(p["abstract"]) or [""])[0][:400]
         reading = checked(c.get("what_it_did"), 500, own)
         reported = quote_in(c.get("reported_result"), p["abstract"]) if c.get("reported_result") else None
@@ -268,11 +334,13 @@ def validate_assessment(raw: dict, papers: list[dict], brief: dict) -> dict:
     pivots = []
     for v in (raw.get("pivots") if isinstance(raw.get("pivots"), list) else [])[:5]:
         v = v if isinstance(v, dict) else {"direction": v}
-        direction = checked(v.get("direction"), 320, corpus_numbers)
+        direction = checked(v.get("direction"), 320, corpus)
         if len(direction) >= 12:
-            pivots.append({"direction": direction, "why": checked(v.get("why"), 420, corpus_numbers)})
-    return {"novelty": novelty, "reasoning": checked(raw.get("reasoning"), 1400, corpus_numbers),
-            "gap": checked(raw.get("gap"), 700, corpus_numbers), "closest": closest, "pivots": pivots,
+            pivots.append({"direction": direction, "why": checked(v.get("why"), 420, corpus)})
+    withheld = ("The model's reasoning is not shown: it stated a figure or named work that is not in the search results. "
+                "The papers below are the records the search returned.") if plain(raw.get("reasoning"), 1400) else ""
+    return {"novelty": novelty, "reasoning": checked(raw.get("reasoning"), 1400, corpus, withheld),
+            "gap": checked(raw.get("gap"), 700, corpus), "closest": closest, "pivots": pivots,
             "more_queries": clean_queries(raw.get("more_queries"), MAX_FOLLOW_UP), "dropped": dropped}
 
 
@@ -471,7 +539,8 @@ def read_predictions(ws: Path) -> list[dict]:
     """The study's hypotheses from research.yaml. A hypothesis is checkable when its `test` is a mapping
     {metric, system, versus, expect: higher|lower, task?, group?}; anything else is kept as text only."""
     out = []
-    for i, h in enumerate((_manifest(ws).get("hypotheses") or [])[:12], 1):
+    listed = _manifest(ws).get("hypotheses")
+    for i, h in enumerate((listed if isinstance(listed, list) else [])[:12], 1):
         h = h if isinstance(h, dict) else {"statement": h}
         t = h.get("test")
         test = None
@@ -615,7 +684,7 @@ def theory_check(ws: Path, registered: dict | None = None, alpha: float = ALPHA)
             default.append({"id": f"D{len(default) + 1}", "test": {"metric": metric, "system": method, "versus": best, "expect": expect, "task": task, "group": "main"},
                             "statement": f"{method} is {'higher' if expect == 'higher' else 'lower'} than the best baseline ({best}) on {metric}, task {task}.",
                             "rows": [row], "outcome": row["outcome"], "note": ""})
-        predictions = [p for p in predictions if not p["test"]] + default
+        predictions = predictions + default      # the registered ones stay listed, as untestable
     tested = [p for p in predictions if p["outcome"] != "untestable"]
     if not tested:
         verdict = "not_tested"
@@ -638,38 +707,45 @@ def _overall(rows: list[dict]) -> str:
     return "supported" if all(k == "supported" for k in kinds) else "inconclusive"
 
 
-def report_numbers(report: dict) -> list[float]:
-    """Every number of the measured table (and the counts beside it): what a text about the report may state."""
+def report_numbers(report: dict) -> tuple[list[float], str]:
+    """What a text about the report may state: every number of the measured table and the counts beside it, and
+    the report's own words (ids, statements, names of systems, tasks and metrics), in which a name such as
+    "cond1000" may carry digits."""
     out = [float(report.get("alpha") or ALPHA), float(report.get("runs_used") or 0), float(len(report.get("predictions") or []))]
     text = []
     for p in report.get("predictions") or []:
-        text += [p.get("id", ""), p.get("statement", "")]
+        text += [str(p.get("id", "")), str(p.get("statement", ""))]
         for r in p.get("rows") or []:
             text += [str(r.get("task", "")), str(r.get("system", "")), str(r.get("versus", "")), str(r.get("metric", ""))]
             for side in (r.get("a") or {}, r.get("b") or {}):
                 out += [x for x in (side.get("mean"), side.get("std"), side.get("n")) if x is not None] + [float(s) for s in side.get("seeds") or []]
             out += [x for x in (r.get("diff"), r.get("p")) if x is not None]
-    out += [float(n) for kind in ("supported", "contradicted", "inconclusive", "untestable")
-            for n in [sum(p.get("outcome") == kind for p in report.get("predictions") or [])]]
-    return out + sorted(numbers_in(" ".join(text)))
+    out += [float(sum(p.get("outcome") == kind for p in report.get("predictions") or []))
+            for kind in ("supported", "contradicted", "inconclusive", "untestable")]
+    return out, " ".join(text)
 
 
-def numbers_supported(text: str, allowed: list[float]) -> bool:
-    """True when every number written in `text` is one of `allowed`, at the precision the text writes it with
-    (a mean of 212.333 may be written 212.3 or 212; a share may be written as a percentage)."""
-    for tok in NUMBER.findall(re.sub(r"\b[A-Za-z]+\d+\b", " ", text or "")):
-        try:
-            v = float(tok.replace(",", ""))
-        except ValueError:
+def numbers_supported(text: str, allowed: list[float], names: str = "") -> bool:
+    """True when every quantity written in `text` is one of `allowed`, at the precision the text writes it with (a
+    mean of 212.333 may be written 212.3 or 212; a share may be written as a percentage), or is a name from `names`.
+    A token that carries a digit and is not a number ("x47", "2.5x"), and a quantity in words that `names` does not
+    use ("twice", "ninety percent"), are not supported."""
+    src = (names or "").lower()
+    for tok in digit_tokens(text):
+        if re.search(r"(?<![\w.])" + re.escape(tok.lower()) + r"(?![\w])", src):
+            continue
+        v = as_number(tok)
+        if v is None:
             return False
         if "e" in tok.lower():
             if not any(x and abs(abs(x) - v) <= abs(x) * 0.06 for x in allowed):
                 return False
             continue
-        dec = len(tok.split(".")[1]) if "." in tok else 0
+        body = tok.replace(",", "").lstrip("+-")
+        dec = len(body.split(".")[1]) if "." in body else 0
         if not any(round(abs(x), dec) == v or round(abs(x) * 100, dec) == v for x in allowed):
             return False
-    return True
+    return not [w for w in QUANTITY.findall(text or "") if w.lower() not in src]
 
 
 def plain_explanation(report: dict) -> str:
@@ -705,15 +781,15 @@ GENERIC_ALTERNATIVES = [
 
 def validate_explanation(raw: dict | None, report: dict) -> dict:
     """The model's account of a failed check, kept only if every number in it is in the measured table."""
-    allowed = report_numbers(report)
+    allowed, names = report_numbers(report)
     raw = raw if isinstance(raw, dict) else {}
     text = plain(raw.get("explanation"), 1800)
-    ok = len(text) >= 40 and numbers_supported(text, allowed)
+    ok = len(text) >= 40 and numbers_supported(text, allowed, names)
     alts = []
     for a in (raw.get("alternatives") if isinstance(raw.get("alternatives"), list) else [])[:5]:
         a = a if isinstance(a, dict) else {"direction": a}
         d, w = plain(a.get("direction"), 400), plain(a.get("why"), 400)
-        if len(d) >= 12 and numbers_supported(d + " " + w, allowed):
+        if len(d) >= 12 and numbers_supported(d + " " + w, allowed, names):
             alts.append({"direction": d, "why": w})
     return {"explanation": text if ok else plain_explanation(report), "explanation_by": "model" if ok else "platform",
             "alternatives": alts or GENERIC_ALTERNATIVES, "alternatives_by": "model" if alts else "platform"}
