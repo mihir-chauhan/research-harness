@@ -79,7 +79,11 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
 `\begin{{table}}[t]\centering\caption{{...}}\label{{tab:main}}\resizebox{{\columnwidth}}{{!}}{{\input{{generated/main.tex}}}}\end{{table}}`.
 
 ## Phases (mark each: `rh phase <name> in_progress`, then `rh phase <name> done --note "..."`)
-1. **novelty**. `rh know route "<seed>"` then `rh know show <field> <subfield>`: the registry of
+1. **novelty**. If `literature/novelty_gate.md` exists, read it first: it is the platform's own search of prior work,
+   which the owner saw before approving this study. Position the study against the closest papers it lists (cite them with
+   `rh lit cite <the arXiv id or DOI given there>`), and if it says the owner continued although the check judged the
+   novelty low, the related-work section says what the closest paper already showed and where this study differs.
+   `rh know route "<seed>"` then `rh know show <field> <subfield>`: the registry of
    standard benchmarks, baselines, metrics and CPU-feasible quick-study setups for the field. Run
    2-4 `rh lit search "<query>" --since 2021 --limit 15` queries (the platform's own library is
    searched first, then arXiv, Semantic Scholar, OpenAlex, OpenReview). Library hits (`lib-YYMM-NNNNN`) are
@@ -87,12 +91,19 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
    never an arXiv id. Write
    `literature/landscape.md` (what exists, closest work, the gap) and `proposal.md` (question,
    falsifiable hypotheses H1.., method, baselines, tasks, metrics, what result would refute each
-   hypothesis). Fill `research.yaml`: problem, gap, contribution, hypotheses, method.name,
+   hypothesis). Fill `research.yaml`: problem, gap, contribution, hypotheses (see "Registered predictions" below), method.name,
    method.summary, tasks, metrics (with `higher_is_better`; add `nondeterministic: true` only to wall-clock or
    throughput metrics, which the platform cannot confirm by running again; every result metric must be reproducible from
    its seed, because the platform re-runs a sample of your runs and compares every other metric to the digit), seeds,
    baselines, ablations. Cite 8-15
    real references with `rh lit cite`.
+   **Registered predictions.** Before any run, write every hypothesis that a comparison can decide in this form in
+   `research.yaml`, with the exact `--name`, `--task` and metric names the runs will use:
+   `- {{id: H1, statement: "<the prediction in words>", test: {{metric: <metric>, task: <task>, system: "<system predicted to win>", versus: "<system it is compared with>", expect: higher|lower}}}}`
+   (`expect` is the direction of the system's value against the other's; leave `task` out to test every task). After the main
+   experiments the platform evaluates these against `results/runs.jsonl` and, if the results contradict them or support none,
+   stops and asks the owner. The platform keeps its own copy from the moment this phase is marked done: a prediction edited
+   afterwards is reported as changed. Register what you actually expect; a prediction that fails is a result, not a fault.
 2. **setup**. Implement the method and the baselines under `method/` with one entrypoint, e.g.
    `{python} method/run.py --system <name> --task <task> --seed <s> --out $RH_METRICS_FILE`, which
    writes a flat JSON `{{"metric": value}}`. Baselines are reimplemented here: name them after the

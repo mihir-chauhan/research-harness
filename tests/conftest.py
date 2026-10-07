@@ -51,6 +51,37 @@ class FakeResolver:
         return []
 
 
+PRIOR_WORK = [      # what the fake literature search returns: real papers, abstracts shortened
+    {"source": "arxiv", "id": "1412.6980", "title": "Adam: A Method for Stochastic Optimization", "authors": ["Diederik P. Kingma", "Jimmy Ba"],
+     "year": 2014, "venue": "arXiv", "url": "https://arxiv.org/abs/1412.6980",
+     "abstract": "We introduce Adam, an algorithm for first-order gradient-based optimization of stochastic objective functions, based on "
+                 "adaptive estimates of lower-order moments. Empirical results demonstrate that Adam works well in practice and compares "
+                 "favorably to other stochastic optimization methods."},
+    {"source": "s2", "id": "s2-ruder", "arxiv": "1609.04747", "title": "An overview of gradient descent optimization algorithms",
+     "authors": ["Sebastian Ruder"], "year": 2016, "venue": "arXiv", "url": "https://www.semanticscholar.org/paper/x",
+     "abstract": "Gradient descent optimization algorithms, while increasingly popular, are often used as black-box optimizers. This article "
+                 "aims to provide the reader with intuitions with regard to the behaviour of different algorithms."},
+    {"source": "openalex", "id": "https://openalex.org/W1", "doi": "10.1016/0041-5553(64)90137-5",
+     "title": "Some methods of speeding up the convergence of iteration methods", "authors": ["B.T. Polyak"], "year": 1964,
+     "venue": "USSR Computational Mathematics and Mathematical Physics", "url": "https://doi.org/10.1016/0041-5553(64)90137-5",
+     "abstract": "For the solution of the functional equation P(x) = 0 (where P is an operator, usually linear, from B into B, and B is a "
+                 "Banach space) iteration methods are generally used."},
+]
+
+
+class FakeSearch:
+    """Stands in for arXiv / Semantic Scholar / OpenAlex / OpenReview in the novelty gate. `papers` is what every
+    query returns; `answered` and `failed` say which indexes replied."""
+
+    def __init__(self, papers=None, answered=("arxiv", "s2", "openalex", "openreview"), failed=None):
+        self.papers, self.answered, self.failed = list(PRIOR_WORK if papers is None else papers), list(answered), dict(failed or {})
+        self.queries = []
+
+    def __call__(self, query, limit=12):
+        self.queries.append(query)
+        return {"papers": [dict(p) for p in self.papers], "answered": list(self.answered), "failed": dict(self.failed)}
+
+
 class FakeGitHub:
     def __init__(self):
         self.created, self.pushed, self.visibility = [], [], {}
@@ -77,6 +108,14 @@ def _own_cache_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("RH_CACHE_DIR", str(tmp_path / "rh-cache"))
 
 
+@pytest.fixture(autouse=True)
+def _no_live_literature_search(monkeypatch):
+    """An app built without a searcher would query the real indexes: in the suite it gets the fake one."""
+    from rhweb import gates
+    fake = FakeSearch()
+    monkeypatch.setattr(gates.ScholarSearch, "__call__", lambda self, query, limit=12: fake(query, limit))
+
+
 @pytest.fixture
 def resolver():
     return FakeResolver()
@@ -88,6 +127,11 @@ def fake_github():
 
 
 @pytest.fixture
+def searcher():
+    return FakeSearch()
+
+
+@pytest.fixture
 def settings(tmp_path):
     from rhweb.config import load_settings
     return load_settings({"RH_DATA_DIR": str(tmp_path / "data"), "RH_AGENT": "mock", "RH_DEV_CODE": "test-code-1234",
@@ -96,7 +140,7 @@ def settings(tmp_path):
 
 
 @pytest.fixture
-def make_client(settings, resolver, fake_github):
+def make_client(settings, resolver, fake_github, searcher):
     from fastapi.testclient import TestClient
 
     from rhweb.app import create_app
@@ -104,7 +148,8 @@ def make_client(settings, resolver, fake_github):
     def make(login="tester", name="Test Researcher", **overrides):
         for k, v in overrides.items():
             setattr(settings, k, v)
-        app = create_app(settings, github_for=lambda u: fake_github, resolver=resolver, dev_identity={"login": login, "name": name})
+        app = create_app(settings, github_for=lambda u: fake_github, resolver=resolver, dev_identity={"login": login, "name": name},
+                         searcher=searcher)
         c = TestClient(app, base_url="http://testserver")
         c.app_ref = app
         return c

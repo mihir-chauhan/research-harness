@@ -70,8 +70,8 @@ def _get(url, *, params=None, headers=None, retries=4, timeout=60):
     raise last if last else RuntimeError(f"request failed: {url}")
 
 
-def arxiv_search(query: str, limit: int = 25, since: int | None = None) -> list[dict]:
-    r = _get("https://export.arxiv.org/api/query", headers=UA, params={
+def arxiv_search(query: str, limit: int = 25, since: int | None = None, retries: int = 4, timeout: int = 60) -> list[dict]:
+    r = _get("https://export.arxiv.org/api/query", headers=UA, retries=retries, timeout=timeout, params={
         "search_query": f"all:{query}", "start": 0, "max_results": min(limit * 2, 100),
         "sortBy": "relevance", "sortOrder": "descending"})
     ns = {"a": "http://www.w3.org/2005/Atom"}
@@ -92,11 +92,11 @@ def arxiv_search(query: str, limit: int = 25, since: int | None = None) -> list[
     return out
 
 
-def s2_search(query: str, limit: int = 25, since: int | None = None) -> list[dict]:
+def s2_search(query: str, limit: int = 25, since: int | None = None, retries: int = 4, timeout: int = 60) -> list[dict]:
     params = {"query": query, "limit": min(limit, 100), "fields": S2_FIELDS}
     if since:
         params["year"] = f"{since}-"
-    r = _get(f"{S2}/paper/search", params=params, headers=_s2_headers())
+    r = _get(f"{S2}/paper/search", params=params, headers=_s2_headers(), retries=retries, timeout=timeout)
     out = []
     for p in r.json().get("data", []):
         ext = p.get("externalIds") or {}
@@ -110,7 +110,7 @@ def s2_search(query: str, limit: int = 25, since: int | None = None) -> list[dic
     return out
 
 
-def openalex_search(query: str, limit: int = 25, since: int | None = None) -> list[dict]:
+def openalex_search(query: str, limit: int = 25, since: int | None = None, retries: int = 4, timeout: int = 60) -> list[dict]:
     """OpenAlex: no key, generous limits; good fallback when arXiv/S2 are down."""
     params = {"search": query, "per-page": min(limit, 50), "sort": "relevance_score:desc",
               "select": "id,title,publication_year,cited_by_count,primary_location,ids,authorships,abstract_inverted_index"}
@@ -119,7 +119,7 @@ def openalex_search(query: str, limit: int = 25, since: int | None = None) -> li
     mail = os.environ.get("OPENALEX_MAILTO")
     if mail:
         params["mailto"] = mail
-    r = _get("https://api.openalex.org/works", params=params, headers=UA)
+    r = _get("https://api.openalex.org/works", params=params, headers=UA, retries=retries, timeout=timeout)
     out = []
     for w in r.json().get("results", []):
         ids = w.get("ids") or {}

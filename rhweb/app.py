@@ -28,13 +28,13 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, github, library, mirror, security, venue
+from . import billing, gates, github, library, mirror, security, venue
 from . import ontology
 from .agent import backends
 from .agent.backends import make_backend
 from .config import Settings, load_settings
 from .db import DB, now
-from .pipeline import STATIONS, Runner, transcript_in_history
+from .pipeline import STATIONS, Runner, prestudy_dir, transcript_in_history
 
 HERE = Path(__file__).resolve().parent
 STATION_LABELS = {"clarify": "Clarify", "brief": "Brief", "repo": "Repository", "literature": "Literature",
@@ -111,7 +111,7 @@ class RateLimit:
         return 0
 
 
-def create_app(settings: Settings | None = None, backend=None, github_for=None, resolver=None, dev_identity=None) -> FastAPI:
+def create_app(settings: Settings | None = None, backend=None, github_for=None, resolver=None, dev_identity=None, searcher=None) -> FastAPI:
     s = settings or load_settings()
     db = DB(s.db_path)
     backend = backend or make_backend(s)
@@ -128,7 +128,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return github.GitHub(tok) if tok else None
 
     gh_for = github_for or default_github_for
-    runner = Runner(s, db, backend, gh_for, resolver)
+    runner = Runner(s, db, backend, gh_for, resolver, searcher)
     ledger = billing.Ledger(db)
     checkout = billing.TestCheckout(ledger)
     publish_lock = threading.Lock()
@@ -619,6 +619,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
         if paper:
             out["review"] = review_state(p, paper)
+        out["novelty"] = novelty_state(p)               # the prior-work search, and whether the study waits on it
+        out["theory"] = gates.theory_view(p["theory"])  # the check of the predictions against the logged runs
         if p["checks"]:
             c = p["checks"]
             out["checks"] = {k: c.get(k) for k in ("passed", "pdf", "pages", "runs_ok", "runs_failed", "systems", "seeds", "reasons",
@@ -640,6 +642,18 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             figs = ws / "results" / "figures"
             out["figures"] = sorted(f.name for f in figs.glob("*.png") if security.inside(ws, f))[:8] if security.inside_dir(ws, figs) else []
         return out
+
+    def novelty_state(p: dict) -> dict | None:
+        """The latest round of the novelty gate for the study page. Every address in it is one a search index
+        returned, and is passed on only when it is a plain web address."""
+        view = gates.novelty_view(p["novelty"])
+        if not view:
+            return None
+        for group in ("closest", "also_read"):
+            view[group] = [{**c, "url": security.http_url(c.get("url")) or None} for c in view.get(group) or []]
+        view["waiting"] = p["status"] == "awaiting_novelty"
+        view["blocks"] = gates.novelty_blocks(p["novelty"])
+        return view
 
     def review_state(p: dict, paper: dict) -> dict:
         """Where the study's paper stands at the venue, for the study page: status, the latest decision and a
@@ -695,6 +709,53 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         runner.revise_brief(pid, note[:1500])
         return {"ok": True}
 
+    @app.post("/api/projects/{pid}/novelty")
+    async def api_novelty(request: Request, pid: str):
+        """The owner's answer at the novelty gate (docs/GATES.md): `revise` with a note (the brief is rewritten and the
+        literature searched again), `retry` (search again), `proceed` (continue with the idea as it is; recorded with
+        the report) or `abandon`. Nothing has been held or run at this point."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        action = str(body.get("action", ""))
+        if action in ("revise", "retry", "proceed") and not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview.")
+        if p["status"] != "awaiting_novelty":
+            raise HTTPException(409, "This study is not waiting at the novelty check.")
+        searching = action in ("revise", "retry")
+        if searching:
+            spend(request, u, "chat")               # a search and a judgement by a model: counted like a question to the assistant
+        try:
+            status = await run_in_threadpool(runner.resolve_novelty, pid, u, action, body.get("note"))
+        except gates.GateError as e:
+            if searching:
+                quotas.give_back(u, "chat")         # nothing was started
+            raise HTTPException(e.code, str(e))
+        return {"ok": True, "status": status}
+
+    @app.post("/api/projects/{pid}/theory")
+    async def api_theory(request: Request, pid: str):
+        """The owner's answer at a failed theory check: `revise` with a direction in their own words, `continue`, or
+        `abort`. Revising and continuing hold the estimate again, as starting the study did."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        action = str(body.get("action", ""))
+        if p["status"] != "awaiting_theory":
+            raise HTTPException(409, "This study is not waiting at the theory check.")
+        if action in ("revise", "continue"):
+            if not can_run(u):
+                raise HTTPException(403, "Compute is invite-only during the preview.")
+            try:
+                quotas.room(u)                      # as many at work as one account may have
+            except security.QuotaExceeded as e:
+                raise HTTPException(429, str(e))
+        try:
+            status = await run_in_threadpool(runner.resolve_theory, pid, u, action, body.get("direction"))
+        except gates.GateError as e:
+            raise HTTPException(e.code, str(e))
+        except billing.InsufficientCredits as e:
+            raise HTTPException(402, f"Carrying on needs {e.needed} credits and you have {e.balance}. Add credits, or stop the study.")
+        return {"ok": True, "status": status}
+
     @app.get("/api/projects/{pid}/chat")
     def api_chat_history(request: Request, pid: str):
         own_project(request, pid)
@@ -720,6 +781,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             db.add_message(pid, "user", message[:2000])
             info = {"status": p["status"], "title": p["title"], "seed": p["seed"]}
             ws = Path(p["workspace"]) if p["workspace"] else None
+            if ws is None and prestudy_dir(s, pid).is_dir():     # before the run: the brief and the prior-work report
+                ws = prestudy_dir(s, pid)
             try:
                 reply = await run_in_threadpool(backend.chat, ws, info, history, message[:2000])
             except Exception as e:                       # the question stays in the record; the failure is said plainly
@@ -739,6 +802,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(403, "Compute is invite-only during the preview.")
         if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"] or p["paper_id"]:
             raise HTTPException(409, "This project cannot be started now.")     # a submitted study changes only through a revision
+        if s.novelty_gate and gates.novelty_blocks(p["novelty"]):               # dropped at the novelty check: not a way round it
+            raise HTTPException(409, "The novelty check stopped this study and it was not continued. Start a new study with the changed idea.")
         try:
             quotas.room(u)                          # as many at work as one account may have: this one waits its turn
         except security.QuotaExceeded as e:

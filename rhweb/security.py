@@ -24,7 +24,7 @@ log = logging.getLogger("rhweb.security")
 
 SESSION_IDLE_S = 30 * 24 * 3600        # a session nobody used for this long is over
 SESSION_MAX_S = 90 * 24 * 3600         # and no session outlives this, used or not
-ACTIVE = ("clarifying", "briefing", "queued", "running")       # states in which a study holds a model or the machine; a draft
+ACTIVE = ("clarifying", "briefing", "surveying", "queued", "running")       # states in which a study holds a model or the machine; a draft
                                                                 # waiting for its owner holds nothing and is not counted
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")       # what GitHub allows; the login becomes a folder name
 HOST = re.compile(r"[A-Za-z0-9.-]{1,253}(:\d{1,5})?|\[[0-9A-Fa-f:]{2,45}\](:\d{1,5})?")

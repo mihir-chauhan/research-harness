@@ -33,6 +33,12 @@
   (read-only), setup changes before approval, chrome that cannot be drag-selected.
 - /fields: a graph of domains, fields, subfields and topics with their papers.
 
+**Two gates that ask the owner** (docs/GATES.md, branch feat/novelty-theory-gates)
+- Novelty: after the brief the platform searches arXiv, Semantic Scholar, OpenAlex and OpenReview itself; a model judges only
+  the records returned and the platform checks its answer against them. Low novelty waits for the owner.
+- Theory check: after the main experiments the platform evaluates the registered predictions against the run registry; a
+  failed check pauses the run and the owner revises, continues or aborts.
+
 ## Next phase
 
 1. **The existing 30 papers.** They are being brought in line with the number rules (declare constants, replace
