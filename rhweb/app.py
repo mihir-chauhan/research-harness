@@ -812,6 +812,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             quotas.room(u)                          # as many at work as one account may have: this one waits its turn
         except security.QuotaExceeded as e:
             raise HTTPException(429, str(e))
+        if runner.search_before_start(pid):         # the brief changed after the last search (a search that broke down): search first
+            return {"ok": True, "status": "surveying"}
         try:
             runner.start(pid)
         except billing.InsufficientCredits as e:

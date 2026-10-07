@@ -795,20 +795,27 @@ class Runner:
         novelty = dict(p["novelty"] or {})
         rounds = list(novelty.get("rounds") or [])
         last = rounds[-1] if rounds else None
-        if getattr(self.s, "novelty_gate", True) and last and (last.get("fingerprint") == gates.fingerprint(p["brief"])
-                                                                or len(rounds) >= gates.NOVELTY_MAX_ROUNDS):
-            # the same question, method and hypotheses as the last search (or no searches left): that report stands
-            if not last.get("stop") or last.get("action") == "proceed":
-                self.db.update_project(pid, status="awaiting_approval")
-                self.db.event(pid, "phase", "Brief ready for approval (the idea is the one already searched for)", "brief")
-                return
-            same = last.get("fingerprint") == gates.fingerprint(p["brief"])
-            again = {k: v for k, v in last.items() if k not in ("action", "note", "by", "decided")}
-            again.update(at=_now(), repeated="same_idea" if same else "no_searches_left")
+        same = bool(last) and last.get("fingerprint") == gates.fingerprint(p["brief"])
+        if getattr(self.s, "novelty_gate", True) and last and same and (not last.get("stop") or last.get("action") == "proceed"):
+            # the same question, method and hypotheses as the last search, which passed or was overridden: that report stands
+            self.db.update_project(pid, status="awaiting_approval")
+            self.db.event(pid, "phase", "Brief ready for approval (the idea is the one already searched for)", "brief")
+            return
+        if getattr(self.s, "novelty_gate", True) and last and (same or len(rounds) >= gates.NOVELTY_MAX_ROUNDS):
+            if same:                            # the owner revised, and the rewritten brief is the idea that was stopped: it still is
+                again = {k: v for k, v in last.items() if k not in ("action", "note", "by", "decided")}
+                again.update(at=_now(), repeated="same_idea")
+                said = "The rewritten brief asks the same question with the same method, so the earlier search stands"
+            else:                               # a different idea and no search left for it: it has not been checked, and the page says so
+                again = {"at": _now(), "fingerprint": gates.fingerprint(p["brief"]), "queries": [], "sources": {"answered": [], "failed": {}},
+                         "found": 0, "read": 0, "verdict": "unverified", "stop": True, "reasoning": "", "gap": "", "closest": [], "pivots": [],
+                         "also_read": [], "dropped": {}, "judge": "", "repeated": "no_searches_left",
+                         "why_unverified": "The brief has changed since the last search and this study has used all its literature "
+                                           "searches, so the literature has not been searched for this idea."}
+                said = "This study has used all its literature searches; the changed idea has not been searched for"
             novelty["rounds"] = rounds + [again]
             self.db.update_project(pid, novelty=novelty, status="awaiting_novelty")
-            self.db.event(pid, "phase", "The rewritten brief asks the same question with the same method, so the earlier search stands"
-                          if same else "This study has used all its literature searches; the last one stands", "brief")
+            self.db.event(pid, "phase", said, "brief")
             self._prestudy(pid)
             return
         if not getattr(self.s, "novelty_gate", True):
@@ -817,6 +824,21 @@ class Runner:
             return
         self.db.update_project(pid, status="surveying")
         self._survey(pid)
+
+    def search_before_start(self, pid: str) -> bool:
+        """True (and the search is started) when the brief about to run is not the one the last search was about: a
+        study is never started on an idea the literature was not searched for. A study from before the gate existed
+        has no search at all and starts as it always did."""
+        with self.lock:
+            p = self.db.project(pid)
+            rounds = (p["novelty"] or {}).get("rounds") or []
+            if not getattr(self.s, "novelty_gate", True) or not rounds or not p["brief"] \
+                    or rounds[-1].get("fingerprint") == gates.fingerprint(p["brief"]):
+                return False
+            self.db.update_project(pid, status="surveying", phase="brief", error=None)
+        self.db.event(pid, "log", "The brief is not the one the literature was searched for: searching before anything runs", "brief")
+        self._spawn(self._survey, pid)
+        return True
 
     def _back_to_gate(self, pid: str, why: str) -> bool:
         """A revision asked for at the novelty gate did not get as far as a new brief (the model failed, the server
@@ -1160,7 +1182,8 @@ class Runner:
             except Exception as e:
                 self.db.event(pid, "log", f"the model's account of the check was not available ({str(e)[:160]}); the platform's own is shown", "experiments")
                 raw = None
-            report.update(gates.validate_explanation(raw, report))
+            report.update(gates.validate_explanation(raw, report, gates.brief_text(brief) + " " + " ".join(
+                str(x) for k in ("baselines", "tasks", "metrics") for x in (brief.get(k) or []))))
         theory["rounds"] = list(theory.get("rounds") or []) + [report]
         gates.write_theory_files(ws, theory, self.s.brand)
         self.db.update_project(pid, theory=theory)

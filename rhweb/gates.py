@@ -40,13 +40,55 @@ ALPHA = 0.05
 URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 RUN = re.compile(r"[\w.,+\-]*\d[\w.,+\-]*")                 # anything written around a digit, up to the next space or bracket
 NUMERIC = re.compile(r"[+\-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][+\-]?\d+)?")
-QUANTITY = re.compile(r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|percent|twice|thrice|"
-                      r"doubl\w*|tripl\w*|halv\w*|half|quarter|\w+fold)\b", re.IGNORECASE)   # a quantity written in words
-# how a paper is named from memory: the model is told to name papers by record id only, so none of these belongs in its text
-NAMED_WORK = re.compile(r"\bet\s+al\b|\b(?i:arxiv)\b|\b(?i:doi)\b|\(\s*(?:19|20)\d{2}[a-z]?\s*\)|\b[A-Z][\w'-]+\s+(?:and|&)\s+[A-Z][\w'-]+,?\s*\(?(?:19|20)\d{2}"
-                        r"|\b(?!(?:In|Since|By|From|Until|After|Before|During|Around|Between|Circa|And|To)\b)[A-Z][\w'-]+,?\s+\(?(?:19|20)\d{2}\)?|[\"\u201c][^\"\u201d]{12,}[\"\u201d]|(?<![\w])'[^']{12,}'(?![\w])"
-                        r"|\b(?:NeurIPS|NIPS|ICML|ICLR|CVPR|ICCV|ECCV|EMNLP|NAACL|AAAI|IJCAI|ICRA|IROS|CoRL|RSS|TMLR|JMLR)\b")
+CARDINAL = {w: float(i) for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+                                               "sixteen seventeen eighteen nineteen".split())}
+CARDINAL.update({w: float(v) for w, v in zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10))})
+# a quantity written in words: a count ("seven of ten"), a size ("hundreds", "a dozen"), a share or a ratio ("a third", "twice",
+# "three times", "five-fold", "an order of magnitude", "by a factor of")
+QUANTITY = re.compile(r"\b(?:" + "|".join(CARDINAL) + r"|hundreds?|thousands?|millions?|billions?|dozens?|percent\w*|twice|thrice|doubl\w*|"
+                      r"tripl\w*|quadrupl\w*|halv\w*|half|quarters?|thirds?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|"
+                      r"times|\w*-?fold|factor|magnitude|majority|minority)\b", re.IGNORECASE)
+# how a paper is cited from memory. The model is told to name papers by record id only, so the first group never belongs in its text.
+CITED = re.compile(r"\barxiv\b|\bdoi\b|\b(?:neurips|nips|icml|iclr|cvpr|iccv|eccv|emnlp|naacl|aaai|ijcai|icra|iros|corl|tmlr|jmlr|"
+                   r"aistats|uai|colt|kdd|siggraph|interspeech|icassp)\b|\(\s*(?:19|20)\d{2}[a-z]?\s*\)|\[\s*(?:19|20)\d{2}[a-z]?\s*\]", re.IGNORECASE)
+NAMED_WORK = re.compile(r"\b[A-Z][\w'-]+\s+(?:and|&)\s+[A-Z][\w'-]+,?\s*\(?(?:19|20)\d{2}"
+                        r"|\b(?!(?:In|Since|By|From|Until|After|Before|During|Around|Between|Circa|And|To)\b)[A-Z][\w'-]+,?\s+\(?(?:19|20)\d{2}\)?"
+                        r"|[\"“][^\"”]{12,}[\"”]|(?<![\w])'[^']{12,}'(?![\w])")
+ET_AL = re.compile(r"((?:[A-Z][\w'\u2019-]+)?)\s*,?\s*\bet\.?\s+al\b", re.IGNORECASE)
 TITLE_RUN = re.compile(r"(?:[A-Z][\w'-]*\s+(?:(?:of|the|a|an|in|on|for|and|is|to|with|by|from)\s+)?){3,}[A-Z][\w'-]*")
+# words a sentence may start with, capitalised, without being a name
+COMMON = set("""a about above across after again against all almost along already also although among an and another any anyone anything are as at
+back based because before being below between both but by can cannot close closest compared compares comparing consider considers could
+despite did different does during each earlier either even every evidence existing few finally first five for found four from further given
+gives has have having he her here however if in indeed instead into is it its itself just later least less like likewise many may meanwhile
+might more moreover most much neither nevertheless next no none nor not nothing now of on once one only or other others our out over overall
+part per perhaps prior rather related same several she should shows showing similar similarly since so some still studies studying such taken
+ten than that the their them then there therefore these they this those though three through thus to together too two under unlike until up
+upon uses using very was we were what when where whereas whether which while who whose why will with within without work works would yet
+abstract abstracts adds addresses applies argues asks authors baseline baselines brief changing claims code comparison covers data different
+direct evaluates examines experiments explores extends finds focuses gap here hypothesis idea introduces investigates its leaves makes measures
+method methods model models novelty offers only open overlap paper papers presents prior proposes provides question records related reports
+result results search setting show shown study task tasks test tests trains treats uses whether keep narrow change predict report run rerun
+replace compare add drop measure vary restrict widen move ask try separate hold fix swap repeat extend shift focus look reframe pick choose
+inconclusive supported contradicted untestable measured predicted outcome prediction predictions seeds runs mean means difference neither
+continuing revising stopping see note notes say says said read reads take takes let lets make use try give gives
+showed used tested compared reported trained measured studied proposed introduced evaluated applied examined explored extended analysed analyzed
+argued claimed observed obtained achieved reached needed required considered derived developed designed demonstrated demonstrates established
+identified implemented improved investigated presented provided ran showed suggested suggests indicates indicated confirms confirmed remains
+lacks leaves left means nobody anything everything something someone whichever whatever whenever wherever how also especially notably
+supports support sweep sweeps vary varies train fit fits evaluate check checks probe probes isolate isolates isolated control controls match
+matches track tracks plot plots log logs sample samples scale scales reduce reduces increase increases decrease decreases remove removes include
+includes exclude excludes combine combines contrast contrasts explain explains determine determines verify verifies validate validates quantify
+quantifies characterise characterises characterize characterizes analyse analyze analyses analyzes derive derives build builds start starts stop
+stops begin begins end ends order orders sort sorts group groups split splits freeze freezes tune tunes select selects apply estimate estimates
+detect detects observe observes record count counts set sets define defines state states identify identifies map maps link links relate relates
+connect connects distinguish distinguishes differs differ holds needs requires allows enables prevents delays accelerates speeds slows improves
+hurts helps matters depends exists appears occurs happens emerges arises follows precedes leads causes drives yields produces generates keeps
+new recent nearest indirect main key central single small large short long high low strong weak clear unclear likely unlikely possible unknown
+known closed unrelated unless hence furthermore additionally second lastly otherwise nonetheless nearly roughly around whereas because although
+restricts restricted widens widened orders ordered measures measured compares trains tests tested reports uses used asks asked adds added
+finds found treats treated separates separated fine tunes tuned pretrained scratch replicate replicates reproduce reproduces rerun reruns
+swap swaps hold fix fixes pick picks choose chooses ask look looks focus focuses shift shifts extend extends repeat repeats move moves""".split())
 STOP = set("a an the of on in for to and or with without by from at as is are be can do does we our this that these those it its "
            "using use via new study paper method methods approach based towards toward than then into over under between which "
            "what how when where why not no more less better worse quick small cpu reimplemented".split())
@@ -95,30 +137,66 @@ def numbers_in(text: str) -> set[float]:
     return {v for v in (as_number(t) for t in digit_tokens(text)) if v is not None}
 
 
+def _stands_in(tok: str, src: str) -> bool:
+    return bool(re.search(r"(?<![\w.])" + re.escape(tok.lower()) + r"(?![\w]|[.,]\d)", src))
+
+
 def unsupported_quantities(text: str, source: str) -> list[str]:
     """What `text` states as a quantity that `source` does not: a number whose value is not a number of the source,
-    a digit-bearing token that is neither a number nor a name the source uses ("x47"), a quantity in words
-    ("ninety", "twice", "percent") the source does not use."""
+    a digit-bearing token that is neither a number nor a name the source writes ("x47"), and a quantity in words
+    ("seven of ten", "twice", "three times", "five-fold", "percent") that the source does not write."""
     have, src = numbers_in(source), (source or "").lower()
     bad = []
     for tok in digit_tokens(text):
         v = as_number(tok)
-        if (v is None or v not in have) and not re.search(r"(?<![\w.])" + re.escape(tok.lower()) + r"(?![\w])", src):
+        if (v not in have) if v is not None else not _stands_in(tok, src):
             bad.append(tok)
-    return bad + [w for w in QUANTITY.findall(text or "") if w.lower() not in src]
+    for w in QUANTITY.findall(text or ""):
+        w = w.lower()
+        if not _stands_in(w, src) and CARDINAL.get(w) not in have:
+            bad.append(w)
+    return bad
 
 
 def names_other_work(text: str, source: str) -> bool:
-    """True when `text` names a paper the way one is cited from memory (authors and a year, "et al.", a quoted or
-    capitalised title, a venue, an arXiv id or DOI) in words the source does not contain."""
-    src = " ".join((source or "").lower().split())
-    for m in NAMED_WORK.finditer(text or ""):
-        if " ".join(m.group(0).lower().strip("\"'\u201c\u201d").split()) not in src:
+    """True when `text` names something the source does not. A citation marker ("et al.", a year in brackets, a venue,
+    an arXiv id or DOI) always counts: papers are named by record id. So does a name with a year, a quoted title or a
+    run of capitalised words that the source does not write, and any capitalised word inside a sentence that is not a
+    word of the source (a surname, a method, a system). A sentence's first word passes when it is an ordinary word or
+    shares its stem with a word of the source."""
+    text = text or ""
+    if CITED.search(text):
+        return True
+    src = " ".join((source or "").lower().replace("’", "'").split())
+    for m in ET_AL.finditer(text):              # "Power et al." is allowed only where the source itself writes "Power et al."
+        if not m.group(1) or not re.search(r"\b" + re.escape(m.group(1).lower()) + r",? et\.? al\b", src):
             return True
-    for m in TITLE_RUN.finditer(text or ""):    # a run of capitalised words: a title, unless the source writes it (a sentence's first word aside)
+    for m in NAMED_WORK.finditer(text):
+        if " ".join(m.group(0).lower().strip("\"'“”").split()) not in src:
+            return True
+    for m in TITLE_RUN.finditer(text):          # a run of capitalised words: a title, unless the source writes it (a sentence's first word aside)
         run = " ".join(m.group(0).lower().split())
         if run not in src and run.split(" ", 1)[-1] not in src:
             return True
+    known = set(re.findall(r"[a-z0-9]+", src))
+
+    def ordinary(part: str, first: bool) -> bool:
+        if part in known or part in COMMON:
+            return True
+        return first and len(part) >= 5 and any(k.startswith(part[:5]) for k in known)
+
+    for sentence in re.split(r"(?<=[.!?:;])\s+", text):
+        for i, w in enumerate(re.findall(r"[A-Za-z][\w'\u2019-]*", sentence)):
+            if not any(ch.isupper() for ch in w):
+                continue
+            if re.search(r"[\d_]", w):          # "H1", "cond1000", "steps_to_tol": a token with a digit is the quantity check's business
+                if w.lower() not in src:
+                    return True
+                continue
+            base = re.sub(r"['’]s$", "", w.lower())
+            first = i == 0 and w[1:] == w[1:].lower()       # plainly capitalised at the start of a sentence
+            if not all(ordinary(p, first) for p in re.split(r"['’-]", base) if p):
+                return True
     return False
 
 
@@ -251,7 +329,15 @@ def label(p: dict) -> str:
 
 # =============================================================================== novelty: checking the judgement
 def _sentences(text: str) -> list[str]:
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(])", text or "") if s.strip()]
+    """Sentences of an abstract. "Fig. 3", "Eq. 2", "e.g. X", "et al. Y" do not end one."""
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(])", text or "")
+    out: list[str] = []
+    for s in parts:
+        if out and re.search(r"(?:\b(?:Fig|Figs|Eq|Eqs|Sec|Tab|No|vs|cf|al|e\.g|i\.e|approx|resp|Ref|Refs|App|Thm|Prop|Lem|Alg|Def)\.)$", out[-1]):
+            out[-1] += " " + s
+        else:
+            out.append(s)
+    return [s.strip() for s in out if s.strip()]
 
 
 def quote_in(quote: str, source: str) -> str | None:
@@ -274,7 +360,8 @@ def quote_in(quote: str, source: str) -> str | None:
         spans.append((i, i + len(s)))
         start = i + len(s)
     inside = [(i, j) for i, j in spans if i < at + len(q) and j > at]
-    return src[inside[0][0]:inside[-1][1]][:700] if inside else None
+    whole = src[inside[0][0]:inside[-1][1]] if inside else ""
+    return whole if 0 < len(whole) <= 700 else None      # too long to show whole: not shown at all
 
 
 def validate_assessment(raw: dict, papers: list[dict], brief: dict) -> dict:
@@ -641,11 +728,15 @@ def theory_check(ws: Path, registered: dict | None = None, alpha: float = ALPHA)
         return sorted({str(r.get("task")) for r in usable if r.get("group") == group and metric in r["metrics"]})
 
     current = read_predictions(ws)
-    reg = (registered or {}).get("hypotheses")
-    hyps = reg if reg else current
-    registration = {"registered_at": (registered or {}).get("at"), "by_platform_snapshot": bool(reg),
-                    "changed_since": bool(reg) and [(h["id"], h["test"]) for h in reg] != [(h["id"], h["test"]) for h in current],
-                    "after_main_runs": bool(reg) and int((registered or {}).get("main_runs_at_registration") or 0) > 0}
+    # The platform's copy from before the runs is what is evaluated, even when it holds no checkable prediction (the
+    # comparison below then falls back to the method against its best baseline): a prediction that appears in
+    # research.yaml only afterwards is never treated as registered.
+    snap = isinstance(registered, dict) and isinstance(registered.get("hypotheses"), list)
+    reg = registered["hypotheses"] if snap else None
+    hyps = reg if snap else current
+    registration = {"registered_at": registered.get("at") if snap else None, "by_platform_snapshot": snap,
+                    "changed_since": snap and [(h["id"], h["test"]) for h in reg] != [(h["id"], h["test"]) for h in current],
+                    "after_main_runs": snap and int(registered.get("main_runs_at_registration") or 0) > 0}
     predictions = []
     for h in hyps:
         t = h.get("test")
@@ -726,26 +817,35 @@ def report_numbers(report: dict) -> tuple[list[float], str]:
 
 
 def numbers_supported(text: str, allowed: list[float], names: str = "") -> bool:
-    """True when every quantity written in `text` is one of `allowed`, at the precision the text writes it with (a
-    mean of 212.333 may be written 212.3 or 212; a share may be written as a percentage), or is a name from `names`.
-    A token that carries a digit and is not a number ("x47", "2.5x"), and a quantity in words that `names` does not
-    use ("twice", "ninety percent"), are not supported."""
+    """True when every quantity written in `text` is one of `allowed` at the precision the text writes it with (a mean
+    of 212.333 may be written 212.3 or 212), or is a number or a name that `names` writes. Nothing is converted: a share
+    is not a percentage and a p-value of 0.0004 is not 0.04. A token that carries a digit and is not a number ("x47",
+    "2.5x"), and a quantity in words ("twice", "seven of ten", "three times") that is neither written in `names` nor a
+    count in `allowed`, are not supported."""
     src = (names or "").lower()
+    named = numbers_in(names)
+    exact = {abs(float(x)) for x in allowed} | named
     for tok in digit_tokens(text):
-        if re.search(r"(?<![\w.])" + re.escape(tok.lower()) + r"(?![\w])", src):
-            continue
         v = as_number(tok)
         if v is None:
-            return False
+            if not _stands_in(tok, src):
+                return False
+            continue
+        if v in named:
+            continue
         if "e" in tok.lower():
             if not any(x and abs(abs(x) - v) <= abs(x) * 0.06 for x in allowed):
                 return False
             continue
         body = tok.replace(",", "").lstrip("+-")
         dec = len(body.split(".")[1]) if "." in body else 0
-        if not any(round(abs(x), dec) == v or round(abs(x) * 100, dec) == v for x in allowed):
+        if not any(round(abs(x), dec) == v for x in allowed):
             return False
-    return not [w for w in QUANTITY.findall(text or "") if w.lower() not in src]
+    for w in QUANTITY.findall(text or ""):
+        w = w.lower()
+        if not _stands_in(w, src) and CARDINAL.get(w) not in exact:
+            return False
+    return True
 
 
 def plain_explanation(report: dict) -> str:
@@ -779,17 +879,19 @@ GENERIC_ALTERNATIVES = [
 ]
 
 
-def validate_explanation(raw: dict | None, report: dict) -> dict:
-    """The model's account of a failed check, kept only if every number in it is in the measured table."""
+def validate_explanation(raw: dict | None, report: dict, brief_words: str = "") -> dict:
+    """The model's account of a failed check, kept only if every quantity in it is in the measured table and it names
+    nothing but what the report and the brief (`brief_words`) name."""
     allowed, names = report_numbers(report)
+    vocabulary = names + " " + str(brief_words or "") + " t-test welch paired p alpha"      # what the account may name
     raw = raw if isinstance(raw, dict) else {}
     text = plain(raw.get("explanation"), 1800)
-    ok = len(text) >= 40 and numbers_supported(text, allowed, names)
+    ok = len(text) >= 40 and numbers_supported(text, allowed, names) and not names_other_work(text, vocabulary)
     alts = []
     for a in (raw.get("alternatives") if isinstance(raw.get("alternatives"), list) else [])[:5]:
         a = a if isinstance(a, dict) else {"direction": a}
         d, w = plain(a.get("direction"), 400), plain(a.get("why"), 400)
-        if len(d) >= 12 and numbers_supported(d + " " + w, allowed, names):
+        if len(d) >= 12 and numbers_supported(d + " " + w, allowed, names) and not names_other_work(d + " " + w, vocabulary):
             alts.append({"direction": d, "why": w})
     return {"explanation": text if ok else plain_explanation(report), "explanation_by": "model" if ok else "platform",
             "alternatives": alts or GENERIC_ALTERNATIVES, "alternatives_by": "model" if alts else "platform"}
@@ -824,6 +926,8 @@ def theory_md(theory: dict, brand: str = "the platform") -> str:
         if r.get("post_hoc"):
             out += ["These predictions were written after the results of the earlier rounds were known.", ""]
         reg = r.get("registration") or {}
+        if not reg.get("by_platform_snapshot") and not r.get("post_hoc"):
+            out += ["The platform has no copy of the predictions from before the runs; the ones in research.yaml at the time of the check were evaluated.", ""]
         if reg.get("changed_since"):
             out += ["The predictions in research.yaml differ from the ones registered before the runs; the registered ones were evaluated.", ""]
         if reg.get("after_main_runs"):

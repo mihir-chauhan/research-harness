@@ -241,7 +241,9 @@
       h('p', {}, low ? 'Nothing has run and nothing is charged. Read what exists, then change the idea so it adds something, or continue as it is.'
         : (n.why_unverified || 'The search did not finish.') + ' Nothing has run. Search again, or continue without it.'),
       n.repeated === 'same_idea' ? h('p', {class: 'alert'}, 'The rewritten brief asks the same question with the same method, so the search was not repeated. Say what should be different about the idea itself.') : null,
-      n.reasoning ? h('p', {}, n.reasoning) : null, searched(n));
+      n.reasoning ? h('p', {}, n.reasoning) : null,
+      n.reasoning ? h('p', {class: 'note'}, 'The paragraph above is the model’s reading of the abstracts. The platform checked the figures and the names in it against the search records, not its interpretation.') : null,
+      searched(n));
     if ((n.closest || []).length) sec.append(h('h3', {}, 'What the closest papers did'), priorWork(n));
     if (n.gap) sec.append(h('h3', {}, 'What they leave open'), h('p', {}, n.gap));
     if ((n.pivots || []).length) sec.append(h('h3', {}, 'Ways to change the idea'),
@@ -291,6 +293,7 @@
         + (rx ? ` Before asking you, the platform ran ${rx.runs} of these runs again: ${rx.ok ? 'the values matched' : 'NOT every value matched the registry'}.` : '')),
       t.source === 'default' ? h('p', {class: 'note'}, 'The study registered no prediction in a form a rule can evaluate, so the method was compared with its best baseline on the primary metric.') : null,
       t.post_hoc ? h('p', {class: 'note'}, 'These predictions were written after the earlier results were known.') : null,
+      (!reg.by_platform_snapshot && !t.post_hoc) ? h('p', {class: 'alert'}, 'The platform has no copy of the predictions from before the runs. The ones in the study’s files at the time of the check were evaluated.') : null,
       reg.changed_since ? h('p', {class: 'alert'}, 'The predictions in the study’s files differ from the ones registered before the runs. The registered ones were evaluated.') : null,
       reg.after_main_runs ? h('p', {class: 'alert'}, 'Runs already existed when the predictions were registered.') : null,
       (t.excluded || []).length ? h('p', {class: 'note'}, `${t.excluded.length} run(s) were left out: ` + t.excluded.slice(0, 4).map(e => `${e.run_id} (${e.why})`).join('; ')) : null,

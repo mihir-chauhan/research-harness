@@ -36,12 +36,18 @@ State `surveying`, then `awaiting_novelty` or `awaiting_approval` (`Runner._afte
    - a quantity in the model's summary of a paper must be in that paper's abstract or the brief,
      else the summary is replaced by the abstract's first sentence (and labelled as such). A
      quantity is any token with a digit (`.93`, `x47` and `2.5x` included; a token that is not a
-     plain number passes only if the abstract writes it) and number words such as "ninety",
-     "percent", "twice";
-   - text that names work the way it is cited from memory ("et al.", a name with a year, a quoted
-     or capitalised title, a venue, an arXiv id or DOI) in words the records do not contain is
-     dropped: papers are named by record id only, and the id is replaced by the record's author
-     and year;
+     plain number passes only if the abstract writes it; `93` is not a number of an abstract that
+     says `93.1`) and a quantity in words: the cardinals up to ninety, "hundreds", "a dozen",
+     "percent", "twice", "three times", "five-fold", "a third", "a factor of", "an order of
+     magnitude", "majority";
+   - text that names something the records do not is dropped. Papers are named by record id only,
+     and the id is replaced by the record's author and year after the check. A venue, an arXiv id,
+     a DOI or a year in brackets always counts as naming. "Surname et al." passes only where the
+     records or the brief write that same "Surname et al."; a name with a year, a quoted or
+     capitalised title, and any capitalised word inside a sentence must be words of the records
+     or the brief (so a surname, a method or a system they do not mention is caught). The first
+     word of a sentence passes when it is an ordinary word or shares its stem with a word of the
+     records;
    - web addresses in model text are removed.
 5. **Rule.** The study stops when the judgement is `low`, when any paper is judged to do the same
    thing, or when the search is not a search: fewer than two indexes answered, no papers, or no
@@ -60,7 +66,10 @@ The owner's choices at the gate:
 | Continue anyway | recorded with the owner's login and time; the study goes to approval |
 | Drop | the study is cancelled; "run again" is refused for it |
 
-A study gets 6 searches. Revising and searching again count against the account's daily model
+A study gets 6 searches. When they are used up and the brief changes to another idea, the study
+waits at the gate marked as not searched for that idea: an earlier pass or override is never
+carried over to a different idea. Starting a study whose brief is not the one last searched for
+(a search that broke down) runs the search first. Revising and searching again count against the account's daily model
 quota. The report (and an override) is written to `literature/novelty_gate.md` and `.json` in the
 study repository; the author agent is told to read it, cite the closest papers through `rh lit cite`
 and say in the paper what they already showed. Before a workspace exists the assistant reads the
@@ -75,7 +84,9 @@ State `awaiting_theory` (`Runner._run`, `_theory_checkpoint`, `resolve_theory`;
    decide into `research.yaml`:
    `{id: H1, statement: "...", test: {metric, task, system, versus, expect: higher|lower}}`.
    When that phase is marked done the platform stores its own copy (`snapshot_predictions`) with the
-   number of main-group runs that existed.
+   number of main-group runs that existed. That copy is what is evaluated, also when it holds no
+   checkable prediction: a prediction that appears in `research.yaml` only later is reported as a
+   change, not evaluated. If the platform has no copy at all, the page says so.
 2. **Two sessions.** The run is told to stop after phase 4 (experiments). The platform then
    evaluates the stored predictions; if they hold, a second session continues with the ablations,
    results and paper.
@@ -91,8 +102,10 @@ State `awaiting_theory` (`Runner._run`, `_theory_checkpoint`, `resolve_theory`;
    cannot test anything (no runs) does not pause: the final checks deal with that.
 5. **Before asking.** The platform runs a sample of the logged runs again (`reexecute_runs`) and
    reports whether the values matched. The model is asked for an account and alternatives
-   (`prompts/theory_explain.md`); it is kept only if every number in it is in the measured table at
-   the precision written (`numbers_supported`), else the platform's own sentences are shown.
+   (`prompts/theory_explain.md`); it is kept only if every quantity in it (digits or words, as above) is in the measured table
+   at the precision written, with no conversion (a share is not a percentage), and if it names
+   nothing the report and the brief do not name (`numbers_supported`, `names_other_work`); else the
+   platform's own sentences are shown.
 
 The owner's choices:
 
@@ -110,9 +123,15 @@ study repository.
 
 ## Where the enforcement stops
 
-- The checks on model text are pattern checks. They catch a paper named in the usual forms and a
-  quantity written with digits or common number words. A paper alluded to without a name, or a
-  quantity spelled in an unusual way ("three in four"), is not caught.
+- The checks on model text are word-level checks, not understanding. Still possible: a name written
+  without a capital; a name as the first word of a sentence when it is also an ordinary word or
+  shares a stem with a word of the records; a "Surname et al." that one record's abstract cites,
+  attached to another paper; a paper alluded to without being named; a quantity in a wording the
+  list does not have ("nearly all"); and a wrong statement made only of the records' own words and
+  numbers. The page labels the model's paragraph as its reading and shows each abstract's own
+  sentence beside it.
+- The checks reject more than they must: a summary that mentions a method the abstract does not
+  name is replaced by the abstract's first sentence. That is the intended direction of error.
 - The overall reasoning, the gap and the suggested changes are checked against the numbers of all
   the records read together, so a figure from one abstract could be attached to another paper
   there. The per-paper fields are checked against that paper alone.

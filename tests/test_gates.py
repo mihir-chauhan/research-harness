@@ -66,7 +66,7 @@ def test_a_result_that_is_not_in_the_abstract_is_dropped():
     papers = shortlisted([TWIN])
     ref = papers[0]["id"]
     out = gates.validate_assessment({"novelty": "low", "closest": [
-        {"ref": ref, "level": "close", "what_it_did": "It reports a 37% speed-up over Adam.",          # 37 is nowhere in the abstract
+        {"ref": ref, "level": "close", "what_it_did": "It reports a 37% speed-up over gradient descent.",   # 37 is nowhere in the abstract
          "reported_result": "Momentum is 2.5 times faster than gradient descent", "overlap": "See https://evil.example/x for details."}]}, papers, BRIEF)
     c = out["closest"][0]
     assert c["reported"] is None and out["dropped"]["unquoted_results"] == 1
