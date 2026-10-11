@@ -23,8 +23,14 @@ services:
         value: "1"
       - key: RH_AGENT
         value: claude
-      - key: RH_MODEL_AUTH    # api: ANTHROPIC_API_KEY and CODEX_API_KEY. subscription: CLAUDE_CODE_OAUTH_TOKEN and a Codex login, the owner's own studies only
-        value: api
+      - key: RH_MODEL_AUTH    # subscription: CLAUDE_CODE_OAUTH_TOKEN and a Codex login (the owner's own studies). api: ANTHROPIC_API_KEY and CODEX_API_KEY
+        value: subscription
+      - key: CODEX_AUTH_JSON  # once: the content of an auth.json made by `codex login`; the first start stores it on the disk, then delete this
+        sync: false
+      - key: RH_GITHUB_CLIENT_ID      # the GitHub sign-in app (callback https://stemma.pub/auth/github/callback); values are set with
+        sync: false                   # deploy/render_env.py from the owner's file, never written here
+      - key: RH_GITHUB_CLIENT_SECRET
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: CODEX_API_KEY
@@ -35,6 +41,8 @@ services:
         value: mihir-chauhan
       - key: RH_DEV_LOGIN
         value: "0"
+      - key: RH_QUOTA_EXEMPT  # the owner is the only user for now
+        value: mihir-chauhan
       - key: RH_SIGNUP_CREDITS
         value: "1500"
       - key: RH_RATE_READ

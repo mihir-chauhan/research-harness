@@ -144,6 +144,18 @@ docker cp tests $c:/app/tests && docker start -a $c; docker rm $c            # t
 docker run --rm -e RH_NO_TUNNEL=1 -e RH_AGENT=mock -p 8787:8787 -v stemma-data:/data stemma-agents
 ```
 
+## Settings that are secrets
+
+`render.agents.yaml` names them with `sync: false` and holds no value. They are put on the service from the
+owner's own file, which is outside the repository; only names are printed:
+
+```
+python deploy/render_env.py <the owner's env file> stemma-web RH_GITHUB_CLIENT_ID RH_GITHUB_CLIENT_SECRET --apply
+```
+
+`RH_GITHUB_CLIENT_SECRET` and every other secret of the server are removed from the environment of anything
+that runs for a study (`_claude_env`).
+
 ## Moving the data directory
 
 `projects.workspace` is an absolute path. After copying the Mac's data directory to `/data`:

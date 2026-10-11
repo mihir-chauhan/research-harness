@@ -16,6 +16,10 @@ services:
     envVars:
       - key: TUNNEL_TOKEN     # typed in the dashboard, never in git
         sync: false
+      - key: RH_GITHUB_CLIENT_ID      # the GitHub sign-in app; values are set with deploy/render_env.py, never written here
+        sync: false
+      - key: RH_GITHUB_CLIENT_SECRET
+        sync: false
       - key: RH_PUBLIC_URL
         value: https://stemma.pub
       - key: RH_COOKIE_SECURE

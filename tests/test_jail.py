@@ -500,3 +500,41 @@ def test_a_reruns_copy_brings_nothing_the_study_could_not_read(tmp_path, monkeyp
     study = os.stat(ws).st_uid
     assert seen["kept"] == "mine\n" and seen["planted_is_link"] and seen["scratch_uid"] == 0
     assert jail.in_range(seen["copy_uid"]) and seen["copy_uid"] != study and seen["kept_uid"] == seen["copy_uid"]
+
+
+def test_secrets_go_to_the_host_by_name_only(tmp_path, capsys):
+    """deploy/render_env.py: values travel from the owner's file to the host's API; what is printed is names."""
+    import importlib.util
+    import io
+    import json as _json
+    spec = importlib.util.spec_from_file_location("render_env", Path(__file__).resolve().parent.parent / "deploy" / "render_env.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    env = tmp_path / "owner.env"
+    env.write_text("RENDER_API_KEY=rnd_key_value\nRH_GITHUB_CLIENT_ID=Iv1.clientid\nexport RH_GITHUB_CLIENT_SECRET='s3cr3t-value'\nEMPTY=\n")
+    sent = []
+
+    class Reply(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req, timeout=0):
+        sent.append((req.get_method(), req.full_url, req.data))
+        return Reply(_json.dumps([{"service": {"id": "srv-1", "name": "stemma-web"}}]).encode() if req.get_method() == "GET" else b"{}")
+    said = []
+    keys = ["RH_GITHUB_CLIENT_ID", "RH_GITHUB_CLIENT_SECRET"]
+    assert mod.main([str(env), "stemma-web", *keys], opener, said.append) == 0 and [m for m, _u, _d in sent] == ["GET"]    # nothing set without --apply
+    assert mod.main([str(env), "stemma-web", *keys, "--apply"], opener, said.append) == 0
+    puts = [(u, _json.loads(d)) for m, u, d in sent if m == "PUT"]
+    assert puts == [("https://api.render.com/v1/services/srv-1/env-vars/RH_GITHUB_CLIENT_ID", {"value": "Iv1.clientid"}),
+                    ("https://api.render.com/v1/services/srv-1/env-vars/RH_GITHUB_CLIENT_SECRET", {"value": "s3cr3t-value"})]
+    text = "\n".join(said) + capsys.readouterr().out
+    assert "s3cr3t" not in text and "clientid" not in text and "rnd_key" not in text and "RH_GITHUB_CLIENT_SECRET: set" in text
+    assert all("s3cr3t" not in u and "rnd_key" not in u for _m, u, _d in sent)                  # never in an address
+    assert mod.main([str(env), "stemma-web", "EMPTY", "--apply"], opener, said.append) == 2
+    assert mod.main([str(env), "another-service", *keys, "--apply"], opener, said.append) == 3 and "nothing was set" in said[-1]
