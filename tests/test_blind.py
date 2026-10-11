@@ -388,3 +388,12 @@ def test_r2_the_library_is_rewritten_once_per_rule_version(tmp_path):
     assert not blind.library_is_blind(lib)
     assert blind.blind_library(lib)["snapshots"] == 1 and blind.library_is_blind(lib)
     assert blind.blind_library(lib)["snapshots"] == 0
+
+
+def test_r2_scrubbing_long_unbroken_text_stays_fast():
+    import time
+    blob = ("Ab9/._-" * 30000) + " Claude Code " + ("x" * 100000)          # 300 kB without a space: every pattern must stay linear
+    for f in (blind.scrub, blind.scrub_prose, blind.scrub_paths):
+        t0 = time.time()
+        f(blob)
+        assert time.time() - t0 < 8, f.__name__

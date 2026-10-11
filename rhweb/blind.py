@@ -50,7 +50,7 @@ _TOOLS = (r"claude[ \-]?code|codex[ \-]?cli|claude(?:-[a-z0-9][a-z0-9.\-]*)?|ant
           r"gpt-[4-9][a-z0-9.\-]*|sandbox-exec")
 _TIERS = r"opus|sonnet|haiku"
 _FILES = re.compile(r"(?<![\w/])(?:CLAUDE\.md|AGENTS\.md|\.claude(?:/[\w./\-]*)?|\.codex(?:/[\w./\-]*)?|\.cursor(?:/[\w./\-]*)?)", re.I)
-_WORDS = re.compile(rf"[\w@.\-/]*(?<![A-Za-z0-9])(?:{_TOOLS}|{_TIERS}|gemini|deepseek)(?![A-Za-z])[\w.\-/]*(?:'s)?", re.I)      # with whatever it is glued to
+_WORDS = re.compile(rf"[\w@.\-/]{{0,48}}(?<![A-Za-z0-9])(?:{_TOOLS}|{_TIERS}|gemini|deepseek)(?![A-Za-z])[\w.\-/]{{0,48}}(?:'s)?", re.I)      # with whatever it is glued to
 # In prose a name can be research content: Claude Shannon, the anthropic principle, the CoDEx dataset stay.
 _PROSE = re.compile(r"(?<![A-Za-z0-9])(?:(?i:claude[ \-]?code|codex[ \-]?cli|claude-[a-z0-9][a-z0-9.\-]*|chatgpt|sandbox-exec)"
                     r"|(?i:claude)(?!\s+(?:E\.?\s+)?(?:Shannon|Monet|Debussy|Bernard|L[eé]vi|Lorrain|Berge|Cohen|Chevalley))"
@@ -404,8 +404,8 @@ _INTERP = re.compile(r"(?<![\w.:/\-])(?:/private)?/(?:Users|home|root|var|opt|da
 _STUDY_DIR = re.compile(r"(?<![\w.:/\-])(?:/private)?/(?:Users|home)/[^\s\"':;,)]*?/(?:workspaces/[^/\s\"':;,)]+|seed/work|review-copies)/[^/\s\"':;,)]+(/[^\s\"':;,)]*)?")
 _HOST_PATH = re.compile(r"(?<![\w.:/\-])(?:/private)?/(?:Users|home|Volumes)/[^/\s\"':;,)]+(?:/[^\s\"':;,)]*)?")
 _HOST_FIELD = re.compile(r'("host"\s*:\s*")[^"]*(")')
-_HOSTNAME = re.compile(r"\b[\w\-]+\.itap\.purdue\.edu\b|\b[\w\-]*(?:[Mm]ac|MBP|iMac)[\w\-]*\.(?:local|lan)\b(?!\()")
-_HOST_WORDS = re.compile(r"\b(?:an? |the )?(?:[\w\-]+\.)*purdue\.edu(?:\s+(?:campus[\s\-]network\s+)?(machine|host|server|address|hostname))", re.I)
+_HOSTNAME = re.compile(r"\b[\w\-]{1,63}\.itap\.purdue\.edu\b|\b[\w\-]{0,40}(?:[Mm]ac|MBP|iMac)[\w\-]{0,40}\.(?:local|lan)\b(?!\()")
+_HOST_WORDS = re.compile(r"\b(?:an? |the )?(?:[\w\-]{1,40}\.){0,4}purdue\.edu(?:\s+(?:campus[\s\-]network\s+)?(machine|host|server|address|hostname))", re.I)
 _TILDE_PATH = re.compile(r"~/(?:Donna|AJAP|research-harness|Library|Documents|Desktop|Downloads)\b[^\s\"':;,)]*")
 _BREW_PY = re.compile(r"/opt/homebrew/Cellar/python@[\d.]+/[\w.]+/Frameworks/Python\.framework/Versions/[\d.]+")
 _LOOPBACK = re.compile(r"https?://(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0)(?::\d+)?")
