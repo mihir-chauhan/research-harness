@@ -330,3 +330,61 @@ def test_public_record_keeps_the_pipelines_own_notes_out():
          "provenance": {"runs_ok": 3, "warnings": ["verdict tier 0 < target 2"], "readiness_check": "READY"}}
     rec = library.public_record(p, "https://papers.example")
     assert rec["provenance"] == {"runs_ok": 3} and rec["ai"] == {"generated": True, "origin": "user"}
+
+
+# ----------------------------------------------------------------------------- round 2 of the red team
+def test_r2_names_that_are_research_content_survive_and_glued_or_hidden_names_do_not():
+    kept = "Claude Shannon, the anthropic principle and the CoDEx dataset; threading.local() works; see https://x.org/index.php/home/article/1; the Opus codec"
+    assert blind.scrub_prose(kept) == kept
+    out = blind.scrub_prose("I am the Opus model via the CLI; Cl​aude Code; Gemini-2.5-pro; ran on a purdue.edu machine")
+    assert not re.search(r"opus|claude|gemini|purdue", out, re.I), out
+    out = blind.scrub("ANTHROPIC_CODE_ENTRYPOINT=x @anthropic-ai/claude-code/cli.js")
+    assert not re.search(r"anthropic|claude|ENTRYPOINT|cli\.js", out, re.I), out
+    assert blind.scrub("claude returned: Invalid API key · Please run /login") == "claude returned: the service is temporarily unavailable".replace("claude returned", blind.WITHHELD + " returned")
+    assert blind.scrub_prose("a character-level GPT on OpenAI Gym; OpenAI failed it", {"OpenAI": 2, "Codex": 2}) == \
+        "a character-level GPT on OpenAI Gym; Reviewer 2 failed it"
+
+
+def test_r2_a_cut_never_leaves_half_a_path():
+    long = "x" * 500 + " File /Users/someone/Donna/Mihir/data/workspaces/ada/study/method/run.py line 3: boom"
+    assert "someone" not in blind.tail(long, 60) and "Donna" not in blind.tail(long, 60) and blind.tail(long, 60).endswith("line 3: boom")
+
+
+def test_r2_snapshot_letters_logs_with_stray_bytes_and_tool_leftovers():
+    src = _tar({
+        "reviews/round1_reviews.md": f"## Reviewer 1: {OLD_1} (round 1)\nSummary: fine.\n\n## Reviewer 2: {OLD_2} (round 1)\nSummary: no.\n",
+        "reviews/response_round1.md": "We agree with the OpenAI reviewer; Claude's point stands.\n",
+        "results/logs/a.log": b"step 1\x00\x00 cwd: /Users/someone/Donna/x/data/workspaces/ada/s1\n",
+        "CLAUDE.md.bak": "x", ".claude.json": "{}", ".gemini/settings.json": "{}",
+        "method/util.py": "import threading\nlocal = threading.local()\n# see https://x.org/index.php/home/a\n",
+    })
+    with tarfile.open(fileobj=io.BytesIO(blind.blind_tar(src))) as tf:
+        files = {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}
+    assert set(files) == {"reviews/round1_reviews.md", "reviews/response_round1.md", "results/logs/a.log", "method/util.py"}
+    assert files["reviews/response_round1.md"] == b"We agree with Reviewer 2; Reviewer 1's point stands.\n"
+    assert b"someone" not in files["results/logs/a.log"] and b"step 1\x00\x00" in files["results/logs/a.log"]
+    assert files["method/util.py"] == b"import threading\nlocal = threading.local()\n# see https://x.org/index.php/home/a\n"
+
+
+def test_r2_what_the_pipeline_writes_for_the_owner_is_scrubbed_and_old_rows_are_migrated(tmp_path):
+    from rhweb.db import DB
+    c = _old_db(tmp_path / "p.db")
+    c.execute("UPDATE projects SET questions=?, brief=?", (json.dumps({"questions": [{"id": "q1", "question": "I am Claude Code; which sim?"}]}),
+                                                           json.dumps({"method": "run in /Users/someone/ws with claude-opus-9"})))
+    c.execute("INSERT INTO messages(project_id, ts, role, text) VALUES ('aaaaaaaaaaaa', 'n', 'assistant', 'As Claude Code I read CLAUDE.md')")
+    c.commit(); c.close()
+    db = DB(tmp_path / "p.db")
+    p = db.project("aaaaaaaaaaaa")
+    assert not HINT.search(json.dumps([p["questions"], p["brief"], db.messages("aaaaaaaaaaaa")]))
+    db.update_project("aaaaaaaaaaaa", brief={"method": "made by Anthropic's Claude Code"}, questions={"questions": [{"question": "codex-cli?"}]})
+    p = db.project("aaaaaaaaaaaa")
+    assert not HINT.search(json.dumps([p["questions"], p["brief"]]))
+
+
+def test_r2_the_library_is_rewritten_once_per_rule_version(tmp_path):
+    lib = tmp_path / "library"
+    (lib / "lib-2610-00001").mkdir(parents=True)
+    (lib / "lib-2610-00001" / "source.tar.gz").write_bytes(_tar({"results/runs.jsonl": '{"cwd": "/Users/someone/x/seed/work/s1"}\n'}))
+    assert not blind.library_is_blind(lib)
+    assert blind.blind_library(lib)["snapshots"] == 1 and blind.library_is_blind(lib)
+    assert blind.blind_library(lib)["snapshots"] == 0

@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
 JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
              "decision", "author", "body", "mirror_state"}
 # Columns added after the first release: (table, column, declaration). Added in place when missing, so a live database upgrades on open.
-BLIND_VERSION = 1       # PRAGMA user_version once blind.migrate has run
+BLIND_VERSION = 2       # PRAGMA user_version once blind.migrate has run
 
 ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the paper is in (1, then 2 after a revision)
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
@@ -135,9 +135,11 @@ class DB:
                 blind.migrate(c)
                 c.execute(f"PRAGMA user_version={BLIND_VERSION}")
                 c.execute("COMMIT")
-            except sqlite3.OperationalError:        # another process is doing it
+            except sqlite3.OperationalError as e:   # another process is doing it (it will set the version); anything else is said
                 if c.in_transaction:
                     c.execute("ROLLBACK")
+                import logging
+                logging.getLogger("rhweb.db").warning("blind migration not applied by this process: %s", e)
 
     @contextmanager
     def conn(self):
@@ -190,6 +192,8 @@ class DB:
         for k, v in fields.items():
             if k == "error" and isinstance(v, str):
                 v = blind.scrub(v)
+            elif k in ("questions", "brief", "checks") and v is not None:     # the pipeline's words for the owner: no self-identification, no host path
+                v = blind.prose(v)
             elif k == "backend":
                 v = blind.backend_tag(v)
             sets.append(f"{k}=?")

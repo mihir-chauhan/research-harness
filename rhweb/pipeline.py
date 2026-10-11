@@ -146,7 +146,7 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
         r = subprocess.run([python, "-m", "rh.cli", "init", f"--direction={seed}", f"--path={ws}", "--profile=quick", f"--venue={venue}",
                             "--", str(brief["slug"])], capture_output=True, text=True, timeout=120, env=harness_env())
         if r.returncode != 0:
-            raise AgentError(f"could not create the project: {(r.stdout + r.stderr)[-400:]}")
+            raise AgentError(f"could not create the project: {blind.tail(r.stdout + r.stderr, 400)}")
         rh(python, ws, "paper", "init")
     name = user.get("name") or user["login"]
     (ws / "paper" / "sections" / "author.tex").write_text(author_tex(brand, name, user["login"], repo_url, origin, key=brief["slug"]))
@@ -253,7 +253,7 @@ def _run_build(ws: Path, timeout: int) -> tuple[int, str]:
     """`rh paper build` in its own session. On timeout the whole tree goes (the LaTeX engine runs below
     `rh`), so nothing writes a PDF after the previous one was put back."""
     # -P: the workspace (cwd) is not on the import path, so agent-written files cannot stand in for the harness
-    proc = subprocess.Popen(run_guard(allow=[ws]) + [sys.executable, "-P", "-m", "rh.cli", "paper", "build"], cwd=ws,
+    proc = subprocess.Popen(run_guard(allow=[ws]) + [sys.executable, "-P", "-s", "-m", "rh.cli", "paper", "build"], cwd=ws,
                             env=_claude_env(harness_env({"RH_PROJECT": str(ws)})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             start_new_session=True)
     try:
@@ -1034,7 +1034,7 @@ class Runner:
             self.user_cancelled.discard(pid)
             self.db.update_project(pid, status="queued", phase="publish", error=None, attempts=0)
             self.cancels[pid] = threading.Event()
-        self.db.event(pid, "phase", "Direction received. The revision is queued: the author will do what the direction says, "
+        self.db.event(pid, "phase", "Direction received. The revision is queued: it carries out what your direction says, "
                                     "and nothing else", "publish")
         self._spawn(self._revise, pid)
 
@@ -1072,7 +1072,7 @@ class Runner:
                     if kind == "phase" and message.split(": ")[-1].startswith("done"):
                         self._push(pid, gh, ws, clone_url)
 
-                self.db.event(pid, "phase", "Revising: the author is carrying out your direction", "publish")
+                self.db.event(pid, "phase", "Revising: your direction is being carried out", "publish")
                 agent_began = time.time()       # the author agent is at work from here (billing.actual)
                 try:
                     new_paper, checks, _ = venue.execute_revision(

@@ -39,9 +39,9 @@ def backend_tag(name: str | None) -> str:
 # ----------------------------------------------------------------------------- text
 _HOME = str(Path.home())
 _PATHS = [
-    (re.compile(r"(?:/private)?/tmp/claude-\d+/[^\s'\";|)]*", re.I), "/tmp/scratch"),
-    (re.compile(r"(?:/private)?/var/folders/[^\s'\";|)]*"), "/tmp/scratch"),
-    (re.compile(r"/(?:Users|home)/[^/\s'\";|)]+(?:/[^\s'\";|)]*)?"), "~"),
+    (re.compile(r"(?<![\w.:/\-])(?:/private)?/tmp/claude-\d+/[^\s'\";|)]*", re.I), "/tmp/scratch"),
+    (re.compile(r"(?<![\w.:/\-])(?:/private)?/var/folders/[^\s'\";|)]*"), "/tmp/scratch"),
+    (re.compile(r"(?<![\w.:/\-])/(?:Users|home|Volumes)/[^/\s'\";|)]+(?:/[^\s'\";|)]*)?"), "/redacted"),
 ]
 _URLS = re.compile(r"https?://[^\s'\"<>)]*(?:chatgpt|openai|anthropic|claude)[^\s'\"<>)]*", re.I)
 # Tool and vendor names. Longest first. Bare "gpt" is left alone: it is a subject of research, and a
@@ -50,9 +50,17 @@ _TOOLS = (r"claude[ \-]?code|codex[ \-]?cli|claude(?:-[a-z0-9][a-z0-9.\-]*)?|ant
           r"gpt-[4-9][a-z0-9.\-]*|sandbox-exec")
 _TIERS = r"opus|sonnet|haiku"
 _FILES = re.compile(r"(?<![\w/])(?:CLAUDE\.md|AGENTS\.md|\.claude(?:/[\w./\-]*)?|\.codex(?:/[\w./\-]*)?|\.cursor(?:/[\w./\-]*)?)", re.I)
-_WORDS = re.compile(rf"(?<![A-Za-z0-9])(?:{_TOOLS}|{_TIERS})(?![A-Za-z0-9])(?:'s)?", re.I)
-_PROSE = re.compile(r"(?<![A-Za-z0-9])(?:claude[ \-]?code|codex[ \-]?cli|claude(?:-[a-z0-9][a-z0-9.\-]*)?|anthropic|codex|chatgpt|"
-                    r"sandbox-exec)(?![A-Za-z0-9])(?:'s)?", re.I)
+_WORDS = re.compile(rf"[\w@.\-/]*(?<![A-Za-z0-9])(?:{_TOOLS}|{_TIERS}|gemini|deepseek)(?![A-Za-z])[\w.\-/]*(?:'s)?", re.I)      # with whatever it is glued to
+# In prose a name can be research content: Claude Shannon, the anthropic principle, the CoDEx dataset stay.
+_PROSE = re.compile(r"(?<![A-Za-z0-9])(?:(?i:claude[ \-]?code|codex[ \-]?cli|claude-[a-z0-9][a-z0-9.\-]*|chatgpt|sandbox-exec)"
+                    r"|(?i:claude)(?!\s+(?:E\.?\s+)?(?:Shannon|Monet|Debussy|Bernard|L[eé]vi|Lorrain|Berge|Cohen|Chevalley))"
+                    r"|(?i:anthropic)(?!\s+(?:principle|bias|reasoning|argument|selection|shadow))"
+                    r"|[Cc]odex|CODEX"
+                    r"|(?i:(?:the\s+)?(?:opus|sonnet|haiku)(?:[ \-]?\d[\d.]*)?\s+model)|(?i:(?:opus|sonnet|haiku)[ \-]\d[\d.]*)"
+                    r"|(?i:gemini[ \-](?:\d[\d.]*|pro|flash|ultra)[\w.\-]*))(?![A-Za-z0-9])(?:'s)?")
+_ZERO_WIDTH = re.compile("[\u200b-\u200f\u2060\ufeff\u00ad]")
+_TOOL_ERR = re.compile(r"invalid api key|please run /login|usage limit|credit balance|rate.?limit|overloaded|cli\.js|node_modules|"
+                       r"not logged in|authentication|oauth|subscription", re.I)
 _EXIT = re.compile(r"\b(?:claude|codex|the agent process|the assistant)\s+exited(?: with code)?\s+(-?\d+)\s*:.*", re.I | re.S)
 _SELF = re.compile(r"\b(?:I am|I'm|as)\s+(?:an?\s+)?(?:AI\s+)?(?:language\s+)?(?:model|assistant)\s+(?:made|built|created|trained|developed)\s+by\s+\S+",
                    re.I)
@@ -69,7 +77,7 @@ def scrub(text, roots: tuple = ()) -> str:
     vendor, a model, a tool or a place on this machine. `roots` are directories shown as "."."""
     if not isinstance(text, str) or not text:
         return "" if text is None else str(text)
-    out = text
+    out = _ZERO_WIDTH.sub("", text)
     m = _EXIT.search(out)
     if m:                                   # a tool's own stderr never reaches a user: it names the tool and its account
         detail = "it is temporarily unavailable" if _LIMIT.search(m.group(0)) else f"it stopped with code {m.group(1)}"
@@ -77,14 +85,25 @@ def scrub(text, roots: tuple = ()) -> str:
     for root in roots:
         if root:
             out = out.replace(str(root).rstrip("/") + "/", "").replace(str(root).rstrip("/"), ".")
+    if _TOOL_ERR.search(out):               # a tool's own complaint about its account or install: none of it is for a user
+        head = out.split(":", 1)[0] if ":" in out[:160] else ""
+        out = (head + ": " if head and not _TOOL_ERR.search(head) else "") + "the service is temporarily unavailable"
     out = _URLS.sub("[link removed]", out)
-    for rx, to in _PATHS:
-        out = rx.sub(to, out)
-    out = out.replace(_HOME, "~")
-    out = _HOSTNAME.sub("the host", out)
+    out = scrub_paths(out)
+    out = out.replace(_HOME, "/redacted")
+    out = _FRAGMENT.sub("", out)
+    out = _HOST_WORDS.sub(lambda m: "a " + m.group(1), out)
     out = _FILES.sub(WITHHELD, out)
     out = _WORDS.sub(WITHHELD, out)
     return _tidy(out)
+
+
+_FRAGMENT = re.compile(r"^[^\s/]*(?:/[\w.@\-]+){2,}(?=[\s:])")      # the tail end of a path cut off by a length limit
+
+
+def tail(text, n: int) -> str:
+    """The last `n` characters of a tool's output, scrubbed BEFORE the cut (a cut through a path leaves a piece no rule knows)."""
+    return scrub(str(text or "").strip())[-n:]
 
 
 def scrub_prose(text, seats: dict | None = None) -> str:
@@ -103,8 +122,10 @@ def scrub_prose(text, seats: dict | None = None) -> str:
         out = re.sub(rf"\b{n}'s (?:reviewer|review)\b", lambda m: who if m.group(0).endswith("reviewer") else f"{who}'s review", out)
         out = re.sub(rf"\b{n} reviewer\b", who, out)
         out = re.sub(rf"\b{n}'s\b", f"{who}'s", out)
-        out = re.sub(rf"(?<![A-Za-z0-9\-]){n}(?![A-Za-z0-9\-])", who, out)
+        out = re.sub(rf"(?<![A-Za-z0-9\-]){n}(?![A-Za-z0-9\-])(?!\s+(?:Gym|Gymnasium|Baselines|Five|Universe|API|et al|\(20|Research|Spinning|CLIP|Whisper))", who, out)
+    out = _ZERO_WIDTH.sub("", out)
     out = _SELF.sub(WITHHELD, out)
+    out = _HOST_WORDS.sub(lambda m: "a " + m.group(1), out)
     out = _HOSTNAME.sub("the host", out)
     out = _URLS.sub("[link removed]", out)
     out = scrub_paths(out) if _PATH_TRIGGER.search(out.encode("utf-8", "replace")) else out
@@ -165,20 +186,27 @@ def public_ai(ai) -> dict:
 
 
 # ----------------------------------------------------------------------------- stored rows
+def _slot(value, default: int) -> int:
+    try:
+        return int(value) if value else default
+    except (TypeError, ValueError):
+        return default
+
+
 def _seat_names(reviews: list[dict]) -> dict:
     """Vendor-ish names used for the seats of one round (rows written before reviews were blind) -> slot."""
     names: dict[str, int] = {}
     for i, body in enumerate(reviews, 1):
         who = body.get("reviewer") if isinstance(body.get("reviewer"), dict) else {}
-        slot = int(body.get("slot") or i)
+        slot = _slot(body.get("slot"), i)
         family, model, label = (str(who.get(k) or "") for k in ("family", "model", "label"))
-        for name in {family, model, label, label.split(" (")[0], label.split(" ")[0]}:
-            if name and not _SEAT_LABEL.match(name) and name.lower() not in ("mock", "none", "reviewer"):
+        for name in {family, label, label.split(" (")[0], label.split(" ")[0]}:
+            if name and not _SEAT_LABEL.match(name) and name.lower() not in ("mock", "none", "reviewer", "gpt", "chatgpt"):
                 names.setdefault(name, slot)
         if family.lower() == "anthropic":
             names.setdefault("Claude", slot)
         if family.lower() == "openai":
-            for name in ("Codex", "OpenAI", "ChatGPT", "GPT"):
+            for name in ("Codex", "OpenAI"):
                 names.setdefault(name, slot)
     return names
 
@@ -209,7 +237,7 @@ def blind_round(rows: list[dict]) -> list[dict]:
     seats = _seat_names(reviews)
     by_label = {}
     for i, body in enumerate(reviews, 1):
-        slot = int(body.get("slot") or i)
+        slot = _slot(body.get("slot"), i)
         old = (body.get("reviewer") or {}).get("label") if isinstance(body.get("reviewer"), dict) else None
         if old:
             by_label[old] = seat(slot)["label"]
@@ -224,7 +252,7 @@ def blind_round(rows: list[dict]) -> list[dict]:
             continue
         if kind == "review":
             n += 1
-            slot = int(body.get("slot") or n)
+            slot = _slot(body.get("slot"), n)
             body["slot"] = slot
             body["reviewer"] = seat(slot)
             r["author"] = seat(slot)
@@ -270,6 +298,26 @@ def _legacy(text: str) -> str:
     return re.sub(r"\b(?:ReviewError|AgentError|MalformedReview|TimeoutExpired|RuntimeError): ", "", out)
 
 
+def prose(obj):
+    """Every string of a JSON-like value through `scrub_prose` (what the pipeline wrote for a person to read)."""
+    if isinstance(obj, str):
+        return scrub_prose(obj)
+    if isinstance(obj, dict):
+        return {k: prose(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [prose(v) for v in obj]
+    return obj
+
+
+def prose_json(text):
+    if not text:
+        return text
+    try:
+        return json.dumps(prose(json.loads(text)))
+    except ValueError:
+        return text
+
+
 def migrate(conn) -> dict:
     """Rewrite what was stored before reviews were blind: review rows, papers' decisions and `ai`,
     projects' backend and errors, activity-log lines. Idempotent. `conn` is a sqlite3 connection;
@@ -287,7 +335,7 @@ def migrate(conn) -> dict:
     for (paper_id, _rnd), rows in rounds.items():
         reviews = [r["body"] for r in rows if r["kind"] == "review" and isinstance(r["body"], dict)]
         seats = _seat_names(reviews)
-        by_label = {(b.get("reviewer") or {}).get("label"): seat(int(b.get("slot") or i))["label"]
+        by_label = {(b.get("reviewer") or {}).get("label"): seat(_slot(b.get("slot"), i))["label"]
                     for i, b in enumerate(reviews, 1) if isinstance(b.get("reviewer"), dict) and (b.get("reviewer") or {}).get("label")}
         if seats or by_label:
             label_maps[paper_id] = (by_label, seats)        # the latest round's map serves the paper's `decision` column
@@ -329,6 +377,13 @@ def migrate(conn) -> dict:
             conn.execute("UPDATE papers SET ai=?, decision=? WHERE id=?", (new_ai, new_dec, pid))
             changed["papers"] += 1
 
+    for pid, questions, brief, checks in conn.execute("SELECT id, questions, brief, checks FROM projects").fetchall():
+        new = [prose_json(x) for x in (questions, brief, checks)]      # written by the pipeline, shown to the study's owner
+        if new != [questions, brief, checks]:
+            conn.execute("UPDATE projects SET questions=?, brief=?, checks=? WHERE id=?", (*new, pid))
+    for mid, text in conn.execute("SELECT id, text FROM messages WHERE role != 'user'").fetchall():
+        if scrub_prose(text) != text:
+            conn.execute("UPDATE messages SET text=? WHERE id=?", (scrub_prose(text), mid))
     for pid, backend, error, workspace in conn.execute("SELECT id, backend, error, workspace FROM projects").fetchall():
         nb, ne = backend_tag(backend), scrub(_legacy(error), (workspace,)) if error else error
         if nb != backend or ne != error:
@@ -345,21 +400,22 @@ def migrate(conn) -> dict:
 
 
 # ----------------------------------------------------------------------------- published files
-_INTERP = re.compile(r"(?:/private)?/(?:Users|home|root|var|opt|data|app)/[^\s\"':;,)]*?/bin/(python[\d.]*)(?![\w/])")
-_STUDY_DIR = re.compile(r"(?:/private)?/(?:Users|home)/[^\s\"':;,)]*?/(?:workspaces/[^/\s\"':;,)]+|seed/work|review-copies)/[^/\s\"':;,)]+(/[^\s\"':;,)]*)?")
-_HOST_PATH = re.compile(r"(?:/private)?/(?:Users|home)/[^/\s\"':;,)]+(?:/[^\s\"':;,)]*)?")
+_INTERP = re.compile(r"(?<![\w.:/\-])(?:/private)?/(?:Users|home|root|var|opt|data|app)/[^\s\"':;,)]*?/bin/(python[\d.]*)(?![\w/])")
+_STUDY_DIR = re.compile(r"(?<![\w.:/\-])(?:/private)?/(?:Users|home)/[^\s\"':;,)]*?/(?:workspaces/[^/\s\"':;,)]+|seed/work|review-copies)/[^/\s\"':;,)]+(/[^\s\"':;,)]*)?")
+_HOST_PATH = re.compile(r"(?<![\w.:/\-])(?:/private)?/(?:Users|home|Volumes)/[^/\s\"':;,)]+(?:/[^\s\"':;,)]*)?")
 _HOST_FIELD = re.compile(r'("host"\s*:\s*")[^"]*(")')
-_HOSTNAME = re.compile(r"\b[\w\-]+\.(?:itap\.purdue\.edu|local|lan|home)\b")
+_HOSTNAME = re.compile(r"\b[\w\-]+\.itap\.purdue\.edu\b|\b[\w\-]*(?:[Mm]ac|MBP|iMac)[\w\-]*\.(?:local|lan)\b(?!\()")
+_HOST_WORDS = re.compile(r"\b(?:an? |the )?(?:[\w\-]+\.)*purdue\.edu(?:\s+(?:campus[\s\-]network\s+)?(machine|host|server|address|hostname))", re.I)
 _TILDE_PATH = re.compile(r"~/(?:Donna|AJAP|research-harness|Library|Documents|Desktop|Downloads)\b[^\s\"':;,)]*")
 _BREW_PY = re.compile(r"/opt/homebrew/Cellar/python@[\d.]+/[\w.]+/Frameworks/Python\.framework/Versions/[\d.]+")
 _LOOPBACK = re.compile(r"https?://(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0)(?::\d+)?")
-_DROP_MEMBER = re.compile(r"(?:^|/)(?:CLAUDE\.md|AGENTS\.md|GEMINI\.md|\.claude|\.codex|\.cursor|\.agents|\.beads)(?:/|$)", re.I)
+_DROP_MEMBER = re.compile(r"(?:^|/)(?:(?:CLAUDE|AGENTS|GEMINI)\.md[^/]*|\.claude[^/]*|\.codex[^/]*|\.gemini[^/]*|\.cursor|\.agents|\.beads)(?:/|$)", re.I)
 _REVIEW_HEAD = re.compile(r"^(#+ Reviewer (\d+)): (.+?)( \(round \d+\))$", re.M)
 _CHAIR_HEAD = re.compile(r"^(#+ Meta-review by the area chair) \(.+\)(, round \d+)$", re.M)
 _PROSE_MEMBER = re.compile(r"^(?:reviews/.*|[^/]*\.(?:md|txt|yaml|yml|json))$", re.I)
 _TEXT_LIMIT = 64 * 1024 * 1024
-_PATH_TRIGGER = re.compile(rb"/Users/|/home/|\"host\"|\.itap\.|\.local\b|/tmp/claude|/var/folders/|~/[A-Z]|/opt/homebrew|127\.0\.0\.1|localhost")
-_NAME_TRIGGER = re.compile(rb"claude|anthropic|codex|chatgpt|openai|AGENTS\.md|Reviewer \d+: ", re.I)
+_PATH_TRIGGER = re.compile(rb"/Users/|/home/|\"host\"|\.itap\.|\.local\b|/tmp/claude|/var/folders/|/Volumes/|~/[A-Z]|/opt/homebrew|127\.0\.0\.1|localhost")
+_NAME_TRIGGER = re.compile(rb"claude|anthropic|codex|chatgpt|openai|AGENTS\.md|Reviewer \d+: |purdue\.edu", re.I)
 
 
 def scrub_paths(text: str) -> str:
@@ -376,16 +432,28 @@ def scrub_paths(text: str) -> str:
     return _LOOPBACK.sub(os.environ.get("RH_PUBLIC_URL", "").rstrip("/") or "https://library.invalid", out)
 
 
-def blind_reviews_md(text: str) -> str:
-    """reviews/roundN_reviews.md (and the like) as written before reviews were blind: headings without
-    a seat's holder, and the prose without vendors' names."""
+def seats_in(text: str) -> dict:
+    """Seat names read off the headings of a reviews file written before reviews were blind."""
     seats: dict[str, int] = {}
     for m in _REVIEW_HEAD.finditer(text):
         seats.update(_seat_names([{"slot": int(m.group(2)), "reviewer": {"label": m.group(3), "family": _family_of(m.group(3))}}]))
+    return seats
+
+
+_VENDOR_REVIEWER = re.compile(r"\b(?:[Tt]he\s+)?(?:OpenAI|Anthropic|Claude|Codex|ChatGPT)(?:'s)?\s+(reviewer|review)\b")
+
+
+def blind_reviews_md(text: str, seats: dict | None = None) -> str:
+    """reviews/roundN_reviews.md (and the like) as written before reviews were blind: headings without
+    a seat's holder, and the prose without vendors' names. `seats` come from the snapshot's other
+    reviews files (a response letter has no headings of its own)."""
+    seats = {**(seats or {}), **seats_in(text)}
     out = _REVIEW_HEAD.sub(lambda m: m.group(1) + m.group(4), text)
     out = _CHAIR_HEAD.sub(lambda m: m.group(1) + m.group(2), out)
     out = out.replace("The author agent carries out this direction", "The revision carries out this direction")
-    return scrub_prose(out, seats)
+    out = scrub_prose(out, seats)
+    out = _VENDOR_REVIEWER.sub(lambda m: "a " + m.group(1), out)       # a file whose round has no headings to map it by
+    return re.sub(r"(?<![A-Za-z0-9])(?i:openai)(?![A-Za-z0-9])(?!\s+(?:Gym|Gymnasium|Baselines|Five|API))(?:'s)?", WITHHELD, out)
 
 
 def _family_of(label: str) -> str:
@@ -393,19 +461,23 @@ def _family_of(label: str) -> str:
     return "anthropic" if ("claude" in low or "anthropic" in low) else "openai" if ("openai" in low or "codex" in low or "gpt" in low) else ""
 
 
-def blind_member(name: str, data: bytes) -> bytes | None:
+_BINARY = re.compile(r"\.(?:pdf|png|jpe?g|gif|npz|npy|pt|pth|pkl|pickle|gz|zip|bz2|xz|h5|hdf5|parquet|bin|so|dylib|ico|woff2?|ttf)$", re.I)
+_MAGIC = (b"%PDF", b"\x89PNG", b"PK\x03\x04", b"\x1f\x8b", b"\x93NUMPY", b"\x80\x04", b"\x80\x05", b"GIF8", b"\xff\xd8\xff")
+
+
+def blind_member(name: str, data: bytes, seats: dict | None = None) -> bytes | None:
     """One file of a source snapshot as it is published; None when the file is not published at all."""
     if _DROP_MEMBER.search(name):
         return None
-    if len(data) > _TEXT_LIMIT or b"\x00" in data[:8192]:
-        return data
+    if len(data) > _TEXT_LIMIT or _BINARY.search(name) or data[:8].startswith(_MAGIC):
+        return data                         # a log with a stray NUL byte is still text: only real binary formats are left alone
     paths, names = _PATH_TRIGGER.search(data) is not None, _NAME_TRIGGER.search(data) is not None
     if not paths and not names:             # most files of a study: nothing to look at
         return data
     text = data.decode("utf-8", "surrogateescape")      # a log with stray bytes is still a log: they pass through untouched
     out = scrub_paths(text) if paths else text
     if name.startswith("reviews/"):
-        out = blind_reviews_md(out)
+        out = blind_reviews_md(out, seats)
     elif names and _PROSE_MEMBER.match(name) and not name.startswith(("paper/", "results/", "literature/")):
         out = scrub_prose(out)
     return data if out == text else out.encode("utf-8", "surrogateescape")
@@ -417,7 +489,11 @@ def blind_tar(data: bytes) -> bytes:
     import gzip
     import io
     import tarfile
-    out_buf, changed = io.BytesIO(), False
+    out_buf, changed, seats = io.BytesIO(), False, {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as first:      # who held which seat, from every reviews file of the snapshot
+        for m in first:
+            if m.isfile() and m.name.startswith("reviews/") and m.size < 4_000_000:
+                seats.update(seats_in(first.extractfile(m).read().decode("utf-8", "replace")))
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as src, tarfile.open(fileobj=out_buf, mode="w", format=tarfile.PAX_FORMAT) as dst:
         for m in src:
             if _DROP_MEMBER.search(m.name) or (m.name == "pax_global_header"):
@@ -430,7 +506,7 @@ def blind_tar(data: bytes) -> bytes:
             m.pax_headers = {}
             if m.isfile():
                 body = src.extractfile(m).read()
-                new = blind_member(m.name, body)
+                new = blind_member(m.name, body, seats)
                 if new is None:
                     changed = True
                     continue
@@ -448,6 +524,16 @@ def blind_tar(data: bytes) -> bytes:
     if not changed:
         return data
     return gzip.compress(out_buf.getvalue(), compresslevel=6, mtime=0)
+
+
+FILES_VERSION = 2        # raise when the rules for published files change: every library is rewritten once more
+
+
+def library_is_blind(library_dir) -> bool:
+    try:
+        return (Path(library_dir) / ".blind").read_text().strip() == str(FILES_VERSION)
+    except OSError:
+        return False
 
 
 def blind_library(library_dir) -> dict:
@@ -478,4 +564,6 @@ def blind_library(library_dir) -> dict:
                 if n != t:
                     txt.write_text(n)
                     done["texts"] += 1
+    if Path(library_dir).is_dir():
+        (Path(library_dir) / ".blind").write_text(f"{FILES_VERSION}\n")
     return done

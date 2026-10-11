@@ -26,6 +26,7 @@ from typing import Callable
 
 from rh import knowledge
 
+from .. import blind
 from .. import review as rv
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
@@ -381,9 +382,9 @@ def ensure_rh_shim(bin_dir: Path, python: str) -> Path:
 def rh(python: str, workspace: Path, *args: str, env: dict | None = None, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
     """Run an `rh` subcommand against a workspace."""
     e = _claude_env(harness_env({**(env or {}), "RH_PROJECT": str(workspace)}))      # it reads agent-written files: none of the server's secrets go along
-    r = subprocess.run([python, "-P", "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run([python, "-P", "-s", "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True, timeout=timeout)
     if check and r.returncode != 0:
-        raise AgentError(f"rh {' '.join(args[:3])} failed: {(r.stdout + r.stderr).strip()[-600:]}")
+        raise AgentError(f"rh {' '.join(args[:3])} failed: {blind.tail(r.stdout + r.stderr, 600)}")
     return r
 
 
@@ -639,7 +640,7 @@ class MockBackend:
         (S / "conclusion.tex").write_text("The pipeline ran end to end: runs were logged, tables and figures generated, and references verified.\n")
         b = rh(py, ws, "paper", "build", check=False, timeout=600)
         if b.returncode != 0:
-            raise AgentError("paper build failed: " + (b.stdout + b.stderr)[-800:])
+            raise AgentError("paper build failed: " + blind.tail(b.stdout + b.stderr, 800))
         emit("log", "paper: PDF built", "paper")
         step("paper", "done", "paper/main.pdf")
         return {"status": "done", "summary": "Demo pipeline run: fixed optimiser comparison, tables, figures and paper generated."}
@@ -675,7 +676,7 @@ class MockBackend:
             raise Cancelled("cancelled")
         b = rh(py, ws, "paper", "build", check=False, timeout=600)
         if b.returncode != 0:
-            raise AgentError("paper build failed: " + (b.stdout + b.stderr)[-800:])
+            raise AgentError("paper build failed: " + blind.tail(b.stdout + b.stderr, 800))
         (ws / "reviews").mkdir(exist_ok=True)
         quoted = "\n".join("> " + line for line in direction.splitlines())
         (ws / "reviews" / f"response_round{n}.md").write_text(
@@ -745,7 +746,7 @@ class ClaudeBackend:
             proc.communicate()
             raise AgentError("the assistant took too long to answer") from e
         if proc.returncode != 0:
-            raise AgentError(f"the assistant could not answer: {(err or out)[-300:]}")
+            raise AgentError(f"the assistant could not answer: {blind.tail(err or out, 300)}")
         try:
             reply = json.loads(out)
         except ValueError as e:
@@ -846,9 +847,9 @@ class ClaudeBackend:
             except ValueError:
                 pass
         if proc.returncode != 0 and not m:
-            raise AgentError(f"the agent process exited with code {proc.returncode}")
+            raise AgentError(f"the run stopped with code {proc.returncode}")
         if result.get("status") == "blocked":
-            raise AgentError("the agent reported it was blocked: " + str(result.get("summary", ""))[:500])
+            raise AgentError("the run reported it was blocked: " + blind.scrub_prose(str(result.get("summary", "")))[:500])
         return result
 
     @staticmethod
