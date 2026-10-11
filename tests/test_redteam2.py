@@ -798,3 +798,54 @@ def test_the_server_is_started_without_its_name_in_the_response(monkeypatch, set
     assert seen["server_header"] is False and seen["host"] == "127.0.0.1" and seen["forwarded_allow_ips"] == "127.0.0.1"
     serve = (Path(__file__).resolve().parent.parent / "scripts" / "serve.sh").read_text()
     assert "-m rhweb.cli serve --host 127.0.0.1" in serve and "uvicorn " not in serve
+
+
+# ====================================================================== round 2 (R2W-1 .. R2W-6)
+def test_r2w1_one_address_cannot_fill_the_site_wide_day_count_and_a_v6_customer_is_one_address(tmp_path):
+    from rhweb import security
+    from rhweb.db import DB
+    db, t = DB(tmp_path / "p.db"), 1_000_000.0
+    sent = 0
+    for window in range(96):                                # 8 wrong codes every 15 minutes, all day, from one address
+        for _ in range(8):
+            if security.code_locked(db, "198.51.100.7", t + window * 900) is None:
+                security.code_wrong(db, "198.51.100.7", t + window * 900)
+                sent += 1
+    assert sent == security.CODE_PER_ADDRESS_DAY[0] == 16
+    assert security.code_locked(db, "198.51.100.7", t + 95 * 900) == "address_day"
+    assert security.code_locked(db, "203.0.113.5", t + 95 * 900) is None            # everyone else, the owner included, is not locked
+    db2 = DB(tmp_path / "q.db")
+    for i in range(1, 9):
+        assert security.code_locked(db2, f"2001:db8:1:2::{i:x}", t) is None
+        security.code_wrong(db2, f"2001:db8:1:2::{i:x}", t)
+    assert security.code_locked(db2, "2001:db8:1:2::ffff", t) == "address"          # the same /64
+    assert security.code_locked(db2, "2001:db8:1:3::1", t) is None
+
+
+def test_r2w2_a_redirect_target_two_parsers_read_differently_is_not_followed(monkeypatch):
+    from rh import netpace
+    assert not netpace.public_host("::127.0.0.1") and not netpace.public_host("64:ff9b::7f00:1")
+    for location in ("https://127.0.0.1:9\\@example.com/x", "https://user@example.com/x", "https://example.com/ x"):
+        monkeypatch.setattr(netpace.requests, "get", lambda *a, _l=location, **k: FakeResponse(status=302, location=_l))
+        monkeypatch.setattr(netpace, "public_host", lambda h: True)
+        with pytest.raises(netpace.Refused):
+            netpace.get("https://doi.org/10.1/x")
+
+
+def test_r2w4_r2w5_r2w6_small_doors(make_client, monkeypatch):
+    c = make_client(allowed_users={"tester"})
+    sign_in(c)
+    pid = c.post("/api/projects", json={"seed": "Compare gradient descent and momentum on small quadratics."}).json()["id"]
+    c.app_ref.state.settings.allowed_users = {"someone-else"}                       # taken off the list
+    assert c.post(f"/api/projects/{pid}/publish", json={}).status_code == 403
+    web = make_client(github_client_id="id", github_client_secret="s")
+    r = web.get("/auth/github/callback", params={"code": "x", "state": "ünïcode"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login?error=github"   # not a 500
+    from rhweb import github
+    from rhweb.app import create_app
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(github, "gh_cli_token", lambda: None)
+    plain = TestClient(create_app(c.app_ref.state.settings), base_url="http://testserver")     # no stand-in identity given
+    r = sign_in(plain)
+    assert r.status_code == 303 and r.headers["location"] == "/login?error=github"   # never a shared account named "dev"
+    assert c.app_ref.state.db.one("SELECT COUNT(*) AS n FROM users WHERE login='dev'")["n"] == 0

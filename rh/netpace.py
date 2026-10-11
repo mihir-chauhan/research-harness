@@ -41,9 +41,14 @@ def public_host(host: str) -> bool:
         except ValueError:
             return False
         ip = getattr(ip, "ipv4_mapped", None) or ip
+        if ip.version == 6 and (int(ip) >> 32 == 0 or ip in _NAT64[0] or ip in _NAT64[1]):      # an IPv4 address carried inside an IPv6 one
+            ip = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
         if not ip.is_global or ip.is_multicast:
             return False
     return bool(found)
+
+
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
 
 
 def get(url: str, *, params=None, headers=None, timeout: float = 30, max_redirects: int = MAX_REDIRECTS, max_bytes: int = MAX_BYTES):
@@ -61,7 +66,10 @@ def get(url: str, *, params=None, headers=None, timeout: float = 30, max_redirec
         target = urljoin(str(r.url), r.headers.get("location") or "")
         r.close()
         to, was = urlparse(target), urlparse(url)
-        if to.scheme != "https" or not to.hostname or not public_host(to.hostname):
+        # one reading of the address only: a target that parsers split differently (a backslash, a userinfo part,
+        # white space or control characters in it) is not followed at all
+        odd = any(c in target for c in "\\@") or any(ord(c) <= 32 or ord(c) == 127 for c in target)
+        if odd or to.scheme != "https" or not to.hostname or not public_host(to.hostname):
             raise Refused(f"redirect from {was.hostname} to an address that is not public https was not followed")
         if to.hostname != was.hostname:
             headers = {k: v for k, v in headers.items() if k.lower() not in ("authorization", "cookie", "x-api-key")}

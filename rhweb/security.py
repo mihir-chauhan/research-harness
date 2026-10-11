@@ -51,6 +51,18 @@ def client_ip(request: Request) -> str:
 
 # ---------------------------------------------------------------------- the access code: how many wrong guesses
 CODE_PER_ADDRESS = (8, 900)                        # wrong codes one address may send in 15 minutes
+CODE_PER_ADDRESS_DAY = (16, 86400)                 # and in a day: the site-wide day count cannot be filled from one place
+
+
+def code_key(ip: str) -> str:
+    """What counts as one address for the access code: an IPv6 customer's whole /64."""
+    if ":" in ip:
+        try:
+            import ipaddress
+            return str(ipaddress.ip_network(ip.split("%")[0] + "/64", strict=False).network_address) + "/64"
+        except ValueError:
+            return ip
+    return ip
 CODE_GLOBAL = ((40, 900), (200, 86400))            # and all addresses together: in 15 minutes, and in a day
 
 
@@ -58,20 +70,20 @@ def code_locked(db: DB, ip: str, t: float | None = None) -> str | None:
     """Why the access code is not being checked right now: "address" (this address used up its guesses),
     "global" (too many wrong codes from everywhere: the door is shut for everyone for a while), or None.
     The second count does not depend on knowing who is asking, so changing address buys no more guesses."""
-    t = time.time() if t is None else t
+    t, ip = time.time() if t is None else t, code_key(ip)
     db.run("DELETE FROM login_attempts WHERE ts < ?", (t - max(w for _, w in CODE_GLOBAL),))
-    limit, window = CODE_PER_ADDRESS
-    if db.one("SELECT COUNT(*) AS n FROM login_attempts WHERE ip=? AND ts > ?", (ip, t - window))["n"] >= limit:
-        return "address"
+    for limit, window in (CODE_PER_ADDRESS, CODE_PER_ADDRESS_DAY):
+        if db.one("SELECT COUNT(*) AS n FROM login_attempts WHERE ip=? AND ts > ?", (ip, t - window))["n"] >= limit:
+            return "address" if window == CODE_PER_ADDRESS[1] else "address_day"
     for limit, window in CODE_GLOBAL:
         if db.one("SELECT COUNT(*) AS n FROM login_attempts WHERE ts > ?", (t - window,))["n"] >= limit:
-            return "global"
+            return "global" if window == CODE_GLOBAL[0][1] else "global_day"
     return None
 
 
 def code_wrong(db: DB, ip: str, t: float | None = None) -> None:
     """Count one wrong access code against the address and against the site."""
-    db.run("INSERT INTO login_attempts(ip, ts) VALUES (?,?)", (ip, time.time() if t is None else t))
+    db.run("INSERT INTO login_attempts(ip, ts) VALUES (?,?)", (code_key(ip), time.time() if t is None else t))
 
 
 # ---------------------------------------------------------------------- text written by a model or a stranger

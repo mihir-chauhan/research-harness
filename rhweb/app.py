@@ -52,7 +52,7 @@ EXAMPLE_SEEDS = [
 MAX_SEED = 4000
 MAX_BODY = 100_000                     # bytes a request may send: every form and JSON body here is small
 EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]{1,64}@[^@\s.\x00-\x1f\x7f]{1,63}(\.[^@\s.\x00-\x1f\x7f]{1,63})+")
-LOGIN_ERRORS = {"github": "GitHub sign-in failed. Try again.", "attempts": "Too many attempts. Wait 15 minutes.",
+LOGIN_ERRORS = {"github": "GitHub sign-in failed. Try again.", "attempts": "Too many attempts. Wait 15 minutes.", "attempts_day": "Too many attempts today. Try again tomorrow.",
                 "code": "That access code is not right."}       # /login?error=<key>: the page never prints a sentence from the address
 log = logging.getLogger("rhweb")
 
@@ -545,7 +545,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/auth/github/callback")
     def auth_github_callback(request: Request, code: str = "", state: str = ""):
-        if not s.github_web_flow or not code or not state or not hmac.compare_digest(state, request.session.pop("oauth_state", "") or ""):
+        if not s.github_web_flow or not code or not state or not hmac.compare_digest(state.encode(), (request.session.pop("oauth_state", "") or "").encode()):
             return RedirectResponse("/login?error=github", status_code=303)
         try:
             tok = github.oauth_exchange(s.github_client_id, s.github_client_secret, code, f"{oauth_base(request)}/auth/github/callback")
@@ -600,9 +600,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         ip, t = client_ip(request), time.time()
         locked = security.code_locked(db, ip, t)
         if locked:
-            if locked == "address" or code_lock_log.allow("site"):       # the site-wide lock: one line a minute, not one per guess
-                security.audit("access_code_locked" if locked == "address" else "access_code_locked_for_everyone", request)
-            return RedirectResponse("/login?error=attempts", status_code=303)
+            if locked.startswith("address") or code_lock_log.allow("site"):       # the site-wide lock: one line a minute, not one per guess
+                security.audit("access_code_locked" if locked.startswith("address") else "access_code_locked_for_everyone", request)
+            return RedirectResponse("/login?error=attempts" + ("_day" if locked.endswith("_day") else ""), status_code=303)
         if not hmac.compare_digest(str(form.get("code", "")).strip().lower().encode(), s.dev_code.lower().encode()):
             security.code_wrong(db, ip, t)
             security.audit("access_code_wrong", request)
@@ -616,7 +616,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 except github.GitHubError:
                     return None
             gu = await run_in_threadpool(host_account)
-            ident = {"login": gu["login"], "name": gu.get("name"), "avatar_url": gu.get("avatar_url")} if gu else {"login": "dev", "name": "Dev user"}
+            if not gu:                          # no shared stand-in name: "dev" is a name anyone can hold at GitHub
+                security.audit("login_refused", request, reason="no_host_identity")
+                return RedirectResponse("/login?error=github", status_code=303)
+            ident = {"login": gu["login"], "name": gu.get("name"), "avatar_url": gu.get("avatar_url")}
         user = upsert_user(ident["login"], ident.get("name"), ident.get("avatar_url"), "dev")
         return RedirectResponse(finish_login(request, user), status_code=303)
 
@@ -852,6 +855,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         `submitted` and its first review round starts in the background."""
         body = await json_body(request)
         u, _ = own_project(request, pid)
+        if not can_run(u):                      # submitting starts a review round: the same rule as every other run
+            raise HTTPException(403, "Compute is invite-only during the preview.")
 
         def publish() -> dict:                  # citation lookups, pdftotext, git archive: off the event loop
             with publish_lock:                  # one publication per study, even on a double click

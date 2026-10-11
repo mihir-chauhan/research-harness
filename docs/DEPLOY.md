@@ -26,6 +26,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_GIT_MIRROR` | a plain git remote per study, mirrored like the GitHub repository: path or URL with `{login}`, `{slug}`, `{id}` (docs/GITHUB.md) | unset |
 | `RH_DEV_LOGIN` | `0` disables the owner's access-code sign-in | `1` |
 | `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |
+| `RH_HOST_CHECK` | with `RH_PUBLIC_URL` set, a proxied request for any other host name gets 421 (only `/healthz` answers). `0` switches that off, for a proxy that rewrites the Host header | `1` |
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
 | `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
 | `RH_SIGNUP_CREDITS` | credits granted to a new account | `500` |
@@ -133,3 +134,13 @@ which is below `RH_MIN_REVIEWS`: the paper stays "Awaiting review" and the study
 - Put real GPU capacity behind `COMPUTE_RATES` (a queue per hardware type).
 - Replace `TestCheckout` with a payment processor (see BILLING.md).
 - Move SQLite to Postgres and the library directory to object storage if there is more than one server.
+
+
+## Which proxy is in front
+
+The per-address limits (requests, wrong access codes, invitation requests) read the visitor's address from Cloudflare's
+`CF-Connecting-IP`. Behind another reverse proxy that sends only `X-Forwarded-For`, every visitor counts as one address:
+put Cloudflare in front, or expect the limits to be shared.
+
+After an update that changes what is published, run `rhweb blind` once (the server also rewrites the library by itself at
+start when its rule version is behind) and purge the Cloudflare cache.
