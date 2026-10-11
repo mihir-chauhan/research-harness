@@ -474,6 +474,8 @@ def test_gate_seat_names_that_are_research_content_are_not_seats_and_a_finished_
     assert "Reviewer" not in blind.scrub_prose("Claude 3.5 Sonnet was evaluated; see https://openai.com/research/clip", seats)
     assert blind.scrub_prose("Claude passed it; OpenAI's reviewer disagrees; Codex is right", seats) == \
         "Reviewer 1 passed it; Reviewer 2 disagrees; Reviewer 2 is right"
+    assert blind.scrub_prose("(Claude 21 runs and 336 values; OpenAI 2 runs and 32 values; the platform 32 values)", seats) == \
+        "(Reviewer 1 21 runs and 336 values; Reviewer 2 2 runs and 32 values; the platform 32 values)"      # a count is not a version
     assert blind.blind_member("research.yaml", b"agent: claude\npath: /Users/someone/x\n") == b"agent: claude\npath: /redacted\n"   # data stays data
     lib = settings.library_dir / "lib-2610-00001"
     lib.mkdir(parents=True)

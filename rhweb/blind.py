@@ -110,7 +110,7 @@ def tail(text, n: int) -> str:
 
 # After a vendor's name, what shows it is research content and not a reviewer: a surname, a version, a product, a domain.
 _NOT_A_SEAT = (r"(?!\.(?:com|ai|org)\b)(?!(?:'s)?\s+(?:[A-Z]\.\s*)*(?!(?:Reviewer|Review|Check|Number|Passed|Failed|Is|Was|Has|Did|And|But)\b)[A-Z][a-z\u00c0-\u017f])"
-               r"(?!(?:'s)?\s+(?:\d|text-|gpt|o\d|principle|bias|et al|\(20))")
+               r"(?!(?:'s)?\s+(?:\d+\.\d|\d+(?:\.\d+)?\s+(?i:sonnet|opus|haiku)|text-|gpt|o\d\b|principle|bias|et al|\(20))")
 
 
 def scrub_prose(text, seats: dict | None = None) -> str:
