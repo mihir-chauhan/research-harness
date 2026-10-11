@@ -1,7 +1,7 @@
 # Number integrity
 
 The rule: a paper reports only what a run the harness executed has logged. Nobody types a
-result: not the author agent, not the user through the seed or the notes, not a prompt.
+result: not the revision pipeline, not the user through the seed or the notes, not a prompt.
 
 This document says exactly what is enforced, by which code, and where the enforcement stops.
 

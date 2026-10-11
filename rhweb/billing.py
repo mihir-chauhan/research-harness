@@ -3,7 +3,8 @@
 Users pay for compute. 1 credit = 1 US cent. A run is priced as
     agent fee (the model tokens that plan, code and write)  +  compute time x rate for the hardware.
 Before a run starts the estimate is put on hold; when it ends the hold is released and the actual
-usage is charged, so a failed or cancelled run costs only what it used.
+usage is charged: compute for the time used, and the agent fee once the author agent has been at
+work for more than a minute (see `actual`), whether the run then finishes, fails or is stopped.
 
 Nothing here talks to a real payment processor. `TestCheckout` adds credits instantly and marks
 the ledger row `purchase_test`. To go live, implement `Checkout` against a processor (create a
@@ -39,15 +40,23 @@ def estimate(profile: str = "quick", hardware: str = "cpu", minutes: float = 30)
     rate = COMPUTE_RATES.get(hardware, COMPUTE_RATES["cpu"])["credits_per_hour"]
     compute = max(1, round(rate * minutes / 60))
     fee = AGENT_FEE.get(profile, AGENT_FEE["quick"])
-    return {"profile": profile, "hardware": hardware, "minutes": minutes, "agent_fee": fee, "compute": compute,
+    return {"profile": profile, "hardware": hardware, "minutes": minutes, "research_fee": fee, "compute": compute,
             "total": fee + compute, "usd": round((fee + compute) * CENTS_PER_CREDIT / 100, 2)}
 
 
-def actual(profile: str, hardware: str, seconds: float, completed: bool = True) -> int:
-    """What a run costs. The agent fee is owed only for a run that reached its final checks; a run
-    that was stopped or broke down on the way pays for the compute it used."""
+FEE_GRACE_S = 60       # the author agent's first minute is free: a run stopped (or broken) that early pays compute only
+
+
+def actual(profile: str, hardware: str, seconds: float, completed: bool = True, agent_seconds: float = 0.0) -> int:
+    """What a run costs: compute for the time it held the machine, plus the agent fee once the author
+    agent has really been at work, that is when it delivered a study (`completed`) or had worked for more
+    than FEE_GRACE_S seconds (`agent_seconds`) when the run was stopped, timed out or broke down. The
+    fee stands for model usage, and that is spent whether or not the run reaches its end: stopping a run
+    just before it finishes is not a way to have the work for the price of the machine time. A run
+    cancelled while queued, during repository set-up or in the agent's first minute pays no fee."""
     rate = COMPUTE_RATES.get(hardware, COMPUTE_RATES["cpu"])["credits_per_hour"]
-    return (AGENT_FEE.get(profile, AGENT_FEE["quick"]) if completed else 0) + max(1, round(rate * seconds / 3600))
+    fee_due = completed or float(agent_seconds or 0) > FEE_GRACE_S
+    return (AGENT_FEE.get(profile, AGENT_FEE["quick"]) if fee_due else 0) + max(1, round(rate * seconds / 3600))
 
 
 class InsufficientCredits(Exception):
@@ -80,14 +89,27 @@ class Ledger:
 
     def settle(self, user_id: int, project_id: str, used: int) -> int:
         """Release this project's outstanding hold and charge what was used (never more than was held)."""
-        row = self.db.one("SELECT COALESCE(SUM(delta), 0) AS h FROM ledger WHERE project_id=? AND kind IN ('hold','release')", (project_id,))
-        held = -int(row["h"])
-        if held <= 0:
-            return 0
-        charge = min(max(0, int(used)), held)
-        self.add(user_id, held, "release", project_id, "hold released")
-        if charge:
-            self.add(user_id, -charge, "charge", project_id, "run usage")
+        # one transaction: two settlements of one project at once (a Stop and the run's own end) cannot both
+        # read the same outstanding hold and both release it
+        with self.db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                row = c.execute("SELECT COALESCE(SUM(delta), 0) AS h FROM ledger WHERE project_id=? AND kind IN ('hold','release')",
+                                (project_id,)).fetchone()
+                held = -int(row["h"])
+                if held <= 0:
+                    c.execute("COMMIT")
+                    return 0
+                charge = min(max(0, int(used)), held)
+                insert = "INSERT INTO ledger(user_id, ts, delta, kind, project_id, note) VALUES (?,?,?,?,?,?)"
+                c.execute(insert, (user_id, now(), held, "release", project_id, "hold released"))
+                if charge:
+                    c.execute(insert, (user_id, now(), -charge, "charge", project_id, "run usage"))
+                c.execute("COMMIT")
+            except BaseException:
+                if c.in_transaction:
+                    c.execute("ROLLBACK")
+                raise
         return charge
 
     def history(self, user_id: int, limit: int = 50) -> list[dict]:

@@ -1,6 +1,6 @@
 """The review engine of the venue: rubric, review shape, decision rule and round orchestration.
 
-A submission is reviewed by a panel (one reviewer per model family, each writing independently) and
+A submission is reviewed by a panel (double blind; each reviewer writes independently) and
 an area chair. The decision is made by `decide`, in code: the panel's scores against fixed
 thresholds, every reviewer's number check and the platform's own deterministic integrity check. The
 area chair writes the meta-review and may make the outcome stricter than the rule, never more
@@ -32,6 +32,8 @@ from dataclasses import dataclass
 from dataclasses import field as dc_field      # `field` is also a name on Materials (the paper's research field)
 from pathlib import Path
 from typing import Callable
+
+from . import blind
 
 PROMPTS = Path(__file__).resolve().parent / "agent" / "prompts"
 
@@ -280,13 +282,15 @@ def clean_recommendation(v) -> str | None:
     return REC_ALIASES.get(re.sub(r"[\s_\-]+", " ", v.strip().lower()).strip(" .`'\""))
 
 
-def reviewer_identity(reviewer) -> dict:
-    """{"family", "model", "label"} of a reviewer backend (or of a dict already in that shape)."""
-    get = reviewer.get if isinstance(reviewer, dict) else lambda k, d=None: getattr(reviewer, k, d)
-    family, model = str(get("family") or "").strip(), str(get("model") or "").strip()
-    if not family:
-        raise ReviewError("a reviewer must state its model family")
-    return {"family": family, "model": model, "label": str(get("label") or f"{family}:{model}").strip()}
+def reviewer_identity(reviewer, slot: int | None = None, chair: bool = False) -> dict:
+    """The public identity of a seat: {"label": "Reviewer N"}, or {"label": "Area chair"}. Reviews are
+    double blind: which system holds a seat is never stored, shown or put in a prompt. A dict that
+    is already a seat's identity is returned as it is."""
+    if chair:
+        return dict(blind.CHAIR)
+    if isinstance(reviewer, dict) and blind._SEAT_LABEL.match(str(reviewer.get("label") or "")):
+        return {"label": str(reviewer["label"])}
+    return blind.seat(slot)
 
 
 def _number_check(v) -> dict:
@@ -363,8 +367,6 @@ def normalize_review(raw, reviewer, round: int) -> dict:
         raise MalformedReview("the review is not a JSON object")
     ident = reviewer_identity(reviewer)
     backend = raw.get("_backend") if isinstance(raw.get("_backend"), dict) else {}
-    if backend.get("model"):            # the model id the backend actually ran (set by the backend after parsing)
-        ident["model"] = str(backend["model"])[:120]
     given = raw.get("scores")
     if not isinstance(given, dict):
         raise MalformedReview("scores are missing")
@@ -390,16 +392,17 @@ def normalize_review(raw, reviewer, round: int) -> dict:
     summary = _text(raw.get("summary"), 8000)
     if not summary:
         raise MalformedReview("the summary is missing")
+    raw = {**raw, **{k: [blind.scrub_prose(x) if isinstance(x, str) else x for x in raw[k]] for k in
+                     ("strengths", "weaknesses", "questions", "required_changes") if isinstance(raw.get(k), list)}}
+    summary = blind.scrub_prose(summary)
     out = {"reviewer": ident, "round": int(round), "scores": scores, "overall": overall, "confidence": confidence,
            "recommendation": rec, "summary": summary, "strengths": _items(raw.get("strengths")),
            "weaknesses": _items(raw.get("weaknesses")), "questions": _items(raw.get("questions")),
            "required_changes": _items(raw.get("required_changes")), "number_check": _number_check(raw.get("number_check")),
            "reproduction": _reproduction(raw.get("reproduction"), bool(backend.get("runs_code"))),
            "created": now_iso()}
-    if isinstance(backend.get("duration_s"), (int, float)):
-        out["duration_s"] = round_to(float(backend["duration_s"]), 1)
-    if backend.get("access"):
-        out["access"] = str(backend["access"])[:200]
+    for part in ("number_check", "reproduction"):       # the reviewer's own words: no tool names, no host paths
+        blind._blind_text_fields({part: out[part]}, {})
     return out
 
 
@@ -412,16 +415,15 @@ def normalize_meta_review(raw, chair, round: int) -> dict:
     "reasons", "required_changes", "created"}."""
     if not isinstance(raw, dict):
         raise MalformedReview("the meta-review is not a JSON object")
-    ident = reviewer_identity(chair)
-    backend = raw.get("_backend") if isinstance(raw.get("_backend"), dict) else {}
-    if backend.get("model"):
-        ident["model"] = str(backend["model"])[:120]
+    ident = reviewer_identity(chair, chair=True)
     rec = clean_recommendation(raw.get("recommendation"))
     if rec is None:
         raise MalformedReview(f"the area chair's recommendation must be one of {', '.join(RECOMMENDATIONS)}")
-    text = _text(raw.get("text") or raw.get("meta_review"), 12000)
+    text = blind.scrub_prose(_text(raw.get("text") or raw.get("meta_review"), 12000))
     if not text:
         raise MalformedReview("the meta-review text is missing")
+    raw = {**raw, **{k: [blind.scrub_prose(x) if isinstance(x, str) else x for x in raw[k]] for k in
+                     ("reasons", "required_changes") if isinstance(raw.get(k), list)}}
     return {"chair": ident, "round": int(round), "recommendation": rec, "text": text, "reasons": _items(raw.get("reasons")),
             "required_changes": _items(raw.get("required_changes")), "created": now_iso()}
 
@@ -506,23 +508,23 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
             blockers.append(f"{c}: panel mean {criterion_means[c]:.2f} is below its floor {st.floor(c):g}")
     failed = [r for r in reviews if r["number_check"]["status"] != "pass"]
     if failed:
-        who = ", ".join(r["reviewer"]["label"] for r in failed)
+        who = ", ".join(_seat_name(r) for r in failed)
         count = sum(len(r["number_check"]["mismatches"]) for r in failed)
         blockers.append(f"number check failed: {who} found numbers in the paper that do not match the logs"
                         + (f" ({count} listed)" if count else ""))
     unchecked = [r for r in reviews if r not in failed and int(r["number_check"].get("checked") or 0) == 0] if traced > 0 else []
     if unchecked:
-        blockers.append(f"number check not done: {', '.join(r['reviewer']['label'] for r in unchecked)} compared none of the paper's "
+        blockers.append(f"number check not done: {', '.join(_seat_name(r) for r in unchecked)} compared none of the paper's "
                         f"{traced} reported numbers with the logs")
     repro = [r.get("reproduction") or {"status": "not_run", "mismatches": [], "required": False} for r in reviews]
     not_reproduced = [r for r, p in zip(reviews, repro) if p["status"] == "fail"]
     if not_reproduced:
         count = sum(len((r.get("reproduction") or {}).get("mismatches") or []) for r in not_reproduced)
-        blockers.append(f"reproduction failed: {', '.join(r['reviewer']['label'] for r in not_reproduced)} ran the code again and the "
+        blockers.append(f"reproduction failed: {', '.join(_seat_name(r) for r in not_reproduced)} ran the code again and the "
                         "results did not reproduce within the reported error" + (f" ({count} listed)" if count else ""))
     not_rerun = [r for r, p in zip(reviews, repro) if p["status"] == "not_run" and p.get("required")] if traced > 0 else []
     if not_rerun:
-        blockers.append(f"reproduction not done: {', '.join(r['reviewer']['label'] for r in not_rerun)} did not run the study's code again")
+        blockers.append(f"reproduction not done: {', '.join(_seat_name(r) for r in not_rerun)} did not run the study's code again")
     elif traced > 0 and not any(p["status"] in ("pass", "fail") for p in repro):
         blockers.append("reproduction not done: no reviewer on this panel ran the study's code again")
     if not integrity_ok:
@@ -557,10 +559,10 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
             "chair_recommendation": chair, "mean_overall": mean_overall, "criterion_means": criterion_means,
             "thresholds": st.thresholds(), "reasons": reasons, "final": decision == "accept" or bool(final_round),
             "final_round": bool(final_round), "n_reviews": n, "integrity_ok": bool(integrity_ok), "traced": int(traced),
-            "number_check_failed": [r["reviewer"]["label"] for r in failed],
-            "number_check_not_done": [r["reviewer"]["label"] for r in unchecked],
-            "reproduction_failed": [r["reviewer"]["label"] for r in not_reproduced],
-            "reproduction_not_done": [r["reviewer"]["label"] for r in not_rerun]}
+            "number_check_failed": [_seat_name(r) for r in failed],
+            "number_check_not_done": [_seat_name(r) for r in unchecked],
+            "reproduction_failed": [_seat_name(r) for r in not_reproduced],
+            "reproduction_not_done": [_seat_name(r) for r in not_rerun]}
 
 
 # ============================================================================= materials
@@ -635,8 +637,8 @@ def _detex(s: str) -> str:
 
 def _git(ws: Path, *args: str) -> subprocess.CompletedProcess:
     # the study repository's own config is agent-writable: it must not choose a program for the platform to run
-    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=ws,
-                          capture_output=True, timeout=120)
+    from . import github                    # the one hardened way the platform calls git on a study (bytes out: archives)
+    return github.git_bytes(list(args), ws)
 
 
 def _tracked(ws: Path) -> list[str] | None:
@@ -949,9 +951,9 @@ def reproduction_label(rp: dict | None) -> str:
 def render_review_md(review: dict, heading: str = "###") -> str:
     """One review as markdown (for prompts, the study repository and the public record)."""
     who = review["reviewer"]
-    slot = f"Reviewer {review['slot']}: " if review.get("slot") else ""
+    slot = f"Reviewer {review['slot']}" if review.get("slot") else (who.get("label") or "Reviewer")
     nc = review["number_check"]
-    lines = [f"{heading} {slot}{who['label']} (round {review['round']})",
+    lines = [f"{heading} {slot} (round {review['round']})",
              "Scores: " + ", ".join(f"{c} {review['scores'][c]}" for c in CRITERIA)
              + f". Overall {review['overall']:g}, confidence {review['confidence']}, recommendation: {review['recommendation']}.",
              f"Number check: {nc['status']} ({nc['checked']} numbers checked, {len(nc['mismatches'])} mismatches)."]
@@ -975,7 +977,7 @@ def render_review_md(review: dict, heading: str = "###") -> str:
 def render_meta_md(meta: dict | None, decision: dict | None = None, heading: str = "###") -> str:
     lines = []
     if meta and meta.get("text"):
-        lines += [f"{heading} Meta-review by the area chair ({meta['chair']['label']}), round {meta['round']}",
+        lines += [f"{heading} Meta-review by the area chair, round {meta['round']}",
                   f"Recommendation: {meta['recommendation']}.", "", meta["text"]]
         if meta.get("required_changes"):
             lines += ["", "Required changes:"] + [f"- {x}" for x in meta["required_changes"]]
@@ -987,12 +989,17 @@ def render_meta_md(meta: dict | None, decision: dict | None = None, heading: str
     return "\n".join(lines).strip()
 
 
+def _seat_name(review: dict) -> str:
+    """How a review is named everywhere: its seat."""
+    return f"Reviewer {review['slot']}" if review.get("slot") else str((review.get("reviewer") or {}).get("label") or "Reviewer")
+
+
 def _same_reviewer(review: dict, ident: dict | None, slot: int | None) -> bool:
     if not ident:
         return False
-    if slot is not None and review.get("slot") is not None:
-        return review["slot"] == slot and review["reviewer"]["family"] == ident["family"]
-    return review["reviewer"]["family"] == ident["family"] and review["reviewer"]["label"] == ident["label"]
+    if slot is not None and review.get("slot") is not None:        # a seat is its number: the record holds nothing else about it
+        return review["slot"] == slot
+    return (review.get("reviewer") or {}).get("label") == ident.get("label")
 
 
 def round_context(round: int, final_round: bool, previous: dict | None, reviewer: dict | None = None, slot: int | None = None) -> str:
@@ -1003,9 +1010,9 @@ def round_context(round: int, final_round: bool, previous: dict | None, reviewer
     if not previous:
         return f"This is review round {round}, the first review of this paper. {last}"
     lines = [f"This is review round {round}: the paper was reviewed before, was not accepted, and has been revised. {last}", "",
-             "After the previous round a person (the owner of the study) read the reviews and wrote a direction for the revision. "
-             "The author agent was permitted to do only what that direction says: it does not choose its own rebuttal strategy. "
-             "Below are the previous round's reviews and meta-review, the person's direction, and the author's response letter.", "",
+             "After the previous round the author read the reviews and wrote a direction for the revision. "
+             "The revision was permitted to do only what that direction says: nothing else was changed. "
+             "Below are the previous round's reviews and meta-review, the author's direction, and the response letter.", "",
              "Judge the paper as it now stands, against the same bar as before. For every required change of the previous round, "
              "check in the paper and in the logs whether it was actually done; the response letter is a claim, not evidence. Every "
              "new number must come from a new run in results/runs.jsonl. A point the direction did not cover was left as it was on "
@@ -1021,10 +1028,10 @@ def round_context(round: int, final_round: bool, previous: dict | None, reviewer
     def quoted(text: str) -> str:           # what a person or the author wrote stays inside its tags: it cannot close them and speak as the venue
         return re.sub(r"<\s*/?\s*(direction|response)\b[^>]*>", "[tag removed]", text, flags=re.IGNORECASE)
 
-    lines += ["", "## The person's direction for the revision", "<direction>",
+    lines += ["", "## The author's direction for the revision", "<direction>",
               quoted(clip(str(previous.get("direction") or "(none was recorded)").strip(), 8000)), "</direction>", "",
-              "## The author's response letter", "<response>",
-              quoted(clip(str(previous.get("response") or "(the author wrote no response letter)").strip(), 24000)), "</response>"]
+              "## The response letter", "<response>",
+              quoted(clip(str(previous.get("response") or "(there is no response letter)").strip(), 24000)), "</response>"]
     return "\n".join(lines)
 
 
@@ -1076,7 +1083,7 @@ Emit = Callable[[str, str], None]       # (kind, message)
 
 
 def _failure(reviewer_ident: dict, err: Exception) -> dict:
-    return {"reviewer": reviewer_ident, "error": f"{type(err).__name__}: {str(err)[:600]}"}
+    return {"reviewer": reviewer_ident, "error": blind.scrub(str(err)[:600]) or "no review was returned"}
 
 
 CHAIR_ATTEMPTS = 3
@@ -1094,8 +1101,7 @@ def run_chair(chair, materials: Materials, reviews: list[dict], rule_preview: di
             return normalize_meta_review(chair.meta_review(materials, reviews, rule_preview, previous=previous), chair, round)
         except Exception as e:
             last = e
-    raise ReviewError(f"the area chair ({reviewer_identity(chair)['label']}) did not return a meta-review in {CHAIR_ATTEMPTS} attempts: "
-                      f"{type(last).__name__}: {str(last)[:400]}")
+    raise ReviewError(f"the area chair did not return a meta-review in {CHAIR_ATTEMPTS} attempts: {blind.scrub(str(last)[:400])}")
 
 
 def run_round(materials: Materials, panel: list, chair, *, round: int, final_round: bool, integrity, previous: dict | None = None,
@@ -1124,7 +1130,7 @@ def run_round(materials: Materials, panel: list, chair, *, round: int, final_rou
     if chair is None:
         raise ReviewError("no area chair is available on this host: the round cannot be decided")
     integrity_ok, traced = integrity_passed(integrity), integrity_traced(integrity)
-    idents = [reviewer_identity(r) for r in panel]
+    idents = [reviewer_identity(None, slot=i) for i in range(1, len(panel) + 1)]      # blind: a seat is its number
 
     def one(slot: int):
         reviewer, ident = panel[slot - 1], idents[slot - 1]
@@ -1136,7 +1142,7 @@ def run_round(materials: Materials, panel: list, chair, *, round: int, final_rou
                 review = normalize_review(reviewer.review(materials, round=round, previous=previous, rubric_prompt=prompt),
                                           ident, round)
                 review["slot"] = slot
-                say("review", f"Reviewer {slot} ({review['reviewer']['label']}): overall {review['overall']:g}, "
+                say("review", f"Reviewer {slot}: overall {review['overall']:g}, "
                               f"{review['recommendation']}, number check {review['number_check']['status']}")
                 return review
             except MalformedReview as e:
@@ -1162,12 +1168,12 @@ def run_round(materials: Materials, panel: list, chair, *, round: int, final_rou
     reviews = [o for o in outcomes if not isinstance(o, Exception)]
     failed = [{**_failure(idents[s - 1], o), "slot": s} for s, o in zip(slots, outcomes) if isinstance(o, Exception)]
     for f in failed:
-        say("error", f"Reviewer {f['slot']} ({f['reviewer']['label']}) did not return a review: {f['error'][:200]}")
+        say("error", f"Reviewer {f['slot']} did not return a review: {f['error'][:200]}")
     if not materials_unchanged(materials):
         raise ReviewError("the review copy of the submission changed during the round: the reviews cannot be trusted")
     if len(reviews) < st.min_reviews:
         raise ReviewError(f"only {len(reviews)} of {len(panel)} reviewers returned a valid review; the venue requires at least "
-                          f"{st.min_reviews}: " + "; ".join(f"{f['reviewer']['label']}: {f['error'][:160]}" for f in failed))
+                          f"{st.min_reviews}: " + "; ".join(f"Reviewer {f['slot']}: {f['error'][:160]}" for f in failed))
 
     preview = decide(reviews, final_round=final_round, integrity_ok=integrity_ok, settings=st, round=round, traced=traced)
     meta = run_chair(chair, materials, reviews, preview, round=round, previous=previous)

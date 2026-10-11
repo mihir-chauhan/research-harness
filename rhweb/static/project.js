@@ -128,10 +128,10 @@
         h('div', {class: 'opts'}, (q.options || []).map(o => h('label', {}, h('input', {type: 'radio', name: q.id, value: o}), h('span', {}, o)))),
         h('input', {type: 'text', name: q.id + '_text', placeholder: 'Or write your own answer', 'aria-label': 'Your own answer to: ' + q.question})));
     }
-    form.append(h('div', {class: 'q'}, h('label', {for: 'notes'}, 'Anything else the agent should know?'),
+    form.append(h('div', {class: 'q'}, h('label', {for: 'notes'}, 'Anything else worth knowing?'),
       h('textarea', {class: 'plain', id: 'notes', name: 'notes', rows: 3, placeholder: 'Constraints, prior results, a paper to compare against (optional)'})));
     form.append(h('div', {class: 'actions'}, h('button', {class: 'btn', type: 'submit'}, 'Send answers')));
-    return h('section', {class: 'card'}, h('h2', {}, 'A few questions before the agent starts'),
+    return h('section', {class: 'card'}, h('h2', {}, 'A few questions before your study starts'),
       s.questions.understanding ? h('p', {}, s.questions.understanding) : null, form);
   }
 
@@ -144,7 +144,7 @@
 
   function approval(s) {                            // the cost, and the button that starts (or restarts) the run
     const b = s.brief;
-    const e = s.estimate || {total: s.est_credits, usd: s.est_credits / 100, agent_fee: 0, compute: 0, minutes: b.est_minutes};
+    const e = s.estimate || {total: s.est_credits, usd: s.est_credits / 100, research_fee: 0, compute: 0, minutes: b.est_minutes};
     const enough = s.balance >= e.total;
     const btn = h('button', {class: 'btn', type: 'button', disabled: !enough, onclick: async () => {
       btn.disabled = true;
@@ -153,7 +153,7 @@
       signature = ''; tick();
     }}, s.status === 'awaiting_approval' ? 'Approve and start the study' : 'Run the study again');
     return [
-      h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.agent_fee} for the agent and ${e.compute} for about ${e.minutes} minutes of CPU. You have ${s.balance} credits. You are charged for what the run uses.`),
+      h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.research_fee} for the research run and ${e.compute} for about ${e.minutes} minutes of CPU. You have ${s.balance} credits. You are charged for what the run uses.`),
       h('div', {class: 'actions'}, btn,
         s.status === 'awaiting_approval' ? h('button', {class: 'btn ghost', type: 'button', onclick: () => { show('setup'); $('revise-note').focus(); }}, 'Change the setup') : null,
         enough ? null : h('a', {href: '/credits'}, 'Add credits to start')),
@@ -184,7 +184,7 @@
     const c = s.checks || {};
     const cit = c.citations || {};
     const sec = h('section', {}, h('h2', {}, 'Results'));
-    if (c.agent_summary) sec.append(h('p', {}, c.agent_summary));
+    if (c.run_summary) sec.append(h('p', {}, c.run_summary));
     if (s.table_md) sec.append(mdTable(s.table_md));
     if (s.figures && s.figures.length) sec.append(h('div', {class: 'figs'}, s.figures.map(f => h('img', {src: `/p/${pid}/figure/${encodeURIComponent(f)}`, alt: 'Result figure ' + f.replace(/[_.]/g, ' '), loading: 'lazy'}))));
     sec.append(h('h2', {class: 'gap'}, 'Checks'), h('ul', {class: 'checks'},
@@ -204,7 +204,7 @@
   function outcome(s) {                             // the short version in the conversation; the Results panel has all of it
     const c = s.checks || {};
     return h('section', {}, h('h2', {}, c.passed ? 'The study finished and passed its checks' : 'The study finished without passing its checks'),
-      c.agent_summary ? h('p', {}, c.agent_summary) : null,
+      c.run_summary ? h('p', {}, c.run_summary) : null,
       h('div', {class: 'actions'}, go('results', 'See the results', 'btn'), s.has_pdf ? go('paper', 'Read the paper') : null,
         (s.status === 'done' && !s.paper_id) ? go('publish', 'Submit for review') : null));
   }
@@ -215,7 +215,7 @@
       const rv = s.review || {};
       return h('section', {}, h('h2', {}, 'Submitted'),
         s.paper_listed === false
-          ? h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id), '. Papers from the demo agent are kept out of the public library on this server.')
+          ? h('p', {}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id), '. Demo papers are kept out of the public library on this server.')
           : h('p', {}, 'This paper is in the library as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), ', with its reviews and the decision.'),
         rv.label ? h('p', {class: 'rv-status rv-' + rv.status}, rv.label) : null, said,
         h('div', {class: 'actions'}, go('reviews', 'See the reviews', 'btn'),
@@ -230,7 +230,7 @@
       signature = ''; tick(); show('reviews');
     }}, 'Submit for review');
     return h('section', {}, h('h2', {}, 'Submit for review'),
-      h('p', {}, 'Submitting puts the paper in the public library under your name, with its results, references and a snapshot of the code, and sends it to review: a panel of AI reviewers, one per model family, and an area chair. The reviews and the decision are public next to the paper. If the first round does not accept it, you write the direction for one revision.'),
+      h('p', {}, 'Submitting puts the paper in the public library under your name, with its results, references and a snapshot of the code, and sends it to review: a panel of independent reviewers and an area chair. The reviews are double blind: you see Reviewer 1, Reviewer 2 and so on. The reviews and the decision are public next to the paper. If the first round does not accept it, you decide how to continue and write the direction for one revision.'),
       s.repo_url ? h('label', {class: 'check'}, box, h('span', {}, 'Also make the GitHub repository public, so the code link in the library works for everyone')) : null,
       h('div', {class: 'actions'}, btn));
   }
@@ -248,15 +248,15 @@
 
   function reviewList(rv) {                         // one line per reviewer and the chair; the public page has every word
     const kids = (rv.reviews || []).map((r, i) => h('li', {},
-      h('strong', {}, `Reviewer ${i + 1}: ${r.label}. `), `Overall ${r.overall} of 10, ${r.recommendation}; number check: ${r.number_check}` +
+      h('strong', {}, `Reviewer ${r.slot || i + 1}. `), `Overall ${r.overall} of 10, ${r.recommendation}; number check: ${r.number_check}` +
         (r.reproduction ? `; reproduction: ${r.reproduction.replace('_', ' ')}.` : '.'),
       (r.required_changes || []).length ? h('ul', {}, r.required_changes.map(x => h('li', {class: 'rv-text'}, x))) : null));
-    if (rv.meta_review) kids.push(h('li', {}, h('strong', {}, `Area chair (${rv.meta_review.label}): ${rv.meta_review.recommendation}. `),
+    if (rv.meta_review) kids.push(h('li', {}, h('strong', {}, `Area chair: ${rv.meta_review.recommendation}. `),
       h('span', {class: 'rv-text'}, rv.meta_review.text)));
     return kids.length ? h('ul', {class: 'rv-list'}, kids) : null;
   }
 
-  function directionForm(s) {                       // the owner's own words, or nothing: there is no default and no suggestion
+  function directionForm(s) {                       // the author's own words, or nothing: there is no default and no suggestion
     const lim = s.review.direction_limits;
     const e = s.estimate || {total: s.est_credits};
     const area = h('textarea', {class: 'plain', id: 'rv-direction', rows: 8, maxlength: lim.max, 'aria-describedby': 'rv-direction-help rv-direction-count'});
@@ -264,7 +264,7 @@
     const send = h('button', {class: 'btn', type: 'button', disabled: true, onclick: async () => {
       const text = area.value.trim();
       if (text.length < lim.min) return;
-      if (!confirm('Send this direction? The author will carry it out, and the paper will be reviewed one last time.')) return;
+      if (!confirm('Send this direction? Your paper is revised as you direct, then reviewed one last time.')) return;
       send.disabled = true;
       const r = await post('/direction', {direction: text}).catch(() => ({ok: false, body: {}}));
       if (!r.ok) { problem(send, r.body.error || 'The direction could not be sent. Try again.'); send.disabled = false; return; }
@@ -282,8 +282,8 @@
       if (!r.ok) { problem(withdraw, r.body.error || 'The paper could not be withdrawn. Try again.'); withdraw.disabled = false; return; }
       reviewsKey = ''; signature = ''; tick();
     }}, 'Withdraw the paper');
-    return h('section', {class: 'card rv-form'}, h('h2', {}, h('label', {for: 'rv-direction'}, 'Your direction to the author')),
-      h('p', {class: 'note', id: 'rv-direction-help'}, 'Say what to do about the reviews: run more tests, reframe, pivot. The author will do exactly what you write here and nothing else: it does not choose its own answer to the reviewers, and a point you do not mention stays as it is. Your direction is published with the reviews, under your name. '
+    return h('section', {class: 'card rv-form'}, h('h2', {}, h('label', {for: 'rv-direction'}, 'Your direction to continue')),
+      h('p', {class: 'note', id: 'rv-direction-help'}, 'You are the author, and the next step is yours. Say what you will do about the reviews: run more tests, reframe, pivot. The revision carries out exactly what you write here and nothing else: a point you do not mention stays as it is. Your direction is published with the reviews as your response, under your name. '
         + `The revision is a run like the study: ${e.total} credits are held and you are charged for what it uses. Then the paper is reviewed one last time.`),
       area, count, h('div', {class: 'actions'}, send, withdraw));
   }
@@ -301,11 +301,11 @@
     }
     const sec = h('section', {class: 'rv-study'}, h('h2', {}, 'Review'), h('p', {class: 'rv-status rv-' + rv.status}, rv.label));
     sec.append(s.paper_listed === false
-      ? h('p', {class: 'note'}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id), '. Papers from the demo agent are kept out of the public library on this server.')
+      ? h('p', {class: 'note'}, 'Stored as ', h('span', {class: 'mono'}, s.paper_id), '. Demo papers are kept out of the public library on this server.')
       : h('p', {}, 'The paper is public as ', h('a', {href: `/papers/${s.paper_id}`, class: 'mono'}, s.paper_id), ', with every review, the decision and your direction. ',
           h('a', {href: `/papers/${s.paper_id}#reviews`}, 'Read the reviews in full')));
     if (rv.in_progress) sec.append(h('p', {class: 'working'}, `Round ${rv.round}: the panel is reading the paper`));
-    if (rv.status === 'revising') sec.append(h('p', {class: 'working'}, 'The author is carrying out your direction'));
+    if (rv.status === 'revising') sec.append(h('p', {class: 'working'}, 'Your revision is under way'));
     if (rv.error) sec.append(h('p', {class: 'alert', role: 'alert'}, rv.error));
     const kids = [sec];
     const d = reviewDecision(rv), list_ = reviewList(rv);
@@ -342,7 +342,7 @@
     if (a && s.status !== 'awaiting_answers') kids.push(h('section', {}, h('h2', {}, 'Your answers'), a));
     if (s.status === 'briefing') kids.push(working('Writing the research brief'));
     else if (s.brief) kids.push(brief(s, false));
-    else kids.push(empty('The brief is written after you answer the agent’s questions.'));
+    else kids.push(empty('The brief is written after you answer a few questions.'));
     $('setup-body').replaceChildren(...kids);
     $('reviseform').hidden = s.status !== 'awaiting_approval';
   }
@@ -358,8 +358,8 @@
     // the brief is the main thing until the run starts; after that it folds away above the activity log
     if (s.brief && st !== 'awaiting_answers' && st !== 'briefing') kids.push(waiting ? brief(s, true) : briefFolded(s));
     if (st === 'queued' || st === 'running') {
-      kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : (s.paper_id ? 'The author is revising the paper' : 'The agent is working')),
-        s.paper_id ? h('p', {}, 'It is carrying out your direction, and nothing else. When it has finished and the checks pass, the paper is reviewed one last time.') : null,
+      kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : (s.paper_id ? 'Your paper is being revised' : 'Your study is running')),
+        s.paper_id ? h('p', {}, 'The revision carries out your direction, and nothing else. When it has finished and the checks pass, your paper is reviewed one last time.') : null,
         h('p', {class: 'working'}, st === 'queued' ? 'Waiting for a free machine' : 'You can close this page. The study keeps running and every step is committed to the repository'),
         h('div', {class: 'actions'},
           s.repo_url ? h('a', {class: 'btn ghost', href: s.repo_url, target: '_blank', rel: 'noopener'}, 'Open the repository') : null,
@@ -408,8 +408,8 @@
       const dot = mine.querySelector('.dot'), want = {working: 'busy', you: 'waiting'}[kind] || '';
       if (dot && !dot.classList.contains(want || 'none')) dot.remove();
       if (want && !mine.querySelector('.dot')) {
-        mine.append(h('span', {class: 'dot ' + want, title: want === 'busy' ? 'The agent is working' : 'Waiting for you'},
-          h('span', {class: 'sr'}, want === 'busy' ? ', the agent is working' : ', waiting for you')));
+        mine.append(h('span', {class: 'dot ' + want, title: want === 'busy' ? 'Running' : 'Waiting for you'},
+          h('span', {class: 'sr'}, want === 'busy' ? ', running' : ', waiting for you')));
       }
     }
   }

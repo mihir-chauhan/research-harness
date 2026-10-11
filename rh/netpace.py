@@ -8,12 +8,83 @@ shared pace they exceed arXiv's limit of one request every three seconds togethe
 from __future__ import annotations
 
 import fcntl
+import ipaddress
 import json
 import os
 import re
+import socket
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
+
+import requests
+
+MAX_REDIRECTS = 5                   # hops one lookup may follow
+MAX_BYTES = 20 * 1024 * 1024        # the largest answer a lookup reads (metadata records are kilobytes)
+
+
+class Refused(requests.RequestException):
+    """A lookup was sent somewhere it must not go (a redirect to a non-public or non-https address, too many
+    redirects) or answered with more than a lookup reads. Not retried."""
+
+
+def public_host(host: str) -> bool:
+    """True when `host` resolves, and only to public addresses: not this machine, not a private or link-local
+    network (169.254.169.254 is where cloud machines keep their credentials), not a reserved range."""
+    try:
+        found = {info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except (OSError, UnicodeError):
+        return False
+    for a in found:
+        try:
+            ip = ipaddress.ip_address(a.split("%")[0])
+        except ValueError:
+            return False
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global or ip.is_multicast:
+            return False
+    return bool(found)
+
+
+def get(url: str, *, params=None, headers=None, timeout: float = 30, max_redirects: int = MAX_REDIRECTS, max_bytes: int = MAX_BYTES):
+    """GET for the metadata lookups (arXiv, Crossref, DataCite, OpenAlex, doi.org). The first address is one the
+    harness chose; where it redirects is chosen by someone else (doi.org sends each DOI to the address its
+    registrant set), so redirects are followed by hand: https only, to hosts that resolve to public addresses,
+    a few hops at most, credentials not carried to another host, and the body read up to a limit.
+    (The host is checked when it is resolved here, not again when the connection is made: a name that changes
+    its answer between the two is not covered.)"""
+    headers, deadline = dict(headers or {}), time.monotonic() + 4 * float(timeout)
+    for hop in range(max_redirects + 1):
+        r = requests.get(url, params=params if hop == 0 else None, headers=headers, timeout=timeout, allow_redirects=False, stream=True)
+        if not getattr(r, "is_redirect", False):
+            return _capped(r, max_bytes, deadline)
+        target = urljoin(str(r.url), r.headers.get("location") or "")
+        r.close()
+        to, was = urlparse(target), urlparse(url)
+        if to.scheme != "https" or not to.hostname or not public_host(to.hostname):
+            raise Refused(f"redirect from {was.hostname} to an address that is not public https was not followed")
+        if to.hostname != was.hostname:
+            headers = {k: v for k, v in headers.items() if k.lower() not in ("authorization", "cookie", "x-api-key")}
+        url = target
+    raise Refused(f"more than {max_redirects} redirects")
+
+
+def _capped(r, max_bytes: int, deadline: float):
+    """The response with its body read, or Refused when the body is larger than `max_bytes` or still arriving at `deadline`."""
+    if not hasattr(r, "iter_content"):              # a stand-in response (tests)
+        return r
+    declared = r.headers.get("content-length") or ""
+    if declared.isdigit() and int(declared) > max_bytes:
+        r.close()
+        raise Refused(f"answer of {declared} bytes is larger than a lookup reads")
+    body = bytearray()
+    for chunk in r.iter_content(65536):
+        body += chunk
+        if len(body) > max_bytes or time.monotonic() > deadline:
+            r.close()
+            raise Refused("answer too large or too slow for a lookup")
+    r._content, r._content_consumed = bytes(body), True
+    return r
 
 # seconds between requests to one host, summed over every harness process on the machine
 MIN_INTERVAL = {

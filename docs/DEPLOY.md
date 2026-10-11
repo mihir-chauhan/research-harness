@@ -15,7 +15,10 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 |---|---|---|
 | `RH_AGENT` | `claude` (headless Claude Code) or `mock` (no model, fixed demo experiment) | `mock` |
 | `RH_ALLOWED_USERS` | comma list of GitHub logins allowed to start studies. Empty: with a model backend only the owner (signed in with the access code) may; with `mock`, anyone signed in | empty |
-| `RH_COOKIE_SECURE` | `1` sends the session cookie over https only; set it when the site is reached through https (the tunnel) | `0` |
+| `RH_COOKIE_SECURE` | `1` sends the session cookie over https only and turns HSTS on. Always on when `RH_PUBLIC_URL` starts with `https://`, whatever this says; set it by hand only for an https site without a fixed address | `0` |
+| `RH_DAILY_STARTS` | runs one account may start in 24 hours, first runs and restarts of failed or stopped ones alike (`0`: no limit; the owner's access-code session is not limited) | `6` |
+| `RH_CACHE_TTL` | seconds the costly signed-out answers (field graph, registry, feeds, sitemap, llms.txt) are kept before they are built again; `0` builds them on every request | `30` |
+| `RH_TRUSTED_HOSTS` | only without `RH_PUBLIC_URL`: extra Host names the GitHub sign-in may return to, besides this machine's own (`127.0.0.1`, `localhost`). `X-Forwarded-Host` is never used for that | empty |
 | `RH_ALLOW_UNGUARDED` | `1` lets the model backend run on a host with no signal guard; only inside a container or VM | unset |
 | `RH_PYTHON` | interpreter with the scientific stack, used for experiments and `rh` | the server's own |
 | `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `Stemma`, `Research has changed.` |
