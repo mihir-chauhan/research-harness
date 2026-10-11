@@ -69,12 +69,15 @@ def main(argv=None) -> None:
     settings = load_settings()
     if a.cmd == "blind":
         from . import blind, library, venue
-        from .db import DB
+        from .db import BLIND_VERSION, DB
         db = DB(settings.db_path)
+        rows = "already done when the database was opened"      # DB() migrates once; a second pass would only hold the write lock
         with db.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
-            rows = blind.migrate(c)
-            c.execute("COMMIT")
+            if c.execute("PRAGMA user_version").fetchone()[0] < BLIND_VERSION:
+                c.execute("BEGIN IMMEDIATE")
+                rows = blind.migrate(c)
+                c.execute(f"PRAGMA user_version={BLIND_VERSION}")
+                c.execute("COMMIT")
         files = blind.blind_library(settings.library_dir)
         papers = db.all("SELECT * FROM papers")
         for p in papers:                        # metadata.json is the public record as of now

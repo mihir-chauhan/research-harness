@@ -14,6 +14,7 @@ accepted, rejected_final, withdrawn. The review itself lives in rhweb/venue.py.
 from __future__ import annotations
 
 import gzip
+import os
 import html
 import json
 import math
@@ -33,6 +34,7 @@ from .pipeline import PROVENANCE_PHRASE, TRANSCRIPT, byline, codename, commit_al
 
 LICENSE = "CC-BY-4.0"
 PUBLIC_FILES = {"paper.pdf", "paper.txt", "source.tar.gz", "metadata.json", "number_trace.json", "integrity_report.json"}
+ORIGINAL = "source.orig.tar.gz"     # the snapshot exactly as verified: kept beside the public one, never served; reviewers work from it
 WORKSPACE_FILES = {"number_trace.json": "paper/number_trace.json", "integrity_report.json": "results/integrity_report.json"}
 STATUSES = ("submitted", "revise", "rejected", "revising", "accepted", "rejected_final", "withdrawn")
 WAITING = ("revise", "rejected")                           # decided in round 1: the owner writes a direction or withdraws
@@ -117,10 +119,13 @@ def _source_tarball(ws: Path, dest: Path) -> None:
     from . import github
     r = github.git_bytes(["archive", "--format=tar", "HEAD", "--", ".", f":(exclude){TRANSCRIPT}"], ws)
     if r.returncode == 0:
-        dest.write_bytes(gzip.compress(r.stdout))
-        blinded = blind.blind_tar(dest.read_bytes())       # no host path, no tool's own files, reviews without a seat's holder
-        if blinded:
-            dest.write_bytes(blinded)
+        raw = gzip.compress(r.stdout)
+        keep = dest.with_name(ORIGINAL)         # what the checks ran on, byte for byte: for the reviewers' copies, never for download
+        keep.write_bytes(raw)
+        keep.chmod(0o600)
+        tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
+        tmp.write_bytes(blind.blind_tar(raw))   # the public one: no host path, no tool's own files, reviews without a seat's holder
+        tmp.replace(dest)                       # written once: the served path never holds the unblinded bytes
     else:
         with tarfile.open(dest, "w:gz") as tf:  # not a git repo: fall back to the paper sources only
             for p in sorted((ws / "paper").rglob("*")):
@@ -230,6 +235,10 @@ def integrity_summary(checks: dict) -> dict:
            "nondeterministic_metrics": [str(m)[:80] for m in i.get("nondeterministic_metrics") or []][:40]}
     if i.get("error"):
         out["error"] = str(i["error"])[:400]
+    if isinstance(i.get("waived_run_problems"), list) and i["waived_run_problems"]:
+        w = i.get("waiver") if isinstance(i.get("waiver"), dict) else {}
+        out["waived_run_problems"] = finite(list(i["waived_run_problems"])[:60])
+        out["waiver"] = {k: str(w.get(k) or "")[:600] for k in ("approved_by", "approved_at", "reason")}
     return out
 
 
@@ -297,7 +306,7 @@ def store_revision(db: DB, settings, paper: dict, ws: Path, *, resolver=None, ch
     dest.mkdir(parents=True, exist_ok=True)
     keep = dest / f"v{old}"
     keep.mkdir(exist_ok=True)
-    for name in sorted(PUBLIC_FILES):
+    for name in sorted(PUBLIC_FILES | {ORIGINAL}):
         if (dest / name).is_file():
             shutil.copy2(dest / name, keep / name)
     _write_files(ws, dest)
@@ -500,6 +509,18 @@ def get_paper(db: DB, settings, pid: str) -> dict | None:
     if not PAPER_ID.fullmatch(pid or ""):
         return None
     return db.one(f"SELECT * FROM papers WHERE id=? AND {_visible(settings)}", (pid,))
+
+
+def review_snapshot(settings, pid: str) -> Path | None:
+    """The snapshot the reviewers' copies are made from: the original when the library holds one (its run records and
+    logs are byte for byte what the checks saw, so every recorded hash and command still holds), else the public one."""
+    if not PAPER_ID.fullmatch(pid or ""):
+        return None
+    for name in (ORIGINAL, "source.tar.gz"):
+        f = settings.library_dir / pid / name
+        if f.is_file() and not f.is_symlink():
+            return f
+    return None
 
 
 def paper_file(settings, pid: str, name: str, version: int | None = None, current: int | None = None) -> Path | None:

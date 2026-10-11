@@ -108,6 +108,11 @@ def tail(text, n: int) -> str:
     return scrub(text)[-n:].strip()
 
 
+# After a vendor's name, what shows it is research content and not a reviewer: a surname, a version, a product, a domain.
+_NOT_A_SEAT = (r"(?!\.(?:com|ai|org)\b)(?!(?:'s)?\s+(?:[A-Z]\.\s*)*(?!(?:Reviewer|Review|Check|Number|Passed|Failed|Is|Was|Has|Did|And|But)\b)[A-Z][a-z\u00c0-\u017f])"
+               r"(?!(?:'s)?\s+(?:\d|text-|gpt|o\d|principle|bias|et al|\(20))")
+
+
 def scrub_prose(text, seats: dict | None = None) -> str:
     """Model-written text that is published (a review, a meta-review, a response letter): references
     to a seat by a vendor's name become "Reviewer N" (`seats`: lower-case name -> slot, for rows written
@@ -117,14 +122,16 @@ def scrub_prose(text, seats: dict | None = None) -> str:
         return "" if text is None else str(text)
     out = text
     for name, slot in sorted((seats or {}).items(), key=lambda kv: -len(kv[0])):
+        if name.islower():                  # a family id ("openai"), never how a chair wrote of a reviewer
+            continue
         who = f"Reviewer {slot}"
-        n = re.escape(name)
+        n = r"(?<![/.\w\-])" + re.escape(name) + _NOT_A_SEAT
         out = re.sub(rf"\b[Tt]he {n}(?:'s)? (?:reviewer|review)\b", lambda m: who if m.group(0).endswith("reviewer") else f"{who}'s review", out)
         out = re.sub(rf"\b{n}'s reviewer's\b", f"{who}'s", out)
         out = re.sub(rf"\b{n}'s (?:reviewer|review)\b", lambda m: who if m.group(0).endswith("reviewer") else f"{who}'s review", out)
         out = re.sub(rf"\b{n} reviewer\b", who, out)
         out = re.sub(rf"\b{n}'s\b", f"{who}'s", out)
-        out = re.sub(rf"(?<![A-Za-z0-9\-]){n}(?![A-Za-z0-9\-])(?!\s+(?:Gym|Gymnasium|Baselines|Five|Universe|API|et al|\(20|Research|Spinning|CLIP|Whisper))", who, out)
+        out = re.sub(rf"{n}(?![A-Za-z0-9\-])", who, out)
     out = _ZERO_WIDTH.sub("", out)
     out = _SELF.sub(WITHHELD, out)
     out = _HOST_WORDS.sub(lambda m: "a " + m.group(1), out)
@@ -304,11 +311,14 @@ _OWN = re.compile(r"(?<![A-Za-z0-9\-])(?:(?i:anthropic|openai)(?:'s)?\s+)?(?i:cl
 _STRUCT_KEYS = frozenset({"id", "slug", "key", "name", "hardware", "field", "subfield", "venue", "url", "doi", "arxiv", "status", "systems", "options"})
 
 
+_SELF_NAME = re.compile(r"\b(I am|I'm|[Tt]his is|[Yy]ou are talking to)\s+(?:Claude(?:\s+Code)?|ChatGPT|Codex(?:\s+CLI)?|Gemini|GPT[\w.\-]*)(?![A-Za-z])(?:,?\s+(?:made|built|created|trained|developed)\s+by\s+\w+)?")
+
+
 def light(text: str) -> str:
     """A text of the study itself (a question, the brief): only what can be nothing but the platform speaking of
     itself goes (self-identification, the tools' own names, a path on this machine). A study about ChatGPT keeps its subject."""
     out = _SELF.sub(WITHHELD, _ZERO_WIDTH.sub("", text))
-    out = _OWN.sub(WITHHELD, out)
+    out = _SELF_NAME.sub(lambda m: m.group(1) + " " + WITHHELD, out)
     return scrub_paths(out) if _PATH_TRIGGER.search(out.encode("utf-8", "replace")) else out
 
 
@@ -415,8 +425,8 @@ def migrate(conn) -> dict:
 
 
 # ----------------------------------------------------------------------------- published files
-_INTERP = re.compile(r"(?<![a-z0-9.])(?:/private)?/(?:Users|home|root|var|opt|data|app)/[^\s\"':;,)]*?/bin/(python[\d.]*)(?![\w/])")
-_STUDY_DIR = re.compile(r"(?<![a-z0-9.])(?:/private)?/(?:Users|home)/[^\s\"':;,)]*?/(?:workspaces/[^/\s\"':;,)]+|seed/work|review-copies)/[^/\s\"':;,)]+(/[^\s\"':;,)]*)?")
+_INTERP = re.compile(r"(?<![a-z0-9.])(?:/private)?/(?:Users|home|root|var|opt|data|app)/[^\s\"':;,)]{0,400}?/bin/(python[\d.]*)(?![\w/])")
+_STUDY_DIR = re.compile(r"(?<![a-z0-9.])(?:/private)?/(?:Users|home)/[^\s\"':;,)]{0,400}?/(?:workspaces/[^/\s\"':;,)]+|seed/work|review-copies)/[^/\s\"':;,)]+(/[^\s\"':;,)]*)?")
 _HOST_PATH = re.compile(r"(?<![a-z0-9.])(?:/private)?/(?:Users|home|Volumes)/[^/\s\"':;,)]+(?:/[^\s\"':;,)]*)?")
 _HOST_FIELD = re.compile(r'("host"\s*:\s*")[^"]*(")')
 _HOSTNAME = re.compile(r"\b[\w\-]{1,63}\.itap\.purdue\.edu\b|\b[\w\-]{0,40}(?:[Mm]ac|MBP|iMac)[\w\-]{0,40}\.(?:local|lan)\b(?!\()")
@@ -427,7 +437,7 @@ _LOOPBACK = re.compile(r"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::%s)(?!\d
 _DROP_MEMBER = re.compile(r"(?:^|/)(?:(?:CLAUDE|AGENTS|GEMINI)\.md[^/]*|\.claude[^/]*|\.codex[^/]*|\.gemini[^/]*|\.cursor|\.agents|\.beads)(?:/|$)", re.I)
 _REVIEW_HEAD = re.compile(r"^(#+ Reviewer (\d+)): (.+?)( \(round \d+\))$", re.M)
 _CHAIR_HEAD = re.compile(r"^(#+ Meta-review by the area chair) \(.+\)(, round \d+)$", re.M)
-_PROSE_MEMBER = re.compile(r"^(?:reviews/.*|[^/]*\.(?:md|txt|yaml|yml|json))$", re.I)
+_PROSE_MEMBER = re.compile(r"^(?:reviews/.*|[^/]*\.(?:md|txt))$", re.I)
 _TEXT_LIMIT = 64 * 1024 * 1024
 _PATH_TRIGGER = re.compile(rb"/Users/|/home/|\"host\"|\.itap\.|\.local\b|/tmp/claude|/var/folders/|/Volumes/|~/[A-Z]|/opt/homebrew|127\.0\.0\.1:|localhost:")
 _NAME_TRIGGER = re.compile(rb"claude|anthropic|codex|chatgpt|openai|AGENTS\.md|Reviewer \d+: |purdue\.edu|author agent", re.I)
@@ -470,8 +480,7 @@ def blind_reviews_md(text: str, seats: dict | None = None) -> str:
     out = _CHAIR_HEAD.sub(lambda m: m.group(1) + m.group(2), out)
     out = out.replace("The author agent carries out this direction", "The revision carries out this direction")
     out = scrub_prose(out, seats)
-    out = _VENDOR_REVIEWER.sub(lambda m: "a " + m.group(1), out)       # a file whose round has no headings to map it by
-    return re.sub(r"(?<![A-Za-z0-9])(?i:openai)(?![A-Za-z0-9])(?!\s+(?:Gym|Gymnasium|Baselines|Five|API))(?:'s)?", WITHHELD, out)
+    return _VENDOR_REVIEWER.sub(lambda m: "a " + m.group(1), out)      # a file whose round has no headings to map it by
 
 
 def _family_of(label: str) -> str:
@@ -511,46 +520,80 @@ def blind_member(name: str, data: bytes, seats: dict | None = None) -> bytes | N
     return data if out == text else out.encode("utf-8", "surrogateescape")
 
 
+NOTE_NAME = "BLINDING.md"
+NOTE = """# About this snapshot
+
+This is the public copy of the study's sources. Details of the machine that ran it were replaced: the interpreter's
+path reads `python`, the study's own folder reads `.`, the host reads `worker`, and files of the tools that drove
+the run are left out. Where a log changed for that reason, its `log_sha256` in `results/runs.jsonl` was recomputed
+so that it matches the log published here. A `code_sha256` covers the files as they were when the run started and
+may not match a file that was changed for the same reason. The platform ran every check on the unmodified files and
+keeps them.
+"""
+
+
 def blind_tar(data: bytes) -> bytes:
     """A source snapshot (gzipped tar) with every member passed through `blind_member`, owners and
-    times normalised. Returns the input unchanged when nothing in it needed changing."""
+    times normalised, and the registry's log hashes brought in line with the logs as published.
+    Returns the input unchanged when nothing in it needed changing."""
     import gzip
+    import hashlib
     import io
     import tarfile
-    out_buf, changed, seats = io.BytesIO(), False, {}
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as first:      # who held which seat, from every reviews file of the snapshot
-        for m in first:
-            if m.isfile() and m.name.startswith("reviews/") and m.size < 4_000_000:
-                seats.update(seats_in(first.extractfile(m).read().decode("utf-8", "replace")))
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as src, tarfile.open(fileobj=out_buf, mode="w", format=tarfile.PAX_FORMAT) as dst:
+    changed, seats, members, rehash = False, {}, [], {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as src:
         for m in src:
-            if _DROP_MEMBER.search(m.name) or (m.name == "pax_global_header"):
-                changed = changed or m.name != "pax_global_header"
-                continue
-            if m.uname not in ("", "root") or m.gname not in ("", "root") or m.uid or m.gid:
+            body = src.extractfile(m).read() if m.isfile() else None
+            members.append((m, body))
+            if body is not None and m.name.startswith("reviews/") and m.size < 4_000_000:   # who held which seat, from every reviews file
+                seats.update(seats_in(body.decode("utf-8", "replace")))
+    out_members = []
+    for m, body in members:
+        if _DROP_MEMBER.search(m.name) or m.name == "pax_global_header":
+            changed = changed or m.name != "pax_global_header"
+            continue
+        if m.uname not in ("", "root") or m.gname not in ("", "root") or m.uid or m.gid:
+            changed = True
+        m.uname = m.gname = "root"
+        m.uid = m.gid = 0
+        m.pax_headers = {}
+        if body is not None:
+            new = blind_member(m.name, body, seats)
+            if new is None:
                 changed = True
-            m.uname = m.gname = "root"
-            m.uid = m.gid = 0
-            m.pax_headers = {}
-            if m.isfile():
-                body = src.extractfile(m).read()
-                new = blind_member(m.name, body, seats)
-                if new is None:
-                    changed = True
-                    continue
-                if new is not body and new != body:
-                    changed = True
-                    m.size = len(new)
-                dst.addfile(m, io.BytesIO(new))
-            elif m.issym() or m.islnk():
-                if scrub_paths(m.linkname) != m.linkname or m.linkname.startswith("/"):
-                    changed = True          # a link out of the snapshot says where the study lived: not published
-                    continue
-                dst.addfile(m)
-            else:
-                dst.addfile(m)
+                continue
+            if new != body:
+                changed = True
+                rehash[hashlib.sha256(body).hexdigest()] = hashlib.sha256(new).hexdigest()
+            out_members.append((m, new))
+        elif m.issym() or m.islnk():
+            if scrub_paths(m.linkname) != m.linkname or m.linkname.startswith("/"):
+                changed = True              # a link out of the snapshot says where the study lived: not published
+                continue
+            out_members.append((m, None))
+        else:
+            out_members.append((m, None))
     if not changed:
         return data
+    names = {m.name for m, _ in out_members}
+    out_buf = io.BytesIO()
+    with tarfile.open(fileobj=out_buf, mode="w", format=tarfile.PAX_FORMAT) as dst:
+        for m, body in out_members:
+            if body is None:
+                dst.addfile(m)
+                continue
+            if rehash and m.name.endswith(".jsonl") and m.name.startswith("results/"):      # the registry pins each log by its hash
+                text = body.decode("utf-8", "surrogateescape")
+                for old, new in rehash.items():
+                    if old in text:
+                        text = text.replace(old, new)
+                body = text.encode("utf-8", "surrogateescape")
+            m.size = len(body)
+            dst.addfile(m, io.BytesIO(body))
+        if NOTE_NAME not in names:
+            note = tarfile.TarInfo(NOTE_NAME)
+            note.size, note.mode, note.uname, note.gname = len(NOTE.encode()), 0o644, "root", "root"
+            dst.addfile(note, io.BytesIO(NOTE.encode()))
     return gzip.compress(out_buf.getvalue(), compresslevel=6, mtime=0)
 
 
@@ -567,7 +610,18 @@ def library_is_blind(library_dir) -> bool:
 def blind_library(library_dir) -> dict:
     """Every published paper's source snapshots and text files (all versions) made blind in place.
     Idempotent. The PDFs are not rewritten: their document information names the typesetting engine only."""
+    import fcntl
+    import shutil
     done = {"snapshots": 0, "texts": 0, "papers": 0}
+    Path(library_dir).mkdir(parents=True, exist_ok=True)
+    with open(Path(library_dir) / ".blind.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)        # one rewriter at a time: the server's own thread, or `rhweb blind`
+        if library_is_blind(library_dir):
+            return done
+        return _blind_library(Path(library_dir), done, shutil)
+
+
+def _blind_library(library_dir: Path, done: dict, shutil) -> dict:
     for paper in sorted(Path(library_dir).glob("lib-*")):
         if not paper.is_dir():
             continue
@@ -581,7 +635,11 @@ def blind_library(library_dir) -> dict:
                     done["failed"] = done.get("failed", 0) + 1       # not published until it can be rewritten (see `library_is_blind`)
                     continue
                 if new is not data:
-                    tmp = tar.with_suffix(".gz.tmp")
+                    keep = tar.with_name("source.orig.tar.gz")      # the snapshot as verified stays beside it (never served)
+                    if not keep.exists():
+                        shutil.copy2(tar, keep)
+                        keep.chmod(0o600)
+                    tmp = tar.with_name(f".{tar.name}.{os.getpid()}.tmp")
                     tmp.write_bytes(new)
                     tmp.replace(tar)
                     done["snapshots"] += 1

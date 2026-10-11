@@ -360,7 +360,7 @@ def test_r2_snapshot_letters_logs_with_stray_bytes_and_tool_leftovers():
     })
     with tarfile.open(fileobj=io.BytesIO(blind.blind_tar(src))) as tf:
         files = {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}
-    assert set(files) == {"reviews/round1_reviews.md", "reviews/response_round1.md", "results/logs/a.log", "method/util.py"}
+    assert set(files) == {"reviews/round1_reviews.md", "reviews/response_round1.md", "results/logs/a.log", "method/util.py", blind.NOTE_NAME}
     assert files["reviews/response_round1.md"] == b"We agree with Reviewer 2; Reviewer 1's point stands.\n"
     assert b"someone" not in files["results/logs/a.log"] and b"step 1\x00\x00" in files["results/logs/a.log"]
     assert files["method/util.py"] == b"import threading\nlocal = threading.local()\n# see https://x.org/index.php/home/a\n"
@@ -375,10 +375,14 @@ def test_r2_what_the_pipeline_writes_for_the_owner_is_scrubbed_and_old_rows_are_
     c.commit(); c.close()
     db = DB(tmp_path / "p.db")
     p = db.project("aaaaaaaaaaaa")
-    assert not HINT.search(json.dumps([p["questions"], p["brief"], db.messages("aaaaaaaaaaaa")]))
-    db.update_project("aaaaaaaaaaaa", brief={"method": "made by Anthropic's Claude Code"}, questions={"questions": [{"question": "codex-cli?"}]})
+    assert p["questions"]["questions"][0]["question"] == f"I am {blind.WITHHELD}; which sim?"          # the platform speaking of itself: gone
+    assert p["brief"]["method"] == "run in /redacted with claude-opus-9"                               # a host path goes, the study's subject stays
+    assert not HINT.search(json.dumps(db.messages("aaaaaaaaaaaa")))                                    # the assistant's own words are scrubbed in full
+    db.update_project("aaaaaaaaaaaa", brief={"method": "I'm ChatGPT, made by OpenAI. Compare Claude Code with a baseline in /Users/someone/x"},
+                      questions={"questions": [{"id": "q1", "question": "This is Codex CLI: which baseline?", "options": ["Claude Code", "GPT-4"]}]})
     p = db.project("aaaaaaaaaaaa")
-    assert not HINT.search(json.dumps([p["questions"], p["brief"]]))
+    assert p["brief"]["method"] == f"I'm {blind.WITHHELD}. Compare Claude Code with a baseline in /redacted"
+    assert p["questions"]["questions"][0] == {"id": "q1", "question": f"This is {blind.WITHHELD}: which baseline?", "options": ["Claude Code", "GPT-4"]}
 
 
 def test_r2_the_library_is_rewritten_once_per_rule_version(tmp_path):
@@ -434,3 +438,50 @@ def test_r3_no_snapshot_is_served_until_the_library_is_rewritten(settings, make_
     assert r.status_code == 503 and not blind.library_is_blind(settings.library_dir)     # a snapshot that cannot be rewritten is not handed out
     fresh = make_client()                                                                # an empty library has nothing to rewrite
     assert fresh.get("/healthz").status_code == 200
+
+
+def test_gate_the_public_snapshot_keeps_its_log_hashes_true_and_reviewers_get_the_original(settings):
+    import hashlib
+    from rhweb import library
+    log = b"# rh run\n# cwd: /Users/someone/Donna/x/data/workspaces/ada/s1\nloss 0.5\n"
+    row = {"run_id": "r1", "provenance": {"log": "results/logs/r1.log", "log_sha256": hashlib.sha256(log).hexdigest(), "host": "mac.local"}}
+    raw = _tar({"results/runs.jsonl": json.dumps(row) + "\n", "results/logs/r1.log": log})
+    out = blind.blind_tar(raw)
+    with tarfile.open(fileobj=io.BytesIO(out)) as tf:
+        files = {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}
+    new = json.loads(files["results/runs.jsonl"])
+    assert b"someone" not in files["results/logs/r1.log"]
+    assert new["provenance"]["log_sha256"] == hashlib.sha256(files["results/logs/r1.log"]).hexdigest()      # the registry's own check still holds
+    assert blind.NOTE_NAME in files and b"recomputed" in files[blind.NOTE_NAME]
+    assert blind.blind_tar(out) is out
+    # an older library: the rewrite keeps the verified bytes beside the public file, for the reviewers' copies only
+    d = settings.library_dir / "lib-2610-00009"
+    d.mkdir(parents=True)
+    (d / "source.tar.gz").write_bytes(raw)
+    assert blind.blind_library(settings.library_dir)["snapshots"] == 1
+    assert (d / library.ORIGINAL).read_bytes() == raw and (d / "source.tar.gz").read_bytes() != raw
+    assert library.review_snapshot(settings, "lib-2610-00009") == d / library.ORIGINAL
+    assert library.paper_file(settings, "lib-2610-00009", library.ORIGINAL) is None                         # never served
+    assert library.paper_file(settings, "lib-2610-00009", "source.tar.gz") == d / "source.tar.gz"
+
+
+def test_gate_seat_names_that_are_research_content_are_not_seats_and_a_finished_library_opens_the_gate(settings, make_client):
+    seats = {"Claude": 1, "Anthropic": 1, "anthropic": 1, "OpenAI": 2, "Codex": 2, "openai": 2}
+    kept = "Claude Shannon's entropy; OpenAI's text-embedding-3-small; The anthropic principle; OpenAI Gym"
+    assert blind.scrub_prose(kept, seats) == kept
+    assert "Reviewer" not in blind.scrub_prose("Claude 3.5 Sonnet was evaluated; see https://openai.com/research/clip", seats)
+    assert blind.scrub_prose("Claude passed it; OpenAI's reviewer disagrees; Codex is right", seats) == \
+        "Reviewer 1 passed it; Reviewer 2 disagrees; Reviewer 2 is right"
+    assert blind.blind_member("research.yaml", b"agent: claude\npath: /Users/someone/x\n") == b"agent: claude\npath: /redacted\n"   # data stays data
+    lib = settings.library_dir / "lib-2610-00001"
+    lib.mkdir(parents=True)
+    (lib / "source.tar.gz").write_bytes(b"not a tar")
+    c = make_client()
+    c.app_ref.state.db.run("INSERT INTO papers(id, title, abstract, authors, ai, status, published_at, updated_at) VALUES "
+                           "('lib-2610-00001', 'T', 'A', '[]', ?, 'submitted', 'n', 'n')", ('{"backend": "pipeline"}',))
+    import time
+    time.sleep(1.0)
+    assert c.get("/papers/lib-2610-00001/source.tar.gz").status_code == 503
+    (lib / "source.tar.gz").write_bytes(_tar({"a.txt": "fine"}))
+    assert blind.blind_library(settings.library_dir) is not None and blind.library_is_blind(settings.library_dir)     # e.g. `rhweb blind`
+    assert c.get("/papers/lib-2610-00001/source.tar.gz").status_code == 200

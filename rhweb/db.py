@@ -191,7 +191,7 @@ class DB:
         sets, vals = [], []
         for k, v in fields.items():
             if k == "error" and isinstance(v, str):
-                v = blind.scrub(v)
+                v = blind.scrub(v[:16000])
             elif k in ("questions", "brief") and v is not None:     # the pipeline's words for the owner: no self-identification, no host path
                 v = blind.prose(v)
             elif k == "backend":
@@ -205,7 +205,7 @@ class DB:
 
     def event(self, pid: str, kind: str, message: str, phase: str | None = None) -> None:
         self.run("INSERT INTO events(project_id, ts, phase, kind, message) VALUES (?,?,?,?,?)",
-                 (pid, now(), phase, kind, blind.scrub(str(message))[:4000]))       # the activity log never names a tool, a vendor or a host path
+                 (pid, now(), phase, kind, blind.scrub(str(message)[:16000])[:4000]))       # the activity log never names a tool, a vendor or a host path
 
     def events(self, pid: str, after: int = 0, limit: int = 400) -> list[dict]:
         return self.all("SELECT id, ts, phase, kind, message FROM events WHERE project_id=? AND id>? ORDER BY id LIMIT ?",
@@ -214,7 +214,7 @@ class DB:
     # ---------------------------------------------------------------- study chat
     def add_message(self, pid: str, role: str, text: str) -> None:
         if role != "user":                  # the assistant's words: no self-identification, no tool names
-            text = blind.scrub_prose(text)
+            text = blind.scrub_prose(str(text)[:32000])
         self.run("INSERT INTO messages(project_id, ts, role, text) VALUES (?,?,?,?)", (pid, now(), role, text[:8000]))
 
     def messages(self, pid: str, limit: int = 200) -> list[dict]:

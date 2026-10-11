@@ -257,3 +257,28 @@ These are the things the deterministic machinery does not establish.
 9. **Legacy rows** carry no hashes. A row whose `schema` field was removed is treated as legacy:
    its hashes are no longer compared. Its metrics are still compared with the `# rh metrics:`
    line when its log has one, and it is still traced and re-executed when drawn.
+
+## The owner's waiver of the run-record check
+
+A run record whose log was overwritten (two runs started together wrote the same log file) fails the record
+check for good: the registry is append-only and the author may not edit it. The person who runs the platform can
+let such records through for one paper, by name, in `<data dir>/integrity_waivers.json`:
+
+```json
+{"lib-2610-00001": {"records": {"2210865633": "<sha256 of that record's line in results/runs.jsonl>", "065ce6facb": "<sha256>"},
+                    "approved_by": "mihir-chauhan", "approved_at": "2026-10-10T23:30",
+                    "reason": "log file race between two parallel tuning runs"}}
+```
+
+- It names run ids, each pinned to the hash of the record's registry line as the owner saw it
+  (`rhweb.pipeline.registry_line_hashes`). A waived record that is edited afterwards, or whose id is used for a
+  second row, is checked again. A record that is not named still has to check out, and so does everything else:
+  numbers traced, sampled runs that reproduce, citations, the build. An entry without `approved_by` and `reason`
+  is no waiver.
+- Only the platform reads the file, and it is among the paths no agent may read or write (`protected_paths`).
+  During a revision the author's `rh check` gets the ids in `RH_WAIVED_RUNS`, so it shows what the platform will
+  see; setting that variable by hand changes nothing the platform decides.
+- It is not silent. `rh check` lists each waived record as a warning, `results/integrity_report.json` (published
+  with the paper) carries `waived_run_problems` and `waiver`, and the reviewers are told which records were not
+  checked, with their status, and to treat a result that rests on one as unverified.
+- It applies when a revision is carried out (`rhweb revise`). A first submission has no waiver.

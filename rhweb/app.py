@@ -211,6 +211,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     def snapshot_ready() -> None:
         if not library_ready.is_set():
+            if blind.library_is_blind(s.library_dir):       # finished by another process (`rhweb blind`), or after this one's thread failed
+                library_ready.set()
+                return
             raise HTTPException(503, "This file is being prepared. Try again in a few minutes.")
 
     public_host = urlsplit(s.public_url).netloc.lower() if s.public_url and os.environ.get("RH_HOST_CHECK", "1") != "0" else ""
