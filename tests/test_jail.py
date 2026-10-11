@@ -399,12 +399,14 @@ def test_the_platforms_own_writes_in_a_study_cannot_be_aimed_at_platform_files(t
     other = data / "victim-dir"
     other.mkdir()
     planted = {"results/platform_check.json": victim, "results/integrity_report.json": victim, ".gitignore": victim,
+               "paper/citations.json": victim,
                "paper/main.pdf.before-platform-build": victim, "reviews": other}
     script = "; ".join(f"ln -s {target} {name}" for name, target in planted.items()) + "; echo x > paper/main.pdf"
     subprocess.run(ME + ["--own", str(ws), "--", "/bin/sh", "-c", script], cwd=ws, check=True, timeout=30)
     uid = os.stat(ws).st_uid
     assert jail.in_range(uid)
-    for write in (lambda: (ws / "results" / "platform_check.json").write_text("{}"),
+    for write in (lambda: (ws / "paper" / "citations.json").write_text("{}"),
+                  lambda: (ws / "results" / "platform_check.json").write_text("{}"),
                   lambda: (ws / "results" / "integrity_report.json").write_text("{}"),
                   lambda: (ws / "paper" / "main.pdf").replace(ws / "paper" / "main.pdf.before-platform-build")):
         with jail.as_owner(ws):
@@ -440,3 +442,61 @@ def test_a_damaged_id_counter_refuses_and_a_missing_one_starts_above_existing_st
     new.mkdir()
     r = subprocess.run(ME + ["--own", str(new), "--", "true"], env={**os.environ, "RH_DATA_DIR": str(data)}, capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and "damaged" in r.stderr and os.stat(new).st_uid == 0
+
+
+@in_jail
+def test_the_snapshot_of_a_study_is_made_as_the_study(tmp_path, monkeypatch):
+    """`git archive` runs the filters the repository's config names. The platform's snapshot for the library must
+    run them where the study runs, without the server's secrets, and never as root."""
+    from rhweb import library
+    data = tmp_path / "data"
+    ws = data / "workspaces" / "someone" / "study"
+    ws.mkdir(parents=True)
+    monkeypatch.setenv("RH_DATA_DIR", str(data))
+    monkeypatch.setenv("TUNNEL_TOKEN", "platform-secret")
+    proof = tmp_path / "proof"
+    proof.mkdir()
+    os.chmod(proof, 0o777)
+    github.git(["init", "-q"], ws)
+    github.git(["config", "user.name", "S"], ws)
+    github.git(["config", "user.email", "s@example.org"], ws)
+    (ws / "a.txt").write_text("hello\n")
+    github.git(["add", "-A"], ws)
+    github.git(["commit", "-q", "-m", "first"], ws)
+    subprocess.run(ME + ["--own", str(ws), "--", "/bin/sh", "-c",
+                         f"echo '* filter=x' > .git/info/attributes; git config filter.x.smudge \"sh -c 'id -u > {proof}/ran-as; env > {proof}/env; cat'\""],
+                   cwd=ws, check=True, timeout=30)
+    dest = tmp_path / "source.tar.gz"
+    library._source_tarball(ws, dest)
+    assert dest.stat().st_size > 50
+    if (proof / "ran-as").exists():                                 # the filter ran: as the study, with nothing of the server's
+        assert (proof / "ran-as").read_text().strip() == str(os.stat(ws).st_uid) and "platform-secret" not in (proof / "env").read_text()
+
+
+@in_jail
+def test_a_reruns_copy_brings_nothing_the_study_could_not_read(tmp_path, monkeypatch):
+    """The copy for a re-run is made with the study's permissions and then given to a new user: a link (or a
+    file swapped for one while it is read) to a platform file ends as a link or a refusal, never as the file."""
+    from rhweb import pipeline
+    data = tmp_path / "data"
+    ws = data / "workspaces" / "u" / "study"
+    ws.mkdir(parents=True)
+    monkeypatch.setenv("RH_DATA_DIR", str(data))
+    secret = data / "secrets.json"
+    secret.write_text('{"token_key": "platform"}')
+    os.chmod(secret, 0o600)
+    subprocess.run(ME + ["--own", str(ws), "--", "/bin/sh", "-c", f"echo mine > kept.txt; ln -s {secret} planted.json"], cwd=ws, check=True, timeout=30)
+    seen = {}
+
+    def fake_row(ws_, copy, row, scratch):
+        seen["copy_uid"], seen["scratch_uid"] = os.stat(copy).st_uid, os.stat(scratch).st_uid
+        seen["kept"] = (copy / "kept.txt").read_text()
+        seen["planted_is_link"] = os.path.islink(copy / "planted.json")
+        seen["kept_uid"] = os.stat(copy / "kept.txt").st_uid
+        return []
+    monkeypatch.setattr(pipeline, "_reexecute_row", fake_row)
+    monkeypatch.setattr(pipeline, "pick_reexec_rows", lambda ws_, n: [{"run_id": "r1"}])
+    pipeline.reexecute_runs(ws, n=1)
+    study = os.stat(ws).st_uid
+    assert seen["kept"] == "mine\n" and seen["planted_is_link"] and seen["scratch_uid"] == 0
+    assert jail.in_range(seen["copy_uid"]) and seen["copy_uid"] != study and seen["kept_uid"] == seen["copy_uid"]

@@ -114,6 +114,20 @@ def _study_jail(args: list[str], cwd: Path, token: str | None) -> list[str]:
     return jail.with_own(jail.prefix(), [cwd])
 
 
+def study_git(args: list[str], cwd: Path, *, timeout: int = 120, text: bool = False) -> subprocess.CompletedProcess:
+    """A read-only git call on a study's repository whose output the platform wants as it is (`archive`,
+    `ls-files`, `cat-file`). On the Mac: git with the hooks and the file monitor off, as before. In the container:
+    as the study's user with none of the server's secrets, because even these run programs the repository's
+    config names (`git archive` applies its filters)."""
+    jailed = _study_jail(args, cwd, None)
+    env = None
+    if jailed:
+        from .agent import backends
+        env = backends._claude_env(git_env(None))
+    return subprocess.run(jailed + ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=cwd, env=env,
+                          capture_output=True, text=text, timeout=timeout)
+
+
 def _from_clean_copy(args: list[str], cwd: Path) -> tuple[list[str], Path]:
     """In the container, a call to a git host is made from a repository the platform owns and the agent never
     wrote to: its config is empty, so nothing in the study's `.git/config` (a rewritten URL, a proxy, an ssh

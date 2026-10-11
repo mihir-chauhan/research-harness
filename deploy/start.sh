@@ -24,7 +24,9 @@ for _ in $(seq 1 60); do curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" >/dev/n
 curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" >/dev/null || { echo "the server did not start"; kill "$server" 2>/dev/null; exit 1; }
 if [ "${RH_NO_TUNNEL:-0}" = "1" ]; then wait "$server"; exit $?; fi
 # every hostname routed to this tunnel goes to the server; the token carries the tunnel's identity
-cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" run --token "$TUNNEL_TOKEN" &
+# the token stays in the environment (cloudflared reads TUNNEL_TOKEN itself): an argument can be listed by every
+# user in the container, and with Dockerfile.agents each study is one
+cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" run &
 tunnel=$!
 # leave as soon as either is gone; every 30 s also ask the server itself
 while kill -0 "$server" 2>/dev/null && kill -0 "$tunnel" 2>/dev/null; do

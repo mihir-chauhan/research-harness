@@ -122,8 +122,9 @@ people's studies use `api`.
   own file permissions (`jail.as_owner`, the kernel's per-thread filesystem id), so a link a study plants
   cannot aim a write at a platform file. Its reads are not all covered: what is published or served goes
   through `security.inside` (a real file inside the workspace), but several checks read by plain path as
-  root, and a link there can make the platform read another file (what comes back to the study is a parse
-  error or the tail of a message, not the file).
+  root, and a link there can make the platform read another file. What comes back to the study is mostly a
+  parse error or the tail of a message; a link to another study's well-formed run registry would come back
+  as numbers in the check report. `pdfinfo` and `pdftotext` read a study's PDF as root.
 - **One kernel.** A kernel bug is an escape. A VM per run is the answer (below).
 
 ## What changes at scale

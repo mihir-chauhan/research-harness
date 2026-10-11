@@ -635,8 +635,8 @@ def _detex(s: str) -> str:
 
 def _git(ws: Path, *args: str) -> subprocess.CompletedProcess:
     # the study repository's own config is agent-writable: it must not choose a program for the platform to run
-    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=ws,
-                          capture_output=True, timeout=120)
+    from .github import study_git           # in the container: as the study's user (rhweb/github.py)
+    return study_git(list(args), ws)
 
 
 def _tracked(ws: Path) -> list[str] | None:

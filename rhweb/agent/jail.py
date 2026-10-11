@@ -342,13 +342,17 @@ def tree_mb(paths: list[Path]) -> float:
 _fs = threading.local()
 
 
-def claim(top) -> int | None:
-    """Make `top` a jail's directory now (a new id unless it has one), by running a command that does nothing
-    in it. For a directory the platform filled with a study's files and is about to work in. -> the id, or None
-    where there is no jail."""
+def claim(top, *, new_id: bool = False) -> int | None:
+    """Make `top` a jail's directory now, by running a command that does nothing in it: the id it has, or a new
+    one (`new_id`: always a new one, for a copy of a study's files that must stop being the study's).
+    -> the id, or None where there is no jail."""
     if not enabled():
         return None
-    r = subprocess.run(with_own(prefix(), [top]) + ["true"], capture_output=True, text=True, timeout=120)
+    guard = with_own(prefix(), [top])
+    try:
+        r = subprocess.run(guard[:-1] + (["--new-id"] if new_id else []) + ["--", "true"], capture_output=True, text=True, timeout=120)
+    except subprocess.SubprocessError as e:
+        raise OSError(f"jail: could not hand over {top}: {type(e).__name__}") from None
     if r.returncode != 0:
         raise OSError(f"jail: could not hand over {top}: {(r.stderr or r.stdout).strip()[-200:]}")
     return os.lstat(top).st_uid
@@ -563,7 +567,7 @@ def sweep() -> int:
     return n
 
 
-def launch(cmd: list[str], own: list[Path], codex_auth: bool = False) -> int:
+def launch(cmd: list[str], own: list[Path], codex_auth: bool = False, new_id: bool = False) -> int:
     if not enabled():
         raise SystemExit("jail: needs Linux and root (and RH_JAIL not 0)")
     warnings.simplefilter("ignore", DeprecationWarning)      # fork from a process with a watch thread: said once per fork otherwise
@@ -575,7 +579,7 @@ def launch(cmd: list[str], own: list[Path], codex_auth: bool = False) -> int:
     sweep()
     with open(base / "adopt.lock", "a+") as gate:           # one launcher at a time chooses an id and hands directories over:
         fcntl.flock(gate, fcntl.LOCK_EX)                     # two first commands on one new study must end up in one jail
-        uid = uid_for(own)
+        uid = next_uid() if new_id else uid_for(own)        # new_id: a copy of a study's files that must not stay the study's
         for p in own:
             if p.exists() or p.is_symlink():
                 adopt(p, uid)
@@ -792,19 +796,21 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         argv = []
     own: list[Path] = []
-    codex_auth = False
+    codex_auth = new_id = False
     while argv and argv[0] != "--":
         a = argv.pop(0)
         if a == "--own" and argv:
             own.append(Path(argv.pop(0)))
         elif a == "--codex-auth":
             codex_auth = True
+        elif a == "--new-id":
+            new_id = True
         else:
             raise SystemExit(f"jail: unknown argument {a!r}")
     cmd = argv[1:]
     if not cmd:
         raise SystemExit("jail: no command")
-    return launch(cmd, own, codex_auth)
+    return launch(cmd, own, codex_auth, new_id)
 
 
 if __name__ == "__main__":

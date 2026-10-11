@@ -572,10 +572,22 @@ def reexecute_runs(ws: Path, n: int | None = None, run_ids: list[str] | None = N
     try:
         copy = scratch / "project"
         try:
-            shutil.copytree(ws, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc"))
             (scratch / "runlogs").mkdir()
-            os.chmod(scratch, 0o711)            # the re-run's user passes through to its copy; the platform's logs here stay root's
-            jail.claim(copy)                    # in the container: the copy is a new user's from here on, never the study's
+            if jail.enabled():
+                # The copy is made with the study's own file permissions, into a folder that is the study's for
+                # that moment: whatever the study left or swaps in while it is read, a link included, can bring
+                # along nothing the study could not read itself. Then the copy becomes a new user's, never the study's.
+                os.chmod(scratch, 0o711)        # the users pass through to the copy; the platform's logs here stay root's
+                copy.mkdir()
+                owner = os.lstat(ws).st_uid
+                if jail.in_range(owner):
+                    os.chown(copy, owner, owner)
+                with jail.as_owner(ws):
+                    shutil.copytree(ws, copy, symlinks=True, dirs_exist_ok=True,
+                                    ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc"))
+                jail.claim(copy, new_id=True)
+            else:
+                shutil.copytree(ws, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc"))
         except (OSError, shutil.Error) as e:
             return [{"run_id": r.get("run_id"), "system": r.get("name"), "task": r.get("task"), "seed": r.get("seed"), "metric": None,
                      "logged": None, "rerun": None, "match": False, "error": f"the workspace could not be copied: {str(e)[:200]}"} for r in rows]
@@ -682,7 +694,8 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
     out["seeds"] = int(main.groupby("name").seed.nunique().min()) if not main.empty else 0
     out["compute_seconds"] = round(float(sum((p or {}).get("duration_s") or 0 for p in df.provenance)), 1) if not df.empty else 0.0
     try:
-        rep = rh_citations.verify_paper(pp.paper, resolver or rh_citations.FreshResolver(), use_cache=False)
+        with jail.as_owner(ws):                 # it writes paper/citations.json: as the study's user, like every platform write there
+            rep = rh_citations.verify_paper(pp.paper, resolver or rh_citations.FreshResolver(), use_cache=False)
         out["citations"] = {**rep["summary"], "references": [
             {"key": r["key"], "status": r["status"], "title": (r.get("resolved") or {}).get("title") or r.get("title"),
              "url": (r.get("resolved") or {}).get("url"), "year": (r.get("resolved") or {}).get("year"),
