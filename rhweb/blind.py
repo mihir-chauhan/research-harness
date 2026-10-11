@@ -520,6 +520,7 @@ def blind_member(name: str, data: bytes, seats: dict | None = None) -> bytes | N
     return data if out == text else out.encode("utf-8", "surrogateescape")
 
 
+_SHA256 = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
 NOTE_NAME = "BLINDING.md"
 NOTE = """# About this snapshot
 
@@ -583,10 +584,8 @@ def blind_tar(data: bytes) -> bytes:
                 dst.addfile(m)
                 continue
             if rehash and m.name.endswith(".jsonl") and m.name.startswith("results/"):      # the registry pins each log by its hash
-                text = body.decode("utf-8", "surrogateescape")
-                for old, new in rehash.items():
-                    if old in text:
-                        text = text.replace(old, new)
+                text = body.decode("utf-8", "surrogateescape")      # one pass, however many logs changed
+                text = _SHA256.sub(lambda h: rehash.get(h.group(0), h.group(0)), text)
                 body = text.encode("utf-8", "surrogateescape")
             m.size = len(body)
             dst.addfile(m, io.BytesIO(body))
@@ -628,6 +627,7 @@ def _blind_library(library_dir: Path, done: dict, shutil) -> dict:
         done["papers"] += 1
         for tar in [paper / "source.tar.gz", *sorted(paper.glob("v*/source.tar.gz"))]:
             if tar.is_file() and not tar.is_symlink():
+                seen = tar.stat()
                 data = tar.read_bytes()
                 try:
                     new = blind_tar(data)
@@ -641,6 +641,10 @@ def _blind_library(library_dir: Path, done: dict, shutil) -> dict:
                         keep.chmod(0o600)
                     tmp = tar.with_name(f".{tar.name}.{os.getpid()}.tmp")
                     tmp.write_bytes(new)
+                    now = tar.stat()
+                    if (now.st_mtime_ns, now.st_size, now.st_ino) != (seen.st_mtime_ns, seen.st_size, seen.st_ino):
+                        tmp.unlink()            # a new version was stored here meanwhile (it is written blind): leave it
+                        continue
                     tmp.replace(tar)
                     done["snapshots"] += 1
         for txt in [paper / "paper.txt", *sorted(paper.glob("v*/paper.txt")), *sorted(paper.glob("**/number_trace.json")),

@@ -127,6 +127,7 @@ def _source_tarball(ws: Path, dest: Path) -> None:
         tmp.write_bytes(blind.blind_tar(raw))   # the public one: no host path, no tool's own files, reviews without a seat's holder
         tmp.replace(dest)                       # written once: the served path never holds the unblinded bytes
     else:
+        dest.with_name(ORIGINAL).unlink(missing_ok=True)       # never an earlier version's original beside this version's sources
         with tarfile.open(dest, "w:gz") as tf:  # not a git repo: fall back to the paper sources only
             for p in sorted((ws / "paper").rglob("*")):
                 if p.is_file() and p.suffix in (".tex", ".bib", ".pdf", ".json"):
