@@ -288,7 +288,8 @@ def protected_paths(data_dir: Path) -> list[str]:
     """Files no study agent, reviewer or re-run has any business reading: the platform's keys and
     database, and this machine's own credentials for other services."""
     home = Path.home()
-    own = [data_dir / n for n in ("secrets.json", "platform.db", "platform.db-wal", "platform.db-shm", "platform.env", "run", "backup")]
+    own = [data_dir / n for n in ("secrets.json", "platform.db", "platform.db-wal", "platform.db-shm", "platform.env", "run", "backup",
+                              "integrity_waivers.json")]
     host = [home / n for n in (".ssh", ".config/gh", ".aws", ".netrc", ".git-credentials", ".gnupg")]
     return sorted({os.path.realpath(p) for p in own + host})
 

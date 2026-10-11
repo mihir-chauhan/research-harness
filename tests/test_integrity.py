@@ -724,3 +724,65 @@ def test_a_legacy_command_whose_output_path_contains_an_equals_sign_is_reexecute
     write_rows(study, rows)
     res = pipeline.reexecute_runs(study, run_ids=[row["run_id"]])
     assert len(res) == 3 and all(r["match"] is True for r in res), res
+
+
+# --------------------------------------------------------------------------- the owner's waiver of the run-record check
+def test_an_owner_waiver_lets_named_run_records_through_and_nothing_else(study, monkeypatch):
+    from rhweb import library, review, security
+    ws, pp = study, ProjectPaths(study)
+    monkeypatch.delenv(checks.WAIVED_ENV, raising=False)
+    first, second = rows_of(ws)[0], rows_of(ws)[1]
+    for row in (first, second):                     # two records whose logs were changed after the run
+        log = ws / row["provenance"]["log"]
+        log.write_text(log.read_text() + "overwritten by a second run\n")
+    assert sum("log hash mismatch" in f for f in checks.run(pp)[0]) == 2
+
+    # `rh check`: the named record becomes a warning that says what does not hold; the other one still fails
+    fails, warns = checks.run(pp, waived={first["run_id"]})
+    assert not any(first["run_id"] in f for f in fails) and any(f.startswith(f"run record {second['run_id']}") for f in fails)
+    assert any(first["run_id"] in w and "waived" in w and "log hash mismatch" in w for w in warns)
+    monkeypatch.setenv(checks.WAIVED_ENV, f"{first['run_id']}, {second['run_id']}")        # what the platform sets for the author
+    assert not [f for f in checks.run(pp)[0] if "run record" in f]
+    assert sum("log hash mismatch" in f for f in checks.run(pp, waived=set())[0]) == 2     # an explicit list wins over the environment
+
+    # the platform never reads the environment: without the owner's file both records fail its check
+    plain = pipeline.check_integrity(ws)
+    assert plain["ok"] is False and {p["run_id"] for p in plain["run_problems"]} == {first["run_id"], second["run_id"]}
+    assert "waived_run_problems" not in plain
+    waiver = {"run_ids": [first["run_id"], second["run_id"]], "approved_by": "owner", "approved_at": "2026-10-10", "reason": "log file race"}
+    integ = pipeline.check_integrity(ws, waiver)
+    assert integ["run_problems"] == [] and integ["ok"] is True
+    assert {p["run_id"] for p in integ["waived_run_problems"]} == {first["run_id"], second["run_id"]}
+    assert all(p["status"] == "ok" and p["problems"] for p in integ["waived_run_problems"])
+    assert integ["waiver"] == {"approved_by": "owner", "approved_at": "2026-10-10", "reason": "log file race"}
+    assert json.loads((ws / "results" / "integrity_report.json").read_text())["waived_run_problems"] == integ["waived_run_problems"]
+    half = pipeline.check_integrity(ws, {**waiver, "run_ids": [first["run_id"]]})
+    assert half["ok"] is False and [p["run_id"] for p in half["run_problems"]] == [second["run_id"]]
+
+    # a waiver does not cover anything but the record check: a changed number in the paper still fails
+    monkeypatch.delenv(checks.WAIVED_ENV)
+    results = pp.paper / "sections" / "results.tex"
+    results.write_text(results.read_text() + "\nOur method reaches 0.123456 accuracy.\n")
+    still = pipeline.check_integrity(ws, waiver)
+    assert still["ok"] is False and still["untraced"]
+
+    # the reviewers are told, with the records and who waived them
+    summary = library.integrity_summary({"integrity": integ})
+    assert summary["waived_run_problems"] == integ["waived_run_problems"] and summary["waiver"]["approved_by"] == "owner"
+    told = review.integrity_text(summary)
+    assert "NOT checked" in told and "owner" in told and "log file race" in told and first["run_id"] in told
+    assert "NOT checked" not in review.integrity_text(library.integrity_summary({"integrity": pipeline.check_integrity(ws)}))
+    assert str((ws / "integrity_waivers.json").resolve()) in security.protected_paths(ws)      # no agent may read or write the file
+
+
+def test_a_waiver_entry_counts_only_when_it_names_runs_and_says_who_and_why(tmp_path):
+    good = {"run_ids": ["ab12cd34ef", "ab12cd34ef", "0a1c9ebd19"], "approved_by": "mihir-chauhan", "approved_at": "2026-10-10T23:30", "reason": "log race"}
+    (tmp_path / pipeline.WAIVERS_FILE).write_text(json.dumps({
+        "p-good": good, "p-anon": {**good, "approved_by": " "}, "p-why": {**good, "reason": ""}, "p-none": {**good, "run_ids": []},
+        "p-all": {**good, "run_ids": "*"}, "p-odd": {**good, "run_ids": ["ab12cd34ef", "../x"]}, "p-list": ["ab12cd34ef"]}))
+    assert pipeline.integrity_waiver(tmp_path, "p-good") == {**good, "run_ids": ["0a1c9ebd19", "ab12cd34ef"]}
+    for pid in ("p-anon", "p-why", "p-none", "p-all", "p-odd", "p-list", "p-other"):
+        assert pipeline.integrity_waiver(tmp_path, pid) is None, pid
+    assert pipeline.integrity_waiver(tmp_path / "nowhere", "p-good") is None
+    (tmp_path / pipeline.WAIVERS_FILE).write_text("not json")
+    assert pipeline.integrity_waiver(tmp_path, "p-good") is None

@@ -206,6 +206,10 @@ def integrity_summary(checks: dict) -> dict:
            "nondeterministic_metrics": [str(m)[:80] for m in i.get("nondeterministic_metrics") or []][:40]}
     if i.get("error"):
         out["error"] = str(i["error"])[:400]
+    if isinstance(i.get("waived_run_problems"), list) and i["waived_run_problems"]:
+        w = i.get("waiver") if isinstance(i.get("waiver"), dict) else {}
+        out["waived_run_problems"] = finite(list(i["waived_run_problems"])[:60])
+        out["waiver"] = {k: str(w.get(k) or "")[:600] for k in ("approved_by", "approved_at", "reason")}
     return out
 
 

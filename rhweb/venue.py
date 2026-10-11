@@ -20,12 +20,14 @@ import secrets
 import threading
 from pathlib import Path
 
+from rh import checks as rh_checks
+
 from . import library
 from . import review as rv
 from .agent.backends import RunContext
 from .agent.reviewers import build_panel
 from .db import DB, now
-from .pipeline import commit_all, require_pages, results_summary, verify_workspace
+from .pipeline import commit_all, integrity_waiver, require_pages, results_summary, verify_workspace
 
 DIRECTION_MIN, DIRECTION_MAX = 20, 4000
 ROUND_KINDS = ("review", "meta_review", "decision")        # what a round writes (and what running it again replaces)
@@ -346,13 +348,18 @@ def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python
     if not (ws / "paper" / "sections").is_dir():
         raise VenueError("The study's workspace is not on this machine: the revision cannot run here.")
     write_review_files(ws, ctx_rev)
+    waiver = integrity_waiver(settings.data_dir, paper["id"])     # the owner's, for named run records of this paper only
+    if waiver:                                                    # the author's own `rh check` then shows what the platform will see
+        env = {**(env or {}), rh_checks.WAIVED_ENV: ",".join(waiver["run_ids"])}
+        emit("say", f"The owner ({waiver['approved_by']}) waived the run-record check for {len(waiver['run_ids'])} named run record(s) "
+                    "of this paper; every other check applies as before.", "paper")
     ctx = RunContext(project_id=(project or {}).get("id") or paper["id"], seed=(project or {}).get("seed") or "",
                      brief=(project or {}).get("brief") or {}, workspace=ws, python=python, brand=settings.brand, emit=emit,
                      cancel=cancel or threading.Event(), timeout_s=timeout_s or settings.job_timeout_s, env=env or {}, resume=resume,
                      transcript=transcript, revision=ctx_rev)
     result = backend.revise(ctx)
     emit("phase", "Checking the revised paper: build, run registry, citations", "paper")
-    checks = require_pages(verify_workspace(ws, resolver), settings.min_pages)
+    checks = require_pages(verify_workspace(ws, resolver, waiver), settings.min_pages)
     checks["agent_summary"] = str((result or {}).get("summary", ""))[:1000]
     checks["results"] = results_summary(ws)
     letter = ws / "reviews" / f"response_round{n}.md"

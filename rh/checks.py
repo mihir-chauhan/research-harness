@@ -24,6 +24,7 @@ baselines/<name>/ with a pinned third-party repo, and the two-year recency rule 
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -62,8 +63,27 @@ def run_records(pp: ProjectPaths, used_groups: set[str]) -> tuple[list[dict], li
     return hand, problems
 
 
-def integrity(pp: ProjectPaths, tr: dict | None = None) -> list[str]:
-    """The hard fails of the number gate, one line each."""
+WAIVED_ENV = "RH_WAIVED_RUNS"
+
+
+def waived_runs(waived=None) -> set[str]:
+    """Run ids whose record check the platform's owner waived for this study. Given explicitly by the
+    platform (which reads them from a file the author agent cannot touch); `rh check` on the command
+    line takes them from RH_WAIVED_RUNS, which the platform sets for the author, so that the author sees
+    the result the platform will see. Setting the variable by hand changes nothing the platform decides."""
+    if waived is not None:
+        return {str(x) for x in waived}
+    return {x for x in re.split(r"[,\s]+", os.environ.get(WAIVED_ENV, "")) if x}
+
+
+def split_waived(problems: list[dict], waived: set[str]) -> tuple[list[dict], list[dict]]:
+    """(records that still fail, records whose check is waived). A waiver names run ids, nothing wider."""
+    return [p for p in problems if p["run_id"] not in waived], [p for p in problems if p["run_id"] in waived]
+
+
+def integrity(pp: ProjectPaths, tr: dict | None = None, waived=None, warns: list[str] | None = None) -> list[str]:
+    """The hard fails of the number gate, one line each. Run records named in `waived` (see `waived_runs`)
+    are reported in `warns` instead."""
     tr = tr or numbers.trace(pp)
     fails = []
     if tr["untraced"]:
@@ -75,6 +95,10 @@ def integrity(pp: ProjectPaths, tr: dict | None = None) -> list[str]:
         groups = sorted({h["group"] for h in hand})
         fails.append(f"hand-logged results ({len(hand)} rows in {', '.join(repr(g) for g in groups)} have no command behind them: "
                      f"`rh log` instead of `rh run`): run ids {[h['run_id'] for h in hand][:8]}")
+    problems, let_through = split_waived(problems, waived_runs(waived))
+    if warns is not None:
+        warns += [f"run record {p['run_id']} ({p['system']}, {p['task']}, seed {p['seed']}) does not check out, and the platform's "
+                  f"owner waived the check for it: " + "; ".join(p["problems"]) for p in let_through]
     for p in problems[:8]:
         fails.append(f"run record {p['run_id']} ({p['system']}, {p['task']}, seed {p['seed']}): " + "; ".join(p["problems"]))
     if len(problems) > 8:
@@ -82,7 +106,7 @@ def integrity(pp: ProjectPaths, tr: dict | None = None) -> list[str]:
     return fails
 
 
-def run(pp: ProjectPaths, min_seeds: int = 3, profile: str | None = None) -> tuple[list[str], list[str]]:
+def run(pp: ProjectPaths, min_seeds: int = 3, profile: str | None = None, waived=None) -> tuple[list[str], list[str]]:
     fails, warns = [], []
     ry = _load_yaml(pp.research_yaml)
     profile = profile or ry.get("profile") or "full"
@@ -187,7 +211,7 @@ def run(pp: ProjectPaths, min_seeds: int = 3, profile: str | None = None) -> tup
             fails.append(f"citations not verified: {why}")
     elif texs and profile == "quick":
         fails.append("the paper cites nothing; related work must cite verified references")
-    fails += integrity(pp)
+    fails += integrity(pp, waived=waived, warns=warns)
     try:
         from . import verdict as _v
         res = _v.compute(pp)

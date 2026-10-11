@@ -564,7 +564,31 @@ def reexecute_runs(ws: Path, n: int | None = None, run_ids: list[str] | None = N
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def check_integrity(ws: Path) -> dict:
+WAIVERS_FILE = "integrity_waivers.json"
+
+
+def integrity_waiver(data_dir: Path, paper_id: str) -> dict | None:
+    """The owner's waiver of the run-record check for one paper, or None: {"run_ids", "approved_by",
+    "approved_at", "reason"} from <data dir>/integrity_waivers.json ({paper id: {...}}). The file is written
+    by hand by the person who runs the platform and is among the paths no agent may read or write
+    (rhweb/security.py). It names run ids: a record that is not named still has to check out, and so does
+    everything else (numbers traced, runs that reproduce, citations, the build). An entry that does not say
+    who approved it and why is no waiver."""
+    try:
+        entry = json.loads((Path(data_dir) / WAIVERS_FILE).read_text()).get(paper_id)
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(entry, dict):
+        return None
+    ids = entry.get("run_ids")
+    who, why = str(entry.get("approved_by") or "").strip(), str(entry.get("reason") or "").strip()
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and re.fullmatch(r"[0-9A-Za-z_-]{1,64}", i) for i in ids) \
+            or not who or not why:
+        return None
+    return {"run_ids": sorted(set(ids)), "approved_by": who[:80], "approved_at": str(entry.get("approved_at") or "")[:40], "reason": why[:600]}
+
+
+def check_integrity(ws: Path, waiver: dict | None = None) -> dict:
     """The platform's re-check of every number: the trace of the paper's numbers to the registry, the run
     records against their logs, and a sample of runs executed again. Writes paper/number_trace.json and
     results/integrity_report.json into the workspace (they are committed and published with the paper)."""
@@ -573,10 +597,11 @@ def check_integrity(ws: Path) -> dict:
     try:
         tr = rh_numbers.trace(pp)
         hand, problems = rh_checks.run_records(pp, rh_numbers.groups_used(pp, tr))
+        problems, let_through = rh_checks.split_waived(problems, set((waiver or {}).get("run_ids") or []))
         error = None
     except Exception as e:                      # a registry or source file that cannot be read is not a pass
         tr = {"numbers": [], "untraced": [], "constants": [], "summary": {"checked": 0, "traced": 0, "untraced": 0, "by_type": {}, "files": [], "ok": False}}
-        hand, problems, error = [], [], f"the numbers could not be traced: {str(e)[:200]}"
+        hand, problems, let_through, error = [], [], [], f"the numbers could not be traced: {str(e)[:200]}"
     reexec = [] if error else reexecute_runs(ws)
     loose = sorted(nondeterministic_metrics(ws))
     if not error and primary_metric(ws) in loose:   # a result cannot be exempted from being reproduced
@@ -589,6 +614,10 @@ def check_integrity(ws: Path) -> dict:
                  and all(r.get("match") is True for r in reexec if not r.get("skipped"))}
     if error:
         out["error"] = error
+    if let_through:                 # said in the report that is published with the paper and handed to the reviewers
+        status = {r.get("run_id"): r.get("status") for r in registry.read_rows(pp.runs)}
+        out["waived_run_problems"] = [{**p, "status": status.get(p["run_id"])} for p in let_through]
+        out["waiver"] = {k: waiver[k] for k in ("approved_by", "approved_at", "reason")}
     try:
         rh_numbers.write_trace(pp, tr)
         pp.results.mkdir(parents=True, exist_ok=True)
@@ -636,10 +665,11 @@ def paper_fingerprint(ws: Path) -> str:
     return h.hexdigest()
 
 
-def verify_workspace(ws: Path, resolver=None) -> dict:
+def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dict:
     """The platform's own final check, independent of what the agent says: the PDF exists, the run
     registry has real rows, every cited reference resolves, every number in the paper is traced to
-    the registry and a sample of runs gives the logged values when run again, and `rh check` is READY."""
+    the registry and a sample of runs gives the logged values when run again, and `rh check` is READY.
+    `waiver` (`integrity_waiver`) lets the named run records through the record check, and the report says so."""
     pp = ProjectPaths(ws)
     pdf = pp.paper / "main.pdf"
     # The PDF that is checked and published is one the platform compiled, now, from the sources it is
@@ -665,8 +695,8 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
              "authors": ((r.get("resolved") or {}).get("authors") or [])[:8]} for r in rep["entries"] if r.get("cited")]}
     except Exception as e:
         out["citations"] = {"ok": False, "error": str(e)[:300], "cited": 0, "cited_verified": 0, "references": []}
-    out["integrity"] = check_integrity(ws)
-    fails, warns = rh_checks.run(pp, min_seeds=3)
+    out["integrity"] = check_integrity(ws, waiver) if waiver else check_integrity(ws)
+    fails, warns = rh_checks.run(pp, min_seeds=3, waived=set((waiver or {}).get("run_ids") or []))   # never from the environment
     out["rh_check"] = {"ready": not fails, "fails": fails[:30], "warns": warns[:30]}
     out["unsupported_numbers"] = rh_checks.prose_numbers(pp, df)
     # Re-executed runs are the study's code: if the PDF, its sources or the run registry are not byte for byte what
