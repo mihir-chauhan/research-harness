@@ -9,6 +9,7 @@ import base64
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import requests
@@ -80,6 +81,7 @@ def git_env(token: str | None) -> dict:
     return env
 
 
+MAX_BUNDLE_BYTES = 2 * 1024 ** 3
 REMOTE_CALLS = {"push", "ls-remote"}        # the calls that talk to a git host, and the only ones that carry a token
 
 
@@ -89,10 +91,10 @@ def _study_of(cwd: Path) -> bool:
     if not jail.required():
         return False
     try:
-        Path(os.path.realpath(cwd)).relative_to(Path(os.path.realpath(jail.data_dir() / "workspaces")))
+        rel = Path(os.path.realpath(cwd)).relative_to(Path(os.path.realpath(jail.data_dir() / "workspaces")))
     except ValueError:
         return False
-    return True
+    return len(rel.parts) >= 2              # workspaces/<account>/<study>: never the folders above the studies
 
 
 def _study_jail(args: list[str], cwd: Path, token: str | None) -> list[str]:
@@ -100,8 +102,10 @@ def _study_jail(args: list[str], cwd: Path, token: str | None) -> list[str]:
     signing program, a diff driver or anything else the agent wrote into the repository's config runs where
     the agent itself runs, not as the platform. Calls to a git host never go there (`_from_clean_copy`).
     If the jail is off on such a host the call is refused: the alternative is running that config as root."""
-    if token or not args or args[0] in REMOTE_CALLS or not _study_of(cwd):
+    if not args or args[0] in REMOTE_CALLS or not _study_of(cwd):
         return []
+    if token:                               # only calls to a git host carry one, and those leave the study's directory
+        raise GitHubError(f"git {args[0]} in a study's directory must not carry a token")
     from .agent import jail
     if not jail.enabled():
         if jail.unguarded_ok():
@@ -141,8 +145,13 @@ def _from_clean_copy(args: list[str], cwd: Path) -> tuple[list[str], Path]:
                 import stat as _stat
                 if not _stat.S_ISREG(os.fstat(fd).st_mode):
                     raise GitHubError("the study's bundle is not a file")
-                staged = clean / "incoming.bundle"
+                if os.fstat(fd).st_size > MAX_BUNDLE_BYTES:
+                    raise GitHubError("the study's history is too large to push")
+                staged = clean / f"incoming.{os.getpid()}.{threading.get_ident()}.bundle"
                 with os.fdopen(os.dup(fd), "rb") as src, open(staged, "wb") as dst:
+                    if not src.read(20).startswith(b"# v"):         # "# v2 git bundle" / "# v3 git bundle"
+                        raise GitHubError("the study's bundle is not a git bundle")
+                    src.seek(0)
                     shutil.copyfileobj(src, dst)
             finally:
                 os.close(fd)

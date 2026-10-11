@@ -117,8 +117,13 @@ people's studies use `api`.
 - **Network.** A study can reach the internet and the site's own port on loopback, where the server trusts
   forwarding headers (rate limits can be dodged from inside). A Unix socket for the server would close that.
 - **Memory** is a poll, not a hard limit; **CPU** is shared (priority only).
-- **The platform is root** and reads study files. It never follows a link out of a workspace when it reads,
-  but a write through a planted link is not ruled out everywhere.
+- **The platform is root** and works on study files itself. Its writes into a study's directory (the brief,
+  the check reports, the review files, the PDF it moves aside, the re-run copy) are made with the study's
+  own file permissions (`jail.as_owner`, the kernel's per-thread filesystem id), so a link a study plants
+  cannot aim a write at a platform file. Its reads are not all covered: what is published or served goes
+  through `security.inside` (a real file inside the workspace), but several checks read by plain path as
+  root, and a link there can make the platform read another file (what comes back to the study is a parse
+  error or the tail of a message, not the file).
 - **One kernel.** A kernel bug is an escape. A VM per run is the answer (below).
 
 ## What changes at scale

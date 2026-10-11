@@ -16,7 +16,7 @@ from rhweb import github
 from rhweb.agent import backends, jail, reviewers
 
 in_jail = pytest.mark.skipif(not jail.enabled(), reason="needs Linux and root: run inside the agents image")
-ME = [sys.executable, "-P", "-m", "rhweb.agent.jail"]
+ME = [sys.executable, "-I", "-m", "rhweb.agent.jail"]
 
 
 # ------------------------------------------------------------------ anywhere
@@ -84,7 +84,8 @@ def test_token_carrying_git_never_runs_in_a_study_jail(monkeypatch, tmp_path):
     ws.mkdir(parents=True)
     for args in (["commit", "-m", "x"], ["rev-parse", "HEAD"], ["config", "user.name", "x"], ["remote", "get-url", "origin"]):
         assert github._study_jail(args, ws, None)[-3:] == ["--own", str(ws), "--"]     # everything in a study's directory
-    assert github._study_jail(["commit", "-m", "x"], ws, "gho_token") == []
+    with pytest.raises(github.GitHubError):                                     # a token never goes where the study's config is read
+        github._study_jail(["commit", "-m", "x"], ws, "gho_token")
     assert github._study_jail(["push", "origin"], ws, None) == [] and github._study_jail(["ls-remote", "u"], ws, None) == []
     assert github._study_jail(["commit"], tmp_path / "library", None) == []       # not a study's directory
 
@@ -380,3 +381,62 @@ def test_a_push_never_reads_the_studys_git_config_and_the_studys_git_sees_no_sec
     github.git_push(ws, str(remote), "gho_token")
     assert subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=remote, capture_output=True, text=True).stdout.strip() == \
         github.git(["rev-parse", "HEAD"], ws).stdout.strip() != head
+
+
+@in_jail
+def test_the_platforms_own_writes_in_a_study_cannot_be_aimed_at_platform_files(tmp_path, monkeypatch):
+    """After a study has run, its directory holds whatever it left, links included. Each file the platform then
+    writes there itself is written with the study's permissions: a link to a platform file makes the write fail."""
+    from rhweb import pipeline, venue
+    data = tmp_path / "data"
+    ws = data / "workspaces" / "u" / "study"
+    (ws / "results").mkdir(parents=True)
+    (ws / "paper").mkdir()
+    monkeypatch.setenv("RH_DATA_DIR", str(data))
+    victim = data / "platform.db"
+    victim.write_text("accounts")
+    os.chmod(victim, 0o600)
+    other = data / "victim-dir"
+    other.mkdir()
+    planted = {"results/platform_check.json": victim, "results/integrity_report.json": victim, ".gitignore": victim,
+               "paper/main.pdf.before-platform-build": victim, "reviews": other}
+    script = "; ".join(f"ln -s {target} {name}" for name, target in planted.items()) + "; echo x > paper/main.pdf"
+    subprocess.run(ME + ["--own", str(ws), "--", "/bin/sh", "-c", script], cwd=ws, check=True, timeout=30)
+    uid = os.stat(ws).st_uid
+    assert jail.in_range(uid)
+    for write in (lambda: (ws / "results" / "platform_check.json").write_text("{}"),
+                  lambda: (ws / "results" / "integrity_report.json").write_text("{}"),
+                  lambda: (ws / "paper" / "main.pdf").replace(ws / "paper" / "main.pdf.before-platform-build")):
+        with jail.as_owner(ws):
+            try:
+                write()
+            except OSError:
+                pass
+    with pytest.raises(OSError):
+        pipeline.keep_transcript_private(ws)
+    with pytest.raises(OSError):
+        venue.write_review_files(ws, {"round": 1, "reviews": [], "direction": "d"})
+    assert victim.read_text() == "accounts" and os.stat(victim).st_uid == 0 and list(other.iterdir()) == []
+    with jail.as_owner(ws):                                         # and what it does write belongs to the study
+        (ws / "note.txt").write_text("from the platform")
+    assert os.stat(ws / "note.txt").st_uid == uid
+    (data / "root-only.txt").write_text("the thread is root again")     # the block is over: root as before
+    assert os.stat(data / "root-only.txt").st_uid == 0
+
+
+@in_jail
+def test_a_damaged_id_counter_refuses_and_a_missing_one_starts_above_existing_studies(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    monkeypatch.setenv("RH_DATA_DIR", str(data))
+    old = data / "workspaces" / "u" / "old-study"
+    old.mkdir(parents=True)
+    os.chown(old, jail.UID_BASE + 41, jail.UID_BASE + 41)
+    assert jail.next_uid() == jail.UID_BASE + 42                    # no counter (a restored disk): above every study there
+    assert jail.next_uid() == jail.UID_BASE + 43
+    (data / "jail" / "next_uid").write_text("garbage")
+    with pytest.raises(SystemExit):
+        jail.next_uid()
+    new = tmp_path / "new"
+    new.mkdir()
+    r = subprocess.run(ME + ["--own", str(new), "--", "true"], env={**os.environ, "RH_DATA_DIR": str(data)}, capture_output=True, text=True, timeout=30)
+    assert r.returncode != 0 and "damaged" in r.stderr and os.stat(new).st_uid == 0

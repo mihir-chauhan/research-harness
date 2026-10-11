@@ -40,6 +40,7 @@ import tempfile
 import threading
 import time
 import warnings
+from contextlib import contextmanager
 from pathlib import Path
 
 HARNESS_ROOT = Path(__file__).resolve().parents[2]
@@ -73,7 +74,8 @@ def unguarded_ok() -> bool:
 
 def prefix() -> list[str]:
     """Command prefix that runs what follows in a jail. `with_own` adds the directories it may write."""
-    return [sys.executable, "-P", "-m", "rhweb.agent.jail", "--"]
+    # -I: the launcher is root; nothing in the caller's environment (PYTHONPATH and the like) chooses what it imports
+    return [sys.executable, "-I", "-m", "rhweb.agent.jail", "--"]
 
 
 def is_prefix(guard: list[str]) -> bool:
@@ -118,23 +120,53 @@ def in_range(uid: int) -> bool:
 
 
 # ------------------------------------------------------------------ ids
+def _highest_owner() -> int:
+    """The highest jail id that owns a study on the data disk (0 when there is none)."""
+    top = 0
+    root = data_dir() / "workspaces"
+    try:
+        for account in os.scandir(root):
+            if not account.is_dir(follow_symlinks=False):
+                continue
+            for study in os.scandir(account.path):
+                uid = study.stat(follow_symlinks=False).st_uid
+                if in_range(uid):
+                    top = max(top, uid)
+    except OSError:
+        pass
+    return top
+
+
 def next_uid() -> int:
+    """The next id nobody has had. The counter is replaced as a whole file, never edited. A counter that cannot
+    be read is not guessed at: an id handed out twice would let a new study into an old one's files. A counter
+    that is missing (a new disk, or a restored one) starts above every id that owns a study there."""
     d = state_dir()
     d.mkdir(parents=True, exist_ok=True)
     os.chmod(d, 0o700)
-    with open(d / "next_uid", "a+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.seek(0)
+    counter = d / "next_uid"
+    with open(d / "next_uid.lock", "a+") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
         try:
-            cur = int(f.read().strip() or UID_BASE)
-        except ValueError:
+            text = counter.read_text().strip()
+        except FileNotFoundError:
+            text = ""
+        if text:
+            try:
+                cur = int(text)
+            except ValueError:
+                raise SystemExit(f"jail: the id counter {counter} is damaged ({text[:40]!r}); studies are refused until it is repaired") from None
+            if not in_range(cur):
+                raise SystemExit(f"jail: the id counter {counter} holds {cur}, outside the jail's range")
+        else:
             cur = UID_BASE
-        cur = max(cur, UID_BASE)
-        f.seek(0)
-        f.truncate()
-        f.write(f"{cur + 1}\n")
-        f.flush()
-        os.fsync(f.fileno())
+        cur = max(cur, _highest_owner() + 1)
+        tmp = d / "next_uid.new"
+        with open(tmp, "w") as f:
+            f.write(f"{cur + 1}\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, counter)
     return cur
 
 
@@ -211,6 +243,16 @@ def pids_of(uid: int) -> list[int]:
     return [int(n) for n in os.listdir("/proc") if n.isdigit() and _uid_of(n) == uid]
 
 
+def _kill_if_still(pid: int, uid: int, sig: int) -> None:
+    """Signal `pid` only while it is still a process of `uid`. The signaller's real id is root's, so a number
+    that passed to a platform process since the listing must not be signalled. (A frozen process keeps its number.)"""
+    try:
+        if _uid_of(str(pid)) == uid:
+            os.kill(pid, sig)
+    except OSError:
+        pass
+
+
 def _as_signaller(uid: int, fn) -> bool:
     """Run `fn` in a child that may signal the processes of `uid` and that they cannot signal back.
 
@@ -247,10 +289,7 @@ def _as_signaller(uid: int, fn) -> bool:
 def signal_all(uid: int, sig: int) -> None:
     def send() -> bool:
         for p in pids_of(uid):
-            try:
-                os.kill(p, sig)
-            except OSError:
-                pass
+            _kill_if_still(p, uid, sig)
         return True
     _as_signaller(uid, send)
 
@@ -265,10 +304,7 @@ def kill_all(uid: int) -> bool:
                 return True
             for sig in (signal.SIGSTOP, signal.SIGKILL):
                 for p in pids:
-                    try:
-                        os.kill(p, sig)
-                    except OSError:
-                        pass
+                    _kill_if_still(p, uid, sig)
             time.sleep(0.02)
         return not pids_of(uid)
     if not pids_of(uid):
@@ -300,6 +336,64 @@ def tree_mb(paths: list[Path]) -> float:
         except OSError:
             pass
     return total / MB
+
+
+# ------------------------------------------------------------------ the platform's own file work in a study's directory
+_fs = threading.local()
+
+
+def claim(top) -> int | None:
+    """Make `top` a jail's directory now (a new id unless it has one), by running a command that does nothing
+    in it. For a directory the platform filled with a study's files and is about to work in. -> the id, or None
+    where there is no jail."""
+    if not enabled():
+        return None
+    r = subprocess.run(with_own(prefix(), [top]) + ["true"], capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise OSError(f"jail: could not hand over {top}: {(r.stderr or r.stdout).strip()[-200:]}")
+    return os.lstat(top).st_uid
+
+
+@contextmanager
+def as_owner(top):
+    """Inside the block, this thread opens, creates, renames and removes files as the user who owns the study
+    directory `top`, not as root (the kernel's per-thread filesystem id). The platform writes a few files into
+    a study's directory itself; that directory is the study's to arrange, links included, and a write through
+    a planted link then fails on the study's own permissions instead of landing wherever root may write.
+
+    No effect where there is no jail, or while the directory is still root's (nothing of a study has run in it).
+    Start no process and touch no platform file (the database, the library) inside the block."""
+    if not enabled() or getattr(_fs, "depth", 0):
+        _fs.depth = getattr(_fs, "depth", 0) + (1 if enabled() else 0)
+        try:
+            yield
+        finally:
+            if enabled():
+                _fs.depth -= 1
+        return
+    try:
+        uid = os.lstat(top).st_uid
+    except OSError:
+        uid = 0
+    if not in_range(uid):
+        yield
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.setfsgid(uid)
+    libc.setfsuid(uid)
+    if libc.setfsuid(-1) != uid:                # asking for an impossible id returns the current one
+        libc.setfsuid(0)
+        libc.setfsgid(0)
+        raise OSError("jail: this thread could not take the study's filesystem id")
+    _fs.depth = 1
+    try:
+        yield
+    finally:
+        _fs.depth = 0
+        libc.setfsuid(0)
+        libc.setfsgid(0)
+        if libc.setfsuid(-1) != 0:             # a thread that stayed a study's user must not go on serving the platform
+            os._exit(70)
 
 
 # ------------------------------------------------------------------ the launcher
@@ -416,8 +510,8 @@ def _take_back_codex_login(home: Path) -> None:
         return
     if str(new.get("last_refresh") or "") <= str(old.get("last_refresh") or ""):
         return
-    tmp = src.with_suffix(".json.new")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp = src.with_suffix(f".json.{os.getpid()}.new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(new, f)
     os.replace(tmp, src)
@@ -595,7 +689,7 @@ def selfcheck(protected: list[str] | None = None) -> dict:
     notes: list[str] = []
     if not enabled():
         return {"ok": False, "checks": {}, "notes": ["the jail needs Linux and a server that runs as root (RH_JAIL not 0)"]}
-    me = [sys.executable, "-P", "-m", "rhweb.agent.jail"]
+    me = [sys.executable, "-I", "-m", "rhweb.agent.jail"]
     env = {**os.environ, "PYTHONPATH": str(HARNESS_ROOT)}
     a = Path(tempfile.mkdtemp(prefix="jailcheck-a-"))
     b = Path(tempfile.mkdtemp(prefix="jailcheck-b-"))
@@ -691,8 +785,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] != ["--hidden"]:
         # Every user can list every process with its arguments, and these name a study's folder. Start again with
         # them in the environment, which only root can read; the window in which they showed is this line.
-        os.execve(sys.executable, [sys.executable, "-P", "-m", "rhweb.agent.jail", "--hidden"],
-                  {**os.environ, "RH_JAIL_ARGV": json.dumps(argv)})
+        os.execve(sys.executable, [sys.executable, "-I", "-m", "rhweb.agent.jail", "--hidden"],
+                  {**os.environ, "RH_JAIL_ARGV": json.dumps(argv)})        # -I: PYTHON* in it is for the command, not for this launcher
     try:
         argv = [str(a) for a in json.loads(os.environ.pop("RH_JAIL_ARGV", "[]"))]
     except ValueError:

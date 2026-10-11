@@ -28,7 +28,8 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing
-from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, guard_for, harness_env, rh, stop_tree
+from .agent import jail
+from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, guard_for, harness_env, jail_for, rh, stop_tree
 from .db import DB
 from . import mirror
 from .github import GitHub, GitHubError, git
@@ -147,6 +148,23 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
             raise AgentError(f"could not create the project: {(r.stdout + r.stderr)[-400:]}")
         rh(python, ws, "paper", "init")
     name = user.get("name") or user["login"]
+    with jail.as_owner(ws):                     # the platform's own files in the study's directory: written as the study's user
+        _scaffold_files(ws, brand=brand, seed=seed, brief=brief, answers=answers, questions=questions, user=user, name=name,
+                        repo_url=repo_url, origin=origin)
+    if not (ws / ".git").exists():
+        git(["init", "-q", "-b", "main"], ws)
+    git(["config", "user.name", name], ws)
+    git(["config", "user.email", f"{user['login']}@users.noreply.github.com"], ws)
+    if jail.required():                         # the container: the hook is written, and git is asked, as the study's user
+        r = subprocess.run(jail_for(ws) + [python, "-P", "-c", "from pathlib import Path; from rh import gitops; gitops.init(Path('.'))"],
+                           cwd=ws, env=_claude_env(harness_env({"RH_PROJECT": str(ws)})), capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            raise AgentError(f"could not prepare the study's repository: {(r.stdout + r.stderr)[-300:]}")
+    else:
+        gitops.init(ws)  # commit-msg hook
+
+
+def _scaffold_files(ws: Path, *, brand: str, seed: str, brief: dict, answers, questions, user: dict, name: str, repo_url, origin: str) -> None:
     (ws / "paper" / "sections" / "author.tex").write_text(author_tex(brand, name, user["login"], repo_url, origin, key=brief["slug"]))
     (ws / "BRIEF.md").write_text(brief_md(seed, brief, answers, questions))
     (ws / "LICENSE").write_text(LICENSE_MIT.format(year=time.strftime("%Y"), holder=name))
@@ -162,19 +180,15 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
         "- `paper/`: the paper in IEEE conference format (`paper/main.pdf`), `paper/citations.json`: the reference check\n\n"
         "Every number in the paper comes from `results/runs.jsonl`. Reproduce a run with the command recorded in its "
         "`provenance.command` field. Code: MIT. Paper text and figures: CC BY 4.0.\n")
-    if not (ws / ".git").exists():
-        git(["init", "-q", "-b", "main"], ws)
-    git(["config", "user.name", name], ws)
-    git(["config", "user.email", f"{user['login']}@users.noreply.github.com"], ws)
-    gitops.init(ws)  # commit-msg hook
 
 
 def keep_transcript_private(ws: Path) -> None:
     """A workspace made by an older version tracks the raw agent transcript: ignore and untrack it."""
     gi = ws / ".gitignore"
-    text = gi.read_text() if gi.exists() else ""
-    if TRANSCRIPT not in text.splitlines():
-        gi.write_text(text + ("" if text.endswith("\n") or not text else "\n") + TRANSCRIPT + "\n")
+    with jail.as_owner(ws):
+        text = gi.read_text() if gi.exists() else ""
+        if TRANSCRIPT not in text.splitlines():
+            gi.write_text(text + ("" if text.endswith("\n") or not text else "\n") + TRANSCRIPT + "\n")
     if git(["ls-files", "--error-unmatch", TRANSCRIPT], ws, check=False).returncode == 0:
         git(["rm", "--cached", "-q", TRANSCRIPT], ws)
 
@@ -229,21 +243,24 @@ def build_paper(ws: Path, timeout: int = 900) -> tuple[bool, str]:
     the LaTeX engine). Runs behind the signal guard where there is one: the sources are agent-written."""
     pdf = ws / "paper" / "main.pdf"
     kept = pdf.with_name("main.pdf.before-platform-build")
-    if pdf.exists():                            # moved aside: whatever engine runs, a PDF that exists afterwards is this build's
-        pdf.replace(kept)
+    with jail.as_owner(ws):
+        if pdf.exists():                        # moved aside: whatever engine runs, a PDF that exists afterwards is this build's
+            pdf.replace(kept)
     try:
         rc, output = _run_build(ws, timeout)
-        ok, note = rc == 0 and pdf.exists(), ""
+        with jail.as_owner(ws):
+            ok, note = rc == 0 and pdf.exists(), ""
         if not ok:                              # the engine's own error lines, without this machine's paths
             lines = [l.strip().replace(str(ws) + "/", "").replace(str(ws), ".") for l in output.splitlines() if l.strip()]
             errs = [l for l in lines if l.lower().startswith(("error", "!")) or "undefined control sequence" in l.lower()]
             note = ("the sources do not compile: " + " | ".join((errs or lines[-2:])[:3]))[:300] if lines else "the sources do not compile"
     except (OSError, subprocess.SubprocessError) as e:
         ok, note = False, f"build did not run: {str(e)[:120]}"
-    if ok:
-        kept.unlink(missing_ok=True)
-    elif kept.exists():                         # leave the workspace as it was found (a partial PDF of the failed build goes)
-        kept.replace(pdf)
+    with jail.as_owner(ws):
+        if ok:
+            kept.unlink(missing_ok=True)
+        elif kept.exists():                     # leave the workspace as it was found (a partial PDF of the failed build goes)
+            kept.replace(pdf)
     return ok, note
 
 
@@ -420,9 +437,10 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
                         continue
                 targets.append(q)
     targets.append(target)
-    for t in targets:                           # the copy holds the metrics the original run wrote: never read those back
-        t.unlink(missing_ok=True)
-        t.parent.mkdir(parents=True, exist_ok=True)
+    with jail.as_owner(copy):                   # the copy is full of the study's own files and links: as its user, not as root
+        for t in targets:                       # the copy holds the metrics the original run wrote: never read those back
+            t.unlink(missing_ok=True)
+            t.parent.mkdir(parents=True, exist_ok=True)
     # the interpreter: the one the command names; a bare name is the recorded one, else the experiment interpreter's
     exe = argv[0]
     if os.sep not in exe:
@@ -437,7 +455,7 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
             at = Path(experiment_python())      # a bare "python": the interpreter experiments run with, not the server's
         argv[0] = str(at)
     env = backends._claude_env(harness_env({"RH_PROJECT": str(copy), "RH_SEED": str(row.get("seed")), "RH_METRICS_FILE": str(target),
-                                            "RH_RUN_LOG": str(scratch / f"{ident['run_id']}.rh.log")}))
+                                            "RH_RUN_LOG": str(scratch / "runlogs" / f"{ident['run_id']}.rh.log")}))
     for k in [k for k in env if re.search(r"SECRET|TOKEN|PASSWORD|API_KEY", k, re.IGNORECASE)]:
         env.pop(k)                              # model-written code runs here: nothing of the server's goes with it
     recorded_env = prov.get("env") if isinstance(prov.get("env"), dict) else None
@@ -448,7 +466,8 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     out_log = scratch / f"{ident['run_id']}.out"
     with out_log.open("w") as lf:
         try:
-            proc = subprocess.Popen(guard_for([scratch]) + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
+            # the copy and a folder for the run's own log are the re-run's; the platform's log of it (out_log) is not
+            proc = subprocess.Popen(guard_for([copy, scratch / "runlogs"]) + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
                                     start_new_session=True)
         except OSError as e:
             return cannot(f"its command could not be started: {str(e).replace(str(copy), '.')}")
@@ -463,15 +482,16 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
         tail = " ".join(out_log.read_text(errors="ignore").replace(str(copy), ".").split())[-200:]
         return cannot(f"running it again exited with code {rc}: {tail}")
     got = None
-    for t in targets:
-        try:
-            found = registry.load_metrics_file(t) if t.is_file() else None
-        except (SystemExit, ValueError, OSError):
-            found = None
-        if found is not None and (got is None or set(logged) <= set(found)):
-            got = found
-            if set(logged) <= set(found):
-                break
+    with jail.as_owner(copy):
+        for t in targets:
+            try:
+                found = registry.load_metrics_file(t) if t.is_file() else None
+            except (SystemExit, ValueError, OSError):
+                found = None
+            if found is not None and (got is None or set(logged) <= set(found)):
+                got = found
+                if set(logged) <= set(found):
+                    break
     if got is None:
         return cannot("running it again wrote no metrics file" + (f" at {mf}" if mf else ""))
     out = []
@@ -553,6 +573,9 @@ def reexecute_runs(ws: Path, n: int | None = None, run_ids: list[str] | None = N
         copy = scratch / "project"
         try:
             shutil.copytree(ws, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc"))
+            (scratch / "runlogs").mkdir()
+            os.chmod(scratch, 0o711)            # the re-run's user passes through to its copy; the platform's logs here stay root's
+            jail.claim(copy)                    # in the container: the copy is a new user's from here on, never the study's
         except (OSError, shutil.Error) as e:
             return [{"run_id": r.get("run_id"), "system": r.get("name"), "task": r.get("task"), "seed": r.get("seed"), "metric": None,
                      "logged": None, "rerun": None, "match": False, "error": f"the workspace could not be copied: {str(e)[:200]}"} for r in rows]
@@ -590,9 +613,10 @@ def check_integrity(ws: Path) -> dict:
     if error:
         out["error"] = error
     try:
-        rh_numbers.write_trace(pp, tr)
-        pp.results.mkdir(parents=True, exist_ok=True)
-        (pp.results / "integrity_report.json").write_text(json.dumps(out, indent=1) + "\n")
+        with jail.as_owner(ws):
+            rh_numbers.write_trace(pp, tr)
+            pp.results.mkdir(parents=True, exist_ok=True)
+            (pp.results / "integrity_report.json").write_text(json.dumps(out, indent=1) + "\n")
     except (OSError, ValueError):
         pass
     return out
@@ -913,7 +937,8 @@ class Runner:
                 checks = require_pages(verify_workspace(ws, self.resolver), self.s.min_pages)
                 checks["agent_summary"] = str(result.get("summary", ""))[:1000]
                 checks["results"] = results_summary(ws)
-                (ws / "results" / "platform_check.json").write_text(json.dumps(checks, indent=2) + "\n")
+                with jail.as_owner(ws):
+                    (ws / "results" / "platform_check.json").write_text(json.dumps(checks, indent=2) + "\n")
                 commit_all(ws, "checks: final verification report")
                 self._push(pid, gh, ws, clone_url)
                 if checks["passed"]:
