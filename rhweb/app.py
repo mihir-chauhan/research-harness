@@ -196,7 +196,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         path = request.url.path
         forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for")
         local = not forwarded and client_ip(request) in ("127.0.0.1", "::1")
-        if public_host and forwarded:           # through a tunnel or proxy there is one public name: a stray tunnel gets nothing of the site
+        # Through a tunnel or proxy there is one public name: any other name gets nothing of the site. /healthz stays
+        # (it says {"ok": true} and nothing else): the watchdog asks it through the machine's own tunnel address.
+        if public_host and forwarded and path != "/healthz":
             host = (request.headers.get("host") or "").strip().lower()
             if host not in (public_host, "www." + public_host):
                 return Response("Misdirected request.\n", status_code=421, media_type="text/plain",

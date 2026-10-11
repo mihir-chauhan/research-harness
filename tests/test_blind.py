@@ -311,6 +311,8 @@ def test_only_the_public_name_serves_the_site_and_public_files_are_revalidated(m
     assert c.get("/", headers={"host": "papers.example"}).status_code == 200
     stray = c.get("/", headers={"host": "old-name.trycloudflare.com", "cf-connecting-ip": "203.0.113.9"})
     assert stray.status_code == 421 and "Stemma" not in stray.text and len(stray.text) < 40
+    alive = c.get("/healthz", headers={"host": "old-name.trycloudflare.com", "cf-connecting-ip": "203.0.113.9"})
+    assert alive.status_code == 200 and alive.json() == {"ok": True}                    # the watchdog's check, and nothing more
     assert c.get("/library", headers={"host": "evil.example", "x-forwarded-for": "203.0.113.9"}).status_code == 421
     assert c.get("/", headers={"host": "papers.example", "cf-connecting-ip": "203.0.113.9"}).status_code == 200
     r = c.get("/robots.txt", headers={"host": "papers.example"})
