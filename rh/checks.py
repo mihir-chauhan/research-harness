@@ -78,7 +78,9 @@ def waived_runs(waived=None) -> set[str]:
 
 def split_waived(problems: list[dict], waived: set[str]) -> tuple[list[dict], list[dict]]:
     """(records that still fail, records whose check is waived). A waiver names run ids, nothing wider."""
-    return [p for p in problems if p["run_id"] not in waived], [p for p in problems if p["run_id"] in waived]
+    def named(p: dict) -> bool:             # a run id that is not a string (a forged row) names nothing and is never waived
+        return isinstance(p.get("run_id"), str) and p["run_id"] in waived
+    return [p for p in problems if not named(p)], [p for p in problems if named(p)]
 
 
 def integrity(pp: ProjectPaths, tr: dict | None = None, waived=None, warns: list[str] | None = None) -> list[str]:

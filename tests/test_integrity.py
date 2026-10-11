@@ -841,3 +841,20 @@ def test_the_platforms_check_takes_no_waiver_from_the_environment(study, monkeyp
     assert out["integrity"]["ok"] is True and not any("run record" in f for f in out["rh_check"]["fails"])
     assert any(row["run_id"] in w and "waived" in w for w in out["rh_check"]["warns"])
     assert [p["run_id"] for p in out["integrity"]["waived_run_problems"]] == [row["run_id"]]
+
+
+def test_a_row_whose_run_id_is_not_a_string_is_reported_not_raised(study):
+    """With or without a waiver: the registry is the author's file, and an id that cannot be a set member must fail like any other row."""
+    ws, pp = study, ProjectPaths(study)
+    rows = rows_of(ws)
+    honest = rows[1]["run_id"]
+    rows[0]["run_id"] = ["x"]
+    rows[0]["provenance"]["log_sha256"] = "0" * 64
+    write_rows(ws, rows)
+    for waived in (None, set(), {honest, "x"}):
+        fails = checks.run(pp, waived=waived)[0]
+        assert any(f.startswith("run record ['x']") and "log hash mismatch" in f for f in fails), waived
+    integ = pipeline.check_integrity(ws)
+    assert integ["ok"] is False and [p["run_id"] for p in integ["run_problems"]] == [["x"]]
+    kept, let = checks.split_waived([{"run_id": {"a": 1}, "problems": ["p"]}, {"run_id": "x", "problems": ["p"]}], {"x"})
+    assert [p["run_id"] for p in kept] == [{"a": 1}] and [p["run_id"] for p in let] == ["x"]
