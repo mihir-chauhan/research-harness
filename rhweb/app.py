@@ -6,6 +6,7 @@ import gzip
 import hmac
 import json
 import logging
+import os
 import re
 import secrets
 import threading
@@ -187,7 +188,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
     PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access")
 
-    public_host = urlsplit(s.public_url).netloc.lower() if s.public_url else ""
+    # RH_HOST_CHECK=0 switches the one-public-name rule off (for a proxy that rewrites the Host header)
+    public_host = urlsplit(s.public_url).netloc.lower() if s.public_url and os.environ.get("RH_HOST_CHECK", "1") != "0" else ""
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
