@@ -175,3 +175,9 @@ it is. Size the machine as `RH_MAX_JOBS x RH_RUN_MEMORY_MB` if every run may rea
 if you accept that the kernel stops the biggest process of a run that goes over while memory is short.
 Limits cover the author agent's run (study or revision). The platform's own re-runs and the reviewers are
 not in a group yet.
+
+The group's files belong to the server's user. The limits are binding only when a run is another user (the
+per-study Unix users of the agents container, PR #50): a run with the server's own user could rewrite its
+limit or leave its group, so without those users the limits guard against accidents (a leak, a runaway loop),
+not against a run that sets out to get around them. The line itself lives in the one server process: one
+machine, one line.

@@ -824,11 +824,11 @@ class ClaudeBackend:
             if cage:
                 cage.close()
             raise
-        pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
         started, final_text, seen_phase = time.time(), "", {}
-        killer = threading.Thread(target=_watchdog, args=(proc, ctx, started), daemon=True)
-        killer.start()
         try:
+            pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
+            killer = threading.Thread(target=_watchdog, args=(proc, ctx, started), daemon=True)
+            killer.start()
             with log.open("a") as lf:
                 for line in proc.stdout:  # type: ignore[union-attr]
                     lf.write(line)
@@ -838,16 +838,22 @@ class ClaudeBackend:
                         continue
                     final_text = self._handle(ev, ctx, final_text)
                     _phase_events(ctx, seen_phase)
+        except BaseException:
+            stop_tree(proc.pid)                 # whatever went wrong on our side, the agent does not run on unwatched
+            raise
         finally:
             proc.wait()
             stop_group(proc.pid)                # background jobs the agent left running must not write during the checks
             if cage:
                 used = cage.close()             # and whatever left the process group is killed with the control group
-                if used:
-                    ctx.emit("log", "Resources this run used: " + ", ".join(
-                        x for x in (f"{used['cpu_seconds'] / 60:.1f} CPU-minutes" if "cpu_seconds" in used else "",
-                                    f"peak memory {used['peak_memory_mb']} MB" if "peak_memory_mb" in used else "",
-                                    f"the memory limit stopped {used['oom_kills']} process(es)" if used.get("oom_kills") else "") if x))
+                try:
+                    if used:
+                        ctx.emit("log", "Resources this run used: " + ", ".join(
+                            x for x in (f"{used['cpu_seconds'] / 60:.1f} CPU-minutes" if "cpu_seconds" in used else "",
+                                        f"peak memory {used['peak_memory_mb']} MB" if "peak_memory_mb" in used else "",
+                                        f"the memory limit stopped {used['oom_kills']} process(es)" if used.get("oom_kills") else "") if x))
+                except Exception:               # a note in the log; never the reason a run's clean-up stops half way
+                    logging.getLogger("rhweb.agent").exception("could not record the run's resource use")
             try:                                # only this run's own record: a newer server may have written its agent's
                 if pidfile.read_text().split()[0] == str(proc.pid):
                     pidfile.unlink()

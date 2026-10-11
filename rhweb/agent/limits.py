@@ -7,9 +7,15 @@ can use, `memory.max` is a hard limit (the kernel stops the run's biggest proces
 
 The root is a directory the operator hands over (docs/DEPLOY.md): it must exist, be writable by the
 server and have the cpu, memory and pids controllers. Without one (the Mac, a plain container) runs
-start as before, unless `RH_RUN_LIMITS=require`, which refuses them instead."""
+start as before, unless `RH_RUN_LIMITS=require`, which refuses them instead.
+
+The limits bind a run that cannot write to the control group files. Those belong to the server's user, so a
+run under the same user (the Mac's sandbox-exec set-up, a container without the per-study users) could raise
+its own limit or leave its group: there the limits stop accidents, not a run that works against them. With
+each study under its own Unix user (rhweb/agent/jail.py, PR #50) the files are not the run's to write."""
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -137,6 +143,7 @@ def open_cage(settings, name: str) -> Cage | None:
             pass
         if m == "require":
             raise LimitsUnavailable(f"per-run limits are required but the control group could not be set up: {e}")
+        logging.getLogger("rhweb.agent").warning("run %s starts WITHOUT kernel limits: its control group could not be set up: %s", name, e)
         return None
     return Cage(path)
 

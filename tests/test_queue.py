@@ -32,7 +32,7 @@ def test_places_go_to_the_account_with_fewest_runs_going_then_to_the_longest_wai
     for _ in range(5):
         (now,) = q.running                      # exactly one holds the place
         order.append(now)
-        q.leave(now)
+        q.leave(now, None)
     assert order == ["a1", "b1", "c1", "a2", "a3"] and q.snapshot()["waiting"] == 0
 
 
@@ -43,7 +43,7 @@ def test_an_account_with_a_run_going_waits_behind_accounts_with_none():
     q.enter("a3", 1, 3)
     q.enter("b1", 2, 4)
     assert q.position("b1") == 1 and q.position("a3") == 2      # b has nothing going: first, though it came later
-    q.leave("a1")
+    q.leave("a1", None)
     assert set(q.running) == {"a2", "b1"} and q.position("a3") == 1 and q.position("b1") is None
 
 
@@ -54,7 +54,7 @@ def test_a_cap_per_account_leaves_places_for_others():
     assert set(q.running) == {"a0"} and q.snapshot()["waiting"] == 2     # two places stay free rather than go to one account
     q.enter("b0", 2, 9)
     assert set(q.running) == {"a0", "b0"}
-    q.leave("a0")
+    q.leave("a0", None)
     assert set(q.running) == {"a1", "b0"}
 
 
@@ -74,16 +74,16 @@ def test_a_full_line_refuses_and_a_run_enters_once():
 def test_waiting_ends_with_a_place_a_cancel_or_the_wait_limit():
     q = RunQueue(capacity=1)
     q.enter("r", 1)
-    assert q.wait_turn("r", threading.Event()) == "run"
+    assert q.wait_turn("r", None, threading.Event()) == "run"
     # cancelled while waiting: out of the line, holding nothing
     q.enter("c", 2)
     gone = threading.Event()
     gone.set()
-    assert q.wait_turn("c", gone) == "cancelled" and q.snapshot()["waiting"] == 0
+    assert q.wait_turn("c", None, gone) == "cancelled" and q.snapshot()["waiting"] == 0
     # taken out of the line (a person pressed Stop) while its thread waits: the thread is told, it does not wait forever
     q.enter("s", 2)
     stop, got = threading.Event(), []
-    t = threading.Thread(target=lambda: got.append(q.wait_turn("s", stop)))
+    t = threading.Thread(target=lambda: got.append(q.wait_turn("s", None, stop)))
     t.start()
     assert q.withdraw("s") and not q.withdraw("s") and not q.withdraw("r")      # only a waiting run; the running one keeps its place
     assert set(q.running) == {"r"}
@@ -93,11 +93,77 @@ def test_waiting_ends_with_a_place_a_cancel_or_the_wait_limit():
     # the wait limit
     q.enter("t", 3)
     q.waiting["t"].entered -= 100
-    assert q.wait_turn("t", threading.Event(), timeout_s=50) == "timeout" and q.snapshot()["waiting"] == 0
+    assert q.wait_turn("t", None, threading.Event(), timeout_s=50) == "timeout" and q.snapshot()["waiting"] == 0
     # and the place, when it comes free, goes to who is left
     q.enter("n", 4)
-    q.leave("r")
-    assert q.wait_turn("n", threading.Event(), timeout_s=50) == "run"
+    q.leave("r", None)
+    assert q.wait_turn("n", None, threading.Event(), timeout_s=50) == "run"
+
+
+def test_an_earlier_attempts_thread_cannot_touch_the_next_attempts_entry():
+    """A study stopped and started again while the first attempt's thread is still unwinding: that thread neither
+    takes the new attempt out of the line nor gives back its place."""
+    # --- stopped while waiting, started again, still waiting
+    q = RunQueue(capacity=1)
+    q.acquire()
+    old, new = threading.Event(), threading.Event()
+    q.enter("p", 1, 1, old)
+    got = []
+    t = threading.Thread(target=lambda: got.append(q.wait_turn("p", old, old)))
+    t.start()
+    old.set()                                   # Stop ...
+    assert q.withdraw("p")
+    q.enter("p", 1, 2, new, new_attempt=True)   # ... and Start, before the old thread has looked again
+    t.join(5)
+    assert got == ["cancelled"] and q.position("p") == 1        # the new attempt is still in the line
+    q.leave("p", old)                           # whatever the old thread does on its way out
+    assert q.position("p") == 1
+    q.release()
+    assert q.wait_turn("p", new, new) == "run" and len(q.running) == 1
+    q.leave("p", old)
+    assert len(q.running) == 1                  # the place is the new attempt's until *it* leaves
+    q.leave("p", new)
+    assert q.snapshot() == {"running": 0, "waiting": 0, "capacity": 1}
+
+    # --- the new attempt is granted at once: the old thread does not come out believing the place is its own
+    q = RunQueue(capacity=1)
+    q.acquire()
+    old, new = threading.Event(), threading.Event()
+    q.enter("p", 1, 1, old)
+    old.set()
+    q.withdraw("p")
+    q.release()
+    q.enter("p", 1, 2, new, new_attempt=True)
+    assert q.wait_turn("p", old, old) == "cancelled" and q.wait_turn("p", new, new) == "run"
+    q.enter("other", 2, 3, "o")
+    q.leave("p", old)
+    assert set(q.running) == {"p"} and q.position("other") == 1         # never two at once on one place
+
+    # --- started again while the earlier attempt still holds its place (it is being wound up): the new one waits for it
+    q = RunQueue(capacity=2)
+    first, second = threading.Event(), threading.Event()
+    q.enter("p", 1, 1, first)
+    assert q.wait_turn("p", first, first) == "run"
+    q.enter("p", 1, 2, second, new_attempt=True)
+    assert q.position("p") == 1 and len(q.running) == 1         # a free place, but not two attempts of one study at once
+    stop = threading.Event()
+    stop.set()
+    assert q.wait_turn("p", first, stop) == "run"               # the first attempt is told the truth about itself
+    q.leave("p", first)
+    assert q.wait_turn("p", second, second) == "run" and len(q.running) == 1
+    # a thread that is not the attempt in the line or on the place gets nothing
+    assert q.wait_turn("p", object(), threading.Event()) == "cancelled"
+    q.enter("p", 1, 9, object())                # and entering for it changes nothing
+    assert q.snapshot() == {"running": 1, "waiting": 0, "capacity": 2}
+
+
+def test_after_a_restart_places_are_handed_out_by_turn_not_by_who_is_read_first():
+    q = RunQueue(capacity=2)
+    with q.refilling():
+        for i, (pid, user) in enumerate([("a1", 1), ("a2", 1), ("a3", 1), ("b1", 2)]):
+            q.enter(pid, user, i, pid)
+        assert not q.running and q.snapshot()["waiting"] == 4
+    assert set(q.running) == {"a1", "b1"}
 
 
 def test_fifty_at_once_and_never_more():
@@ -105,7 +171,7 @@ def test_fifty_at_once_and_never_more():
     lock, state, done = threading.Lock(), {"now": 0, "peak": 0}, []
 
     def run(pid):
-        assert q.wait_turn(pid, threading.Event()) == "run"
+        assert q.wait_turn(pid, None, threading.Event()) == "run"
         with lock:
             state["now"] += 1
             state["peak"] = max(state["peak"], state["now"])
@@ -113,7 +179,7 @@ def test_fifty_at_once_and_never_more():
         with lock:
             state["now"] -= 1
             done.append(pid)
-        q.leave(pid)
+        q.leave(pid, None)
 
     threads = []
     for i in range(180):
@@ -174,6 +240,33 @@ def test_the_study_page_is_told_its_number_in_line_and_moves_up(client, monkeypa
     # the running one ends: the place goes to the next in line
     client.post(f"/api/projects/{pids[0]}/cancel", json={})
     assert until(lambda: gate.started == [pids[0], pids[2]])
+    gate.go.set()
+    assert runner.wait_idle(60) and runner.queue.snapshot() == {"running": 0, "waiting": 0, "capacity": 1}
+
+
+def test_stop_then_start_of_a_queued_run_keeps_it_in_line_and_the_machine_within_its_places(client, monkeypatch):
+    """The first attempt's thread is still asleep in the line when the study is started again."""
+    sign_in(client)
+    runner, db, ledger = client.app_ref.state.runner, client.app_ref.state.db, client.app_ref.state.ledger
+    gate = Gate()
+    monkeypatch.setattr(runner.backend, "run", gate)
+    pid, other = to_approval(client), to_approval(client)
+    uid, est = db.project(pid)["user_id"], db.project(pid)["est_credits"]
+    before = ledger.balance(uid)
+    runner.slots.acquire()                      # the machine is busy
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/cancel", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200       # at once: within the old thread's 0.2 s nap
+    assert client.post(f"/api/projects/{other}/start", json={}).status_code == 200
+    time.sleep(0.6)                             # the first attempt's thread has woken and gone
+    assert client.get(f"/api/projects/{pid}").json()["queue"]["position"] == 1          # still in the line, with a number
+    assert db.project(pid)["status"] == "queued" and ledger.balance(uid) == before - est - db.project(other)["est_credits"]
+    runner.slots.release()
+    assert until(lambda: gate.started == [pid])
+    time.sleep(0.5)
+    assert len(runner.queue.running) == 1 and client.get(f"/api/projects/{other}").json()["queue"]["position"] == 1    # one place, one run
+    for p in (pid, other):
+        runner.cancel(p)
     gate.go.set()
     assert runner.wait_idle(60) and runner.queue.snapshot() == {"running": 0, "waiting": 0, "capacity": 1}
 
