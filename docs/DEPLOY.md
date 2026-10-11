@@ -35,7 +35,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_REEXEC_RUNS` | how many logged runs the platform executes again and compares before a paper passes (0 turns it off) | `2` |
 | `RH_REVIEW_PANEL` | the review panel: comma list of `family:model`, one seat per model family; seats that are not available on this host are left out (docs/REVIEW.md) | `anthropic:opus,openai:codex` |
 | `RH_REVIEW_CHAIR` | the area chair, `family:model`; runs in its own session | `anthropic:opus` |
-| `RH_ACCEPT_THRESHOLD`, `RH_REVISE_FLOOR` | panel mean of the overall score needed to accept; below the revise floor, round 1 says "rejected" instead of "revise" | `7.0`, `5.0` |
+| `RH_ACCEPT_THRESHOLD`, `RH_REVISE_FLOOR` | panel mean of the overall score needed to accept; below the revise floor, round 1 says "rejected" instead of "revise". A revise floor above the acceptance threshold is lowered to it, so lowering the bar needs one line (stemma.pub runs with `RH_ACCEPT_THRESHOLD=4.5`) | `7.0`, `5.0` |
 | `RH_CRITERION_FLOOR`, `RH_SOUNDNESS_FLOOR` | panel mean every criterion needs; the higher one soundness needs | `5.0`, `6.0` |
 | `RH_MIN_REVIEWS` | valid reviews a round needs to decide anything | `2` |
 | `RH_MAX_ROUNDS` | review rounds per paper; the last is final | `2` |

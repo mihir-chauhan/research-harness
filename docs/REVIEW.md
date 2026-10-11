@@ -138,8 +138,8 @@ reviewer's own reading and running of the study.
 | the platform's own integrity check passed for this version | | |
 | valid reviews | at least 2 | `RH_MIN_REVIEWS` |
 
-Otherwise, in round 1: `revise` when the mean overall is at least 5.0 (`RH_REVISE_FLOOR`),
-`rejected` below it. Both lead to the same next step (the owner's direction); the label tells the
+Otherwise, in round 1: `revise` when the mean overall is at least 5.0 (`RH_REVISE_FLOOR`, never
+above the acceptance threshold: a lower `RH_ACCEPT_THRESHOLD` takes it down with it), `rejected` below it. Both lead to the same next step (the owner's direction); the label tells the
 owner and the reader how far the paper is from the bar. In the final round: rejected.
 
 "The paper reports numbers" is the platform's count of traced numbers

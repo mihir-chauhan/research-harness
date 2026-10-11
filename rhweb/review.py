@@ -28,7 +28,7 @@ import shutil
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dc_field      # `field` is also a name on Materials (the paper's research field)
 from pathlib import Path
 from typing import Callable
@@ -172,7 +172,7 @@ ENV = {"accept_threshold": "RH_ACCEPT_THRESHOLD", "revise_floor": "RH_REVISE_FLO
 def review_settings(settings=None, env: dict | None = None) -> ReviewSettings:
     """Thresholds: the defaults, overridden by RH_* in the environment, overridden by values given in
     `settings` (a dict, or any object carrying attributes of the same names; a `ReviewSettings` is
-    returned as it is)."""
+    returned as it is). A revise floor above the acceptance threshold is lowered to the threshold."""
     if isinstance(settings, ReviewSettings):
         return settings
     e = os.environ if env is None else env
@@ -187,6 +187,8 @@ def review_settings(settings=None, env: dict | None = None) -> ReviewSettings:
         except (TypeError, ValueError) as err:
             raise ReviewError(f"{source} must be a number, not {raw!r}") from err
     st = ReviewSettings(**vals)
+    if st.revise_floor > st.accept_threshold:      # a lowered bar takes the revise floor down with it: "revise" never asks for more than "accept"
+        st = replace(st, revise_floor=st.accept_threshold)
     for name in ("accept_threshold", "revise_floor", "criterion_floor", "soundness_floor"):
         if not 1.0 <= getattr(st, name) <= 10.0:
             raise ReviewError(f"{ENV[name]} must be between 1 and 10")
