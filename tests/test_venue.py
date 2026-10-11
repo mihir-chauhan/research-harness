@@ -954,3 +954,70 @@ def test_final_rejection_and_the_command_line_on_a_real_study(make_client, setti
     assert (settings.library_dir / sid / "v1" / "paper.pdf").is_file()
     code, out, _ = cli(monkeypatch, settings, capsys, "import-paper", str(ws), "--login", "tester")      # the older name still works
     assert code == 0 and json.loads(out)["status"] == "submitted"
+
+
+def test_a_revision_hands_the_owners_waiver_to_the_author_and_to_the_platforms_check(settings, tmp_path, monkeypatch):
+    """The waiver of named run records comes from the owner's file in the data directory and from nowhere else: the
+    author's `rh check` gets the ids in its environment, the platform's check gets the waiver itself."""
+    from rh import checks as rh_checks
+    from rhweb import pipeline
+    db = DB(settings.db_path)
+    seen = {}
+
+    class Author:
+        name, model = "mock", "mock"
+
+        def revise(self, ctx):
+            seen["env"] = dict(ctx.env)
+            return {"summary": "done"}
+
+    def platform_check(ws, resolver=None, waiver=None):
+        seen.setdefault("waivers", []).append(waiver)
+        return {"passed": False, "reasons": ["stop here"]}
+
+    monkeypatch.setattr(venue, "verify_workspace", platform_check)
+    monkeypatch.setattr(venue, "require_pages", lambda checks, n: checks)
+    monkeypatch.setattr(venue, "results_summary", lambda ws: {})
+    monkeypatch.setattr(venue, "commit_all", lambda ws, msg: None)
+    monkeypatch.setenv(rh_checks.WAIVED_ENV, "forged000")                          # the server's environment is not a waiver
+    ws = tmp_path / "ws"
+    (ws / "paper" / "sections").mkdir(parents=True)
+    (ws / "results").mkdir()
+    said = []
+
+    def revise(pid):
+        with pytest.raises(venue.RevisionFailed, match="stop here"):
+            venue.execute_revision(db, settings, Author(), venue.get(db, pid), ws, python="python", emit=lambda *a: said.append(a))
+
+    def rejected_with_direction(title):
+        pid = fabricate(settings, db, title=title)["id"]
+        venue.run_review(db, settings, pid, panel=R.mock_panel("reject")[0], chair=R.mock_panel("reject")[1])
+        db.add_review_row(pid, 1, "direction", {"login": "tester", "name": "T"}, {"text": DIRECTION})
+        db.update_paper(pid, status="revising")
+        return pid
+
+    waived, other = rejected_with_direction("Waived"), rejected_with_direction("Not waived")
+    (settings.data_dir / pipeline.WAIVERS_FILE).write_text(json.dumps({waived: {
+        "records": {"0a1c9ebd19": "1" * 64, "c9bbde6e00": "2" * 64}, "approved_by": "tester", "approved_at": "2026-10-10",
+        "reason": "log file race"}}))
+    revise(other)
+    assert seen["waivers"] == [None] and seen["env"][rh_checks.WAIVED_ENV] == "" and not any("waived" in str(s) for s in said)
+    revise(waived)
+    assert seen["waivers"][-1] == {"records": {"0a1c9ebd19": "1" * 64, "c9bbde6e00": "2" * 64}, "run_ids": ["0a1c9ebd19", "c9bbde6e00"],
+                                   "approved_by": "tester", "approved_at": "2026-10-10", "reason": "log file race"}
+    assert seen["env"][rh_checks.WAIVED_ENV] == "0a1c9ebd19,c9bbde6e00"
+    assert any("waived the run-record check for 2 named run record(s)" in str(s) for s in said)
+
+
+def test_the_public_review_page_says_which_run_records_were_waived(settings, make_client):
+    c = make_client()
+    db = DB(settings.db_path)
+    waived = fabricate(settings, db, title="Waived", integrity={
+        "ok": True, "traced": 14, "waiver": {"approved_by": "tester", "approved_at": "2026-10-10", "reason": "log file race"},
+        "waived_run_problems": [{"run_id": "0a1c9ebd19", "status": "superseded", "problems": ["log hash mismatch"]},
+                                {"run_id": "c9bbde6e00", "status": "ok", "problems": ["log hash mismatch"]}]})
+    plain = fabricate(settings, db, title="Plain", integrity={"ok": True, "traced": 14})
+    page = c.get(f"/papers/{waived['id']}").text
+    assert "Not checked: the platform's owner (tester) waived the run-record check for 2 run records" in page.replace("&#39;", "'")
+    assert "0a1c9ebd19 (superseded)" in page and "c9bbde6e00 (ok)" in page and "Reason given: log file race" in page
+    assert "Not checked" not in c.get(f"/papers/{plain['id']}").text
