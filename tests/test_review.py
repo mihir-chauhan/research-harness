@@ -199,6 +199,39 @@ def test_combine_is_the_stricter_of_rule_and_chair():
         rv.combine("maybe", "accept")
 
 
+def test_a_lowered_bar_takes_the_revise_floor_down_with_it(monkeypatch):
+    st = rv.review_settings(env={"RH_ACCEPT_THRESHOLD": "4.5"})
+    assert st.thresholds() == {"accept": 4.5, "revise_floor": 4.5, "criterion_floor": 5.0, "soundness_floor": 6.0, "min_reviews": 2}
+    assert rv.review_settings({"accept_threshold": 4.5, "revise_floor": 4.0}).revise_floor == 4.0      # a lower floor is kept
+    assert rv.review_settings(env={"RH_ACCEPT_THRESHOLD": "8"}).revise_floor == 5.0                     # a higher bar leaves it
+    assert "overall is at least 4.5 and 'reject' below that" in rv.rule_text(st)
+    monkeypatch.setenv("RH_ACCEPT_THRESHOLD", "4.5")
+    passing = [review(4.5), review(4.5)]                               # 4.5 overall; every criterion 7
+    d = rv.decide(passing, final_round=True, integrity_ok=True)
+    assert d["decision"] == "accept" and any("meets the acceptance threshold 4.5" in r for r in d["reasons"])
+    assert rv.decide([review(4.5), review(4.4)], final_round=True, integrity_ok=True)["decision"] == "reject"
+    # only the overall bar moved: a criterion under its floor, a failed number check and the chair still block
+    low = [review(5.0, {"novelty": 4}), review(5.0, {"novelty": 4})]
+    d = rv.decide(low, final_round=False, integrity_ok=True)
+    assert d["decision"] == "revise" and any("novelty: panel mean 4.00 is below its floor 5" in r for r in d["reasons"])
+    assert not any("acceptance threshold" in r for r in d["reasons"])
+    assert rv.decide([review(4.6, {"novelty": 4}), review(4.4, {"novelty": 4})], final_round=False, integrity_ok=True)["decision"] == "revise"
+    assert rv.decide([review(4.4, {"novelty": 4})] * 2, final_round=False, integrity_ok=True)["decision"] == "reject"
+    assert rv.decide([review(6.0), review(6.0, number_check=FAIL)], final_round=True, integrity_ok=True)["decision"] == "reject"
+    assert rv.decide(passing, final_round=True, integrity_ok=True, chair_recommendation="reject")["decision"] == "reject"
+    assert rv.decide(passing, final_round=True, integrity_ok=False)["decision"] == "reject"
+
+
+def test_the_web_settings_carry_the_same_revise_floor(tmp_path):
+    from rhweb.config import load_settings
+    base = {"RH_DATA_DIR": str(tmp_path / "data"), "RH_AGENT": "mock", "RH_DEV_CODE": "test-code-1234"}
+    low = load_settings({**base, "RH_ACCEPT_THRESHOLD": "4.5"})
+    assert (low.accept_threshold, low.revise_floor) == (4.5, 4.5) and rv.review_settings(low).revise_floor == 4.5
+    assert load_settings({**base, "RH_ACCEPT_THRESHOLD": "4.5", "RH_REVISE_FLOOR": "4"}).revise_floor == 4.0
+    usual = load_settings(base)
+    assert (usual.accept_threshold, usual.revise_floor) == (7.0, 5.0)
+
+
 def test_thresholds_come_from_the_environment_and_explicit_values_win(monkeypatch):
     monkeypatch.setenv("RH_ACCEPT_THRESHOLD", "8")
     monkeypatch.setenv("RH_REVISE_FLOOR", "6.5")
