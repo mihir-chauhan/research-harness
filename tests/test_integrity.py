@@ -749,15 +749,33 @@ def test_an_owner_waiver_lets_named_run_records_through_and_nothing_else(study, 
     plain = pipeline.check_integrity(ws)
     assert plain["ok"] is False and {p["run_id"] for p in plain["run_problems"]} == {first["run_id"], second["run_id"]}
     assert "waived_run_problems" not in plain
-    waiver = {"run_ids": [first["run_id"], second["run_id"]], "approved_by": "owner", "approved_at": "2026-10-10", "reason": "log file race"}
+    pins = {rid: hs[0] for rid, hs in pipeline.registry_line_hashes(pp.runs).items()}
+    assert all(len(hs) == 1 for hs in pipeline.registry_line_hashes(pp.runs).values())
+    waiver = {"records": {r["run_id"]: pins[r["run_id"]] for r in (first, second)}, "approved_by": "owner", "approved_at": "2026-10-10",
+              "reason": "log file race"}
     integ = pipeline.check_integrity(ws, waiver)
     assert integ["run_problems"] == [] and integ["ok"] is True
     assert {p["run_id"] for p in integ["waived_run_problems"]} == {first["run_id"], second["run_id"]}
     assert all(p["status"] == "ok" and p["problems"] for p in integ["waived_run_problems"])
     assert integ["waiver"] == {"approved_by": "owner", "approved_at": "2026-10-10", "reason": "log file race"}
     assert json.loads((ws / "results" / "integrity_report.json").read_text())["waived_run_problems"] == integ["waived_run_problems"]
-    half = pipeline.check_integrity(ws, {**waiver, "run_ids": [first["run_id"]]})
+    half = pipeline.check_integrity(ws, {**waiver, "records": {first["run_id"]: pins[first["run_id"]]}})
     assert half["ok"] is False and [p["run_id"] for p in half["run_problems"]] == [second["run_id"]]
+
+    # the waiver holds for the record the owner saw: a waived row that is edited, or whose id is used again, is checked again
+    honest_registry = pp.runs.read_text()
+    rows = rows_of(ws)
+    rows[0]["metrics"]["accuracy"] = 0.7777
+    write_rows(ws, rows)
+    edited = pipeline.check_integrity(ws, waiver)
+    assert edited["ok"] is False and first["run_id"] in {p["run_id"] for p in edited["run_problems"]}
+    assert [p["run_id"] for p in edited["waived_run_problems"]] == [second["run_id"]]
+    pp.runs.write_text(honest_registry + json.dumps({**second, "metrics": {**second["metrics"], "accuracy": 0.9999}}) + "\n")
+    reused = pipeline.check_integrity(ws, waiver)
+    assert reused["ok"] is False and second["run_id"] in {p["run_id"] for p in reused["run_problems"]}
+    pp.runs.write_text(honest_registry)
+    assert pipeline.check_integrity(ws, waiver)["ok"] is True
+    assert pipeline.waived_records(ws, None) == set() and pipeline.waived_records(ws, waiver) == {first["run_id"], second["run_id"]}
 
     # a waiver does not cover anything but the record check: a changed number in the paper still fails
     monkeypatch.delenv(checks.WAIVED_ENV)
@@ -776,13 +794,37 @@ def test_an_owner_waiver_lets_named_run_records_through_and_nothing_else(study, 
 
 
 def test_a_waiver_entry_counts_only_when_it_names_runs_and_says_who_and_why(tmp_path):
-    good = {"run_ids": ["ab12cd34ef", "ab12cd34ef", "0a1c9ebd19"], "approved_by": "mihir-chauhan", "approved_at": "2026-10-10T23:30", "reason": "log race"}
+    pin = "a" * 64
+    good = {"records": {"ab12cd34ef": pin, "0a1c9ebd19": "0" * 64}, "approved_by": "mihir-chauhan", "approved_at": "2026-10-10T23:30",
+            "reason": "log race"}
     (tmp_path / pipeline.WAIVERS_FILE).write_text(json.dumps({
-        "p-good": good, "p-anon": {**good, "approved_by": " "}, "p-why": {**good, "reason": ""}, "p-none": {**good, "run_ids": []},
-        "p-all": {**good, "run_ids": "*"}, "p-odd": {**good, "run_ids": ["ab12cd34ef", "../x"]}, "p-list": ["ab12cd34ef"]}))
-    assert pipeline.integrity_waiver(tmp_path, "p-good") == {**good, "run_ids": ["0a1c9ebd19", "ab12cd34ef"]}
-    for pid in ("p-anon", "p-why", "p-none", "p-all", "p-odd", "p-list", "p-other"):
+        "p-good": good, "p-anon": {**good, "approved_by": " "}, "p-who": {**good, "approved_by": {"x": 1}}, "p-why": {**good, "reason": ""},
+        "p-none": {**good, "records": {}}, "p-all": {**good, "records": "*"}, "p-ids": {"run_ids": ["ab12cd34ef"], **{k: v for k, v in good.items() if k != "records"}},
+        "p-odd": {**good, "records": {"../x": pin}}, "p-nopin": {**good, "records": {"ab12cd34ef": "abc"}},
+        "p-nullpin": {**good, "records": {"ab12cd34ef": None}}, "p-list": ["ab12cd34ef"]}))
+    assert pipeline.integrity_waiver(tmp_path, "p-good") == {**good, "records": {"0a1c9ebd19": "0" * 64, "ab12cd34ef": pin},
+                                                             "run_ids": ["0a1c9ebd19", "ab12cd34ef"]}
+    for pid in ("p-anon", "p-who", "p-why", "p-none", "p-all", "p-ids", "p-odd", "p-nopin", "p-nullpin", "p-list", "p-other"):
         assert pipeline.integrity_waiver(tmp_path, pid) is None, pid
     assert pipeline.integrity_waiver(tmp_path / "nowhere", "p-good") is None
     (tmp_path / pipeline.WAIVERS_FILE).write_text("not json")
     assert pipeline.integrity_waiver(tmp_path, "p-good") is None
+
+
+def test_the_platforms_check_takes_no_waiver_from_the_environment(study, monkeypatch):
+    """`verify_workspace` end to end: RH_WAIVED_RUNS in the server's environment lets nothing through, the owner's waiver does."""
+    ws, pp = study, ProjectPaths(study)
+    row = rows_of(ws)[0]
+    log = ws / row["provenance"]["log"]
+    log.write_text(log.read_text() + "overwritten by a second run\n")
+    monkeypatch.setenv(checks.WAIVED_ENV, row["run_id"])
+    monkeypatch.setattr(pipeline, "build_paper", lambda ws: (False, "not built in this test"))
+    monkeypatch.setattr(pipeline, "reexecute_runs", lambda ws: [])
+    out = pipeline.verify_workspace(ws)
+    assert out["integrity"]["ok"] is False and any(f.startswith(f"run record {row['run_id']}") for f in out["rh_check"]["fails"])
+    waiver = {"records": {row["run_id"]: pipeline.registry_line_hashes(pp.runs)[row["run_id"]][0]}, "approved_by": "owner",
+              "approved_at": "", "reason": "log file race"}
+    out = pipeline.verify_workspace(ws, None, waiver)
+    assert out["integrity"]["ok"] is True and not any("run record" in f for f in out["rh_check"]["fails"])
+    assert any(row["run_id"] in w and "waived" in w for w in out["rh_check"]["warns"])
+    assert [p["run_id"] for p in out["integrity"]["waived_run_problems"]] == [row["run_id"]]

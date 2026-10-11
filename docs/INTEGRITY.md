@@ -265,12 +265,16 @@ check for good: the registry is append-only and the author may not edit it. The 
 let such records through for one paper, by name, in `<data dir>/integrity_waivers.json`:
 
 ```json
-{"lib-2610-00001": {"run_ids": ["2210865633", "065ce6facb"], "approved_by": "mihir-chauhan",
-                    "approved_at": "2026-10-10T23:30", "reason": "log file race between two parallel tuning runs"}}
+{"lib-2610-00001": {"records": {"2210865633": "<sha256 of that record's line in results/runs.jsonl>", "065ce6facb": "<sha256>"},
+                    "approved_by": "mihir-chauhan", "approved_at": "2026-10-10T23:30",
+                    "reason": "log file race between two parallel tuning runs"}}
 ```
 
-- It names run ids. A record that is not named still has to check out, and so does everything else: numbers
-  traced, sampled runs that reproduce, citations, the build. An entry without `approved_by` and `reason` is no waiver.
+- It names run ids, each pinned to the hash of the record's registry line as the owner saw it
+  (`rhweb.pipeline.registry_line_hashes`). A waived record that is edited afterwards, or whose id is used for a
+  second row, is checked again. A record that is not named still has to check out, and so does everything else:
+  numbers traced, sampled runs that reproduce, citations, the build. An entry without `approved_by` and `reason`
+  is no waiver.
 - Only the platform reads the file, and it is among the paths no agent may read or write (`protected_paths`).
   During a revision the author's `rh check` gets the ids in `RH_WAIVED_RUNS`, so it shows what the platform will
   see; setting that variable by hand changes nothing the platform decides.

@@ -568,24 +568,56 @@ WAIVERS_FILE = "integrity_waivers.json"
 
 
 def integrity_waiver(data_dir: Path, paper_id: str) -> dict | None:
-    """The owner's waiver of the run-record check for one paper, or None: {"run_ids", "approved_by",
+    """The owner's waiver of the run-record check for one paper, or None: {"records", "run_ids", "approved_by",
     "approved_at", "reason"} from <data dir>/integrity_waivers.json ({paper id: {...}}). The file is written
     by hand by the person who runs the platform and is among the paths no agent may read or write
-    (rhweb/security.py). It names run ids: a record that is not named still has to check out, and so does
-    everything else (numbers traced, runs that reproduce, citations, the build). An entry that does not say
-    who approved it and why is no waiver."""
+    (rhweb/security.py). `records` maps a run id to the SHA-256 of that record's line in results/runs.jsonl
+    as the owner saw it (`registry_line_hashes`): the waiver holds for that record as it was, not for whatever
+    is later written under its id. A record that is not named still has to check out, and so does everything
+    else (numbers traced, runs that reproduce, citations, the build). An entry that does not say who approved
+    it and why is no waiver."""
     try:
         entry = json.loads((Path(data_dir) / WAIVERS_FILE).read_text()).get(paper_id)
     except (OSError, ValueError, AttributeError):
         return None
     if not isinstance(entry, dict):
         return None
-    ids = entry.get("run_ids")
-    who, why = str(entry.get("approved_by") or "").strip(), str(entry.get("reason") or "").strip()
-    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and re.fullmatch(r"[0-9A-Za-z_-]{1,64}", i) for i in ids) \
-            or not who or not why:
+    records, who, why = entry.get("records"), entry.get("approved_by"), entry.get("reason")
+    if not isinstance(records, dict) or not records or not all(
+            isinstance(i, str) and re.fullmatch(r"[0-9A-Za-z_-]{1,64}", i) and isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h)
+            for i, h in records.items()):
         return None
-    return {"run_ids": sorted(set(ids)), "approved_by": who[:80], "approved_at": str(entry.get("approved_at") or "")[:40], "reason": why[:600]}
+    if not isinstance(who, str) or not who.strip() or not isinstance(why, str) or not why.strip():
+        return None
+    return {"records": dict(sorted(records.items())), "run_ids": sorted(records), "approved_by": who.strip()[:80],
+            "approved_at": str(entry.get("approved_at") or "")[:40], "reason": why.strip()[:600]}
+
+
+def registry_line_hashes(runs_path: Path) -> dict[str, list[str]]:
+    """Run id -> the SHA-256 of every line of the registry that carries that id (one, in an honest registry)."""
+    out: dict[str, list[str]] = {}
+    try:
+        lines = Path(runs_path).read_bytes().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        try:
+            rid = json.loads(line).get("run_id") if line else None
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(rid, str):
+            out.setdefault(rid, []).append(hashlib.sha256(line).hexdigest())
+    return out
+
+
+def waived_records(ws: Path, waiver: dict | None) -> set[str]:
+    """The run ids the waiver covers in this workspace now: named in it, present once in the registry, and
+    with the line the owner pinned. A record that was edited, or an id that was reused, is not covered."""
+    if not waiver:
+        return set()
+    have = registry_line_hashes(ProjectPaths(ws).runs)
+    return {rid for rid, pin in (waiver.get("records") or {}).items() if have.get(rid) == [pin]}
 
 
 def check_integrity(ws: Path, waiver: dict | None = None) -> dict:
@@ -597,7 +629,7 @@ def check_integrity(ws: Path, waiver: dict | None = None) -> dict:
     try:
         tr = rh_numbers.trace(pp)
         hand, problems = rh_checks.run_records(pp, rh_numbers.groups_used(pp, tr))
-        problems, let_through = rh_checks.split_waived(problems, set((waiver or {}).get("run_ids") or []))
+        problems, let_through = rh_checks.split_waived(problems, waived_records(ws, waiver))
         error = None
     except Exception as e:                      # a registry or source file that cannot be read is not a pass
         tr = {"numbers": [], "untraced": [], "constants": [], "summary": {"checked": 0, "traced": 0, "untraced": 0, "by_type": {}, "files": [], "ok": False}}
@@ -696,7 +728,7 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
     except Exception as e:
         out["citations"] = {"ok": False, "error": str(e)[:300], "cited": 0, "cited_verified": 0, "references": []}
     out["integrity"] = check_integrity(ws, waiver) if waiver else check_integrity(ws)
-    fails, warns = rh_checks.run(pp, min_seeds=3, waived=set((waiver or {}).get("run_ids") or []))   # never from the environment
+    fails, warns = rh_checks.run(pp, min_seeds=3, waived=waived_records(ws, waiver))   # an explicit set: never from the environment
     out["rh_check"] = {"ready": not fails, "fails": fails[:30], "warns": warns[:30]}
     out["unsupported_numbers"] = rh_checks.prose_numbers(pp, df)
     # Re-executed runs are the study's code: if the PDF, its sources or the run registry are not byte for byte what
