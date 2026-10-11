@@ -39,11 +39,11 @@ def backend_tag(name: str | None) -> str:
 # ----------------------------------------------------------------------------- text
 _HOME = str(Path.home())
 _PATHS = [
-    (re.compile(r"(?<![\w.:/\-])(?:/private)?/tmp/claude-\d+/[^\s'\";|)]*", re.I), "/tmp/scratch"),
-    (re.compile(r"(?<![\w.:/\-])(?:/private)?/var/folders/[^\s'\";|)]*"), "/tmp/scratch"),
-    (re.compile(r"(?<![\w.:/\-])/(?:Users|home|Volumes)/[^/\s'\";|)]+(?:/[^\s'\";|)]*)?"), "/redacted"),
+    (re.compile(r"(?<![a-z0-9.])(?:/private)?/tmp/claude-\d+/[^\s'\";|)]*", re.I), "/tmp/scratch"),
+    (re.compile(r"(?<![a-z0-9.])(?:/private)?/var/folders/[^\s'\";|)]*"), "/tmp/scratch"),
+    (re.compile(r"(?<![a-z0-9.])/(?:Users|home|Volumes)/[^/\s'\";|)]+(?:/[^\s'\";|)]*)?"), "/redacted"),
 ]
-_URLS = re.compile(r"https?://[^\s'\"<>)]*(?:chatgpt|openai|anthropic|claude)[^\s'\"<>)]*", re.I)
+_URLS = re.compile(r"https?://(?:[\w\-]{1,40}\.){0,4}(?:chatgpt\.com|openai\.com|anthropic\.com|claude\.ai|claude\.com)\b[^\s'\"<>)]*", re.I)
 # Tool and vendor names. Longest first. Bare "gpt" is left alone: it is a subject of research, and a
 # seat's model id never reaches text (it lived in identity keys, which are dropped).
 _TOOLS = (r"claude[ \-]?code|codex[ \-]?cli|claude(?:-[a-z0-9][a-z0-9.\-]*)?|anthropic|codex|chatgpt|openai|"
@@ -52,17 +52,18 @@ _TIERS = r"opus|sonnet|haiku"
 _FILES = re.compile(r"(?<![\w/])(?:CLAUDE\.md|AGENTS\.md|\.claude(?:/[\w./\-]*)?|\.codex(?:/[\w./\-]*)?|\.cursor(?:/[\w./\-]*)?)", re.I)
 _WORDS = re.compile(rf"[\w@.\-/]{{0,48}}(?<![A-Za-z0-9])(?:{_TOOLS}|{_TIERS}|gemini|deepseek)(?![A-Za-z])[\w.\-/]{{0,48}}(?:'s)?", re.I)      # with whatever it is glued to
 # In prose a name can be research content: Claude Shannon, the anthropic principle, the CoDEx dataset stay.
-_PROSE = re.compile(r"(?<![A-Za-z0-9])(?:(?i:claude[ \-]?code|codex[ \-]?cli|claude-[a-z0-9][a-z0-9.\-]*|chatgpt|sandbox-exec)"
-                    r"|(?i:claude)(?!\s+(?:E\.?\s+)?(?:Shannon|Monet|Debussy|Bernard|L[eé]vi|Lorrain|Berge|Cohen|Chevalley))"
+_PROSE = re.compile(r"(?<![A-Za-z0-9\-])(?:(?i:claude[ \-]?code|codex[ \-]?cli|claude-[a-z0-9][a-z0-9.\-]*|chatgpt|sandbox-exec)"
+                    r"|(?i:claude\s+(?:opus|sonnet|haiku))(?:[ \-]?\d[\d.]*)?"
+                    r"|(?i:claude)(?!\s+(?:[A-Z]\.\s*)*[A-Z][a-z\u00c0-\u017f])"        # a person's name (Claude Shannon, Jean-Claude X) stays
                     r"|(?i:anthropic)(?!\s+(?:principle|bias|reasoning|argument|selection|shadow))"
-                    r"|[Cc]odex|CODEX"
-                    r"|(?i:(?:the\s+)?(?:opus|sonnet|haiku)(?:[ \-]?\d[\d.]*)?\s+model)|(?i:(?:opus|sonnet|haiku)[ \-]\d[\d.]*)"
+                    r"|(?:[Cc]odex|CODEX)(?![\w\-])(?!\s*\((?:[A-Z]\w+\s+et\s+al|\d{4}))"   # the cited model and the CoDEx dataset stay
+                    r"|(?i:(?:the\s+)?(?:opus|sonnet|haiku)(?:[ \-]?\d[\d.]*)?\s+model)|(?i:(?:opus|sonnet|haiku)[ \-]\d(?:\.\d+)?)(?![\d\-])"
                     r"|(?i:gemini[ \-](?:\d[\d.]*|pro|flash|ultra)[\w.\-]*))(?![A-Za-z0-9])(?:'s)?")
 _ZERO_WIDTH = re.compile("[\u200b-\u200f\u2060\ufeff\u00ad]")
-_TOOL_ERR = re.compile(r"invalid api key|please run /login|usage limit|credit balance|rate.?limit|overloaded|cli\.js|node_modules|"
-                       r"not logged in|authentication|oauth|subscription", re.I)
+_TOOL_ERR = re.compile(r"invalid api key|please run /login|hit your usage limit|credit balance is too low|overloaded_error|cli\.js\b|"
+                       r"node_modules/@|not logged in|oauth token", re.I)       # a tool's complaints about its own account or install, by their exact words
 _EXIT = re.compile(r"\b(?:claude|codex|the agent process|the assistant)\s+exited(?: with code)?\s+(-?\d+)\s*:.*", re.I | re.S)
-_SELF = re.compile(r"\b(?:I am|I'm|as)\s+(?:an?\s+)?(?:AI\s+)?(?:language\s+)?(?:model|assistant)\s+(?:made|built|created|trained|developed)\s+by\s+\S+",
+_SELF = re.compile(r"\b(?:I am|I'm|as)\s+(?:an?\s+)?(?:AI\s+)?(?:language\s+)?(?:model|assistant)\s+(?:made|built|created|trained|developed)\s+by\s+(?:Anthropic|OpenAI|Google|Meta|xAI|Mistral|DeepSeek|Microsoft)\b",
                    re.I)
 _LIMIT = re.compile(r"usage limit|rate limit|quota|purchase more credits|try again at", re.I)
 _SPACES = re.compile(rf"(?:{re.escape(WITHHELD)}[ ,]*){{2,}}")
@@ -103,7 +104,8 @@ _FRAGMENT = re.compile(r"^[^\s/]*(?:/[\w.@\-]+){2,}(?=[\s:])")      # the tail e
 
 def tail(text, n: int) -> str:
     """The last `n` characters of a tool's output, scrubbed BEFORE the cut (a cut through a path leaves a piece no rule knows)."""
-    return scrub(str(text or "").strip())[-n:]
+    text = str(text or "").strip()[-max(8 * n, 4000):]       # a bounded window: a failed build can print megabytes
+    return scrub(text)[-n:].strip()
 
 
 def scrub_prose(text, seats: dict | None = None) -> str:
@@ -126,7 +128,7 @@ def scrub_prose(text, seats: dict | None = None) -> str:
     out = _ZERO_WIDTH.sub("", out)
     out = _SELF.sub(WITHHELD, out)
     out = _HOST_WORDS.sub(lambda m: "a " + m.group(1), out)
-    out = _HOSTNAME.sub("the host", out)
+    out = re.sub(r"(?:\b[Tt]he host )?" + _HOSTNAME.pattern, "the host", out)
     out = _URLS.sub("[link removed]", out)
     out = scrub_paths(out) if _PATH_TRIGGER.search(out.encode("utf-8", "replace")) else out
     out = _FILES.sub(WITHHELD, out)
@@ -298,14 +300,27 @@ def _legacy(text: str) -> str:
     return re.sub(r"\b(?:ReviewError|AgentError|MalformedReview|TimeoutExpired|RuntimeError): ", "", out)
 
 
-def prose(obj):
-    """Every string of a JSON-like value through `scrub_prose` (what the pipeline wrote for a person to read)."""
+_OWN = re.compile(r"(?<![A-Za-z0-9\-])(?:(?i:anthropic|openai)(?:'s)?\s+)?(?i:claude[ \-]?code|codex[ \-]?cli|claude-(?:opus|sonnet|haiku)[a-z0-9.\-]*|sandbox-exec)(?![A-Za-z0-9])")
+_STRUCT_KEYS = frozenset({"id", "slug", "key", "name", "hardware", "field", "subfield", "venue", "url", "doi", "arxiv", "status", "systems", "options"})
+
+
+def light(text: str) -> str:
+    """A text of the study itself (a question, the brief): only what can be nothing but the platform speaking of
+    itself goes (self-identification, the tools' own names, a path on this machine). A study about ChatGPT keeps its subject."""
+    out = _SELF.sub(WITHHELD, _ZERO_WIDTH.sub("", text))
+    out = _OWN.sub(WITHHELD, out)
+    return scrub_paths(out) if _PATH_TRIGGER.search(out.encode("utf-8", "replace")) else out
+
+
+def prose(obj, _key: str | None = None):
+    """The strings of a JSON-like value the pipeline wrote for the owner (questions, brief) through `light`;
+    identifiers, options, names of systems and addresses are left exactly as they are (the pipeline reads them back)."""
     if isinstance(obj, str):
-        return scrub_prose(obj)
+        return obj if _key in _STRUCT_KEYS else light(obj)
     if isinstance(obj, dict):
-        return {k: prose(v) for k, v in obj.items()}
+        return {k: (v if k in _STRUCT_KEYS else prose(v, k)) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [prose(v) for v in obj]
+        return [prose(v, _key) for v in obj]
     return obj
 
 
@@ -377,10 +392,10 @@ def migrate(conn) -> dict:
             conn.execute("UPDATE papers SET ai=?, decision=? WHERE id=?", (new_ai, new_dec, pid))
             changed["papers"] += 1
 
-    for pid, questions, brief, checks in conn.execute("SELECT id, questions, brief, checks FROM projects").fetchall():
-        new = [prose_json(x) for x in (questions, brief, checks)]      # written by the pipeline, shown to the study's owner
-        if new != [questions, brief, checks]:
-            conn.execute("UPDATE projects SET questions=?, brief=?, checks=? WHERE id=?", (*new, pid))
+    for pid, questions, brief in conn.execute("SELECT id, questions, brief FROM projects").fetchall():
+        new = [prose_json(x) for x in (questions, brief)]      # written by the pipeline, shown to the study's owner
+        if new != [questions, brief]:
+            conn.execute("UPDATE projects SET questions=?, brief=? WHERE id=?", (*new, pid))
     for mid, text in conn.execute("SELECT id, text FROM messages WHERE role != 'user'").fetchall():
         if scrub_prose(text) != text:
             conn.execute("UPDATE messages SET text=? WHERE id=?", (scrub_prose(text), mid))
@@ -400,22 +415,24 @@ def migrate(conn) -> dict:
 
 
 # ----------------------------------------------------------------------------- published files
-_INTERP = re.compile(r"(?<![\w.:/\-])(?:/private)?/(?:Users|home|root|var|opt|data|app)/[^\s\"':;,)]*?/bin/(python[\d.]*)(?![\w/])")
-_STUDY_DIR = re.compile(r"(?<![\w.:/\-])(?:/private)?/(?:Users|home)/[^\s\"':;,)]*?/(?:workspaces/[^/\s\"':;,)]+|seed/work|review-copies)/[^/\s\"':;,)]+(/[^\s\"':;,)]*)?")
-_HOST_PATH = re.compile(r"(?<![\w.:/\-])(?:/private)?/(?:Users|home|Volumes)/[^/\s\"':;,)]+(?:/[^\s\"':;,)]*)?")
+_INTERP = re.compile(r"(?<![a-z0-9.])(?:/private)?/(?:Users|home|root|var|opt|data|app)/[^\s\"':;,)]*?/bin/(python[\d.]*)(?![\w/])")
+_STUDY_DIR = re.compile(r"(?<![a-z0-9.])(?:/private)?/(?:Users|home)/[^\s\"':;,)]*?/(?:workspaces/[^/\s\"':;,)]+|seed/work|review-copies)/[^/\s\"':;,)]+(/[^\s\"':;,)]*)?")
+_HOST_PATH = re.compile(r"(?<![a-z0-9.])(?:/private)?/(?:Users|home|Volumes)/[^/\s\"':;,)]+(?:/[^\s\"':;,)]*)?")
 _HOST_FIELD = re.compile(r'("host"\s*:\s*")[^"]*(")')
 _HOSTNAME = re.compile(r"\b[\w\-]{1,63}\.itap\.purdue\.edu\b|\b[\w\-]{0,40}(?:[Mm]ac|MBP|iMac)[\w\-]{0,40}\.(?:local|lan)\b(?!\()")
 _HOST_WORDS = re.compile(r"\b(?:an? |the )?(?:[\w\-]{1,40}\.){0,4}purdue\.edu(?:\s+(?:campus[\s\-]network\s+)?(machine|host|server|address|hostname))", re.I)
 _TILDE_PATH = re.compile(r"~/(?:Donna|AJAP|research-harness|Library|Documents|Desktop|Downloads)\b[^\s\"':;,)]*")
 _BREW_PY = re.compile(r"/opt/homebrew/Cellar/python@[\d.]+/[\w.]+/Frameworks/Python\.framework/Versions/[\d.]+")
-_LOOPBACK = re.compile(r"https?://(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0)(?::\d+)?")
+_LOOPBACK = re.compile(r"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::%s)(?!\d)" % (os.environ.get("RH_PORT") or "8787"))       # the platform's own address
 _DROP_MEMBER = re.compile(r"(?:^|/)(?:(?:CLAUDE|AGENTS|GEMINI)\.md[^/]*|\.claude[^/]*|\.codex[^/]*|\.gemini[^/]*|\.cursor|\.agents|\.beads)(?:/|$)", re.I)
 _REVIEW_HEAD = re.compile(r"^(#+ Reviewer (\d+)): (.+?)( \(round \d+\))$", re.M)
 _CHAIR_HEAD = re.compile(r"^(#+ Meta-review by the area chair) \(.+\)(, round \d+)$", re.M)
 _PROSE_MEMBER = re.compile(r"^(?:reviews/.*|[^/]*\.(?:md|txt|yaml|yml|json))$", re.I)
 _TEXT_LIMIT = 64 * 1024 * 1024
-_PATH_TRIGGER = re.compile(rb"/Users/|/home/|\"host\"|\.itap\.|\.local\b|/tmp/claude|/var/folders/|/Volumes/|~/[A-Z]|/opt/homebrew|127\.0\.0\.1|localhost")
-_NAME_TRIGGER = re.compile(rb"claude|anthropic|codex|chatgpt|openai|AGENTS\.md|Reviewer \d+: |purdue\.edu", re.I)
+_PATH_TRIGGER = re.compile(rb"/Users/|/home/|\"host\"|\.itap\.|\.local\b|/tmp/claude|/var/folders/|/Volumes/|~/[A-Z]|/opt/homebrew|127\.0\.0\.1:|localhost:")
+_NAME_TRIGGER = re.compile(rb"claude|anthropic|codex|chatgpt|openai|AGENTS\.md|Reviewer \d+: |purdue\.edu|author agent", re.I)
+_AUTHOR_AGENT = ((re.compile(r"The author agent carries out this direction"), "The revision carries out this direction"),
+                 (re.compile(r"\b(by|of|from) the author agent\b"), r"\1 the pipeline"), (re.compile(r"\bauthor agent\b"), "pipeline"))
 
 
 def scrub_paths(text: str) -> str:
@@ -424,6 +441,7 @@ def scrub_paths(text: str) -> str:
     out = _INTERP.sub(r"\1", text)
     out = _STUDY_DIR.sub(lambda m: "." + (m.group(1) or ""), out)
     out = _PATHS[0][0].sub(_PATHS[0][1], out)
+    out = _PATHS[1][0].sub(_PATHS[1][1], out)
     out = _HOST_FIELD.sub(r"\1worker\2", out)
     out = _HOSTNAME.sub("worker", out)
     out = _HOST_PATH.sub("/redacted", out)
@@ -469,13 +487,23 @@ def blind_member(name: str, data: bytes, seats: dict | None = None) -> bytes | N
     """One file of a source snapshot as it is published; None when the file is not published at all."""
     if _DROP_MEMBER.search(name):
         return None
-    if len(data) > _TEXT_LIMIT or _BINARY.search(name) or data[:8].startswith(_MAGIC):
-        return data                         # a log with a stray NUL byte is still text: only real binary formats are left alone
+    if len(data) > _TEXT_LIMIT:
+        return data
+    if _BINARY.search(name) or data[:8].startswith(_MAGIC):     # a real binary format is left alone; text under a binary's name is not
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            return data
+        if b"\x00" in data:
+            return data
     paths, names = _PATH_TRIGGER.search(data) is not None, _NAME_TRIGGER.search(data) is not None
     if not paths and not names:             # most files of a study: nothing to look at
         return data
     text = data.decode("utf-8", "surrogateescape")      # a log with stray bytes is still a log: they pass through untouched
     out = scrub_paths(text) if paths else text
+    if names and (name.startswith("reviews/") or name.endswith((".md", ".txt"))):
+        for rx, to in _AUTHOR_AGENT:
+            out = rx.sub(to, out)
     if name.startswith("reviews/"):
         out = blind_reviews_md(out, seats)
     elif names and _PROSE_MEMBER.match(name) and not name.startswith(("paper/", "results/", "literature/")):
@@ -550,6 +578,7 @@ def blind_library(library_dir) -> dict:
                 try:
                     new = blind_tar(data)
                 except Exception:
+                    done["failed"] = done.get("failed", 0) + 1       # not published until it can be rewritten (see `library_is_blind`)
                     continue
                 if new is not data:
                     tmp = tar.with_suffix(".gz.tmp")
@@ -564,6 +593,6 @@ def blind_library(library_dir) -> dict:
                 if n != t:
                     txt.write_text(n)
                     done["texts"] += 1
-    if Path(library_dir).is_dir():
+    if Path(library_dir).is_dir() and not done.get("failed"):
         (Path(library_dir) / ".blind").write_text(f"{FILES_VERSION}\n")
     return done

@@ -189,6 +189,30 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access")
 
     # RH_HOST_CHECK=0 switches the one-public-name rule off (for a proxy that rewrites the Host header)
+    # Published files written before the blind rule (or before its last change) are rewritten once, in the background.
+    # Until that is done no source snapshot is handed out: an old one names the machine it was made on.
+    library_ready = threading.Event()
+    if blind.library_is_blind(s.library_dir):
+        library_ready.set()
+    elif not any(s.library_dir.glob("lib-*")) if s.library_dir.is_dir() else True:
+        s.library_dir.mkdir(parents=True, exist_ok=True)
+        (s.library_dir / ".blind").write_text(f"{blind.FILES_VERSION}\n")
+        library_ready.set()
+    else:
+        def rewrite_library():
+            try:
+                done = blind.blind_library(s.library_dir)
+                log.info("library rewritten: %s", done)
+            except Exception:
+                log.exception("library rewrite failed")
+            if blind.library_is_blind(s.library_dir):
+                library_ready.set()
+        threading.Thread(target=rewrite_library, name="blind-library", daemon=True).start()
+
+    def snapshot_ready() -> None:
+        if not library_ready.is_set():
+            raise HTTPException(503, "This file is being prepared. Try again in a few minutes.")
+
     public_host = urlsplit(s.public_url).netloc.lower() if s.public_url and os.environ.get("RH_HOST_CHECK", "1") != "0" else ""
 
     @app.middleware("http")
@@ -1070,6 +1094,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         p = paper_or_404(pid)
         if name not in VERSION_FILES:
             raise HTTPException(404, "No such file.")
+        if name == "source.tar.gz":
+            snapshot_ready()
         stored, media = VERSION_FILES[name]
         f = library.paper_file(s, p["id"], stored, version=version, current=int(p["version"]))
         if not f:
@@ -1101,6 +1127,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/papers/{pid}/source.tar.gz")
     def paper_source(pid: str):
         paper_or_404(pid)
+        snapshot_ready()
         f = library.paper_file(s, pid, "source.tar.gz")
         if not f:
             raise HTTPException(404, "No source snapshot.")

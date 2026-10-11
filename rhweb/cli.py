@@ -87,12 +87,8 @@ def main(argv=None) -> None:
               f"hints left in stored records: {len(left)}" + (f" {sorted(set(left))[:20]}" if left else ""))
         return
     if a.cmd == "serve":
-        import threading
         import uvicorn
-        from . import blind
         from .app import create_app
-        if not blind.library_is_blind(settings.library_dir):       # published files written before the rule (or before its last change)
-            threading.Thread(target=blind.blind_library, args=(settings.library_dir,), name="blind-library", daemon=True).start()
         os.environ["RH_PORT"] = str(a.port)
         uvicorn.run(create_app(settings), host=a.host, port=a.port, log_level="info", proxy_headers=True, forwarded_allow_ips="127.0.0.1",
                     server_header=False)      # the response does not name the server software

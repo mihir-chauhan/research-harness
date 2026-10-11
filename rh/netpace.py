@@ -63,9 +63,13 @@ def get(url: str, *, params=None, headers=None, timeout: float = 30, max_redirec
         r = requests.get(url, params=params if hop == 0 else None, headers=headers, timeout=timeout, allow_redirects=False, stream=True)
         if not getattr(r, "is_redirect", False):
             return _capped(r, max_bytes, deadline)
-        target = urljoin(str(r.url), r.headers.get("location") or "")
         r.close()
-        to, was = urlparse(target), urlparse(url)
+        try:
+            target = urljoin(str(r.url), r.headers.get("location") or "")
+            to, was = urlparse(target), urlparse(url)
+            to.hostname
+        except ValueError:
+            raise Refused("redirect to an address that cannot be read was not followed") from None
         # one reading of the address only: a target that parsers split differently (a backslash, a userinfo part,
         # white space or control characters in it) is not followed at all
         odd = any(c in target for c in "\\@") or any(ord(c) <= 32 or ord(c) == 127 for c in target)

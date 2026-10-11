@@ -192,7 +192,7 @@ class DB:
         for k, v in fields.items():
             if k == "error" and isinstance(v, str):
                 v = blind.scrub(v)
-            elif k in ("questions", "brief", "checks") and v is not None:     # the pipeline's words for the owner: no self-identification, no host path
+            elif k in ("questions", "brief") and v is not None:     # the pipeline's words for the owner: no self-identification, no host path
                 v = blind.prose(v)
             elif k == "backend":
                 v = blind.backend_tag(v)

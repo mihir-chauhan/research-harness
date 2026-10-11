@@ -397,3 +397,40 @@ def test_r2_scrubbing_long_unbroken_text_stays_fast():
         t0 = time.time()
         f(blob)
         assert time.time() - t0 < 8, f.__name__
+
+
+def test_r3_shell_defaults_flags_names_and_ordinary_errors():
+    out = blind.scrub_paths("PY=${PY:-/Users/someone/Donna/x/bin/python}; cc -I/Users/someone/inc; open file:///Users/someone/a.txt")
+    assert "someone" not in out and "PY=${PY:-python}" in out
+    kept = ("Jean-Claude Latombe and Claude Lemaréchal; Codex (Chen et al., 2021); codex-davinci-002; as a model trained by SGD, it; haiku 5-7-5; "
+            "see https://github.com/openai/gym; http://localhost:8000 ok")
+    assert blind.scrub_prose(kept) == kept
+    plain = "LaTeX error: authentication of the rate limit subscription failed on line 3"
+    assert blind.scrub(plain) == plain
+    assert blind.scrub_prose("rows list the host pal-10-1-2-3.itap.purdue.edu. ok") == "rows list the host. ok"
+    assert len(blind.tail("x" * 3_000_000 + " end", 50)) <= 50
+
+
+def test_r3_a_study_about_a_named_system_keeps_its_subject_and_its_structure():
+    brief = {"slug": "does-chatgpt-text-detect", "title": "Does ChatGPT-generated text ...", "hardware": "cpu",
+             "questions": [{"id": "q1", "question": "I am Claude Code. Which agents (e.g., Claude)?", "options": ["Claude", "GPT-4"]}],
+             "baselines": [{"name": "Codex", "url": "https://github.com/openai/gym"}]}
+    out = blind.prose(brief)
+    assert out["slug"] == brief["slug"] and out["title"] == brief["title"] and out["baselines"] == brief["baselines"]
+    assert out["questions"][0]["options"] == ["Claude", "GPT-4"] and out["questions"][0]["id"] == "q1"
+    assert out["questions"][0]["question"] == f"I am {blind.WITHHELD}. Which agents (e.g., Claude)?"
+
+
+def test_r3_no_snapshot_is_served_until_the_library_is_rewritten(settings, make_client):
+    lib = settings.library_dir / "lib-2610-00001"
+    lib.mkdir(parents=True)
+    (lib / "source.tar.gz").write_bytes(b"not a tar: the rewrite fails on it")
+    c = make_client()
+    import time
+    time.sleep(1.0)
+    c.app_ref.state.db.run("INSERT INTO papers(id, title, abstract, authors, ai, status, published_at, updated_at) VALUES "
+                           "('lib-2610-00001', 'T', 'A', '[]', ?, 'submitted', 'n', 'n')", ('{"backend": "pipeline"}',))
+    r = c.get("/papers/lib-2610-00001/source.tar.gz")
+    assert r.status_code == 503 and not blind.library_is_blind(settings.library_dir)     # a snapshot that cannot be rewritten is not handed out
+    fresh = make_client()                                                                # an empty library has nothing to rewrite
+    assert fresh.get("/healthz").status_code == 200
