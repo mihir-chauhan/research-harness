@@ -28,6 +28,7 @@ from rh import knowledge
 
 from .. import blind
 from .. import review as rv
+from . import limits
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 Emit = Callable[[str, str, str | None], None]   # (kind, message, phase)
@@ -702,6 +703,7 @@ class ClaudeBackend:
     def __init__(self, bin_path: str = "claude", model: str = "opus", fast_model: str = "sonnet", brand: str = "the platform"):
         self.bin, self.model_name, self.fast_model, self.brand = bin_path, model, fast_model, brand
         self.model = f"Claude ({model}) via Claude Code"
+        self.settings = None                    # set by make_backend: the per-run limits (rhweb/agent/limits.py)
 
     # ---- short structured calls
     def _ask(self, prompt: str, timeout: int = 240) -> dict:
@@ -810,8 +812,18 @@ class ClaudeBackend:
         log.parent.mkdir(parents=True, exist_ok=True)
         pidfile = log.with_suffix(".pid")
         reap_previous(pidfile)                  # a server that died hard leaves its agent running: never two in one workspace
-        proc = subprocess.Popen(cmd, cwd=ctx.workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                start_new_session=True)
+        # the run's whole process tree under kernel limits, where the machine offers them (rhweb/agent/limits.py)
+        try:
+            cage = limits.open_cage(self.settings, ctx.project_id) if self.settings is not None else None
+        except limits.LimitsUnavailable as e:
+            raise AgentError(str(e))
+        try:
+            proc = subprocess.Popen(cage.wrap(cmd) if cage else cmd, cwd=ctx.workspace, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
+        except BaseException:
+            if cage:
+                cage.close()
+            raise
         pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
         started, final_text, seen_phase = time.time(), "", {}
         killer = threading.Thread(target=_watchdog, args=(proc, ctx, started), daemon=True)
@@ -829,6 +841,13 @@ class ClaudeBackend:
         finally:
             proc.wait()
             stop_group(proc.pid)                # background jobs the agent left running must not write during the checks
+            if cage:
+                used = cage.close()             # and whatever left the process group is killed with the control group
+                if used:
+                    ctx.emit("log", "Resources this run used: " + ", ".join(
+                        x for x in (f"{used['cpu_seconds'] / 60:.1f} CPU-minutes" if "cpu_seconds" in used else "",
+                                    f"peak memory {used['peak_memory_mb']} MB" if "peak_memory_mb" in used else "",
+                                    f"the memory limit stopped {used['oom_kills']} process(es)" if used.get("oom_kills") else "") if x))
             try:                                # only this run's own record: a newer server may have written its agent's
                 if pidfile.read_text().split()[0] == str(proc.pid):
                     pidfile.unlink()
@@ -1079,7 +1098,9 @@ def _phase_events(ctx: RunContext, seen: dict) -> None:
 
 def make_backend(settings) -> MockBackend | ClaudeBackend:
     if settings.agent_backend == "claude":
-        return ClaudeBackend(settings.claude_bin, settings.claude_model, settings.claude_fast_model, settings.brand)
+        backend = ClaudeBackend(settings.claude_bin, settings.claude_model, settings.claude_fast_model, settings.brand)
+        backend.settings = settings             # the per-run limits (rhweb/agent/limits.py)
+        return backend
     return MockBackend()
 
 

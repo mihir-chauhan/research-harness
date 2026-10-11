@@ -34,11 +34,12 @@ from rh import knowledge, venues
 
 from . import billing, blind, github, library, mirror, security, venue
 from . import ontology
-from .agent import backends
+from .agent import backends, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
 from .db import DB, now
 from .pipeline import STATIONS, Runner, transcript_in_history
+from .queue import QueueFull
 
 HERE = Path(__file__).resolve().parent
 STATION_LABELS = {"clarify": "Clarify", "brief": "Brief", "repo": "Repository", "literature": "Literature",
@@ -168,6 +169,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        log.info("%s; %d run(s) at once", limits.describe(s), s.max_concurrent_jobs)
         runner.resume_interrupted()            # runs that were in flight when the server stopped
         yield
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
@@ -727,6 +729,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                "stations": stations, "balance": ledger.balance(u["id"]),
                "est_credits": p["est_credits"], "charged_credits": p["charged_credits"],
                "events": db.events(p["id"], after)}
+        if p["status"] == "queued":
+            out["queue"] = runner.queue_state(p["id"])     # {"position", "waiting", "running", "capacity"}
         if p["brief"]:
             out["estimate"] = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
         paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
@@ -862,6 +866,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         spend(request, u, "start")
         try:
             runner.start(pid)
+        except QueueFull as e:
+            quotas.give_back(u, "start")            # nothing was started
+            raise HTTPException(503, str(e))
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "start")            # nothing was started
             raise HTTPException(402, f"This run needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
@@ -961,6 +968,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         except venue.VenueError as e:
             quotas.give_back(u, "revision")         # nothing was started
             raise HTTPException(e.code, str(e))
+        except QueueFull as e:
+            quotas.give_back(u, "revision")
+            raise HTTPException(503, str(e))
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "revision")
             raise HTTPException(402, f"The revision needs {e.needed} credits and you have {e.balance}. Add credits to start it.")

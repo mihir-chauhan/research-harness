@@ -27,7 +27,16 @@ class Settings:
     claude_model: str = "opus"             # the research run
     claude_fast_model: str = "sonnet"      # clarifying questions and the brief
     job_timeout_s: int = 5400
-    max_concurrent_jobs: int = 1
+    max_concurrent_jobs: int = 1           # studies and revisions running at once; the rest wait in line (rhweb/queue.py)
+    max_runs_per_user: int = 0             # of those, how many may be one account's (0: no limit of its own)
+    max_queue: int = 200                   # runs that may wait in line; a start beyond it is refused (0: no limit)
+    queue_timeout_s: int = 86400           # a run that has waited this long for a place fails, uncharged (0: waits forever)
+    # ---- kernel limits for one run's process tree (rhweb/agent/limits.py); docs/DEPLOY.md
+    run_limits: str = "auto"               # auto: applied where RH_CGROUP_ROOT allows | require: no limits, no run | off
+    cgroup_root: str = ""                  # a cgroup v2 directory handed to the server; empty: no kernel limits
+    run_cpus: float = 2.0                  # cores one run may use (0: no cap)
+    run_memory_mb: int = 3072              # hard memory limit of one run (0: no cap)
+    run_pids: int = 512                    # processes and threads one run may have (0: no cap)
     github_client_id: str = ""
     github_client_secret: str = ""
     allowed_users: set[str] = field(default_factory=set)   # GitHub logins allowed to start compute
@@ -138,7 +147,15 @@ def load_settings(env: dict | None = None) -> Settings:
         claude_model=e.get("RH_CLAUDE_MODEL", "opus"),
         claude_fast_model=e.get("RH_CLAUDE_FAST_MODEL", "sonnet"),
         job_timeout_s=int(e.get("RH_JOB_TIMEOUT", "5400")),
-        max_concurrent_jobs=int(e.get("RH_MAX_JOBS", "1")),
+        max_concurrent_jobs=max(1, int(e.get("RH_MAX_JOBS", "1"))),
+        max_runs_per_user=max(0, int(e.get("RH_MAX_RUNS_PER_USER", "0"))),
+        max_queue=max(0, int(e.get("RH_MAX_QUEUE", "200"))),
+        queue_timeout_s=max(0, int(e.get("RH_QUEUE_TIMEOUT", "86400"))),
+        run_limits=(e.get("RH_RUN_LIMITS") or "auto").strip().lower(),
+        cgroup_root=(e.get("RH_CGROUP_ROOT") or "").strip(),
+        run_cpus=max(0.0, float(e.get("RH_RUN_CPUS", "2"))),
+        run_memory_mb=max(0, int(e.get("RH_RUN_MEMORY_MB", "3072"))),
+        run_pids=max(0, int(e.get("RH_RUN_PIDS", "512"))),
         github_client_id=e.get("RH_GITHUB_CLIENT_ID", ""),
         github_client_secret=e.get("RH_GITHUB_CLIENT_SECRET", ""),
         allowed_users=_split(e.get("RH_ALLOWED_USERS")),

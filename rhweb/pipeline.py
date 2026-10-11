@@ -31,6 +31,7 @@ from . import billing, blind
 from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, run_guard, signal_guard, stop_tree
 from .db import DB
 from . import mirror
+from .queue import QueueFull, RunQueue
 from .github import GitHub, GitHubError, git
 
 STATIONS = ["clarify", "brief", "repo", "literature", "experiments", "results", "paper", "publish"]     # "publish": submission and review
@@ -762,13 +763,29 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
     return out
 
 
+class _Place:
+    """A run's place on the machine: given back however the run ends."""
+
+    def __init__(self, queue: RunQueue, pid: str):
+        self.queue, self.pid = queue, pid
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.queue.leave(self.pid)
+        return False
+
+
 class Runner:
     """Background execution. One instance per app."""
 
     def __init__(self, settings, db: DB, backend, github_for, resolver=None):
         self.s, self.db, self.backend, self.github_for, self.resolver = settings, db, backend, github_for, resolver
         self.ledger = billing.Ledger(db)
-        self.slots = threading.BoundedSemaphore(max(1, settings.max_concurrent_jobs))
+        # studies and revisions wait here for one of the machine's places: fair between accounts, in order within one
+        self.queue = RunQueue(settings.max_concurrent_jobs, getattr(settings, "max_runs_per_user", 0), getattr(settings, "max_queue", 0))
+        self.slots = self.queue                 # acquire()/release() take a place out of use
         self.cancels: dict[str, threading.Event] = {}
         self.threads: list[threading.Thread] = []
         self.lock = threading.Lock()
@@ -857,17 +874,54 @@ class Runner:
         self.db.event(pid, "phase", "Brief ready for approval", "brief")
 
     # ------------------------------------------------------------ run
+    def _enqueue(self, pid: str, user_id: int, queued_at: float | None = None, **fields) -> None:
+        """The run joins the line (called with the lock held, or before any thread of the run exists)."""
+        at = time.time() if queued_at is None else queued_at
+        self.db.update_project(pid, status="queued", queued_at=at, error=None, **fields)
+        self.cancels[pid] = threading.Event()
+        self.queue.enter(pid, user_id, at)
+
+    def _take_place(self, pid: str, cancel: threading.Event) -> bool:
+        """Wait in line. True: the run holds a place (give it back with `queue.leave`). False: it left the
+        line, cancelled or after waiting longer than a run may; a run that waited too long is failed here, uncharged."""
+        p = self.db.project(pid)
+        if not p or p["status"] != "queued":
+            return False
+        self.queue.enter(pid, p["user_id"], p["queued_at"])     # a queued run is in the line whoever queued it (in it already: no change)
+        got = self.queue.wait_turn(pid, cancel, getattr(self.s, "queue_timeout_s", 0))
+        if got == "run":
+            return True
+        if got == "timeout":
+            with self.lock:
+                p = self.db.project(pid)
+                if p and p["status"] == "queued":
+                    hours = self.s.queue_timeout_s / 3600
+                    self.db.update_project(pid, status="failed", error=f"The run waited {hours:g} hours for a free place and was "
+                                           "taken out of the queue. Nothing was charged. Start it again when the site is less busy.")
+                    self.ledger.settle(p["user_id"], pid, 0)
+                    self.cancels.pop(pid, None)
+                    if p["paper_id"]:           # a queued revision: the paper waits for a direction again
+                        from . import venue
+                        venue.revision_failed(self.db, self.s, p["paper_id"])
+            self.db.event(pid, "error", "Taken out of the queue: no place came free in time")
+        return False
+
+    def queue_state(self, pid: str) -> dict | None:
+        """Where a waiting run stands, for its study page."""
+        pos = self.queue.position(pid)
+        return None if pos is None else {"position": pos, **self.queue.snapshot()}
+
     def start(self, pid: str) -> None:
-        """Hold the estimate and queue the run. Raises billing.InsufficientCredits."""
+        """Hold the estimate and queue the run. Raises billing.InsufficientCredits and queue.QueueFull."""
         with self.lock:                     # two start requests for one project: the second is a no-op
             p = self.db.project(pid)
             if p["status"] in ("queued", "running"):
                 return
+            self.queue.check_room()             # a full line refuses before anything is held
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
             self.notes[pid] = p["error"] or ""      # a rerun is told why the last attempt ended
             self.user_cancelled.discard(pid)
-            self.db.update_project(pid, status="queued", phase="repo", error=None)
-            self.cancels[pid] = threading.Event()
+            self._enqueue(pid, p["user_id"], phase="repo")
         self.db.event(pid, "phase", "Queued", "repo")
         self._spawn(self._run, pid)
 
@@ -893,6 +947,7 @@ class Runner:
             ev.set()
         p = self.db.project(pid)
         if p and p["status"] == "queued":
+            self.queue.withdraw(pid)            # out of the line at once: the runs behind it move up
             self.db.update_project(pid, status="cancelled")
             self.ledger.settle(p["user_id"], pid, 0)
             if p["paper_id"]:                   # a queued revision: the paper waits for a direction again
@@ -903,16 +958,17 @@ class Runner:
         """After a restart: re-queue runs that were in flight (the harness state is resumable)."""
         n = 0
         from . import venue
-        for p in self.db.all("SELECT id, attempts, user_id, paper_id FROM projects WHERE status IN ('queued','running')"):
+        # in the order they joined the line, so every run keeps its place
+        for p in self.db.all("SELECT id, attempts, user_id, paper_id, queued_at FROM projects WHERE status IN ('queued','running') "
+                             "ORDER BY COALESCE(queued_at, 0), created, id"):
             if (p["attempts"] or 0) >= 3:
                 self.db.update_project(p["id"], status="failed", error="The run was interrupted three times by a server restart.")
                 self.ledger.settle(p["user_id"], p["id"], 0)
                 if p["paper_id"]:
                     venue.revision_failed(self.db, self.s, p["paper_id"])
                 continue
-            self.db.update_project(p["id"], status="queued")
+            self._enqueue(p["id"], p["user_id"], p["queued_at"])
             self.db.event(p["id"], "log", "Server restarted; resuming the run")
-            self.cancels[p["id"]] = threading.Event()
             self._spawn(self._revise if p["paper_id"] else self._run, p["id"])     # a study with a paper is being revised
             n += 1
         # review rounds that were running: the round starts again (it stores nothing until it has a decision)
@@ -933,7 +989,9 @@ class Runner:
 
     def _run(self, pid: str) -> None:
         cancel = self.cancels.setdefault(pid, threading.Event())
-        with self.slots:
+        if not self._take_place(pid, cancel):
+            return
+        with _Place(self.queue, pid):
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
@@ -1089,6 +1147,7 @@ class Runner:
             venue.check_direction(paper, text)
             if not p["workspace"] or not Path(p["workspace"]).exists():
                 raise venue.VenueError("The study's workspace is not on this server: the revision cannot run here.")
+            self.queue.check_room()
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
             try:
                 venue.record_direction(self.db, self.s, paper, user, text)
@@ -1096,8 +1155,7 @@ class Runner:
                 self.ledger.settle(p["user_id"], pid, 0)
                 raise
             self.user_cancelled.discard(pid)
-            self.db.update_project(pid, status="queued", phase="publish", error=None, attempts=0)
-            self.cancels[pid] = threading.Event()
+            self._enqueue(pid, p["user_id"], phase="publish", attempts=0)
         self.db.event(pid, "phase", "Direction received. The revision is queued: it carries out what your direction says, "
                                     "and nothing else", "publish")
         self._spawn(self._revise, pid)
@@ -1109,7 +1167,9 @@ class Runner:
         from .library import PublishError
         cancel = self.cancels.setdefault(pid, threading.Event())
         new_paper = None
-        with self.slots:
+        if not self._take_place(pid, cancel):
+            return
+        with _Place(self.queue, pid):
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
