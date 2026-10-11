@@ -773,6 +773,19 @@ def test_an_owner_waiver_lets_named_run_records_through_and_nothing_else(study, 
     pp.runs.write_text(honest_registry + json.dumps({**second, "metrics": {**second["metrics"], "accuracy": 0.9999}}) + "\n")
     reused = pipeline.check_integrity(ws, waiver)
     assert reused["ok"] is False and second["run_id"] in {p["run_id"] for p in reused["run_problems"]}
+    # ... also when the second row hides behind a separator that only the text reader splits on, or the file has a line that is no row
+    forged = json.dumps({**second, "metrics": {**second["metrics"], "accuracy": 0.9999}})
+    for sep in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029", "\r"):
+        pp.runs.write_text(honest_registry + '{"run_id": "zz"}' + sep + forged + "\n")
+        assert len([r for r in registry.read_rows(pp.runs) if r.get("run_id") == second["run_id"]]) == 2, repr(sep)
+        assert second["run_id"] not in pipeline.waived_records(ws, waiver), repr(sep)
+        hidden = pipeline.check_integrity(ws, waiver)
+        assert hidden["ok"] is False and second["run_id"] in {p["run_id"] for p in hidden["run_problems"]}, repr(sep)
+    for junk in ("not a row\n", "[1, 2]\n", '"text"\n'):
+        pp.runs.write_text(honest_registry + junk)
+        assert pipeline.waived_records(ws, waiver) == set(), junk
+    pp.runs.write_text(honest_registry.replace("\n", " \r\n"))            # the same rows with other line ends are the same records
+    assert pipeline.waived_records(ws, waiver) == {first["run_id"], second["run_id"]}
     pp.runs.write_text(honest_registry)
     assert pipeline.check_integrity(ws, waiver)["ok"] is True
     assert pipeline.waived_records(ws, None) == set() and pipeline.waived_records(ws, waiver) == {first["run_id"], second["run_id"]}

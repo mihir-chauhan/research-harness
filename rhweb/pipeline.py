@@ -594,29 +594,31 @@ def integrity_waiver(data_dir: Path, paper_id: str) -> dict | None:
 
 
 def registry_line_hashes(runs_path: Path) -> dict[str, list[str]]:
-    """Run id -> the SHA-256 of every line of the registry that carries that id (one, in an honest registry)."""
+    """Run id -> the SHA-256 of every line of the registry that carries that id (one, in an honest registry).
+    The lines are the ones `rh.registry.read_rows` reads (the same split of the same text), so no row the
+    checks see is missing here. Raises ValueError when a line is not a JSON object: such a registry pins nothing."""
     out: dict[str, list[str]] = {}
-    try:
-        lines = Path(runs_path).read_bytes().splitlines()
-    except OSError:
-        return out
-    for line in lines:
-        line = line.strip()
-        try:
-            rid = json.loads(line).get("run_id") if line else None
-        except (ValueError, AttributeError):
+    for line in Path(runs_path).read_text().splitlines():
+        if not line.strip():
             continue
-        if isinstance(rid, str):
-            out.setdefault(rid, []).append(hashlib.sha256(line).hexdigest())
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("a registry line is not a JSON object")
+        if isinstance(row.get("run_id"), str):
+            out.setdefault(row["run_id"], []).append(hashlib.sha256(line.strip().encode()).hexdigest())
     return out
 
 
 def waived_records(ws: Path, waiver: dict | None) -> set[str]:
     """The run ids the waiver covers in this workspace now: named in it, present once in the registry, and
-    with the line the owner pinned. A record that was edited, or an id that was reused, is not covered."""
+    with the line the owner pinned. A record that was edited, or an id that was reused, is not covered; a
+    registry that cannot be read line by line covers nothing."""
     if not waiver:
         return set()
-    have = registry_line_hashes(ProjectPaths(ws).runs)
+    try:
+        have = registry_line_hashes(ProjectPaths(ws).runs)
+    except (OSError, ValueError):
+        return set()
     return {rid for rid, pin in (waiver.get("records") or {}).items() if have.get(rid) == [pin]}
 
 
@@ -727,7 +729,7 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
              "authors": ((r.get("resolved") or {}).get("authors") or [])[:8]} for r in rep["entries"] if r.get("cited")]}
     except Exception as e:
         out["citations"] = {"ok": False, "error": str(e)[:300], "cited": 0, "cited_verified": 0, "references": []}
-    out["integrity"] = check_integrity(ws, waiver) if waiver else check_integrity(ws)
+    out["integrity"] = check_integrity(ws, waiver) if waiver else check_integrity(ws)      # one argument without a waiver, as before
     fails, warns = rh_checks.run(pp, min_seeds=3, waived=waived_records(ws, waiver))   # an explicit set: never from the environment
     out["rh_check"] = {"ready": not fails, "fails": fails[:30], "warns": warns[:30]}
     out["unsupported_numbers"] = rh_checks.prose_numbers(pp, df)

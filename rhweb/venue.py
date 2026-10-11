@@ -349,8 +349,9 @@ def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python
         raise VenueError("The study's workspace is not on this machine: the revision cannot run here.")
     write_review_files(ws, ctx_rev)
     waiver = integrity_waiver(settings.data_dir, paper["id"])     # the owner's, for named run records of this paper only
-    if waiver:                                                    # the author's own `rh check` then shows what the platform will see
-        env = {**(env or {}), rh_checks.WAIVED_ENV: ",".join(waiver["run_ids"])}
+    # the author's own `rh check` shows what the platform will see: the waived ids, and none inherited from the server's environment
+    env = {**(env or {}), rh_checks.WAIVED_ENV: ",".join(waiver["run_ids"]) if waiver else ""}
+    if waiver:
         emit("say", f"The owner ({waiver['approved_by']}) waived the run-record check for {len(waiver['run_ids'])} named run record(s) "
                     "of this paper; every other check applies as before.", "paper")
     ctx = RunContext(project_id=(project or {}).get("id") or paper["id"], seed=(project or {}).get("seed") or "",

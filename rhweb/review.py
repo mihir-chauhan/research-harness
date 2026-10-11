@@ -910,7 +910,7 @@ def integrity_text(integrity: dict | None) -> str:
         w = integrity.get("waiver") if isinstance(integrity.get("waiver"), dict) else {}
         lines.append(f"NOT checked: the platform's owner ({_text(w.get('approved_by') or 'unnamed', 80)}) waived the run-record check for "
                      f"{len(integrity['waived_run_problems'])} run record(s) that do not check out (reason given: "
-                     f"{_text(w.get('reason') or 'none', 600)}). The pass above does not cover them. A record with status "
+                     f"{_text(w.get('reason') or 'none', 600)}). The check's result does not cover them. A record with status "
                      "\"superseded\" is not used for the paper's numbers; a record with status \"ok\" may be: if a reported "
                      "result rests on one, treat that result as unverified and say so. The records: "
                      + clip(json.dumps(integrity["waived_run_problems"], ensure_ascii=False), 3000))
