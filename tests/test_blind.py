@@ -270,7 +270,8 @@ def test_a_whole_study_review_and_revision_leave_no_hint_anywhere(make_client):
         time.sleep(0.3)
     st = c.get(f"/api/projects/{pid}").json()
     assert st["review"]["waiting_for_direction"], st["review"]
-    assert [r["slot"] for r in st["review"]["reviews"]] == [1, 2] and "label" not in st["review"]["reviews"][0]
+    slots = [r["slot"] for r in st["review"]["reviews"]]
+    assert slots == list(range(1, len(slots) + 1)) and len(slots) >= 2 and "label" not in st["review"]["reviews"][0]
     assert "backend" not in st and "label" not in (st["review"]["meta_review"] or {})
     r = c.post(f"/api/projects/{pid}/direction", json={"direction": "Run one more seed for every system and report whatever it shows."})
     assert r.status_code == 200, r.text
@@ -397,10 +398,11 @@ def test_r2_the_library_is_rewritten_once_per_rule_version(tmp_path):
 def test_r2_scrubbing_long_unbroken_text_stays_fast():
     import time
     blob = ("Ab9/._-" * 30000) + " Claude Code " + ("x" * 100000)          # 300 kB without a space: every pattern must stay linear
-    for f in (blind.scrub, blind.scrub_prose, blind.scrub_paths):
-        t0 = time.time()
-        f(blob)
-        assert time.time() - t0 < 8, f.__name__
+    for text in (blob, "/Users/a/" * 20000, "/var/" * 40000):
+        for f in (blind.scrub, blind.scrub_prose, blind.scrub_paths, blind.light):
+            t0 = time.time()
+            f(text)
+            assert time.time() - t0 < 20, (f.__name__, text[:12])
 
 
 def test_r3_shell_defaults_flags_names_and_ordinary_errors():

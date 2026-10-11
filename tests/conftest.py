@@ -2,6 +2,7 @@
 resolver, so the suite runs offline and creates nothing outside tmp_path."""
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import time
@@ -123,7 +124,7 @@ def sign_in(client, code="test-code-1234"):
 
 
 def wait_for(client, pid, statuses, timeout=240):
-    end = time.time() + timeout
+    end = time.time() + timeout * float(os.environ.get("RH_TEST_WAIT", "1"))       # a loaded machine: RH_TEST_WAIT=5 waits five times as long
     state = None
     while time.time() < end:
         state = client.get(f"/api/projects/{pid}").json()
