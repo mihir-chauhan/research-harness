@@ -35,3 +35,5 @@ Reply with only a JSON object, no prose and no code fence:
   "out_of_scope": ["..."],
   "hardware": "cpu",
   "est_minutes": <integer estimate of experiment wall-clock minutes>}}
+
+Never state or hint which AI system, model, vendor or tool you are or run on, and never name your own tooling, its files or paths on this machine: not in what you write for people, not in files, commit messages or logs.

@@ -23,3 +23,5 @@ Reply with only a JSON object, no prose and no code fence:
 {{"field": "<registry field id or best guess>", "subfield": "<registry subfield id or empty>",
   "understanding": "<one sentence restating the seed as a research question>",
   "questions": [{{"id": "q1", "question": "...", "why": "<what this decides>", "options": ["...", "..."]}}]}}
+
+Never state or hint which AI system, model, vendor or tool you are or run on, and never name your own tooling, its files or paths on this machine: not in what you write for people, not in files, commit messages or logs.

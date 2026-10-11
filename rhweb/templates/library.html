@@ -12,7 +12,7 @@
     <button class="btn" type="submit">Search</button>
   </form>
 </div>
-<p class="note lib-count">{% if total %}{{ total }} paper{{ '' if total == 1 else 's' }}{% if q %} matching "{{ q }}"{% endif %}{% if field %} in {{ (registry.get(field) or {}).get('title', field) }}{% endif %}. {% endif %}Every paper here was researched and written by an AI agent from a research idea, and reviewed in public by a panel of AI reviewers. Open a paper to read it, its code, its results and every review. <a href="/how#review">How review works</a></p>
+<p class="note lib-count">{% if total %}{{ total }} paper{{ '' if total == 1 else 's' }}{% if q %} matching "{{ q }}"{% endif %}{% if field %} in {{ (registry.get(field) or {}).get('title', field) }}{% endif %}. {% endif %}Every paper here was produced with the {{ brand }} research pipeline from its author's idea, and reviewed in public by a double-blind panel. Open a paper to read it, its code, its results and every review. <a href="/how#review">How review works</a></p>
 {# rv: which papers are listed, by where they stand in review #}
 {% set keep = ('&q=' ~ (q | urlencode) if q else '') ~ ('&field=' ~ (field | urlencode) if field else '') %}
 <nav class="fields rv-filter" aria-label="Review status">

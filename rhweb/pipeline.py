@@ -27,8 +27,8 @@ from rh import gitops, registry
 from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
-from . import billing
-from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, signal_guard, stop_tree
+from . import billing, blind
+from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, run_guard, signal_guard, stop_tree
 from .db import DB
 from . import mirror
 from .github import GitHub, GitHubError, git
@@ -141,10 +141,12 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
     """Create the standalone harness project that becomes the user's repository."""
     ws.parent.mkdir(parents=True, exist_ok=True)
     if not (ws / "state.json").exists():
-        r = subprocess.run([python, "-m", "rh.cli", "init", brief["slug"], "--direction", seed, "--path", str(ws),
-                            "--profile", "quick", "--venue", venue], capture_output=True, text=True, timeout=120, env=harness_env())
+        # what a person or a model wrote is never read as an option: values are attached to their option with "=", and
+        # the one positional (the slug) comes after "--". A seed such as "--venue=x" is a direction, nothing else.
+        r = subprocess.run([python, "-m", "rh.cli", "init", f"--direction={seed}", f"--path={ws}", "--profile=quick", f"--venue={venue}",
+                            "--", str(brief["slug"])], capture_output=True, text=True, timeout=120, env=harness_env())
         if r.returncode != 0:
-            raise AgentError(f"could not create the project: {(r.stdout + r.stderr)[-400:]}")
+            raise AgentError(f"could not create the project: {blind.tail(r.stdout + r.stderr, 400)}")
         rh(python, ws, "paper", "init")
     name = user.get("name") or user["login"]
     (ws / "paper" / "sections" / "author.tex").write_text(author_tex(brand, name, user["login"], repo_url, origin, key=brief["slug"]))
@@ -251,7 +253,7 @@ def _run_build(ws: Path, timeout: int) -> tuple[int, str]:
     """`rh paper build` in its own session. On timeout the whole tree goes (the LaTeX engine runs below
     `rh`), so nothing writes a PDF after the previous one was put back."""
     # -P: the workspace (cwd) is not on the import path, so agent-written files cannot stand in for the harness
-    proc = subprocess.Popen(signal_guard() + [sys.executable, "-P", "-m", "rh.cli", "paper", "build"], cwd=ws,
+    proc = subprocess.Popen(run_guard(allow=[ws]) + [sys.executable, "-P", "-s", "-m", "rh.cli", "paper", "build"], cwd=ws,
                             env=_claude_env(harness_env({"RH_PROJECT": str(ws)})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             start_new_session=True)
     try:
@@ -448,7 +450,8 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     out_log = scratch / f"{ident['run_id']}.out"
     with out_log.open("w") as lf:
         try:
-            proc = subprocess.Popen(signal_guard() + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
+            # its scratch copy to write, the workspace to read (its own .venv is not copied); no other study's folders
+            proc = subprocess.Popen(run_guard(allow=[scratch], read=[ws]) + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
                                     start_new_session=True)
         except OSError as e:
             return cannot(f"its command could not be started: {str(e).replace(str(copy), '.')}")
@@ -653,9 +656,13 @@ def check_integrity(ws: Path, waiver: dict | None = None) -> dict:
         out["waived_run_problems"] = [{**p, "status": status.get(p["run_id"])} for p in let_through]
         out["waiver"] = {k: waiver[k] for k in ("approved_by", "approved_at", "reason")}
     try:
-        rh_numbers.write_trace(pp, tr)
+        # both files are published with the paper. The folders are agent-written: each file is made new and moved into
+        # place, so a link the agent left at that name is replaced, not written through to wherever it points
+        from . import security
+        pp.paper.mkdir(parents=True, exist_ok=True)
+        security.write_inside(ws, pp.paper / rh_numbers.TRACE_NAME, json.dumps(tr, indent=1, allow_nan=False) + "\n")
         pp.results.mkdir(parents=True, exist_ok=True)
-        (pp.results / "integrity_report.json").write_text(json.dumps(out, indent=1) + "\n")
+        security.write_inside(ws, pp.results / "integrity_report.json", json.dumps(out, indent=1) + "\n")
     except (OSError, ValueError):
         pass
     return out
@@ -805,7 +812,7 @@ class Runner:
     def create_project(self, user: dict, seed: str) -> str:
         pid = uuid.uuid4().hex[:12]
         self.db.run("INSERT INTO projects(id, user_id, seed, status, phase, backend, created, updated) VALUES (?,?,?,?,?,?,?,?)",
-                    (pid, user["id"], seed.strip(), "clarifying", "clarify", self.backend.name, _now(), _now()))
+                    (pid, user["id"], seed.strip(), "clarifying", "clarify", blind.backend_tag(self.backend.name), _now(), _now()))
         self.db.event(pid, "phase", "Reading the seed and preparing questions", "clarify")
         self._spawn(self._clarify, pid)
         return pid
@@ -939,6 +946,7 @@ class Runner:
             gh: GitHub | None = None
             clone_url = None
             interrupted = completed = False
+            agent_began = None                  # when the author agent started working (None: the run never got that far)
             final: dict = {}                    # the terminal project fields, written once in `finally`
             final_event: tuple | None = None
             try:
@@ -967,7 +975,8 @@ class Runner:
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
                                  emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
-                                 env={"RH_LIBRARY_URL": f"http://127.0.0.1:{self.s_port()}"})
+                                 env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
+                agent_began = time.time()       # the author agent is at work from here: see billing.actual for when its fee is owed
                 result = self.backend.run(ctx)
                 completed = True                # the agent delivered a study; from here on the agent fee is owed
 
@@ -975,9 +984,10 @@ class Runner:
                 self.db.update_project(pid, phase="paper")
                 self.db.event(pid, "phase", "Checking the paper: build, run registry, citations", "paper")
                 checks = require_pages(verify_workspace(ws, self.resolver), self.s.min_pages)
-                checks["agent_summary"] = str(result.get("summary", ""))[:1000]
+                checks["agent_summary"] = blind.scrub_prose(str(result.get("summary", ""))[:1000])
                 checks["results"] = results_summary(ws)
-                (ws / "results" / "platform_check.json").write_text(json.dumps(checks, indent=2) + "\n")
+                from . import security
+                security.write_inside(ws, ws / "results" / "platform_check.json", json.dumps(checks, indent=2) + "\n")
                 commit_all(ws, "checks: final verification report")
                 self._push(pid, gh, ws, clone_url)
                 if checks["passed"]:
@@ -1000,7 +1010,8 @@ class Runner:
                 # press "run again", this thread no longer holds the project's credit hold or its cancel switch.
                 with self.lock:
                     if not interrupted:     # an interrupted run keeps its hold and is charged when it finishes
-                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed)
+                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
+                                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                     self.cancels.pop(pid, None)
@@ -1087,7 +1098,7 @@ class Runner:
             self.user_cancelled.discard(pid)
             self.db.update_project(pid, status="queued", phase="publish", error=None, attempts=0)
             self.cancels[pid] = threading.Event()
-        self.db.event(pid, "phase", "Direction received. The revision is queued: the author will do what the direction says, "
+        self.db.event(pid, "phase", "Direction received. The revision is queued: it carries out what your direction says, "
                                     "and nothing else", "publish")
         self._spawn(self._revise, pid)
 
@@ -1112,6 +1123,7 @@ class Runner:
             gh: GitHub | None = None
             clone_url = f"https://github.com/{p['repo_full_name']}.git" if p["repo_full_name"] else None
             interrupted = completed = False
+            agent_began = None
             final: dict = {}
             final_event: tuple | None = None
             try:
@@ -1124,13 +1136,14 @@ class Runner:
                     if kind == "phase" and message.split(": ")[-1].startswith("done"):
                         self._push(pid, gh, ws, clone_url)
 
-                self.db.event(pid, "phase", "Revising: the author is carrying out your direction", "publish")
+                self.db.event(pid, "phase", "Revising: your direction is being carried out", "publish")
+                agent_began = time.time()       # the author agent is at work from here (billing.actual)
                 try:
                     new_paper, checks, _ = venue.execute_revision(
                         self.db, self.s, self.backend, paper, ws, python=python, emit=emit_and_push, cancel=cancel,
                         timeout_s=self.s.job_timeout_s, resolver=self.resolver, resume=resume, project=p,
                         transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
-                        env={"RH_LIBRARY_URL": f"http://127.0.0.1:{self.s_port()}"})
+                        env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 except venue.RevisionFailed as e:
                     completed = True            # the agent delivered a revision; it did not pass
                     self._push(pid, gh, ws, clone_url)
@@ -1157,7 +1170,8 @@ class Runner:
             finally:
                 with self.lock:
                     if not interrupted:
-                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed)
+                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
+                                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                         if new_paper is None and paper:     # no new version: the paper waits for a direction again

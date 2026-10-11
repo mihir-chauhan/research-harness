@@ -2,16 +2,20 @@
 endpoints. `create_app()` wires settings, storage, the agent backend and the background runner."""
 from __future__ import annotations
 
+import gzip
 import hmac
 import json
 import logging
+import os
 import re
 import secrets
 import threading
 import time
 from collections import deque
 from contextlib import asynccontextmanager
+from html import escape as html_escape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Request
@@ -28,7 +32,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, github, library, mirror, security, venue
+from . import billing, blind, github, library, mirror, security, venue
 from . import ontology
 from .agent import backends
 from .agent.backends import make_backend
@@ -48,9 +52,8 @@ EXAMPLE_SEEDS = [
 MAX_SEED = 4000
 MAX_BODY = 100_000                     # bytes a request may send: every form and JSON body here is small
 EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]{1,64}@[^@\s.\x00-\x1f\x7f]{1,63}(\.[^@\s.\x00-\x1f\x7f]{1,63})+")
-LOGIN_ERRORS = {"github": "GitHub sign-in failed. Try again.", "attempts": "Too many attempts. Wait 15 minutes.",
+LOGIN_ERRORS = {"github": "GitHub sign-in failed. Try again.", "attempts": "Too many attempts. Wait 15 minutes.", "attempts_day": "Too many attempts today. Try again tomorrow.",
                 "code": "That access code is not right."}       # /login?error=<key>: the page never prints a sentence from the address
-FAMILY_NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "deepseek": "DeepSeek", "gemini": "Google Gemini", "xai": "xAI", "mistral": "Mistral"}
 log = logging.getLogger("rhweb")
 
 
@@ -134,7 +137,29 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     publish_lock = threading.Lock()
     sessions = security.Sessions(db)                     # signed-in browsers: signing out ends them on the server
     quotas = security.Quotas(db, {"study": s.daily_studies, "chat": s.daily_chats, "revision": s.daily_revisions,
-                                  "checkout": s.daily_checkouts}, max_active=s.max_active_studies, exempt=s.quota_exempt)
+                                  "checkout": s.daily_checkouts, "start": s.daily_starts}, max_active=s.max_active_studies,
+                             exempt=s.quota_exempt)
+    kept = security.Kept(s.cache_ttl)                    # costly signed-out answers, built once per cache_ttl seconds (BL-2)
+    user_lock = threading.Lock()                         # one account per login: two first sign-ins at once make one row
+
+    def registry() -> dict:
+        """The knowledge registry (a folder of YAML files, parsed): read at most once per cache_ttl."""
+        return kept.get("registry", knowledge.load_all)
+
+    def kept_body(request: Request, key, make, media_type: str = "application/json", headers: dict | None = None) -> Response:
+        """A public answer that is the same for everyone, from the short-lived store. `make` returns the
+        object (sent as JSON), or the text or bytes as they are to be sent. The compressed form is kept
+        with it: compressing several hundred kilobytes again for every request costs more than building them."""
+        def build() -> tuple[bytes, bytes | None]:
+            out = make()
+            raw = out if isinstance(out, bytes) else out.encode() if isinstance(out, str) else JSONResponse(out).body
+            return raw, gzip.compress(raw, 6) if len(raw) >= 1000 else None
+
+        raw, packed = kept.get(key, build)
+        headers = {**(headers or {}), "Vary": "Accept-Encoding"}
+        if packed is not None and "gzip" in request.headers.get("accept-encoding", "").lower():
+            return Response(packed, media_type=media_type, headers={**headers, "Content-Encoding": "gzip"})
+        return Response(raw, media_type=media_type, headers=headers)
     security.lock_down(s.data_dir)
     backends.protect(security.protected_paths(s.data_dir))     # the agents' sandbox refuses them this server's keys and database
     pending_seeds: dict[str, tuple[str, float]] = {}     # ticket -> (seed typed before sign-in, when)
@@ -147,16 +172,51 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         yield
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
 
-    app = FastAPI(title=f"{s.brand} API", version="0.2.0", docs_url="/api/docs", redoc_url=None, swagger_ui_oauth2_redirect_url=None, lifespan=lifespan,
+    # `version` is the API's (the /api/v1 routes), not the software's: nothing served names a release of this code or of
+    # the framework under it. The explorer page is ours (api_docs below), built from files this site serves itself.
+    app = FastAPI(title=f"{s.brand} API", version="1", docs_url=None, redoc_url=None, swagger_ui_oauth2_redirect_url=None, lifespan=lifespan,
                   description="Public, read-only API of the research library, plus the knowledge registry.")
+    # a site whose address is https sends its cookie over https only and says so (HSTS), whatever RH_COOKIE_SECURE is
+    secure = bool(s.cookie_secure) or s.public_url.lower().startswith("https://")
     app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
-                       https_only=s.cookie_secure, max_age=60 * 60 * 24 * 30)
+                       https_only=secure, max_age=60 * 60 * 24 * 30)
     app.add_middleware(BodyLimit)
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     limiter = RateLimit(s.rate_read, s.rate_write)
     refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
+    code_lock_log = security.Budget(1, 60)               # and one a minute while the access code is locked for everyone
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
     PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access")
+
+    # RH_HOST_CHECK=0 switches the one-public-name rule off (for a proxy that rewrites the Host header)
+    # Published files written before the blind rule (or before its last change) are rewritten once, in the background.
+    # Until that is done no source snapshot is handed out: an old one names the machine it was made on.
+    library_ready = threading.Event()
+    if blind.library_is_blind(s.library_dir):
+        library_ready.set()
+    elif not any(s.library_dir.glob("lib-*")) if s.library_dir.is_dir() else True:
+        s.library_dir.mkdir(parents=True, exist_ok=True)
+        (s.library_dir / ".blind").write_text(f"{blind.FILES_VERSION}\n")
+        library_ready.set()
+    else:
+        def rewrite_library():
+            try:
+                done = blind.blind_library(s.library_dir)
+                log.info("library rewritten: %s", done)
+            except Exception:
+                log.exception("library rewrite failed")
+            if blind.library_is_blind(s.library_dir):
+                library_ready.set()
+        threading.Thread(target=rewrite_library, name="blind-library", daemon=True).start()
+
+    def snapshot_ready() -> None:
+        if not library_ready.is_set():
+            if blind.library_is_blind(s.library_dir):       # finished by another process (`rhweb blind`), or after this one's thread failed
+                library_ready.set()
+                return
+            raise HTTPException(503, "This file is being prepared. Try again in a few minutes.")
+
+    public_host = urlsplit(s.public_url).netloc.lower() if s.public_url and os.environ.get("RH_HOST_CHECK", "1") != "0" else ""
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -165,6 +225,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         path = request.url.path
         forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for")
         local = not forwarded and client_ip(request) in ("127.0.0.1", "::1")
+        # Through a tunnel or proxy there is one public name: any other name gets nothing of the site. /healthz stays
+        # (it says {"ok": true} and nothing else): the watchdog asks it through the machine's own tunnel address.
+        if public_host and forwarded and path != "/healthz":
+            host = (request.headers.get("host") or "").strip().lower().rstrip(".")
+            host = host.rsplit(":", 1)[0] if host.endswith((":443", ":80")) else host
+            if host.rstrip(".") not in (public_host, "www." + public_host):
+                return Response("Misdirected request.\n", status_code=421, media_type="text/plain",
+                                headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
         if not local and not path.startswith("/static/") and path != "/healthz":     # this machine's own tools are not counted
             wait = limiter.retry_after(client_ip(request), "read" if request.method in ("GET", "HEAD", "OPTIONS") else "write")
             if wait:
@@ -186,7 +254,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
         h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
-        if s.cookie_secure:
+        if secure:
             h.setdefault("Strict-Transport-Security", "max-age=31536000")
         if h.get("content-type", "").startswith("text/html") and not path.startswith("/api/docs"):
             h.setdefault("Content-Security-Policy",
@@ -194,11 +262,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                          "font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; "
                          "form-action 'self'; object-src 'none'")
         if path.startswith("/api/docs"):
-            # the API explorer runs a script from a public CDN. It gets a page of its own with no identity: sandboxed
-            # (no cookies, no same-site requests in a visitor's name) and allowed to load only itself and the API description
-            h["Content-Security-Policy"] = ("sandbox allow-scripts allow-popups; default-src 'none'; script-src https://cdn.jsdelivr.net 'unsafe-inline'; "
-                                            "style-src https://cdn.jsdelivr.net 'unsafe-inline'; img-src data: https://fastapi.tiangolo.com; "
-                                            "connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+            # the API explorer is a large third-party script (Swagger UI), served from this site's own /static/vendor so that
+            # no other origin is involved. It still gets a page of its own with no identity: sandboxed (no cookies, no
+            # same-site requests in a visitor's name, no pop-ups), its scripts limited to that file and the one inline
+            # block carrying this response's nonce. A sandboxed page has no origin, so 'self' is spelled out as well.
+            own = base_url(request)
+            h["Content-Security-Policy"] = (f"sandbox allow-scripts; default-src 'none'; script-src 'self' {own} 'nonce-{request.state.nonce}'; "
+                                            f"style-src 'self' {own} 'unsafe-inline'; img-src 'self' {own} data:; "
+                                            f"connect-src 'self' {own}; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
         elif path == "/openapi.json":
             h.setdefault("Access-Control-Allow-Origin", "*")       # public, read-only; the sandboxed explorer reads it
         if path.startswith("/static/"):
@@ -206,6 +277,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 h["Cache-Control"] = "public, max-age=31536000, immutable" if request.query_params.get("v") else "public, max-age=3600"
         elif path.startswith(PRIVATE) or request.cookies.get("rh_session") or "set-cookie" in h:
             h.setdefault("Cache-Control", "private, no-store")
+        else:
+            h.setdefault("Cache-Control", "no-cache")      # public pages and files: an edge cache asks again, so a correction is seen at once
+        if path.startswith(PRIVATE):
+            h.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+        if h.get("content-type", "").startswith("application/pdf"):
+            h.setdefault("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
         return response
 
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -224,6 +301,21 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         host = (security.clean_host(request.headers.get("x-forwarded-host")) or security.clean_host(request.headers.get("host"))
                 or f"127.0.0.1:{request.url.port or 80}")
         return f"{proto}://{host}"
+
+    def oauth_base(request: Request) -> str:
+        """The address GitHub is asked to send a person back to. With a configured public address, that one.
+        Without it, the request's own Host and only when it names this machine (or a host listed in
+        RH_TRUSTED_HOSTS): X-Forwarded-Host is never followed here, a header anyone can send must not choose
+        where a sign-in returns to. Any other host: the web flow is refused until RH_PUBLIC_URL is set."""
+        if s.public_url:
+            return s.public_url
+        host = security.clean_host(request.headers.get("host")) or ""
+        name = (host[:host.index("]") + 1] if host.startswith("[") else host.rsplit(":", 1)[0] if ":" in host else host).lower()
+        if name not in s.trusted_hosts:
+            security.audit("oauth_host_refused", request, host=host)
+            raise HTTPException(400, "GitHub sign-in is not available at this address.")
+        proto = request.headers.get("x-forwarded-proto")
+        return f"{proto if proto in ('http', 'https') else request.url.scheme}://{host}"
 
     def current_user(request: Request) -> dict | None:
         live = sessions.lookup(request.session.get("sid"))      # the cookie names a session; the server decides if it still exists
@@ -304,18 +396,27 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         # study's repository); anyone else is recognised by name and their token is dropped at once
         keep = token and (login.lower() in s.allowed_users if s.allowed_users else backend.name == "mock")
         enc = fernet.encrypt(token.encode()).decode() if keep else None
-        u = db.one("SELECT * FROM users WHERE login=?", (login,))
-        if u:
-            db.run("UPDATE users SET name=?, avatar_url=?, auth=?, token_enc=? WHERE id=?",
-                   (name or u["name"], avatar or u["avatar_url"], auth, enc if token else u["token_enc"], u["id"]))
-        else:
-            db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created) VALUES (?,?,?,?,?,?)",
-                   (login, name, avatar, auth, enc, now()))
-        new = u is None
-        u = db.one("SELECT * FROM users WHERE login=?", (login,))
-        ledger.grant_signup(u["id"], s.signup_credits)
+        with user_lock:
+            u = security.user_by_login(db, login)       # "Alice" and "alice" are one account, as they are at GitHub
+            if u:
+                db.run("UPDATE users SET name=?, avatar_url=?, auth=?, token_enc=? WHERE id=?",
+                       (name or u["name"], avatar or u["avatar_url"], auth, enc if token else u["token_enc"], u["id"]))
+            else:
+                db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created) VALUES (?,?,?,?,?,?)",
+                       (login, name, avatar, auth, enc, now()))
+            new = u is None
+            u = security.user_by_login(db, login)
+        welcome({**u, "session_auth": auth})
         u["new"] = new
         return u
+
+    def welcome(user: dict) -> None:
+        """The welcome credits, once, and only for an account that can start studies: credits buy compute, and
+        an account that cannot run anything has no use for them (nor should a crowd of fresh sign-ins hold a
+        balance each, should the allow-list ever be lifted). An account invited later gets them when it next
+        signs in or starts its first study."""
+        if can_run(user):
+            ledger.grant_signup(user["id"], s.signup_credits)
 
     def finish_login(request: Request, user: dict) -> str:
         carry = {k: request.session[k] for k in ("pending_seed", "next") if k in request.session}
@@ -353,8 +454,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     async def bad_value(request: Request, exc: RequestValidationError):
         fields = sorted({str(e["loc"][-1]) for e in exc.errors() if e.get("loc")})
         message = "The address has a value the site cannot read" + (f" ({', '.join(fields)})." if fields else ".")
-        if wants_json(request):                             # the API keeps the status and the detail list its clients know
-            return JSONResponse({"error": message, "detail": jsonable_encoder(exc.errors())}, status_code=422)
+        if wants_json(request):                             # the API keeps the status and the detail list its clients know:
+            # where, what and which kind. Not the validator's own extras (a link that names its exact version, the
+            # value that was sent, internal context)
+            detail = [{k: e[k] for k in ("loc", "msg", "type") if k in e} for e in jsonable_encoder(exc.errors())]
+            return JSONResponse({"error": message, "detail": detail}, status_code=422)
         return page(request, "error.html", status=400, code=400, message=message)
 
     @app.exception_handler(Exception)                       # a fault of ours: say so plainly, show nothing of the inside
@@ -381,9 +485,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def how_page(request: Request):
         """What the site is, how a paper is made and reviewed, and how to read the library, for a first visit.
         The numbers of the review rule are the configured ones, so the page cannot drift from the rule."""
-        total, accepted, in_review = (library.count_papers(db, s, st) for st in ("all", "accepted", "under_review"))
-        families = [FAMILY_NAMES.get(f, f.capitalize()) for f in dict.fromkeys(x.split(":")[0].strip().lower() for x in s.review_panel.split(",") if x.strip())]
-        return page(request, "how.html", criteria=venue.rv.CRITERIA, families=families, total=total, accepted=accepted, in_review=in_review,
+        total, accepted, in_review = kept.get("how", lambda: tuple(library.count_papers(db, s, st) for st in ("all", "accepted", "under_review")))
+        return page(request, "how.html", criteria=venue.rv.CRITERIA, total=total, accepted=accepted, in_review=in_review,
                     rule={"accept": s.accept_threshold, "revise": s.revise_floor, "criterion": s.criterion_floor,
                           "soundness": max(s.soundness_floor, s.criterion_floor), "rounds": s.max_rounds, "min_reviews": s.min_reviews,
                           "min_pages": s.min_pages}, github_enabled=s.github_enabled)
@@ -419,8 +522,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return RedirectResponse("/access?sent=1", status_code=303)
 
     @app.get("/healthz")
-    def healthz():
-        return {"ok": True, "backend": backend.name, "papers": db.one("SELECT COUNT(*) AS n FROM papers")["n"]}
+    async def healthz():                    # nothing is read or computed, and it is answered on the event loop itself:
+        return {"ok": True}                 # no database, no worker thread, so it stays quick when the workers are busy
 
     # ------------------------------------------------------------------ field graph (page and public API)
     @app.get("/fields", response_class=HTMLResponse)
@@ -432,11 +535,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return page(request, "fields.html", data=library.script_json(view["detail"]), **view)
 
     @app.get("/api/v1/ontology", tags=["ontology"], summary="The field graph: domains, fields, subfields and topics, with paper counts")
-    def api_ontology():
-        return JSONResponse(ontology.tree(db, s), headers={"Access-Control-Allow-Origin": "*"})
+    def api_ontology(request: Request):
+        return kept_body(request, "ontology", lambda: ontology.tree(db, s), headers={"Access-Control-Allow-Origin": "*"})
 
     @app.get("/api/v1/ontology/{node_id:path}", tags=["ontology"], summary="One node of the field graph: its children and the papers on it or below it")
     def api_ontology_node(request: Request, node_id: str, limit: int = 100, offset: int = 0):
+        # the costly part (which paper sits on which node) is kept inside ontology; this slices it
         d = ontology.detail(node_id, db, s, base=base_url(request), limit=max(1, min(limit, 500)), offset=max(0, offset))
         if not d:
             raise HTTPException(404, "No such node in the field graph.")
@@ -462,16 +566,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def auth_github(request: Request):
         if not s.github_web_flow:
             raise HTTPException(404, "GitHub web sign-in is not configured.")
+        back = f"{oauth_base(request)}/auth/github/callback"      # refused (400) when this address cannot be trusted to be ours
         state = secrets.token_urlsafe(24)
         request.session["oauth_state"] = state
-        return RedirectResponse(github.oauth_authorize_url(s.github_client_id, f"{base_url(request)}/auth/github/callback", state, s.github_scopes), status_code=303)
+        return RedirectResponse(github.oauth_authorize_url(s.github_client_id, back, state, s.github_scopes), status_code=303)
 
     @app.get("/auth/github/callback")
     def auth_github_callback(request: Request, code: str = "", state: str = ""):
-        if not s.github_web_flow or not code or not state or not hmac.compare_digest(state, request.session.pop("oauth_state", "") or ""):
+        if not s.github_web_flow or not code or not state or not hmac.compare_digest(state.encode(), (request.session.pop("oauth_state", "") or "").encode()):
             return RedirectResponse("/login?error=github", status_code=303)
         try:
-            tok = github.oauth_exchange(s.github_client_id, s.github_client_secret, code, f"{base_url(request)}/auth/github/callback")
+            tok = github.oauth_exchange(s.github_client_id, s.github_client_secret, code, f"{oauth_base(request)}/auth/github/callback")
             gu = github.GitHub(tok).user()
         except github.GitHubError:
             return RedirectResponse("/login?error=github", status_code=303)
@@ -517,13 +622,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not s.dev_login:
             raise HTTPException(404, "Not available.")
         form = await request.form()
+        # Two counts of wrong codes, both checked before the code is looked at (no `await` between the check and the
+        # count, so requests cannot slip in between): per address, and for the whole site. The second one holds even
+        # if every guess arrives from a new address: the code then gets a fixed number of guesses a day, from anyone.
         ip, t = client_ip(request), time.time()
-        db.run("DELETE FROM login_attempts WHERE ts < ?", (t - 900,))
-        if db.one("SELECT COUNT(*) AS n FROM login_attempts WHERE ip=?", (ip,))["n"] >= 8:
-            security.audit("access_code_locked", request)
-            return RedirectResponse("/login?error=attempts", status_code=303)
+        locked = security.code_locked(db, ip, t)
+        if locked:
+            if locked.startswith("address") or code_lock_log.allow("site"):       # the site-wide lock: one line a minute, not one per guess
+                security.audit("access_code_locked" if locked.startswith("address") else "access_code_locked_for_everyone", request)
+            return RedirectResponse("/login?error=attempts" + ("_day" if locked.endswith("_day") else ""), status_code=303)
         if not hmac.compare_digest(str(form.get("code", "")).strip().lower().encode(), s.dev_code.lower().encode()):
-            db.run("INSERT INTO login_attempts(ip, ts) VALUES (?,?)", (ip, t))
+            security.code_wrong(db, ip, t)
             security.audit("access_code_wrong", request)
             return RedirectResponse("/login?error=code", status_code=303)
         ident = dev_identity
@@ -535,7 +644,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 except github.GitHubError:
                     return None
             gu = await run_in_threadpool(host_account)
-            ident = {"login": gu["login"], "name": gu.get("name"), "avatar_url": gu.get("avatar_url")} if gu else {"login": "dev", "name": "Dev user"}
+            if not gu:                          # no shared stand-in name: "dev" is a name anyone can hold at GitHub
+                security.audit("login_refused", request, reason="no_host_identity")
+                return RedirectResponse("/login?error=github", status_code=303)
+            ident = {"login": gu["login"], "name": gu.get("name"), "avatar_url": gu.get("avatar_url")}
         user = upsert_user(ident["login"], ident.get("name"), ident.get("avatar_url"), "dev")
         return RedirectResponse(finish_login(request, user), status_code=303)
 
@@ -577,6 +689,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if len(seed) < 12:
             raise HTTPException(400, "Describe the research idea in a sentence or two.")
         spend(request, u, "study")
+        welcome(u)                                  # an account invited since it last signed in has its welcome credits now
         try:
             pid = runner.create_project(u, seed[:MAX_SEED])
         except Exception:
@@ -612,7 +725,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                "questions": p["questions"], "answers": p["answers"], "brief": p["brief"], "repo_url": security.http_url(p["repo_url"]) or None,
                "error": p["error"], "paper_id": p["paper_id"], "paper_listed": bool(p["paper_id"]) and bool(library.get_paper(db, s, p["paper_id"])),
                "stations": stations, "balance": ledger.balance(u["id"]),
-               "est_credits": p["est_credits"], "charged_credits": p["charged_credits"], "backend": p["backend"],
+               "est_credits": p["est_credits"], "charged_credits": p["charged_credits"],
                "events": db.events(p["id"], after)}
         if p["brief"]:
             out["estimate"] = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
@@ -622,7 +735,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if p["checks"]:
             c = p["checks"]
             out["checks"] = {k: c.get(k) for k in ("passed", "pdf", "pages", "runs_ok", "runs_failed", "systems", "seeds", "reasons",
-                                                   "unsupported_numbers", "agent_summary", "compute_seconds")}
+                                                   "unsupported_numbers", "compute_seconds")}
+            out["checks"]["run_summary"] = blind.scrub_prose(c.get("agent_summary") or "") or None
             integ = c.get("integrity") or {}         # the number check, summarised for the study page
             out["checks"]["integrity"] = {"ok": integ.get("ok"), "traced": integ.get("traced"), "untraced": len(integ.get("untraced") or []),
                                           "reexecuted": len({r.get("run_id") for r in integ.get("reexecuted") or []}),
@@ -654,11 +768,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 "error": p["error"] if (idle or waiting) else None,
                 "decision": {k: d.get(k) for k in ("round", "decision", "rule_decision", "chair_recommendation", "mean_overall",
                                                    "criterion_means", "thresholds", "reasons", "n_reviews", "final")} if d else None,
-                "reviews": [{"label": r["reviewer"]["label"], "overall": r["overall"], "recommendation": r["recommendation"],
+                "reviews": [{"slot": r.get("slot") or i, "overall": r["overall"], "recommendation": r["recommendation"],
                              "number_check": r["number_check"]["status"],
                              "reproduction": (r.get("reproduction") or {}).get("status"), "required_changes": r["required_changes"][:8]}
-                            for r in this.get("reviews") or []],
-                "meta_review": {"label": this["meta_review"]["chair"]["label"], "recommendation": this["meta_review"]["recommendation"],
+                            for i, r in enumerate(this.get("reviews") or [], 1)],
+                "meta_review": {"recommendation": this["meta_review"]["recommendation"],
                                 "text": this["meta_review"]["text"][:4000]} if this.get("meta_review") else None,
                 "direction_limits": {"min": venue.DIRECTION_MIN, "max": venue.DIRECTION_MAX}}
 
@@ -743,10 +857,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             quotas.room(u)                          # as many at work as one account may have: this one waits its turn
         except security.QuotaExceeded as e:
             raise HTTPException(429, str(e))
+        # every start counts, the first one and each restart of a failed or stopped run: a study is not a ticket to
+        # an unlimited number of runs (each one sets the author agent to work)
+        spend(request, u, "start")
         try:
             runner.start(pid)
         except billing.InsufficientCredits as e:
+            quotas.give_back(u, "start")            # nothing was started
             raise HTTPException(402, f"This run needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
+        except Exception:
+            quotas.give_back(u, "start")
+            raise
         return {"ok": True}
 
     @app.post("/api/projects/{pid}/cancel")
@@ -762,6 +883,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         `submitted` and its first review round starts in the background."""
         body = await json_body(request)
         u, _ = own_project(request, pid)
+        if not can_run(u):                      # submitting starts a review round: the same rule as every other run
+            raise HTTPException(403, "Compute is invite-only during the preview.")
 
         def publish() -> dict:                  # citation lookups, pdftotext, git archive: off the event loop
             with publish_lock:                  # one publication per study, even on a double click
@@ -790,7 +913,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 repo_note = "The repository was left private: the last push to it failed, so what it holds could not be confirmed."
                 db.event(pid, "log", repo_note, "publish")
             elif body.get("make_repo_public") and p["repo_full_name"] and transcript_in_history(Path(p["workspace"])):
-                repo_note = ("The repository was left private: its history contains the raw agent transcript written by an older "
+                repo_note = ("The repository was left private: its history contains a raw working transcript written by an older "
                              "version of the platform. Remove it from the history before making the repository public.")
                 db.event(pid, "log", repo_note, "publish")
             elif body.get("make_repo_public") and p["repo_full_name"]:
@@ -825,8 +948,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.post("/api/projects/{pid}/direction")
     async def api_direction(request: Request, pid: str):
         """The owner's direction for the revision, after a round that did not accept the paper. The text is
-        what a person typed: the server stores it as written, publishes it under their name and hands it to
-        the author agent, which may do nothing else. There is no default and no generated direction."""
+        what a person typed: the server stores it as written, publishes it under their name as the author's own
+        direction, and the revision carries it out and does nothing else. There is no default and no generated direction."""
         body = await json_body(request)
         u, p = own_project(request, pid)
         owned_paper(p)
@@ -928,7 +1051,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         everything = total if status == "all" else library.list_papers(db, s, q=q[:200], field=field[:60], status="all", limit=1)[1]
         return page(request, "library.html", papers=rows, total=total, everything=everything, q=q[:200], field=field[:60], status_filter=status,
                     fields=library.fields_with_counts(db, s, status), page_n=page_n, pages=max(1, -(-total // per)),
-                    registry=knowledge.load_all())
+                    registry=registry())
 
     def paper_or_404(pid: str) -> dict:
         p = library.get_paper(db, s, pid)
@@ -974,6 +1097,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         p = paper_or_404(pid)
         if name not in VERSION_FILES:
             raise HTTPException(404, "No such file.")
+        if name == "source.tar.gz":
+            snapshot_ready()
         stored, media = VERSION_FILES[name]
         f = library.paper_file(s, p["id"], stored, version=version, current=int(p["version"]))
         if not f:
@@ -1005,6 +1130,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/papers/{pid}/source.tar.gz")
     def paper_source(pid: str):
         paper_or_404(pid)
+        snapshot_ready()
         f = library.paper_file(s, pid, "source.tar.gz")
         if not f:
             raise HTTPException(404, "No source snapshot.")
@@ -1016,7 +1142,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         b = base_url(request)
         review = venue.record(db, p, b)
         return page(request, "paper.html", p=p, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
-                    bibtex=library.bibtex(p, b, s.brand), field_title=(knowledge.load_all().get(p["field"]) or {}).get("title", p["field"]),
+                    bibtex=library.bibtex(p, b, s.brand), field_title=(registry().get(p["field"]) or {}).get("title", p["field"]),
                     review=review, criteria=venue.rv.CRITERIA,
                     has_trace=bool(library.paper_file(s, p["id"], "number_trace.json")),
                     has_integrity=bool(library.paper_file(s, p["id"], "integrity_report.json")))
@@ -1041,7 +1167,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         b = base_url(request)
         return JSONResponse({"total": total, "results": [
             {"id": p["id"], "title": p["title"], "abstract": p["abstract"], "authors": p["authors"], "published_at": p["published_at"],
-             "url": f"{b}/papers/{p['id']}", "repo_url": p["repo_url"], "field": p["field"], "status": p["status"],
+             "url": f"{b}/papers/{p['id']}", "repo_url": security.http_url(p["repo_url"]) or None, "field": p["field"], "status": p["status"],
              "review": library.status_label(p)} for p in rows]}, headers=cors)
 
     @app.get("/api/v1/papers/{pid}", tags=["library"], summary="One paper: abstract, results, verified references, repository, provenance, and its whole review record")
@@ -1049,33 +1175,40 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return JSONResponse(full_record(paper_or_404(pid), request), headers=cors)
 
     @app.get("/api/v1/fields", tags=["library"], summary="Fields with paper counts")
-    def api_fields():
-        reg = knowledge.load_all()
-        counts = {r["field"]: r["n"] for r in library.fields_with_counts(db, s)}
-        return JSONResponse({"fields": [{"id": k, "title": v.get("title"), "papers": counts.get(k, 0)} for k, v in reg.items()]}, headers=cors)
+    def api_fields(request: Request):
+        def fields() -> dict:
+            counts = {r["field"]: r["n"] for r in library.fields_with_counts(db, s)}
+            return {"fields": [{"id": k, "title": v.get("title"), "papers": counts.get(k, 0)} for k, v in registry().items()]}
+        return kept_body(request, "fields", fields, headers=cors)
 
+    # The answers below are the same for every visitor and costly to build (the whole registry, every paper of the
+    # library). Each is built at most once per cache_ttl seconds, per address the links in it are written for;
+    # they are never kept longer, so a new paper shows up within that time.
     @app.get("/api/v1/registry", tags=["registry"], summary="The knowledge registry: standard datasets, benchmarks, simulators, baselines by field")
-    def api_registry():
-        return JSONResponse(knowledge.load_all(), headers=cors)
+    def api_registry(request: Request):
+        return kept_body(request, "registry.json", registry, headers=cors)
 
     @app.get("/api/v1/registry/{field}", tags=["registry"], summary="One field of the knowledge registry")
     def api_registry_field(field: str):
-        f = knowledge.load_all().get(field)
+        f = registry().get(field)
         if not f:
             raise HTTPException(404, "No such field.")
         return JSONResponse(f, headers=cors)
 
     @app.get("/llms.txt", include_in_schema=False)
     def llms(request: Request):
-        return PlainTextResponse(library.llms_txt(db, s, base_url(request)), media_type="text/markdown; charset=utf-8", headers=cors)
+        b = base_url(request)
+        return kept_body(request, ("llms", b),lambda: library.llms_txt(db, s, b), "text/markdown; charset=utf-8", cors)
 
     @app.get("/llms-full.txt", include_in_schema=False)
     def llms_full(request: Request):
-        return PlainTextResponse(library.llms_full(db, s, base_url(request)), media_type="text/markdown; charset=utf-8", headers=cors)
+        b = base_url(request)
+        return kept_body(request, ("llms-full", b),lambda: library.llms_full(db, s, b), "text/markdown; charset=utf-8", cors)
 
     @app.get("/sitemap.xml", include_in_schema=False)
     def sitemap(request: Request):
-        return Response(library.sitemap(db, s, base_url(request)), media_type="application/xml")
+        b = base_url(request)
+        return kept_body(request, ("sitemap", b),lambda: library.sitemap(db, s, b), "application/xml")
 
     @app.get("/robots.txt", include_in_schema=False)
     def robots(request: Request):
@@ -1085,17 +1218,39 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/feed.json", include_in_schema=False)
     def feed_json(request: Request):
-        return JSONResponse(library.json_feed(db, s, base_url(request)), media_type="application/feed+json", headers=cors)
+        b = base_url(request)
+        return kept_body(request, ("feed.json", b),lambda: library.json_feed(db, s, b), "application/feed+json", cors)
 
     @app.get("/feed.atom", include_in_schema=False)
     def feed_atom(request: Request):
-        return Response(library.atom_feed(db, s, base_url(request)), media_type="application/atom+xml")
+        b = base_url(request)
+        return kept_body(request, ("feed.atom", b),lambda: library.atom_feed(db, s, b), "application/atom+xml")
+
+    SWAGGER_UI = "5.33.1"                  # the exact release in rhweb/static/vendor (see swagger-ui.LICENSE.txt there)
+
+    @app.get("/api/docs", include_in_schema=False)
+    def api_docs(request: Request):
+        """The API explorer. Its script and style sheet are this site's own files (no CDN, no floating version),
+        the one inline block carries this response's nonce, and `harden` boxes the page in."""
+        return HTMLResponse(DOCS_PAGE.format(brand=html_escape(s.brand), v=SWAGGER_UI, nonce=request.state.nonce))
 
     for route in app.routes:               # /api/docs documents the public read-only API, not the site's own forms
         if isinstance(route, APIRoute) and not route.tags:
             route.include_in_schema = False
     return app
 
+
+DOCS_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{brand} API</title><link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/static/vendor/swagger-ui.css?v={v}"></head>
+<body><div id="swagger-ui"></div>
+<script src="/static/vendor/swagger-ui-bundle.js?v={v}"></script>
+<script nonce="{nonce}">
+window.ui = SwaggerUIBundle({{url: "/openapi.json", dom_id: "#swagger-ui", deepLinking: true, showExtensions: true,
+  showCommonExtensions: true, layout: "BaseLayout", presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset]}});
+</script></body></html>
+"""
 
 PLAIN_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

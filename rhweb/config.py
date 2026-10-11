@@ -50,7 +50,10 @@ class Settings:
     mock_review: str = "accept"            # flow of the demo backend's mock panel: accept | revise | reject | revise-reject | reject-accept
     rate_read: int = 300                   # page and API reads per minute from one address (0: no limit)
     rate_write: int = 40                   # form posts and other state changes per minute from one address (0: no limit)
-    cookie_secure: bool = False            # send the session cookie over https only (set when served behind https)
+    cookie_secure: bool = False            # send the session cookie over https only; always on when public_url is https
+    cache_ttl: int = 30                    # seconds the public, signed-out answers that are costly to build are kept (0: never)
+    trusted_hosts: set[str] = field(default_factory=lambda: {"127.0.0.1", "localhost", "[::1]"})   # Host names the GitHub
+                                           # sign-in may return to when there is no public_url (never X-Forwarded-Host)
     python_bin: str = ""                   # interpreter with the scientific stack for experiments
     session_secret: str = ""
     token_key: str = ""
@@ -60,6 +63,7 @@ class Settings:
     daily_chats: int = 60                  # questions to the study assistant per account in 24 hours
     daily_revisions: int = 6               # revisions and review rounds an account may start in 24 hours
     daily_checkouts: int = 2               # test-mode credit top-ups per account in 24 hours
+    daily_starts: int = 6                  # runs one account may start in 24 hours: first runs and restarts of failed or stopped ones
     max_active_studies: int = 2            # studies one account may have in progress at once
     quota_exempt: set[str] = field(default_factory=set)    # logins the daily limits do not apply to (the owner)
     test_checkout: bool = False            # the no-card top-up button; off with a model backend unless switched on
@@ -111,9 +115,9 @@ def _load_secrets(data_dir: Path) -> dict:
         cur["token_key"] = Fernet.generate_key().decode()
         changed = True
     if not cur.get("dev_code"):
-        # 60 bits, unambiguous alphabet; shown once to the owner, rate-limited at the door
-        alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
-        cur["dev_code"] = "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(3))
+        # XXX-XXX, six unambiguous letters; rate-limited at the door
+        alphabet = "abcdefghjkmnpqrstuvwxyz"
+        cur["dev_code"] = "-".join("".join(secrets.choice(alphabet) for _ in range(3)) for _ in range(2))
         changed = True
     if changed:
         p.write_text(json.dumps(cur, indent=2) + "\n")
@@ -142,7 +146,10 @@ def load_settings(env: dict | None = None) -> Settings:
         public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),
         signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
         show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
-        cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes"),
+        # an https address means https cookies and HSTS, whatever RH_COOKIE_SECURE says: forgetting the switch must not weaken the site
+        cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes") or (e.get("RH_PUBLIC_URL") or "").strip().lower().startswith("https://"),
+        cache_ttl=max(0, int(e.get("RH_CACHE_TTL", "30"))),
+        trusted_hosts=_split(e.get("RH_TRUSTED_HOSTS")) | {"127.0.0.1", "localhost", "[::1]"},
         min_pages=int(e.get("RH_MIN_PAGES", "4")),
         rate_read=max(0, int(e.get("RH_RATE_READ", "300"))),
         rate_write=max(0, int(e.get("RH_RATE_WRITE", "40"))),
@@ -165,6 +172,7 @@ def load_settings(env: dict | None = None) -> Settings:
         daily_chats=max(0, int(e.get("RH_DAILY_CHATS", "60"))),
         daily_revisions=max(0, int(e.get("RH_DAILY_REVISIONS", "6"))),
         daily_checkouts=max(0, int(e.get("RH_DAILY_CHECKOUTS", "2"))),
+        daily_starts=max(0, int(e.get("RH_DAILY_STARTS", "6"))),
         max_active_studies=max(0, int(e.get("RH_MAX_ACTIVE_STUDIES", "2"))),
         quota_exempt=_split(e.get("RH_QUOTA_EXEMPT")),
         test_checkout=e.get("RH_TEST_CHECKOUT", "1" if e.get("RH_AGENT", "mock") == "mock" else "0") in ("1", "true", "yes"),

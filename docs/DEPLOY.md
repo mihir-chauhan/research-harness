@@ -15,7 +15,10 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 |---|---|---|
 | `RH_AGENT` | `claude` (headless Claude Code) or `mock` (no model, fixed demo experiment) | `mock` |
 | `RH_ALLOWED_USERS` | comma list of GitHub logins allowed to start studies. Empty: with a model backend only the owner (signed in with the access code) may; with `mock`, anyone signed in | empty |
-| `RH_COOKIE_SECURE` | `1` sends the session cookie over https only; set it when the site is reached through https (the tunnel) | `0` |
+| `RH_COOKIE_SECURE` | `1` sends the session cookie over https only and turns HSTS on. Always on when `RH_PUBLIC_URL` starts with `https://`, whatever this says; set it by hand only for an https site without a fixed address | `0` |
+| `RH_DAILY_STARTS` | runs one account may start in 24 hours, first runs and restarts of failed or stopped ones alike (`0`: no limit; the owner's access-code session is not limited) | `6` |
+| `RH_CACHE_TTL` | seconds the costly signed-out answers (field graph, registry, feeds, sitemap, llms.txt) are kept before they are built again; `0` builds them on every request | `30` |
+| `RH_TRUSTED_HOSTS` | only without `RH_PUBLIC_URL`: extra Host names the GitHub sign-in may return to, besides this machine's own (`127.0.0.1`, `localhost`). `X-Forwarded-Host` is never used for that | empty |
 | `RH_ALLOW_UNGUARDED` | `1` lets the model backend run on a host with no signal guard; only inside a container or VM | unset |
 | `RH_PYTHON` | interpreter with the scientific stack, used for experiments and `rh` | the server's own |
 | `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `Stemma`, `Research has changed.` |
@@ -23,6 +26,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_GIT_MIRROR` | a plain git remote per study, mirrored like the GitHub repository: path or URL with `{login}`, `{slug}`, `{id}` (docs/GITHUB.md) | unset |
 | `RH_DEV_LOGIN` | `0` disables the owner's access-code sign-in | `1` |
 | `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |
+| `RH_HOST_CHECK` | with `RH_PUBLIC_URL` set, a proxied request for any other host name gets 421 (only `/healthz` answers). `0` switches that off, for a proxy that rewrites the Host header | `1` |
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
 | `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
 | `RH_SIGNUP_CREDITS` | credits granted to a new account | `500` |
@@ -130,3 +134,13 @@ which is below `RH_MIN_REVIEWS`: the paper stays "Awaiting review" and the study
 - Put real GPU capacity behind `COMPUTE_RATES` (a queue per hardware type).
 - Replace `TestCheckout` with a payment processor (see BILLING.md).
 - Move SQLite to Postgres and the library directory to object storage if there is more than one server.
+
+
+## Which proxy is in front
+
+The per-address limits (requests, wrong access codes, invitation requests) read the visitor's address from Cloudflare's
+`CF-Connecting-IP`. Behind another reverse proxy that sends only `X-Forwarded-For`, every visitor counts as one address:
+put Cloudflare in front, or expect the limits to be shared.
+
+After an update that changes what is published, run `rhweb blind` once (the server also rewrites the library by itself at
+start when its rule version is behind) and purge the Cloudflare cache.

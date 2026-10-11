@@ -7,6 +7,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import blind
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,7 +71,7 @@ CREATE TABLE IF NOT EXISTS reviews (               -- the public record of a pap
   paper_id TEXT NOT NULL,
   round INTEGER NOT NULL,
   kind TEXT NOT NULL,              -- integrity | review | meta_review | decision | direction | response | withdrawal
-  author TEXT,                     -- JSON: the reviewer / chair {family, model, label}, or the person {login, name}
+  author TEXT,                     -- JSON: the seat {label: "Reviewer N" | "Area chair"}, or the person {login, name}
   body TEXT NOT NULL,              -- JSON
   created TEXT NOT NULL
 );
@@ -92,6 +94,8 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
 JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
              "decision", "author", "body", "mirror_state"}
 # Columns added after the first release: (table, column, declaration). Added in place when missing, so a live database upgrades on open.
+BLIND_VERSION = 2       # PRAGMA user_version once blind.migrate has run
+
 ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the paper is in (1, then 2 after a revision)
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
                  ("papers", "score", "REAL"),          # the latest mean overall score of the panel
@@ -123,6 +127,19 @@ class DB:
         # has read yet: the same rows, now 'submitted' in round 1 with no reviews (shown as "Awaiting review").
         c.execute("UPDATE papers SET status='submitted' WHERE status='published'")
         c.execute("UPDATE papers SET round=1 WHERE round IS NULL")
+        # Reviews are double blind and the pipeline is not named: rows stored before that rule are rewritten once
+        # (rhweb/blind.py; idempotent, and cheap when there is nothing left to change).
+        if c.execute("PRAGMA user_version").fetchone()[0] < BLIND_VERSION:
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                blind.migrate(c)
+                c.execute(f"PRAGMA user_version={BLIND_VERSION}")
+                c.execute("COMMIT")
+            except sqlite3.OperationalError as e:   # another process is doing it (it will set the version); anything else is said
+                if c.in_transaction:
+                    c.execute("ROLLBACK")
+                import logging
+                logging.getLogger("rhweb.db").warning("blind migration not applied by this process: %s", e)
 
     @contextmanager
     def conn(self):
@@ -173,6 +190,12 @@ class DB:
         fields["updated"] = now()
         sets, vals = [], []
         for k, v in fields.items():
+            if k == "error" and isinstance(v, str):
+                v = blind.scrub(v[:16000])
+            elif k in ("questions", "brief") and v is not None:     # the pipeline's words for the owner: no self-identification, no host path
+                v = blind.prose(v)
+            elif k == "backend":
+                v = blind.backend_tag(v)
             sets.append(f"{k}=?")
             vals.append(json.dumps(v) if k in JSON_COLS and v is not None else v)
         self.run(f"UPDATE projects SET {', '.join(sets)} WHERE id=?", (*vals, pid))
@@ -182,7 +205,7 @@ class DB:
 
     def event(self, pid: str, kind: str, message: str, phase: str | None = None) -> None:
         self.run("INSERT INTO events(project_id, ts, phase, kind, message) VALUES (?,?,?,?,?)",
-                 (pid, now(), phase, kind, message[:4000]))
+                 (pid, now(), phase, kind, blind.scrub(str(message)[:16000])[:4000]))       # the activity log never names a tool, a vendor or a host path
 
     def events(self, pid: str, after: int = 0, limit: int = 400) -> list[dict]:
         return self.all("SELECT id, ts, phase, kind, message FROM events WHERE project_id=? AND id>? ORDER BY id LIMIT ?",
@@ -190,6 +213,8 @@ class DB:
 
     # ---------------------------------------------------------------- study chat
     def add_message(self, pid: str, role: str, text: str) -> None:
+        if role != "user":                  # the assistant's words: no self-identification, no tool names
+            text = blind.scrub_prose(str(text)[:32000])
         self.run("INSERT INTO messages(project_id, ts, role, text) VALUES (?,?,?,?)", (pid, now(), role, text[:8000]))
 
     def messages(self, pid: str, limit: int = 200) -> list[dict]:

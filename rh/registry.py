@@ -492,7 +492,7 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
         if metrics:
             lf.write(METRICS_LINE + json.dumps(metrics, sort_keys=True) + "\n")
     prov = {"schema": SCHEMA, "command": command, "cwd": rel_path(root, cwd), "git_commit": _git_commit(cwd),
-            "host": platform.node(), "gpu": _gpu(), "started": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(started)),
+            "host": os.environ.get("RH_HOST_LABEL") or platform.node(), "gpu": _gpu(), "started": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(started)),
             "duration_s": round(duration, 1), "exit_code": exit_code, "log": rel_path(root, log_path),
             "code_sha256": code_hash, "log_sha256": sha256_file(log_path),
             "metrics_file": rel_path(root, metrics_file) if metrics_file else None,

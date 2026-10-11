@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ from typing import Callable
 
 from rh import knowledge
 
+from .. import blind
 from .. import review as rv
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
@@ -137,9 +139,16 @@ HARNESS_ROOT = Path(__file__).resolve().parent.parent.parent
 def harness_env(extra: dict | None = None) -> dict:
     """Environment for harness subprocesses: the experiment interpreter may be a separate virtualenv
     (scientific stack) that does not have the harness installed, so the harness is put on PYTHONPATH."""
-    env = {**os.environ, "MPLBACKEND": "Agg", **(extra or {})}
+    env = _Env({**os.environ, "MPLBACKEND": "Agg", "RH_HOST_LABEL": "worker", **(extra or {})})      # run records never name this machine
     env["PYTHONPATH"] = os.pathsep.join(x for x in (str(HARNESS_ROOT), os.environ.get("PYTHONPATH", "")) if x)
+    # what the platform set on purpose, as opposed to what this process happened to inherit (`_claude_env`)
+    env.explicit = {"MPLBACKEND", "RH_HOST_LABEL", "PYTHONPATH"} | set(extra.explicit if isinstance(extra, _Env) else (extra or {}))
     return env
+
+
+class _Env(dict):
+    """An environment that remembers which names the platform put there itself."""
+    explicit: set = frozenset()
 
 
 # ---- process guard
@@ -153,39 +162,182 @@ SIGNAL_SANDBOX = "(version 1)(allow default)(deny signal)(allow signal (target s
 PROTECTED: list[str] = []          # files and folders no guarded process may read or write (set by `protect`)
 
 
-def protect(paths) -> None:
+DATA_DIR: list[str] = []           # the platform's data folder the profile is built around (set by `protect`)
+
+
+def protect(paths, data_dir=None) -> None:
     """Name the files model-written commands must not touch: the platform's keys, database and settings,
     and this machine's credentials for other services (rhweb/security.py, `protected_paths`). The kernel
     then refuses them to the agent and to everything it starts. This is not full confinement (issue #2)."""
-    ok = {str(p) for p in paths if '"' not in str(p) and "\\" not in str(p)}
+    data_dir = data_dir or getattr(paths, "data_dir", None)
+    if data_dir:
+        DATA_DIR[:] = [os.path.realpath(data_dir)]
+    ok = {str(p) for p in paths if _writable_in_profile(p)}
     for p in sorted({str(p) for p in paths} - ok):     # cannot be written into the profile: say so rather than leave it open in silence
         log.warning("sandbox: cannot protect a path with a quote or backslash in it: %r", p)
     PROTECTED[:] = sorted(ok)
 
 
-def sandbox_profile() -> str:
+def _writable_in_profile(p) -> bool:
+    return '"' not in str(p) and "\\" not in str(p) and "\n" not in str(p)
+
+
+def _data_dir() -> str:
+    """The data folder: what `protect` was told, else what the environment says (a command-line run)."""
+    return DATA_DIR[0] if DATA_DIR else os.path.realpath(Path(os.environ.get("RH_DATA_DIR") or HARNESS_ROOT / "data").expanduser())
+
+
+# What follows is the profile (AG-3, AG-4, AG-5, AG-8). It stays `(allow default)`: the model CLIs and the experiments
+# need more of the system than can be listed, and each run gets its own container in the Linux deployment. In a
+# profile the LAST rule that matches decides, so the order below is: wide denials, then what a run needs out of them,
+# then what nothing may write, then this run's own folders, then the files nothing may touch at all.
+HOME_PRIVATE = ("Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music", "Donna")     # read and write refused
+HOME_PRIVATE_PREFIX = ("AJAP",)                                                                   # ~/AJAP, ~/AJAP-anything
+# Refused for writing: where a process that ran once could arrange to run again, as this user, outside the sandbox.
+HOME_NO_WRITE = (
+    "Library/LaunchAgents", "Library/LaunchDaemons",
+    ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile",
+    ".inputrc", ".cshrc", ".tcshrc", ".config/fish", ".config/zsh", ".gitconfig", ".config/git", ".local/bin", "bin",
+    # the model CLIs' standing instructions, hooks and programs (their sessions, caches and ~/.claude.json stay writable)
+    ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md", ".claude/skills", ".claude/agents",
+    ".claude/commands", ".claude/hooks", ".claude/plugins", ".claude/keybindings.json", ".local/share/claude",
+    ".codex/config.toml", ".codex/AGENTS.md", ".codex/skills", ".codex/plugins", ".codex/prompts", ".codex/rules",
+    "Library/Application Support/Claude/claude_desktop_config.json")
+SYSTEM_NO_WRITE = ("/opt/homebrew", "/usr/local")
+SCRATCH_PREFIXES = ("rh-rerun-", "rh-reexec-", "rh-review-")       # the platform's per-round folders in the temp folder
+
+
+def _q(path) -> str:
+    return '"' + str(path) + '"'
+
+
+def _rx(path) -> str:
+    """`path` as the start of a profile regex."""
+    return re.sub(r"([.\[\](){}*+?^$|])", r"\\\1", str(path))
+
+
+def _real(paths) -> list[str]:
+    out = []
+    for p in paths or ():
+        r = os.path.realpath(Path(p).expanduser())
+        if _writable_in_profile(r) and r not in out:
+            out.append(r)
+        elif r not in out:
+            log.warning("sandbox: a path with a quote or backslash in it cannot be named in the profile: %r", r)
+    return out
+
+
+def _loopback_ports() -> list[str]:
+    """Ports on this machine a guarded process may not connect to: the platform's own (a request from this machine
+    is taken for the tunnel's, so it could choose the address the limits count against), and RH_SANDBOX_DENY_PORTS.
+    RH_SANDBOX_PLATFORM_PORT=allow leaves the platform's port open; RH_SANDBOX_DENY_PORTS=* closes every local port."""
+    extra = [p.strip() for p in os.environ.get("RH_SANDBOX_DENY_PORTS", "").split(",") if p.strip()]
+    if "*" in extra:
+        return ["*"]
+    ports = [] if os.environ.get("RH_SANDBOX_PLATFORM_PORT") == "allow" else [os.environ.get("RH_PORT") or "8787"]
+    return sorted({p for p in ports + extra if p.isdigit() and 0 < int(p) < 65536}, key=int)
+
+
+def sandbox_profile(allow=None, read=None) -> str:
+    """The profile of a guarded process. `allow`: the folders this run may read and write (the study's workspace, a
+    reviewer's scratch folder); `read`: folders it may only read (a review copy; the workspace, for the chat assistant
+    and a re-run). With either given, every other study's workspace, review copy, scratch folder and transcript is
+    refused. With neither (the older call) the workspaces and review copies as a whole stay open."""
     if not PROTECTED:                      # a process that never built the web app (a command-line run): the same list, from the environment
         from .. import security
         protect(security.protected_paths(Path(os.environ.get("RH_DATA_DIR") or HARNESS_ROOT / "data").expanduser()))
-    deny = "".join(f'(deny file-read* file-write* (subpath "{p}"))' for p in PROTECTED)
-    return SIGNAL_SANDBOX + deny
+    per_run = allow is not None or read is not None
+    allow, read = _real(allow), _real(read)
+    home, data, harness = os.path.realpath(Path.home()), _data_dir(), os.path.realpath(HARNESS_ROOT)
+    tmp = os.path.realpath(tempfile.gettempdir())
+    R, W, RW = "file-read*", "file-write*", "file-read* file-write*"
+    rules: list[str] = []
+
+    def rule(verb: str, ops: str, *filters: str) -> None:
+        if filters:
+            rules.append(f"({verb} {ops} {' '.join(filters)})")
+
+    sub = lambda paths: [f"(subpath {_q(p)})" for p in paths if _writable_in_profile(p)]
+    # 1. the owner's own folders and other projects, and all of the platform's data folder
+    private = [os.path.join(home, n) for n in HOME_PRIVATE]
+    rule("deny", RW, *sub(private), *[f'(regex #"^{_rx(os.path.join(home, n))}")' for n in HOME_PRIVATE_PREFIX], *sub([data]))
+    # 2. what a run needs out of them: the harness and the interpreters (read), the `rh` shim and the experiment
+    #    environment in the data folder (read), its own folders. Their parent folders can be looked at, not listed.
+    interpreters = {os.path.realpath(p) for p in (sys.prefix, sys.base_prefix)}
+    for exe in (sys.executable, os.environ.get("RH_PYTHON") or ""):
+        if exe:
+            interpreters |= {str(Path(exe).parent.parent), os.path.realpath(Path(os.path.realpath(exe)).parent.parent)}
+    wide = lambda p: p in ("/", "") or home == p or home.startswith(p.rstrip("/") + "/")        # never re-open the home folder itself
+    needed = [p for p in [harness, *sorted(interpreters)] if not wide(p)]
+    data_read = [os.path.join(data, "bin"), os.path.join(data, "envs")]
+    rule("allow", R, *sub(needed + data_read + read + allow))
+    parents: list[str] = []
+    for p in needed + data_read + read + allow + [data]:
+        for a in Path(p).parents:
+            if str(a) != "/" and str(a) not in parents:
+                parents.append(str(a))
+    rule("allow", "file-read-metadata", *[f"(literal {_q(p)})" for p in parents + [data] if _writable_in_profile(p)])
+    # 3. nothing a run starts may write: the harness and the interpreter the server itself imports from, the shared
+    #    `rh` shim and experiment environment, everything on the server's PATH, and the places listed above
+    on_path = [os.path.realpath(d) for d in os.environ.get("PATH", "").split(os.pathsep)
+               if d and os.path.isdir(d) and not os.path.realpath(d).startswith((tmp + "/", "/private/tmp/", "/private/var/folders/"))]
+    rule("deny", W, *sub(dict.fromkeys([harness, *sorted(p for p in interpreters if not wide(p)),
+                                        *[os.path.join(home, n) for n in HOME_NO_WRITE],
+                                        *[os.path.realpath(os.path.join(home, n)) for n in HOME_NO_WRITE],      # where a link leads
+                                        *SYSTEM_NO_WRITE, *sorted(p for p in set(on_path) if not wide(p))])))
+    # 4. the studies. Per run: its own folders only. Otherwise the workspaces and review copies as a whole.
+    if per_run:
+        rule("deny", RW, *[f'(regex #"^{_rx(os.path.join(tmp, n))}")' for n in SCRATCH_PREFIXES])
+        rule("allow", R, *sub(read))
+        rule("deny", W, *sub(read))
+        rule("allow", RW, *sub(allow))
+        # the platform's own git commands read this file outside the sandbox (rhweb/github.py): the run cannot rewrite it
+        repos = [p for p in allow if os.path.isfile(os.path.join(p, ".git", "config"))]
+        rule("deny", W, *[f"(literal {_q(os.path.join(p, n))})" for p in repos for n in (".git", ".git/config", ".git/commondir")])
+    else:
+        rule("allow", RW, *sub([os.path.join(data, "workspaces"), os.path.join(data, "review-copies")]))
+    # 5. never, whatever was allowed above: the platform's keys and database, this machine's other logins
+    rule("deny", RW, *sub(PROTECTED))
+    # 6. this machine's own services
+    rule("deny", "network-outbound", *[f'(remote ip "localhost:{p}")' for p in _loopback_ports()])
+    return SIGNAL_SANDBOX + "".join(rules)
+
+
 KILL_SHIM = ("#!/bin/sh\n"
              'echo "$(basename "$0") is not available here: other programs run on this machine. Stop only a process you started," >&2\n'
              'echo "by the PID you saved (cmd & pid=\\$!; ...; kill \\$pid). Signals outside this job are blocked." >&2\n'
              "exit 1\n")
 
 
-def signal_guard() -> list[str]:
-    """Command prefix that confines signals to the agent's own processes; empty where there is none."""
+def signal_guard(allow=None, read=None) -> list[str]:
+    """Command prefix that confines signals to the agent's own processes and its files to what `sandbox_profile`
+    leaves it; empty where there is no guard. `allow` / `read`: this run's own folders (see `sandbox_profile`)."""
     if sys.platform == "darwin" and os.access(SANDBOX_EXEC, os.X_OK):
-        return [SANDBOX_EXEC, "-p", sandbox_profile()]
+        return [SANDBOX_EXEC, "-p", sandbox_profile(allow, read)]
     return []
 
 
-def guarded(cmd: list[str]) -> list[str]:
+def _interpreter_home(python: str) -> list[str]:
+    """The environment an experiment interpreter lives in (`<env>/bin/python` -> `<env>`), for a run to read and not
+    write; nothing for a bare name, and never the home folder or a folder above it."""
+    if not os.path.isabs(str(python)):
+        return []
+    env, home = os.path.realpath(Path(python).parent.parent), os.path.realpath(Path.home())
+    return [] if env == "/" or home == env or home.startswith(env.rstrip("/") + "/") else [env]
+
+
+def run_guard(allow=None, read=None) -> list[str]:
+    """`signal_guard` for one run's folders; empty where there is no guard (a test may switch `signal_guard` off)."""
+    guard = signal_guard()
+    if not guard or (allow is None and read is None):
+        return guard
+    return [SANDBOX_EXEC, "-p", sandbox_profile(allow, read)]
+
+
+def guarded(cmd: list[str], allow=None, read=None) -> list[str]:
     """`cmd` behind the signal guard. Without a guard the run is refused unless the operator opted in
     (RH_ALLOW_UNGUARDED=1, e.g. inside a container that is itself the boundary)."""
-    guard = signal_guard()
+    guard = run_guard(allow, read)
     if not guard and os.environ.get("RH_ALLOW_UNGUARDED") != "1":
         raise AgentError("this host has no process guard for model-written commands (macOS sandbox-exec); "
                          "run inside a container and set RH_ALLOW_UNGUARDED=1")
@@ -194,23 +346,45 @@ def guarded(cmd: list[str]) -> list[str]:
 
 def ensure_rh_shim(bin_dir: Path, python: str) -> Path:
     """`rh` on PATH for the agent, bound to the experiment interpreter and this harness checkout; plus
-    `pkill` / `killall` stand-ins that refuse with an explanation (the kernel guard is the enforcement)."""
+    `pkill` / `killall` stand-ins that refuse with an explanation (the kernel guard is the enforcement).
+
+    The folder is first on every agent's PATH and is shared by the studies (AG-8), so it holds these three files and
+    nothing else: anything another name left there is removed, and each file is written anew beside it and moved into
+    place (a link planted under one of the names is replaced, not followed). The platform calls this before the
+    agent starts, outside the sandbox; inside it the folder cannot be written (`sandbox_profile`)."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     shim = bin_dir / "rh"
     body = f'#!/bin/sh\nPYTHONPATH="{HARNESS_ROOT}${{PYTHONPATH:+:$PYTHONPATH}}" exec "{python}" -m rh.cli "$@"\n'
-    for path, text in ((shim, body), (bin_dir / "pkill", KILL_SHIM), (bin_dir / "killall", KILL_SHIM)):
-        if not path.exists() or path.read_text() != text:
-            path.write_text(text)
-            path.chmod(0o755)
+    wanted = {shim: body, bin_dir / "pkill": KILL_SHIM, bin_dir / "killall": KILL_SHIM}
+    # only in the platform's own folder (<data>/bin): a folder somebody else passed in is theirs, and is left as it is
+    ours = os.path.realpath(bin_dir) == os.path.join(_data_dir(), "bin")
+    for other in (bin_dir.iterdir() if ours else ()):
+        if other in wanted or other.name.startswith(".rh-shim-") or (other.is_dir() and not other.is_symlink()):
+            continue
+        log.warning("removing %s from the agents' PATH folder: the platform did not put it there", other.name)
+        try:
+            other.unlink()
+        except OSError as e:
+            raise AgentError(f"the agents' PATH folder holds a file the platform did not put there and cannot remove: {other.name}") from e
+    for path, text in wanted.items():
+        try:
+            same = not path.is_symlink() and path.is_file() and path.read_text() == text and os.access(path, os.X_OK)
+        except (OSError, UnicodeDecodeError):
+            same = False
+        if not same:
+            tmp = bin_dir / f".rh-shim-{os.getpid()}-{threading.get_ident()}-{path.name}"
+            tmp.write_text(text)
+            tmp.chmod(0o755)
+            os.replace(tmp, path)
     return shim
 
 
 def rh(python: str, workspace: Path, *args: str, env: dict | None = None, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
     """Run an `rh` subcommand against a workspace."""
     e = _claude_env(harness_env({**(env or {}), "RH_PROJECT": str(workspace)}))      # it reads agent-written files: none of the server's secrets go along
-    r = subprocess.run([python, "-P", "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run([python, "-P", "-s", "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True, timeout=timeout)
     if check and r.returncode != 0:
-        raise AgentError(f"rh {' '.join(args[:3])} failed: {(r.stdout + r.stderr).strip()[-600:]}")
+        raise AgentError(f"rh {' '.join(args[:3])} failed: {blind.tail(r.stdout + r.stderr, 600)}")
     return r
 
 
@@ -466,7 +640,7 @@ class MockBackend:
         (S / "conclusion.tex").write_text("The pipeline ran end to end: runs were logged, tables and figures generated, and references verified.\n")
         b = rh(py, ws, "paper", "build", check=False, timeout=600)
         if b.returncode != 0:
-            raise AgentError("paper build failed: " + (b.stdout + b.stderr)[-800:])
+            raise AgentError("paper build failed: " + blind.tail(b.stdout + b.stderr, 800))
         emit("log", "paper: PDF built", "paper")
         step("paper", "done", "paper/main.pdf")
         return {"status": "done", "summary": "Demo pipeline run: fixed optimiser comparison, tables, figures and paper generated."}
@@ -502,7 +676,7 @@ class MockBackend:
             raise Cancelled("cancelled")
         b = rh(py, ws, "paper", "build", check=False, timeout=600)
         if b.returncode != 0:
-            raise AgentError("paper build failed: " + (b.stdout + b.stderr)[-800:])
+            raise AgentError("paper build failed: " + blind.tail(b.stdout + b.stderr, 800))
         (ws / "reviews").mkdir(exist_ok=True)
         quoted = "\n".join("> " + line for line in direction.splitlines())
         (ws / "reviews" / f"response_round{n}.md").write_text(
@@ -534,7 +708,7 @@ class ClaudeBackend:
         cmd = [self.bin, "-p", prompt, "--model", self.fast_model, "--output-format", "json", "--safe-mode",
                "--permission-prompts", "none", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
         try:
-            r = subprocess.run(guarded(cmd), capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env())
+            r = subprocess.run(guarded(cmd, allow=[]), capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env())
         except subprocess.TimeoutExpired as e:
             raise AgentError("the model took too long to answer") from e
         if r.returncode != 0:
@@ -562,7 +736,8 @@ class ClaudeBackend:
         cmd = [self.bin, "-p", prompt, "--model", self.fast_model, "--output-format", "json", "--safe-mode", "--permission-prompts", "none",
                "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
         cwd = str(workspace) if workspace and Path(workspace).is_dir() else "/tmp"
-        proc = subprocess.Popen(guarded(cmd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=_claude_env(),
+        proc = subprocess.Popen(guarded(cmd, read=[cwd] if cwd != "/tmp" else []),      # this study's folder, to read; no other study's
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=_claude_env(),
                                 start_new_session=True)
         try:
             out, err = proc.communicate(timeout=timeout)
@@ -571,7 +746,7 @@ class ClaudeBackend:
             proc.communicate()
             raise AgentError("the assistant took too long to answer") from e
         if proc.returncode != 0:
-            raise AgentError(f"the assistant could not answer: {(err or out)[-300:]}")
+            raise AgentError(f"the assistant could not answer: {blind.tail(err or out, 300)}")
         try:
             reply = json.loads(out)
         except ValueError as e:
@@ -591,11 +766,11 @@ class ClaudeBackend:
         return normalize_brief(self._ask(prompt, timeout=300), seed)
 
     # ---- the research run
-    def run_command(self, prompt: str) -> list[str]:
+    def run_command(self, prompt: str, allow=None, read=None) -> list[str]:
         """The agent process, always behind the signal guard (see `guarded`)."""
         return guarded([self.bin, "-p", prompt, "--model", self.model_name, "--output-format", "stream-json", "--verbose", "--safe-mode",
                         "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--allowedTools", self.RUN_TOOLS,
-                        "--disallowedTools", "Agent", "--no-session-persistence"])
+                        "--disallowedTools", "Agent", "--no-session-persistence"], allow=allow, read=read)
 
     def run(self, ctx: RunContext) -> dict:
         prompt = (PROMPTS / "quick_study.md").read_text().format(brand=ctx.brand, python=ctx.python, max_run_minutes=10, max_total_minutes=45)
@@ -622,9 +797,10 @@ class ClaudeBackend:
     def _agent(self, ctx: RunContext, prompt: str) -> dict:
         """Run the headless agent on `prompt` in the workspace, behind the signal guard, until it ends, is
         cancelled or runs out of time."""
-        cmd = self.run_command(prompt)
         shim_dir = ctx.workspace.parent.parent.parent / "bin"
         ensure_rh_shim(shim_dir, ctx.python)
+        # its own workspace to write; the shim folder to read; no other study's workspace, review copy or transcript
+        cmd = self.run_command(prompt, allow=[ctx.workspace], read=[shim_dir, *_interpreter_home(ctx.python)])
         env = _claude_env(harness_env({**ctx.env, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
                                        "OPENBLAS_NUM_THREADS": "2", "VECLIB_MAXIMUM_THREADS": "2",
                                        "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
@@ -671,9 +847,9 @@ class ClaudeBackend:
             except ValueError:
                 pass
         if proc.returncode != 0 and not m:
-            raise AgentError(f"the agent process exited with code {proc.returncode}")
+            raise AgentError(f"the run stopped with code {proc.returncode}")
         if result.get("status") == "blocked":
-            raise AgentError("the agent reported it was blocked: " + str(result.get("summary", ""))[:500])
+            raise AgentError("the run reported it was blocked: " + blind.scrub_prose(str(result.get("summary", "")))[:500])
         return result
 
     @staticmethod
@@ -707,11 +883,66 @@ def _tidy_command(cmd: str, ctx: RunContext) -> str:
     return (first[:240] + ("..." if len(first) > 240 else "") + more).strip()
 
 
+# ---- the environment of a guarded process (AG-2)
+# Names a model process, an `rh` call on a workspace, the paper build and a re-run inherit from this server. Anything
+# else the server carries (a key under a name nobody thought of, an ssh agent socket, the variables of a Claude Code
+# session the server was started from) stays behind. `RH_AGENT_ENV_PASS` (comma separated names) adds to it for one
+# deployment; the deny patterns in `_claude_env` still apply to those.
+ENV_INHERIT = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TMPDIR", "TZ", "COLUMNS", "LINES", "NO_COLOR",
+    "__CF_USER_TEXT_ENCODING", "COMMAND_MODE",
+    # numeric libraries, plotting, Python
+    "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "PYTHONHASHSEED",
+    "MPLBACKEND", "MPLCONFIGDIR", "PYTHONPATH", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PYTHONIOENCODING",
+    "CUDA_VISIBLE_DEVICES", "PYTORCH_ENABLE_MPS_FALLBACK", "TOKENIZERS_PARALLELISM",
+    # where caches and datasets live
+    "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "HF_HOME", "HF_DATASETS_CACHE", "HF_HUB_OFFLINE",
+    "TRANSFORMERS_CACHE", "TORCH_HOME",
+    # TeX (the paper build)
+    "TEXINPUTS", "BIBINPUTS", "BSTINPUTS", "TEXMFHOME", "TEXMFVAR", "TEXMFCONFIG",
+    # reaching the network through this site's proxy and certificate store (a proxy URL with a password in it is dropped)
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    # the harness: what `rh` reads, none of it a secret
+    "RH_PROJECT", "RH_PYTHON", "RH_ROOT", "RH_NO_CACHE", "RH_CACHE_DIR", "RH_LIBRARY_URL", "RH_HOST_LABEL", "RH_SEED",
+    "RH_METRICS_FILE", "RH_RUN_LOG", "OPENALEX_MAILTO",
+    "S2_API_KEY",                       # the literature-search key `rh lit` reads
+    # the model CLIs' own login and settings: where their state is, the subscription login, the model they are pointed at
+    "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_SUBAGENT_MODEL",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "MAX_THINKING_TOKENS", "BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS",
+    "DISABLE_AUTOUPDATER", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING",
+    "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CODEX_HOME"})
+ENV_INHERIT_RE = re.compile(r"^(LC_[A-Z_]+|ANTHROPIC_AUTH_[A-Z_]+)$")
+# of a Claude Code session this server may have been started from: never a study's business (its message socket and
+# token would let a study talk to that session)
+ENV_SESSION = re.compile(r"^(CLAUDECODE$|CLAUDE_CODE_(MESSAGING|ENTRYPOINT|SESSION|CHILD|EXECPATH|SSE_PORT|REMOTE|PARENT)|"
+                         r"CLAUDE_AGENT_SDK|CLAUDE_PID$|CLAUDE_PROJECT_DIR$|CLAUDE_ENV_FILE$)")
+
+
+def _env_inherits(name: str, value: str) -> bool:
+    if name in {n.strip() for n in os.environ.get("RH_AGENT_ENV_PASS", "").split(",") if n.strip()}:
+        return True
+    if name not in ENV_INHERIT and not ENV_INHERIT_RE.match(name):
+        return False
+    if name.lower().endswith("_proxy") and "@" in str(value):       # user:password@proxy
+        return False
+    return True
+
+
 def _claude_env(extra: dict | None = None) -> dict:
     """Environment for the model subprocess: no API key (subscription login), no repo tokens."""
-    env = {**os.environ, **(extra or {})}
+    extra = extra or {}
+    # An allow-list (AG-2): a name this process merely inherited goes along only when it is known to be needed and
+    # harmless (`_env_inherits`). A value the platform set itself for this call goes along whatever its name: the names
+    # `harness_env` recorded, or, for a plain dict, the entries that differ from this process's own environment.
+    explicit = set(extra.explicit) if isinstance(extra, _Env) else {k for k, v in extra.items() if os.environ.get(k) != v}
+    env = {k: v for k, v in {**os.environ, **extra}.items() if k in explicit or _env_inherits(k, v)}
+    # The second net, over everything, the platform's own values included: the names that were refused before the allow-list.
     for k in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "RH_GITHUB_CLIENT_SECRET", "RH_SESSION_SECRET", "RH_DEV_CODE",
-              "RH_CAMPUS_KEY", "ANTHROPIC_API_KEY"):
+              "RH_CAMPUS_KEY", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK", "SSH_ASKPASS", "GIT_ASKPASS", "CLAUDECODE"):
+        env.pop(k, None)
+    for k in [k for k in env if ENV_SESSION.search(k)]:
         env.pop(k, None)
     # the agent runs shell commands: no provider key, token, password or secret of this server goes with it.
     # Kept: the model CLI's own subscription login (CLAUDE_*, ANTHROPIC_AUTH_*) and the literature-search key `rh lit` reads.

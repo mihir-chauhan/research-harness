@@ -1,7 +1,7 @@
 # Number integrity
 
 The rule: a paper reports only what a run the harness executed has logged. Nobody types a
-result: not the author agent, not the user through the seed or the notes, not a prompt.
+result: not the revision pipeline, not the user through the seed or the notes, not a prompt.
 
 This document says exactly what is enforced, by which code, and where the enforcement stops.
 
@@ -282,3 +282,14 @@ let such records through for one paper, by name, in `<data dir>/integrity_waiver
   with the paper) carries `waived_run_problems` and `waiver`, and the reviewers are told which records were not
   checked, with their status, and to treat a result that rests on one as unverified.
 - It applies when a revision is carried out (`rhweb revise`). A first submission has no waiver.
+
+
+## The public snapshot and the one the checks saw
+
+A version's sources are stored twice in the library. `source.orig.tar.gz` is the tree exactly as it was verified:
+it is never served, and the reviewers' copies are made from it, so every recorded command, log hash and code hash
+holds for what a reviewer runs. `source.tar.gz` is the public copy (rhweb/blind.py): the interpreter's path reads
+`python`, the study's folder `.`, the host `worker`, the tools' own files are left out, and the `reviews/` files name
+seats only. Where that changed a log, its `log_sha256` in the registry of the public copy is recomputed, so the
+registry's log check still passes on what is published; a `code_sha256` may not match a file that was changed for the
+same reason. The snapshot says so itself in `BLINDING.md`.
