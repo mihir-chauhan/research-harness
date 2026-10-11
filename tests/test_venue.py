@@ -386,7 +386,7 @@ def test_a_failed_round_is_shown_to_the_owner_who_can_start_it_again_and_a_resta
     assert state["review"]["status"] == "submitted" and state["review"]["in_progress"] is False and state["review"]["can_start_review"] is True
     assert "did not finish" in state["review"]["error"] and "only 1 of 2 reviewers" in state["review"]["error"]
     errors = [e["message"] for e in state["events"] if e["kind"] == "error"]       # the failed seat is named by its number, the tool not at all
-    assert any(m.startswith("Reviewer 2 did not return a review") and "is not logged in" in m for m in errors)
+    assert any(m.startswith("Reviewer 2 did not return a review") and "temporarily unavailable" in m and "logged in" not in m for m in errors)      # a tool's account complaint is not passed on
     assert not any(w in m.lower() for m in errors for w in ("codex", "openai", "runtimeerror", "seat"))
     assert "codex" not in state["review"]["error"].lower() and "Reviewer 2:" in state["review"]["error"]
     assert db.review_rows(pid, kind="review") == [] and c.get(f"/papers/{pid}/reviews.json").json()["label"] == "Awaiting review"

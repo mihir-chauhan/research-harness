@@ -296,7 +296,7 @@ def test_bl4_the_access_code_has_a_number_of_guesses_per_day_from_everyone(clien
     for i in range(200):                                                # two hundred wrong codes spread over the last 20 hours
         db.run("INSERT INTO login_attempts(ip, ts) VALUES (?,?)", (f"192.0.2.{i}", t - 1000 - i * 360))
     r = client.post("/auth/dev", data={"code": "test-code-1234"}, follow_redirects=False)
-    assert r.headers["location"] == "/login?error=attempts"
+    assert r.headers["location"] == "/login?error=attempts_day"                # the day count: "try again tomorrow"
     db.run("DELETE FROM login_attempts WHERE ts < ?", (t - 60000,))     # the oldest fall out of the day
     assert client.post("/auth/dev", data={"code": "test-code-1234"}, follow_redirects=False).headers["location"] == "/"
 
