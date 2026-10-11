@@ -201,8 +201,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         # Through a tunnel or proxy there is one public name: any other name gets nothing of the site. /healthz stays
         # (it says {"ok": true} and nothing else): the watchdog asks it through the machine's own tunnel address.
         if public_host and forwarded and path != "/healthz":
-            host = (request.headers.get("host") or "").strip().lower()
-            if host not in (public_host, "www." + public_host):
+            host = (request.headers.get("host") or "").strip().lower().rstrip(".")
+            host = host.rsplit(":", 1)[0] if host.endswith((":443", ":80")) else host
+            if host.rstrip(".") not in (public_host, "www." + public_host):
                 return Response("Misdirected request.\n", status_code=421, media_type="text/plain",
                                 headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
         if not local and not path.startswith("/static/") and path != "/healthz":     # this machine's own tools are not counted
