@@ -190,7 +190,12 @@ def signal_guard() -> list[str]:
 def guard_for(own=(), *, codex_auth: bool = False) -> list[str]:
     """The guard for a command that works in the directories `own`. Only the Linux jail needs to be told: it
     hands those directories to the study's user. Every other guard is the same for all commands."""
-    return jail.with_own(signal_guard(), own, codex_auth=codex_auth)
+    guard = signal_guard()
+    if not guard and jail.required() and not jail.unguarded_ok():
+        # the container with its jail off (RH_JAIL=0, or the self-check failed): the command would run as root
+        raise AgentError("this host has no process guard for model-written commands: it cannot run them as a study's own user "
+                         "(the jail is off, docs/AGENTS_CLOUD.md): refused")
+    return jail.with_own(guard, own, codex_auth=codex_auth)
 
 
 def guarded(cmd: list[str], own=(), *, codex_auth: bool = False) -> list[str]:
@@ -754,14 +759,14 @@ def _claude_env(extra: dict | None = None, *, model: bool = False) -> dict:
     keep = re.compile(r"^(CLAUDE_|ANTHROPIC_AUTH_|S2_API_KEY$)")
     for k in [k for k in env if re.search(r"_API_KEY$|_TOKEN$|SECRET|PASSWORD|^AWS_|^STRIPE_", k, re.IGNORECASE) and not keep.match(k)]:
         env.pop(k, None)
-    if not model:
-        for k in [k for k in env if MODEL_LOGIN.match(k)]:
+    if not model:                           # by pattern too: a login under a name this file has not heard of
+        for k in [k for k in env if MODEL_LOGIN.match(k)
+                  or (re.match(r"^(CLAUDE_|ANTHROPIC_|OPENAI_|CODEX_)", k) and re.search(r"TOKEN|KEY|SECRET|AUTH", k))]:
             env.pop(k, None)
     else:
         if model_auth() == "api":           # paid keys instead of a login: only the model CLI ever sees them
-            for k in ("ANTHROPIC_API_KEY", "CODEX_API_KEY"):
-                if src.get(k):
-                    env[k] = src[k]
+            if src.get("ANTHROPIC_API_KEY"):   # Claude Code's; the Codex seat adds its own (reviewers.reviewer_env)
+                env["ANTHROPIC_API_KEY"] = src["ANTHROPIC_API_KEY"]
             env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
         if jail.enabled() and os.environ.get("RH_CLAUDE_ENV_SCRUB") == "1":
             # the commands the model starts do not inherit the login. Opt-in: on Linux it also switches on Claude
@@ -773,7 +778,11 @@ def _claude_env(extra: dict | None = None, *, model: bool = False) -> dict:
 def jail_for(workspace) -> list[str]:
     """In the container, the prefix that runs a platform command on a study's files as that study's user
     (rhweb/agent/jail.py). Empty everywhere else: on the Mac these commands run as before."""
-    return jail.with_own(jail.prefix(), [workspace]) if jail.enabled() else []
+    if jail.enabled():
+        return jail.with_own(jail.prefix(), [workspace])
+    if jail.required() and not jail.unguarded_ok():
+        raise AgentError("this host cannot run a study's commands as the study's own user (the jail is off): refused")
+    return []
 
 
 def _prompt_args(prompt: str) -> list[str]:

@@ -31,13 +31,19 @@ Every command that is model-written or reads model-written files goes through th
 | What runs | As |
 |---|---|
 | the study agent, its revision, the owner's chat about a study | the study's user (the id that owns its workspace, kept for life) |
-| `rh` calls, the paper build, `git add / commit / diff / rm` on a study | the same user |
+| `rh` calls, the paper build, every `git` call in a study's directory | the same user, with none of the server's secrets in its environment |
 | a run executed again by the platform | a new user, on a copy |
 | each reviewer and the chair | a new user each; the submission is root's and read-only to them |
-| pushes and everything else that carries a token | the platform (root), never in a jail |
+| `git push` and `git ls-remote` | the platform (root), from a bare repository of its own under `<data>/push/`. The study's user packs HEAD into a bundle, the platform reads the bundle. The study's `.git/config` is never read by a process that is root or carries a token |
 
 The launcher hands the directories to the user without following links, makes a private home, sets limits,
-drops groups and capabilities, sets no_new_privs, and on exit kills whatever still runs under the id.
+drops groups and capabilities, sets no_new_privs, and on exit kills whatever still runs under the id. Render
+gives root no CAP_KILL, so signals go through a helper that takes the study's id as its effective id only: it
+may signal the study, and the study may not signal it. A stop request is passed on, and three seconds later
+everything left is killed.
+
+If the jail is off on such a host (`RH_JAIL=0`, or the self-check failed) every row of this table is refused,
+unless `RH_ALLOW_UNGUARDED=1` says the container itself is the boundary.
 
 | Limit | Default | Setting |
 |---|---|---|
@@ -52,6 +58,9 @@ When the server starts with a model backend it runs `jail.selfcheck()`: two jail
 read, list and inspect the other and the platform, including every path in `security.protected_paths`. If any
 attempt succeeds the jail is switched off together with `RH_ALLOW_UNGUARDED`, so studies are refused with a
 reason and the site stays up. `rhweb agents check` prints the same list.
+
+On Render (tried 2026-10-10 with `deploy/hostcheck.sh` as the start command of a free service): root, the
+self-check passes, the full image builds, a paper builds as a study's user, and user namespaces are available.
 
 Prompts are sent on the CLI's input in the container, not as arguments: every user can list every process's
 arguments, and a prompt holds a person's idea.
@@ -101,6 +110,10 @@ people's studies use `api`.
 
 ## Not confined
 
+- **Shared places.** `/tmp` and `/dev/shm` are common to all studies (each study's `TMPDIR` is its own home; a
+  file written to `/tmp` by full path with open permissions can be read by another study).
+- **Codex's kept login** (subscription mode) is replaced by a renewed copy a reviewer's jail hands back when
+  it is the same account with a later refresh time; a reviewer could hand back a broken one and sign the seat out.
 - **Network.** A study can reach the internet and the site's own port on loopback, where the server trusts
   forwarding headers (rate limits can be dodged from inside). A Unix socket for the server would close that.
 - **Memory** is a poll, not a hard limit; **CPU** is shared (priority only).
@@ -120,5 +133,19 @@ places a run is wrapped.
 ```
 docker build -f Dockerfile.agents -t stemma-agents .          # add --build-arg SCI_REQUIREMENTS=deploy/requirements-sci-min.txt --build-arg SCI_TORCH=0 for a quick one
 docker run --rm stemma-agents python -m rhweb.agent.jail --selfcheck
+c=$(docker create --cap-drop=KILL stemma-agents sh -c "uv pip install -q --python /app/.venv/bin/python pytest httpx; cd /app && pytest tests/test_jail.py")
+docker cp tests $c:/app/tests && docker start -a $c; docker rm $c            # the image leaves the tests out; --cap-drop=KILL is what Render gives
 docker run --rm -e RH_NO_TUNNEL=1 -e RH_AGENT=mock -p 8787:8787 -v stemma-data:/data stemma-agents
 ```
+
+## Moving the data directory
+
+`projects.workspace` is an absolute path. After copying the Mac's data directory to `/data`:
+`python /app/deploy/rehome.py /data/platform.db <the old data directory> /data --apply`, with the server stopped.
+
+## What this changes on the Mac
+
+Nothing in how commands are built. Three small things: subprocesses that are not the model CLI no longer get
+`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_AUTH_*`; the platform's git calls pass `-c safe.directory=* -c http.proxy=
+-c http.sslVerify=true` (a proxy set in git's config is no longer used for pushes); and `logs/`, `agent-auth/`
+and `jail/` under the data directory join the files sandbox-exec refuses to agents.

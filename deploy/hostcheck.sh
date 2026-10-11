@@ -10,6 +10,10 @@ mkdir -p /tmp/hostcheck
   echo "--- user namespaces (what Claude Code's and Codex's own sandboxes need)"
   unshare -U true 2>&1 && echo "unshare -U: yes" || echo "unshare -U: no"
   echo "--- tools"; claude --version; codex --version; tectonic --version
+  echo "--- the model CLIs start for a study's user, who cannot read them"
+  python -m rhweb.agent.jail -- claude --version 2>&1 | tail -1
+  python -m rhweb.agent.jail -- codex --version 2>&1 | tail -1
+  echo "--- limits of this host"; cat /proc/sys/fs/protected_hardlinks /proc/sys/fs/protected_symlinks 2>&1 | tr '\n' ' '; echo
   "$RH_PYTHON" -c "import numpy, scipy, pandas, matplotlib; print('experiment interpreter ok, numpy', numpy.__version__)"
   "$RH_PYTHON" -c "import torch; print('torch', torch.__version__)" 2>&1 | tail -1
   echo "--- a paper build as a study's user"

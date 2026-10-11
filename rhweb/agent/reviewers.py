@@ -100,13 +100,16 @@ def stop_running() -> int:
     return len(pids)
 
 
-def reviewer_env(extra: dict | None = None) -> dict:
+def reviewer_env(extra: dict | None = None, seat_key: str | None = None) -> dict:
     """Environment of a reviewer process: as for the author agent (subscription login, no repository
     tokens, no platform secrets), and without any provider API key: a reviewer runs shell commands."""
     env = _claude_env(extra, model=True)
-    paid = {"ANTHROPIC_API_KEY", "CODEX_API_KEY"} if backends_model_auth() == "api" else set()     # RH_MODEL_AUTH=api: the seats' own keys stay
+    paid = {seat_key} if seat_key and backends_model_auth() == "api" else set()     # RH_MODEL_AUTH=api: the seat's own key stays, no other
     for k in [k for k in env if k.endswith("_API_KEY") and k not in paid]:
         env.pop(k, None)
+    for k in paid:
+        if os.environ.get(k):
+            env[k] = os.environ[k]
     return env
 
 
@@ -116,12 +119,12 @@ def backends_model_auth() -> str:
 
 
 def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = None, what: str = "the reviewer",
-            env: dict | None = None) -> tuple[int, str, str, float]:
+            env: dict | None = None, seat_key: str | None = None) -> tuple[int, str, str, float]:
     """Run a reviewer process in its own session, with a time limit. On the limit the whole process
     tree is stopped; whatever it left running is stopped when it ends. -> (exit code, stdout, stderr, seconds)."""
     started = time.time()
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(env), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(env, seat_key), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as e:
         raise ReviewError(f"{what} could not be started: {e}") from e
@@ -139,6 +142,20 @@ def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = No
             _running.discard(proc.pid)
         stop_group(proc.pid)            # background jobs the reviewer left behind
     return proc.returncode, out or "", err or "", time.time() - started
+
+
+def _read_plain_file(path: Path, limit: int = 4_000_000) -> str:
+    """A reply file a reviewer process wrote, read as a plain file and never through a link: in the container the
+    directory is the reviewer's own, and a link there could point at anything the platform can read."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return ""
+    with os.fdopen(fd, "rb") as f:
+        import stat
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            return ""
+        return f.read(limit).decode("utf-8", "replace")
 
 
 def _on_path(binary: str, env: dict | None = None) -> bool:
@@ -263,7 +280,7 @@ class ClaudeReviewer(_Base):
             raise ReviewError(str(e)) from e
         # this seat's reply is the process's own output, so nothing a rerun leaves behind can stand in for it
         rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what=self.label,
-                                        stdin=prompt if prompt_on_stdin() else None)
+                                        stdin=prompt if prompt_on_stdin() else None, seat_key="ANTHROPIC_API_KEY")
         if rc != 0:
             raise ReviewError(f"claude exited {rc}: {(err or out)[-300:]}")
         try:
@@ -370,8 +387,9 @@ class CodexReviewer(_Base):
                 schema_file.write_text(json.dumps(schema))
             # with a rerun directory, temporary files of whatever the model runs go there, not where `last` lives
             rc, out, err, seconds = run_cli(self.command(cwd, last, schema_file, rerun), cwd=cwd, timeout_s=self.timeout_s,
-                                            stdin=prompt, what=self.label, env={"TMPDIR": str(rerun / "tmp")} if rerun else None)
-            text = last.read_text(errors="replace") if last.exists() else ""
+                                            stdin=prompt, what=self.label, env={"TMPDIR": str(rerun / "tmp")} if rerun else None,
+                                            seat_key="CODEX_API_KEY")
+            text = _read_plain_file(last)
         if rc != 0:
             raise ReviewError(f"codex exited {rc}: {(err or out).strip()[-300:]}")
         m = re.search(r"^model:\s*(\S+)", err, re.MULTILINE)       # the header codex prints: the model it actually used

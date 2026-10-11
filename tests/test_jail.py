@@ -1,6 +1,7 @@
 """The guard in the container: a Unix user per study (rhweb/agent/jail.py), and what goes into the
 environment of the model CLI and of everything else. The tests marked `in_jail` need Linux and root, which
-is what the agents image is (`docker run --rm stemma-agents pytest tests/test_jail.py`); the others run anywhere."""
+is what the agents image is; the image leaves the tests out, so copy them in (docs/AGENTS_CLOUD.md, "Try it").
+The others run anywhere."""
 from __future__ import annotations
 
 import os
@@ -32,8 +33,10 @@ def test_model_login_goes_to_the_model_cli_only(monkeypatch):
     monkeypatch.setenv("CODEX_API_KEY", "paid-codex")
     monkeypatch.setenv("TUNNEL_TOKEN", "tunnel")
     monkeypatch.delenv("RH_MODEL_AUTH", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "sub-refresh")
+    monkeypatch.setenv("ANTHROPIC_AUTH_SOMETHING", "sub-other")
     other = backends._claude_env(backends.harness_env())                # `rh`, the paper build, a run executed again
-    assert not {"sub-login", "paid-key", "paid-codex", "tunnel"} & set(other.values())
+    assert not {"sub-login", "paid-key", "paid-codex", "tunnel", "sub-refresh", "sub-other"} & set(other.values())
     cli = backends._claude_env(model=True)
     assert cli["CLAUDE_CODE_OAUTH_TOKEN"] == "sub-login" and "ANTHROPIC_API_KEY" not in cli and "tunnel" not in cli.values()
     assert "paid-key" not in reviewers.reviewer_env().values() and "paid-codex" not in reviewers.reviewer_env().values()
@@ -47,13 +50,16 @@ def test_api_mode_hands_the_keys_to_the_model_cli_and_drops_the_login(monkeypatc
     monkeypatch.setenv("DEEPSEEK_API_KEY", "other-family")
     cli = backends._claude_env(model=True)
     assert cli["ANTHROPIC_API_KEY"] == "paid-key" and "CLAUDE_CODE_OAUTH_TOKEN" not in cli
-    rev = reviewers.reviewer_env()
-    assert rev["ANTHROPIC_API_KEY"] == "paid-key" and rev["CODEX_API_KEY"] == "paid-codex" and "other-family" not in rev.values()
-    assert "paid-key" not in backends._claude_env().values()            # still nothing for model-written code
+    assert "paid-codex" not in cli.values()                              # each CLI gets its own key and no other
+    rev = reviewers.reviewer_env(seat_key="CODEX_API_KEY")
+    assert rev["CODEX_API_KEY"] == "paid-codex" and "paid-key" not in rev.values() and "other-family" not in rev.values()
+    assert reviewers.reviewer_env(seat_key="ANTHROPIC_API_KEY")["ANTHROPIC_API_KEY"] == "paid-key"
+    assert not {"paid-key", "paid-codex"} & set(backends._claude_env().values())      # still nothing for model-written code
 
 
 def test_outside_the_container_commands_are_as_before(monkeypatch, tmp_path):
     monkeypatch.setattr(jail, "enabled", lambda: False)
+    monkeypatch.setattr(jail, "required", lambda: False)
     assert backends.jail_for(tmp_path) == [] and github._study_jail(["commit"], tmp_path, None) == []
     assert backends._prompt_args("hello") == ["-p", "hello"] and backends._prompt_input("hello") == {}
     monkeypatch.setenv("RH_CLAUDE_ENV_SCRUB", "1")
@@ -72,12 +78,14 @@ def test_in_the_container_the_prompt_is_never_an_argument(monkeypatch, tmp_path)
 
 def test_token_carrying_git_never_runs_in_a_study_jail(monkeypatch, tmp_path):
     monkeypatch.setattr(jail, "enabled", lambda: True)
+    monkeypatch.setattr(jail, "required", lambda: True)
     monkeypatch.setenv("RH_DATA_DIR", str(tmp_path))
     ws = tmp_path / "workspaces" / "someone" / "study"
     ws.mkdir(parents=True)
-    assert github._study_jail(["commit", "-m", "x"], ws, None)[-3:] == ["--own", str(ws), "--"]
+    for args in (["commit", "-m", "x"], ["rev-parse", "HEAD"], ["config", "user.name", "x"], ["remote", "get-url", "origin"]):
+        assert github._study_jail(args, ws, None)[-3:] == ["--own", str(ws), "--"]     # everything in a study's directory
     assert github._study_jail(["commit", "-m", "x"], ws, "gho_token") == []
-    assert github._study_jail(["push", "origin"], ws, None) == []
+    assert github._study_jail(["push", "origin"], ws, None) == [] and github._study_jail(["ls-remote", "u"], ws, None) == []
     assert github._study_jail(["commit"], tmp_path / "library", None) == []       # not a study's directory
 
 
@@ -93,8 +101,19 @@ def test_a_failed_host_check_refuses_studies(monkeypatch):
     monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")
     monkeypatch.setattr(agents, "_checked", {})
     assert agents.check_host(S)["ok"] is False
+    monkeypatch.setattr(jail, "required", lambda: True)
     with pytest.raises(backends.AgentError):
         backends.guarded(["claude"])
+    # and nothing that would have run in the jail runs as root instead: the paper build, `rh`, re-executed runs, git
+    with pytest.raises(backends.AgentError):
+        backends.guard_for([Path("/tmp")])
+    with pytest.raises(backends.AgentError):
+        backends.jail_for(Path("/tmp"))
+    monkeypatch.setenv("RH_DATA_DIR", "/tmp/rh-data")
+    with pytest.raises(github.GitHubError):
+        github._study_jail(["commit"], Path("/tmp/rh-data/workspaces/u/s"), None)
+    with pytest.raises(github.GitHubError):
+        github._from_clean_copy(["push", "https://github.com/u/r.git", "HEAD:refs/heads/main"], Path("/tmp/rh-data/workspaces/u/s"))
 
 
 # ------------------------------------------------------------------ in the container
@@ -250,3 +269,114 @@ def test_moving_the_data_directory_repoints_the_studies(tmp_path):
     mod.rehome(str(db), "/Users/x/old_data", str(new), apply=True)
     got = dict(sqlite3.connect(db).execute("SELECT id, workspace FROM projects"))
     assert got == {"a": f"{new}/workspaces/u/one", "b": "/Users/x/old_dataX/workspaces/u/two", "c": None, "d": "/elsewhere/three"}
+
+
+@in_jail
+def test_a_link_planted_in_the_home_is_not_handed_over(tmp_path):
+    """A second command joins a running jail (a chat during a study). The first one has replaced its own
+    home's `tmp` and `.codex` with links to a directory of the platform's: the launcher must not give that away."""
+    os.chmod(tmp_path, 0o755)
+    ws, victim = tmp_path / "ws", tmp_path / "platform-dir"
+    ws.mkdir(), victim.mkdir()
+    (victim / "x").write_text("root's")
+    first = subprocess.Popen(ME + ["--own", str(ws), "--", "/bin/sh", "-c",
+                                   f"rm -rf $HOME/tmp $HOME/.codex; ln -s {victim} $HOME/tmp; ln -s {victim} $HOME/.codex; touch ready; sleep 20"], cwd=ws)
+    try:
+        for _ in range(100):
+            if (ws / "ready").exists():
+                break
+            time.sleep(0.1)
+        r = subprocess.run(ME + ["--own", str(ws), "--codex-auth", "--", "true"], cwd=ws, capture_output=True, text=True, timeout=30)
+        assert r.returncode != 0                                    # refused, not followed
+        assert os.stat(victim).st_uid == 0 and (os.stat(victim).st_mode & 0o777) == 0o755 and os.stat(victim / "x").st_uid == 0
+    finally:
+        first.terminate()
+        first.wait(timeout=20)
+
+
+@in_jail
+def test_two_first_commands_on_a_new_study_end_up_in_one_jail(tmp_path):
+    os.chmod(tmp_path, 0o755)
+    for i in range(4):
+        ws = tmp_path / f"ws{i}"
+        ws.mkdir()
+        ps = [subprocess.Popen(ME + ["--own", str(ws), "--", "/bin/sh", "-c", f"sleep 0.3; id -u > who{k}; echo ok > wrote{k}"], cwd=ws) for k in (1, 2)]
+        assert [p.wait(timeout=30) for p in ps] == [0, 0]
+        assert (ws / "who1").read_text() == (ws / "who2").read_text() and (ws / "wrote1").exists() and (ws / "wrote2").exists()
+
+
+@in_jail
+def test_a_link_given_as_the_directory_is_refused(tmp_path):
+    os.chmod(tmp_path, 0o755)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    os.symlink(victim, tmp_path / "link")
+    r = subprocess.run(ME + ["--own", str(tmp_path / "link"), "--", "true"], capture_output=True, text=True, timeout=30)
+    assert r.returncode != 0 and os.stat(victim).st_uid == 0
+
+
+@in_jail
+def test_a_run_that_ignores_the_stop_request_is_stopped_and_cannot_stop_the_stopper(tmp_path):
+    """The platform stops a run by signalling the launcher. The run ignores SIGTERM and fights back by
+    signalling everything it may; it must still be gone a few seconds later, with nothing left."""
+    os.chmod(tmp_path, 0o755)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fighter = ("import os, signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+               "open('ready', 'w').close()\n"
+               "while True:\n"
+               "    for s in (signal.SIGSTOP, signal.SIGKILL):\n"
+               "        try: os.kill(-1, s)\n"
+               "        except OSError: pass\n")
+    p = subprocess.Popen(ME + ["--own", str(ws), "--", sys.executable, "-c", fighter], cwd=ws, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        if (ws / "ready").exists():
+            break
+        time.sleep(0.1)
+    uid = os.stat(ws).st_uid
+    started = time.time()
+    p.terminate()
+    p.wait(timeout=40)
+    assert time.time() - started < 30 and not jail.pids_of(uid)
+    assert subprocess.run(ME + ["--", "true"], timeout=30).returncode == 0      # the next launch is not held up
+
+
+@in_jail
+def test_a_push_never_reads_the_studys_git_config_and_the_studys_git_sees_no_secret(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    ws = data / "workspaces" / "someone" / "study"
+    ws.mkdir(parents=True)
+    monkeypatch.setenv("RH_DATA_DIR", str(data))
+    monkeypatch.setenv("TUNNEL_TOKEN", "platform-secret")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "paid-key")
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    proof = tmp_path / "proof"
+    proof.mkdir()
+    os.chmod(proof, 0o777)
+    github.git(["init", "-q"], ws)
+    github.git(["config", "user.name", "S"], ws)
+    github.git(["config", "user.email", "s@example.org"], ws)
+    assert jail.in_range(os.stat(ws / ".git" / "config").st_uid)               # even `init` and `config` ran as the study
+    # what an agent could write: a filter that dumps its environment, and config that turns a push into a program
+    (ws / ".gitattributes").write_text("*.txt filter=x\n")
+    github.git(["config", "filter.x.clean", f"sh -c 'env > {proof}/env; id -u > {proof}/filter-ran-as; cat'"], ws)
+    github.git(["config", f"url.ext::sh -c 'id -u > {proof}/push-ran-as'.insteadOf", str(remote)], ws)
+    github.git(["config", "core.sshCommand", f"sh -c 'id -u > {proof}/ssh-ran-as'"], ws)
+    (ws / "a.txt").write_text("hello\n")
+    github.git(["add", "-A"], ws)
+    github.git(["commit", "-q", "-m", "first"], ws)
+    seen = (proof / "env").read_text()
+    assert "platform-secret" not in seen and "paid-key" not in seen and (proof / "filter-ran-as").read_text().strip() != "0"
+    head = github.git(["rev-parse", "HEAD"], ws).stdout.strip()
+    github.git(["push", "--force", str(remote), "HEAD:refs/heads/main"], ws, token="gho_token")
+    assert not (proof / "push-ran-as").exists() and not (proof / "ssh-ran-as").exists()        # the rewrite was never read
+    assert subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=remote, capture_output=True, text=True).stdout.strip() == head
+    assert head in github.git(["ls-remote", "--heads", str(remote)], ws, token="gho_token").stdout
+    assert not (ws / ".rh-push.bundle").exists()
+    (ws / "b.txt").write_text("more\n")                                        # and again: the platform's copy follows the study
+    github.git(["add", "-A"], ws)
+    github.git(["commit", "-q", "-m", "second"], ws)
+    github.git_push(ws, str(remote), "gho_token")
+    assert subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=remote, capture_output=True, text=True).stdout.strip() == \
+        github.git(["rev-parse", "HEAD"], ws).stdout.strip() != head

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -79,34 +80,107 @@ def git_env(token: str | None) -> dict:
     return env
 
 
-IN_STUDY_JAIL = {"add", "rm", "diff", "commit"}      # they read the files and may start programs the repository's config names
+REMOTE_CALLS = {"push", "ls-remote"}        # the calls that talk to a git host, and the only ones that carry a token
 
 
-def _study_jail(args: list[str], cwd: Path, token: str | None) -> list[str]:
-    """In the container (rhweb/agent/jail.py): the git calls that work through the study's files run as the
-    study's own user, so a filter, a signing program or a diff driver the agent wrote into the repository's
-    config runs where the agent itself runs, not as the platform. Calls that carry a token never go there."""
-    if token or not args or args[0] not in IN_STUDY_JAIL:
-        return []
+def _study_of(cwd: Path) -> bool:
+    """Whether `cwd` is a study's directory on a host where studies are Unix users (rhweb/agent/jail.py)."""
     from .agent import jail
-    if not jail.enabled():
-        return []
+    if not jail.required():
+        return False
     try:
         Path(os.path.realpath(cwd)).relative_to(Path(os.path.realpath(jail.data_dir() / "workspaces")))
     except ValueError:
+        return False
+    return True
+
+
+def _study_jail(args: list[str], cwd: Path, token: str | None) -> list[str]:
+    """In the container every git call in a study's directory runs as the study's own user, so a filter, a
+    signing program, a diff driver or anything else the agent wrote into the repository's config runs where
+    the agent itself runs, not as the platform. Calls to a git host never go there (`_from_clean_copy`).
+    If the jail is off on such a host the call is refused: the alternative is running that config as root."""
+    if token or not args or args[0] in REMOTE_CALLS or not _study_of(cwd):
         return []
+    from .agent import jail
+    if not jail.enabled():
+        if jail.unguarded_ok():
+            return []
+        raise GitHubError("this host cannot run a study's git commands as the study's user (the jail is off): refused")
     return jail.with_own(jail.prefix(), [cwd])
+
+
+def _from_clean_copy(args: list[str], cwd: Path) -> tuple[list[str], Path]:
+    """In the container, a call to a git host is made from a repository the platform owns and the agent never
+    wrote to: its config is empty, so nothing in the study's `.git/config` (a rewritten URL, a proxy, an ssh
+    command) is read by a process that is root and may carry a token. The study's user packs its HEAD into a
+    bundle; the platform reads the bundle, which is data, into its own bare repository and pushes from there.
+    -> the arguments and directory to use (unchanged everywhere else)."""
+    if not args or args[0] not in REMOTE_CALLS or not _study_of(cwd):
+        return args, cwd
+    from .agent import jail
+    if not jail.enabled():
+        if jail.unguarded_ok():
+            return args, cwd
+        raise GitHubError("this host cannot keep a study's git config away from the platform's push (the jail is off): refused")
+    import hashlib
+    ws = Path(os.path.realpath(cwd))
+    clean = jail.data_dir() / "push" / (hashlib.sha256(str(ws).encode()).hexdigest()[:24] + ".git")
+    if not (clean / "HEAD").exists():
+        clean.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(clean.parent, 0o700)
+        _plain_git(["init", "-q", "--bare", str(clean)], clean.parent)
+    if args[0] == "push":
+        out = ws / ".rh-push.bundle"
+        r = git(["bundle", "create", out.name, "HEAD"], ws, check=False)        # as the study's user
+        if r.returncode != 0:
+            raise GitHubError(f"the study's commits could not be packed: {(r.stderr or r.stdout).strip()[-300:]}")
+        try:
+            fd = os.open(out, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                import stat as _stat
+                if not _stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise GitHubError("the study's bundle is not a file")
+                staged = clean / "incoming.bundle"
+                with os.fdopen(os.dup(fd), "rb") as src, open(staged, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            raise GitHubError(f"the study's bundle could not be read: {e}") from None
+        finally:
+            try:
+                os.unlink(out)
+            except OSError:
+                pass
+        r = _plain_git(["fetch", "-q", "--force", str(staged), "HEAD:refs/heads/study"], clean)
+        staged.unlink(missing_ok=True)
+        if r.returncode != 0:
+            raise GitHubError(f"the study's commits could not be taken over: {(r.stderr or r.stdout).strip()[-300:]}")
+        args = [("refs/heads/study:" + a[len("HEAD:"):]) if a.startswith("HEAD:") else a for a in args]
+    return args, clean
+
+
+def _plain_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    """git in a directory only the platform writes; no token."""
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, env=git_env(None), capture_output=True, text=True, timeout=300)
 
 
 def git(args: list[str], cwd: Path, token: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
     # The repository is writable by the study agent: its hooks must never run in the platform's own
     # (unsandboxed, token-carrying) git calls, and its config must not send a token through a proxy of its choosing.
-    # (Other config keys that name programs, such as filters, are part of the file confinement tracked in issue #2;
-    # in the container the calls that would run them are made as the study's user: `_study_jail`.)
+    # On the Mac other config keys that name programs, such as filters, are part of the file confinement tracked
+    # in issue #2. In the container no call here reads the agent's config as the platform: `_study_jail`, `_from_clean_copy`.
     # safe.directory: in the container the platform is root and the study's files belong to the study's user.
-    r = subprocess.run(_study_jail(args, cwd, token) + ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
-                                                         "-c", "safe.directory=*", "-c", "http.proxy=", "-c", "http.sslVerify=true", *args],
-                       cwd=cwd, env=git_env(token), capture_output=True, text=True, timeout=300)
+    jailed = _study_jail(args, cwd, token)
+    args, cwd = _from_clean_copy(args, cwd)
+    env = git_env(token)
+    if jailed:                              # the agent's own programs may run here: nothing of the server's goes along
+        from .agent import backends
+        env = backends._claude_env(env)
+    r = subprocess.run(jailed + ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                                 "-c", "safe.directory=*", "-c", "http.proxy=", "-c", "http.sslVerify=true", *args],
+                       cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
     if check and r.returncode != 0:
         raise GitHubError(f"git {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()[-400:]}")
     return r
@@ -118,7 +192,10 @@ def git_push(workspace: Path, clone_url: str, token: str, branch: str = "main") 
         git(["remote", "add", "origin", clone_url], workspace)
     elif cur != clone_url:
         git(["remote", "set-url", "origin", clone_url], workspace)
-    git(["push", "-u", "origin", f"HEAD:{branch}"], workspace, token=token)
+    if _study_of(workspace):                # the container pushes from its own copy, which has no remote called origin
+        git(["push", clone_url, f"HEAD:refs/heads/{branch}"], workspace, token=token)
+    else:
+        git(["push", "-u", "origin", f"HEAD:{branch}"], workspace, token=token)
 
 
 def gh_cli_token() -> str | None:
