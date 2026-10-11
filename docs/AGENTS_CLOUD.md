@@ -1,0 +1,124 @@
+# Research agents in the container
+
+How studies, revisions and review rounds run with no Mac: one container holds the site and the runs
+(`Dockerfile.agents`), and each run is a Unix user of its own. docs/CLOUD.md describes the site-only image
+this one replaces.
+
+## Shape
+
+```
+visitor -> Cloudflare -> tunnel -> container (root)
+                                   ├─ rhweb on 127.0.0.1:8787            the site, the queue, the checks
+                                   ├─ study 200017: claude -p ...        ─┐ each one a user id of its own:
+                                   ├─ study 200018: rh paper build       ─┤ no signal, file, or environment
+                                   └─ reviewer 200019: codex exec ...    ─┘ of another, or of the platform
+                                   disk /data: platform.db, library/, workspaces/, agent-auth/, jail/
+```
+
+- **Image.** `Dockerfile.agents`: the site, the `claude` and `codex` CLIs as published, tectonic with the usual
+  LaTeX files already fetched, and the experiment interpreter `/opt/sci` (`deploy/requirements-sci.txt`, the
+  packages the Mac's environment had).
+- **Queue.** The one the platform always had: studies wait as `queued` rows in SQLite on the disk, `RH_MAX_JOBS`
+  run at once, review rounds have their own slots (`RH_MAX_REVIEWS`), and a restart resumes what was running
+  (docs/ARCHITECTURE.md rows 12, 18). Site and runs are one service because a Render disk attaches to one
+  service. "What changes at scale" below is the split.
+
+## The guard (`rhweb/agent/jail.py`)
+
+macOS has `sandbox-exec`. A managed container has no namespaces to give, so the boundary is the Unix user.
+Every command that is model-written or reads model-written files goes through the launcher:
+
+| What runs | As |
+|---|---|
+| the study agent, its revision, the owner's chat about a study | the study's user (the id that owns its workspace, kept for life) |
+| `rh` calls, the paper build, `git add / commit / diff / rm` on a study | the same user |
+| a run executed again by the platform | a new user, on a copy |
+| each reviewer and the chair | a new user each; the submission is root's and read-only to them |
+| pushes and everything else that carries a token | the platform (root), never in a jail |
+
+The launcher hands the directories to the user without following links, makes a private home, sets limits,
+drops groups and capabilities, sets no_new_privs, and on exit kills whatever still runs under the id.
+
+| Limit | Default | Setting |
+|---|---|---|
+| processes per study | 512 | `RH_JAIL_NPROC` |
+| memory per study (polled every 2 s; the whole jail is stopped) | 3072 MB | `RH_JAIL_MEM_MB` |
+| disk per study (workspace + home, polled every 30 s) | 4096 MB | `RH_JAIL_DISK_MB` |
+| largest file | 4096 MB | `RH_JAIL_FILE_MB` |
+| priority | nice 5 | `RH_JAIL_NICE` |
+| wall time | as before | `RH_JOB_TIMEOUT`, `RH_REVIEW_TIMEOUT` |
+
+When the server starts with a model backend it runs `jail.selfcheck()`: two jails, and one tries to signal,
+read, list and inspect the other and the platform, including every path in `security.protected_paths`. If any
+attempt succeeds the jail is switched off together with `RH_ALLOW_UNGUARDED`, so studies are refused with a
+reason and the site stays up. `rhweb agents check` prints the same list.
+
+Prompts are sent on the CLI's input in the container, not as arguments: every user can list every process's
+arguments, and a prompt holds a person's idea.
+
+## The two logins
+
+`RH_MODEL_AUTH` chooses. Either way the login reaches only the model CLI's own process: `rh`, paper builds
+and re-executed runs get none (`_claude_env(model=False)`).
+
+| | `subscription` (default) | `api` |
+|---|---|---|
+| Claude | `CLAUDE_CODE_OAUTH_TOKEN`, printed by `claude setup-token` on any machine with a browser; lasts a year; no refresh | `ANTHROPIC_API_KEY` |
+| Codex | `<data>/agent-auth/codex/auth.json`, made by `rhweb agents codex-login` in the container's shell (device code), or seeded once from `CODEX_AUTH_JSON`; each reviewer gets a copy, a renewed copy is taken back | `CODEX_API_KEY` |
+| Re-login | Claude: new token, set the variable, restart. Codex: run the command again | rotate the key |
+| Limits | the plan's 5-hour and weekly limits, shared by every user of the site | per-key spend limits at the provider |
+
+`rhweb agents` shows which are present. **Read "Terms" before using `subscription` for anyone but the owner.**
+
+Keeping the login from the code the model writes:
+
+- the CLIs are mode 0711 (run, not read). A process started from a file its user cannot read is closed to
+  that user by the kernel: no `/proc/<pid>/environ`, no ptrace. Tested with a stand-in (tests/test_jail.py).
+- `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` when `RH_CLAUDE_ENV_SCRUB=1`: Claude Code then strips credentials from
+  the commands it starts. Off by default: on Linux it also turns on Claude Code's own sandbox, which needs
+  user namespaces the container may not have. Without it the commands the agent starts inherit the login.
+- Codex's login is a file its own commands can read. `RH_CODEX_SANDBOX=jail` (the image's default) runs codex
+  without its own sandbox, because that sandbox needs user namespaces too.
+
+So with either mode, **a study that sets out to steal the model login can, unless the scrub is on and works on
+the host.** The fix that does not depend on the host is a small proxy outside the jails that adds the key to
+requests (`ANTHROPIC_BASE_URL`), with `api` mode; it is not built.
+
+## Terms
+
+Anthropic, https://code.claude.com/docs/en/legal-and-compliance (read 2026-10-10): "Anthropic does not permit
+third-party developers to offer Claude.ai login into their own applications, or to route requests through
+Free, Pro, or Max plan credentials on behalf of their users." OpenAI's terms: "You may not share your account
+credentials or make your account available to anyone else", and its Codex guide calls an API key "the right
+way to authenticate automation". `subscription` mode is therefore for the owner's own studies. For other
+people's studies use `api`.
+
+## Quotas for a trial
+
+`RH_ALLOWED_USERS` (who may start studies), `RH_MAX_JOBS` and `RH_MAX_REVIEWS` (how many run at once),
+`RH_DAILY_STUDIES`, `RH_DAILY_REVISIONS`, `RH_DAILY_CHATS`, `RH_MAX_ACTIVE_STUDIES` (per account),
+`RH_SIGNUP_CREDITS` (what a new account can spend). docs/SECURITY.md lists the defaults.
+
+## Not confined
+
+- **Network.** A study can reach the internet and the site's own port on loopback, where the server trusts
+  forwarding headers (rate limits can be dodged from inside). A Unix socket for the server would close that.
+- **Memory** is a poll, not a hard limit; **CPU** is shared (priority only).
+- **The platform is root** and reads study files. It never follows a link out of a workspace when it reads,
+  but a write through a planted link is not ruled out everywhere.
+- **One kernel.** A kernel bug is an escape. A VM per run is the answer (below).
+
+## What changes at scale
+
+One container is right while a handful of studies run at once. Past that: Postgres for the tables, object
+storage for the library, the site as its own service, and each run in a short-lived VM (Render one-off jobs
+cannot mount the disk; Fly Machines, Modal and E2B give a VM per run). `guard_for` and `jail_for` are the two
+places a run is wrapped.
+
+## Try it
+
+```
+docker build -f Dockerfile.agents -t stemma-agents .          # add --build-arg SCI_REQUIREMENTS=deploy/requirements-sci-min.txt --build-arg SCI_TORCH=0 for a quick one
+docker run --rm stemma-agents python -m rhweb.agent.jail --selfcheck
+docker run --rm -e RH_NO_TUNNEL=1 -e RH_AGENT=mock -p 8787:8787 -v stemma-data:/data stemma-agents
+```

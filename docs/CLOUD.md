@@ -29,6 +29,8 @@ reading and invitation requests still work.
 
 ## What stays on the Mac
 
+Nothing, with `Dockerfile.agents`: docs/AGENTS_CLOUD.md. The rest of this section describes the site-only image.
+
 Study runs, revisions and reviews call `claude -p` and `codex` on the Mac's own logins. They keep
 running there, on a private instance with no public address, until the platform uses paid API keys
 and runs each study in its own container (#2). Papers published on the Mac reach the site by a

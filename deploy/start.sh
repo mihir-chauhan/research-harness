@@ -6,6 +6,13 @@
 set -eu
 PORT="${RH_PORT:-8787}"
 mkdir -p "$RH_DATA_DIR"
+# Codex's login, once: CODEX_AUTH_JSON (the content of an auth.json made by `codex login` elsewhere) is written to the
+# platform's own folder when there is none yet. After the first start the variable can be deleted on the host.
+if [ -n "${CODEX_AUTH_JSON:-}" ] && [ ! -s "$RH_DATA_DIR/agent-auth/codex/auth.json" ]; then
+  mkdir -p "$RH_DATA_DIR/agent-auth/codex" && chmod 700 "$RH_DATA_DIR/agent-auth" "$RH_DATA_DIR/agent-auth/codex"
+  ( umask 077; printf '%s' "$CODEX_AUTH_JSON" > "$RH_DATA_DIR/agent-auth/codex/auth.json" )
+fi
+unset CODEX_AUTH_JSON
 if [ "${RH_NO_TUNNEL:-0}" != "1" ] && [ -z "${TUNNEL_TOKEN:-}" ]; then
   echo "TUNNEL_TOKEN is not set: the site would be unreachable. Set it, or RH_NO_TUNNEL=1 for a local test."; exit 1
 fi

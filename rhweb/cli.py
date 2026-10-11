@@ -60,6 +60,8 @@ def main(argv=None) -> None:
     sp.add_parser("papers")
     sp.add_parser("requests", help="people who asked for an invitation: when, email, the idea they typed")
     sp.add_parser("panel", help="the configured review panel and which seats this host can use")
+    s = sp.add_parser("agents", help="where model-written code runs on this host and whether Claude and Codex are signed in")
+    s.add_argument("action", nargs="?", choices=["status", "check", "codex-login"], default="status")
     s = sp.add_parser("mirror", help="check the study repositories against the platform's copy and overwrite outside changes")
     s.add_argument("project_id", nargs="?")
     a = ap.parse_args(argv)
@@ -76,6 +78,24 @@ def main(argv=None) -> None:
     if a.cmd == "code":
         print(settings.dev_code)
         return
+    if a.cmd == "agents":
+        from . import agents
+        from .agent import jail
+        if a.action == "codex-login":
+            raise SystemExit(agents.codex_device_login())
+        st = agents.status(settings)
+        print(f"guard     {st['guard']}" + ("" if st["guard"] != "none" else "   -> model-written commands are refused on this host"))
+        if st["jail_check"] is not None or (a.action == "check" and jail.enabled()):
+            res = st["jail_check"] or jail.selfcheck()
+            for name, ok in res["checks"].items():
+                print(f"  {'ok  ' if ok else 'FAIL'}  {name}")
+            for n in res["notes"]:
+                print(f"  note  {n}")
+        for who in ("claude", "codex"):
+            row = st[who]
+            print(f"{who:<9} {'signed in' if row['signed_in'] else 'NOT SIGNED IN'} ({row['mode']})  {row['detail']}")
+        bad = st["guard"].startswith("none") or (st["jail_check"] is not None and not st["jail_check"]["ok"])
+        raise SystemExit(1 if a.action == "check" and (bad or not st["claude"]["signed_in"]) else 0)
     if a.cmd == "panel":
         from .agent.reviewers import build_panel, panel_plan
         from .review import review_settings

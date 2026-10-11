@@ -30,6 +30,9 @@ secrets.
 
 ## What remains
 
+0. **In the container (docs/AGENTS_CLOUD.md) each study is a Unix user of its own**, which closes other studies'
+   files, processes and environments and the platform's to it. The network, a hard memory limit and the
+   model login itself are not closed; that page lists them. The rest of this list is the Mac.
 1. **A study runs model-written code as this machine's user (issue #2).** The sandbox blocks signals
    and the files listed above. It does not block the network, the rest of the home folder, or the
    macOS keychain. Until each run has its own container or VM, the allow-list must stay limited to

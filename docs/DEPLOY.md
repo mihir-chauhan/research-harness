@@ -39,6 +39,9 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_REVIEW_TIMEOUT` | seconds per review (reading, and running the code again) and per meta-review | `3600` |
 | `RH_CODEX_BIN`, `RH_CODEX_EFFORT` | the `codex` CLI of the OpenAI seat and its reasoning effort | `codex`, `high` |
 | `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY` | keys of the families reached through a chat API; a family joins the panel when it is named in `RH_REVIEW_PANEL` and its key is set | unset |
+| `RH_MODEL_AUTH` | how the model CLIs sign in: `subscription` (their own login) or `api` (`ANTHROPIC_API_KEY`, `CODEX_API_KEY`); docs/AGENTS_CLOUD.md | `subscription` |
+| `RH_JAIL`, `RH_JAIL_MEM_MB`, `RH_JAIL_DISK_MB`, `RH_JAIL_NPROC` | in a container: `0` turns the per-study users off; memory, disk and process limits of one study | `1`, `3072`, `4096`, `512` |
+| `RH_CODEX_SANDBOX`, `RH_CLAUDE_ENV_SCRUB` | in a container: `jail` runs codex without its own sandbox; `1` has Claude Code strip credentials from the commands it starts | unset |
 | `RH_MOCK_REVIEW` | with `RH_AGENT=mock`: what the mock panel decides (`accept`, `revise`, `reject`, `revise-reject`, `reject-accept`) | `accept` |
 
 Runtime data (`platform.db`, `workspaces/`, `library/`, `secrets.json`, logs) stays in the data

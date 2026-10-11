@@ -28,7 +28,7 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing
-from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, signal_guard, stop_tree
+from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, guard_for, harness_env, rh, stop_tree
 from .db import DB
 from . import mirror
 from .github import GitHub, GitHubError, git
@@ -251,7 +251,7 @@ def _run_build(ws: Path, timeout: int) -> tuple[int, str]:
     """`rh paper build` in its own session. On timeout the whole tree goes (the LaTeX engine runs below
     `rh`), so nothing writes a PDF after the previous one was put back."""
     # -P: the workspace (cwd) is not on the import path, so agent-written files cannot stand in for the harness
-    proc = subprocess.Popen(signal_guard() + [sys.executable, "-P", "-m", "rh.cli", "paper", "build"], cwd=ws,
+    proc = subprocess.Popen(guard_for([ws]) + [sys.executable, "-P", "-m", "rh.cli", "paper", "build"], cwd=ws,
                             env=_claude_env(harness_env({"RH_PROJECT": str(ws)})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             start_new_session=True)
     try:
@@ -448,7 +448,7 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     out_log = scratch / f"{ident['run_id']}.out"
     with out_log.open("w") as lf:
         try:
-            proc = subprocess.Popen(signal_guard() + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
+            proc = subprocess.Popen(guard_for([scratch]) + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
                                     start_new_session=True)
         except OSError as e:
             return cannot(f"its command could not be started: {str(e).replace(str(copy), '.')}")

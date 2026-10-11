@@ -79,12 +79,34 @@ def git_env(token: str | None) -> dict:
     return env
 
 
+IN_STUDY_JAIL = {"add", "rm", "diff", "commit"}      # they read the files and may start programs the repository's config names
+
+
+def _study_jail(args: list[str], cwd: Path, token: str | None) -> list[str]:
+    """In the container (rhweb/agent/jail.py): the git calls that work through the study's files run as the
+    study's own user, so a filter, a signing program or a diff driver the agent wrote into the repository's
+    config runs where the agent itself runs, not as the platform. Calls that carry a token never go there."""
+    if token or not args or args[0] not in IN_STUDY_JAIL:
+        return []
+    from .agent import jail
+    if not jail.enabled():
+        return []
+    try:
+        Path(os.path.realpath(cwd)).relative_to(Path(os.path.realpath(jail.data_dir() / "workspaces")))
+    except ValueError:
+        return []
+    return jail.with_own(jail.prefix(), [cwd])
+
+
 def git(args: list[str], cwd: Path, token: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
     # The repository is writable by the study agent: its hooks must never run in the platform's own
-    # (unsandboxed, token-carrying) git calls.
-    # (Other config keys that name programs, such as filters, are part of the file confinement tracked in issue #2.)
-    r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=cwd, env=git_env(token),
-                       capture_output=True, text=True, timeout=300)
+    # (unsandboxed, token-carrying) git calls, and its config must not send a token through a proxy of its choosing.
+    # (Other config keys that name programs, such as filters, are part of the file confinement tracked in issue #2;
+    # in the container the calls that would run them are made as the study's user: `_study_jail`.)
+    # safe.directory: in the container the platform is root and the study's files belong to the study's user.
+    r = subprocess.run(_study_jail(args, cwd, token) + ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                                                         "-c", "safe.directory=*", "-c", "http.proxy=", "-c", "http.sslVerify=true", *args],
+                       cwd=cwd, env=git_env(token), capture_output=True, text=True, timeout=300)
     if check and r.returncode != 0:
         raise GitHubError(f"git {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()[-400:]}")
     return r

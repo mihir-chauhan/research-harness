@@ -275,7 +275,8 @@ def lock_down(data_dir: Path) -> None:
     """The server's own files are for its user only: the database (accounts, encrypted tokens, email
     addresses of people who asked for access), its settings, and the run folder."""
     for name, mode in (("platform.db", 0o600), ("platform.db-wal", 0o600), ("platform.db-shm", 0o600), ("platform.env", 0o600),
-                       ("secrets.json", 0o600), ("run", 0o700), ("backup", 0o700), ("logs", 0o700)):
+                       ("secrets.json", 0o600), ("run", 0o700), ("backup", 0o700), ("logs", 0o700),
+                       ("agent-auth", 0o700), ("jail", 0o700)):       # the model logins and the jail's id counter (docs/AGENTS_CLOUD.md)
         p = data_dir / name
         try:
             if p.exists() and (p.stat().st_mode & 0o777) != mode:
@@ -288,7 +289,8 @@ def protected_paths(data_dir: Path) -> list[str]:
     """Files no study agent, reviewer or re-run has any business reading: the platform's keys and
     database, and this machine's own credentials for other services."""
     home = Path.home()
-    own = [data_dir / n for n in ("secrets.json", "platform.db", "platform.db-wal", "platform.db-shm", "platform.env", "run", "backup")]
+    own = [data_dir / n for n in ("secrets.json", "platform.db", "platform.db-wal", "platform.db-shm", "platform.env", "run", "backup",
+                                      "agent-auth", "jail", "logs")]
     host = [home / n for n in (".ssh", ".config/gh", ".aws", ".netrc", ".git-credentials", ".gnupg")]
     return sorted({os.path.realpath(p) for p in own + host})
 

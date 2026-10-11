@@ -1,0 +1,53 @@
+# Render blueprint for Stemma with its research agents (docs/AGENTS_CLOUD.md): the same service and disk as
+# render.yaml, built from Dockerfile.agents on a larger instance. Moving from the site-only service is a change
+# of dockerfilePath, plan and settings on that service; the disk and its data stay.
+services:
+  - type: worker
+    name: stemma-web
+    runtime: docker
+    plan: pro                 # 2 CPU, 4 GB: the site, one study and one review round at a time
+    region: ohio
+    branch: main
+    autoDeploy: true
+    dockerfilePath: ./Dockerfile.agents
+    disk:
+      name: stemma-data
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: TUNNEL_TOKEN
+        sync: false
+      - key: RH_PUBLIC_URL
+        value: https://stemma.pub
+      - key: RH_COOKIE_SECURE
+        value: "1"
+      - key: RH_AGENT
+        value: claude
+      - key: RH_MODEL_AUTH    # api: ANTHROPIC_API_KEY and CODEX_API_KEY. subscription: CLAUDE_CODE_OAUTH_TOKEN and a Codex login, the owner's own studies only
+        value: api
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: CODEX_API_KEY
+        sync: false
+      - key: CLAUDE_CODE_OAUTH_TOKEN
+        sync: false
+      - key: RH_ALLOWED_USERS # GitHub logins invited to the trial, comma separated
+        value: mihir-chauhan
+      - key: RH_DEV_LOGIN
+        value: "0"
+      - key: RH_SIGNUP_CREDITS
+        value: "1500"
+      - key: RH_RATE_READ
+        value: "1500"
+      - key: RH_MAX_JOBS
+        value: "1"
+      - key: RH_MAX_REVIEWS
+        value: "1"
+      - key: RH_DAILY_STUDIES
+        value: "2"
+      - key: RH_MAX_ACTIVE_STUDIES
+        value: "1"
+      - key: RH_DAILY_REVISIONS
+        value: "3"
+      - key: RH_JAIL_MEM_MB
+        value: "2048"
