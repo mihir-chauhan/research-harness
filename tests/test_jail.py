@@ -228,3 +228,25 @@ def test_the_study_agent_runs_as_the_study_with_the_prompt_on_its_input(tmp_path
     assert (ws / "stolen.txt").read_text() == "" and not (data / "planted").exists()
     backends.rh(sys.executable, ws, "--help", check=False)                  # the platform's own `rh` calls: the same user
     assert not jail.pids_of(ran_as)
+
+
+def test_moving_the_data_directory_repoints_the_studies(tmp_path):
+    import importlib.util
+    import sqlite3
+    spec = importlib.util.spec_from_file_location("rehome", Path(__file__).resolve().parent.parent / "deploy" / "rehome.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    db = tmp_path / "platform.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, workspace TEXT)")
+    con.executemany("INSERT INTO projects VALUES (?, ?)", [("a", "/Users/x/old_data/workspaces/u/one"), ("b", "/Users/x/old_dataX/workspaces/u/two"),
+                                                           ("c", None), ("d", "/elsewhere/three")])
+    con.commit()
+    con.close()
+    new = tmp_path / "data"
+    (new / "workspaces" / "u" / "one").mkdir(parents=True)
+    assert mod.rehome(str(db), "/Users/x/old_data/", str(new)) == [("a", "/Users/x/old_data/workspaces/u/one", f"{new}/workspaces/u/one", True)]
+    assert sqlite3.connect(db).execute("SELECT workspace FROM projects WHERE id='a'").fetchone()[0].startswith("/Users/")      # nothing yet
+    mod.rehome(str(db), "/Users/x/old_data", str(new), apply=True)
+    got = dict(sqlite3.connect(db).execute("SELECT id, workspace FROM projects"))
+    assert got == {"a": f"{new}/workspaces/u/one", "b": "/Users/x/old_dataX/workspaces/u/two", "c": None, "d": "/elsewhere/three"}
