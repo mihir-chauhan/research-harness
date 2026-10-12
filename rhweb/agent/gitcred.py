@@ -4,14 +4,18 @@ Off by default (`RH_RUN_GITHUB=platform`): the agent has no GitHub credential, a
 repository in the person's account and mirrors the workspace there (docs/GITHUB.md). With `RH_RUN_GITHUB=token`
 the run can push to its repository itself, as the person:
 
-- the token is the signed-in owner's, never another account's and never the server's;
+- the token is the one GitHub gave the study's owner at sign-in, never another account's and never the server's
+  own `gh` login (a study started from the owner's access-code session gets none);
 - it is written to a folder made for this run (`<data dir>/cred/<project id>/`), which the run may read and no
-  other run may (the macOS sandbox refuses the data folder to every run except its own folders; with a Unix user
-  per study the folder belongs to that user; a host with no such guard hands out no login: `Runner._credential`);
+  other run may: the macOS sandbox refuses the data folder to every run except its own folders. A host with no
+  such guard hands out no login, and neither does a site whose review panel has a seat that runs outside that
+  guard (`Runner._credential`). With a Unix user per study (PR #50, not wired to this yet) the folder would
+  belong to that user;
 - git gets it through a credential helper named in the run's environment (`GIT_CONFIG_*`), not through
   `.git/config`, a process argument or an environment variable holding the token; the helper answers for
   `https://github.com/<owner>/<repo>` of this study and for nothing else;
-- when the run ends the token is overwritten and the folder removed; folders a dead server left are removed at start.
+- when the agent has finished (and at the latest when the run ends, however it ends) the token is overwritten and
+  the folder removed; folders a dead server left are removed at start (one server per data folder).
 
 What this does not do: the token itself is the one GitHub issued at sign-in. With an OAuth app it does not expire
 and its `repo` scope reaches every repository of the person, so a run that reads the token file holds more than
@@ -59,10 +63,21 @@ class RunCredential:
 
     def env(self) -> dict:
         """What the run's environment gets: where git finds the helper. The token is not in it."""
-        return {"GIT_CONFIG_COUNT": "2",
-                "GIT_CONFIG_KEY_0": "credential.https://github.com.helper", "GIT_CONFIG_VALUE_0": str(self.dir / "helper"),
-                "GIT_CONFIG_KEY_1": "credential.https://github.com.useHttpPath", "GIT_CONFIG_VALUE_1": "true",
-                "GIT_TERMINAL_PROMPT": "0", "RH_GITHUB_REPO": self.repo}
+        # The empty helper first: it drops every helper git has from the machine's and the user's settings (the
+        # keychain, a cache, `gh`). After a push that worked git tells each helper it knows to keep the login; the
+        # only one it may know here is the run's own, which keeps nothing.
+        keys = [("credential.helper", ""),
+                ("credential.https://github.com.helper", ""),
+                ("credential.https://github.com.helper", str(self.dir / "helper")),
+                ("credential.https://github.com.useHttpPath", "true")]
+        env = {"GIT_CONFIG_COUNT": str(len(keys)), "GIT_TERMINAL_PROMPT": "0", "RH_GITHUB_REPO": self.repo}
+        for i, (k, v) in enumerate(keys):
+            env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
+        return env
+
+    @property
+    def url(self) -> str:
+        return f"https://github.com/{self.repo}.git"
 
     def close(self) -> None:
         """The run is over: the token is overwritten, then the folder goes."""
@@ -90,11 +105,12 @@ def issue(settings, project_id: str, token: str | None, repo: str | None) -> Run
     or the folder cannot be made safely here (said in the log; the run then goes on without a login, as before)."""
     if mode(settings) != "token" or not token or not repo:
         return None
-    if not FULL_NAME.match(repo) or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", str(project_id)) or "\n" in token or "\r" in token:
+    if (not FULL_NAME.fullmatch(repo) or repo.split("/")[1] in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", str(project_id))
+            or "\n" in token or "\r" in token):
         log.warning("run %s gets no GitHub login: its repository name, id or token is not one a credential can be made for", project_id)
         return None
     d = root(settings) / project_id
-    if not SAFE_PATH.match(str(d)):
+    if not SAFE_PATH.fullmatch(str(d)):
         log.warning("run %s gets no GitHub login: the data folder's path has characters a credential helper cannot be named with", project_id)
         return None
     try:

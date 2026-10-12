@@ -914,20 +914,39 @@ class Runner:
                 self.db.event(pid, "error", "Taken out of the queue: no place came free in time")
         return got == "run"
 
-    def _credential(self, pid: str, gh, repo: str | None):
+    def _credential(self, pid: str, gh, repo: str | None, user: dict | None = None):
         """This run's own GitHub login (the owner's token, for the study's repository), or None: RH_RUN_GITHUB=platform,
         no repository, no token, or a host that cannot keep one run's login from another run. The caller closes it
         when the run ends, however it ends."""
-        if gitcred.mode(self.s) != "token" or not repo or not getattr(gh, "token", None):
+        if (gitcred.mode(self.s) != "token" or not repo or not getattr(gh, "token", None)
+                or not getattr(self.backend, "uses_credential", False)):       # (a backend whose agent runs no git has no use for one)
             return None
-        if not signal_guard(allow=[self.s.workspaces_dir]):     # no per-run guard here: every run could read every run's login
-            self.db.event(pid, "log", "No GitHub login for this run: this host cannot keep it from other runs. The platform "
-                                      "mirrors the study as usual", "repo")
+        why = ""
+        if (user or {}).get("auth") == "dev":   # the access-code session acts with this machine's own `gh` login: not a person's token
+            why = "it was started from the owner's access-code session, which has no GitHub sign-in of its own"
+        elif not signal_guard(allow=[self.s.workspaces_dir]):     # no per-run guard here: every run could read every run's login
+            why = "this host cannot keep it from other runs"
+        elif self._seats_outside_the_guard():
+            # (which seat is in docs/GITHUB.md: the activity log names no model)
+            why = "the review panel has a seat that does not run behind the platform's guard and could read it"
+        if why:
+            self.db.event(pid, "log", f"No GitHub login for this run: {why}. The platform mirrors the study as usual", "repo")
             return None
         cred = gitcred.issue(self.s, pid, gh.token, repo)
         if cred is not None:
-            self.db.event(pid, "log", f"This run is signed in to GitHub as its owner, for {repo} only, until it ends", "repo")
+            try:
+                self.db.event(pid, "log", f"This run is signed in to GitHub as its owner, for {repo} only, until its agent has finished", "repo")
+            except BaseException:
+                cred.close()
+                raise
         return cred
+
+    def _seats_outside_the_guard(self) -> list[str]:
+        """Review seats whose model CLI runs in its own sandbox instead of the platform's (`reviewers.codex_guard`): that
+        sandbox does not refuse the data folder, so such a reviewer could read the login of a run in flight."""
+        import os
+        seats = f"{os.environ.get('RH_REVIEW_PANEL') or self.s.review_panel},{os.environ.get('RH_REVIEW_CHAIR') or self.s.review_chair}"
+        return sorted({x.strip() for x in seats.split(",") if x.strip().lower().split(":")[0] == "openai"})
 
     def queue_state(self, pid: str) -> dict | None:
         """Where a waiting run stands, for its study page."""
@@ -1061,13 +1080,17 @@ class Runner:
                     if kind == "phase" and message.split(": ")[-1].startswith("done"):
                         self._push(pid, gh, ws, clone_url)
 
-                credential = self._credential(pid, gh, full)
+                credential = self._credential(pid, gh, full, user)
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
                                  emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 agent_began = time.time()       # the author agent is at work from here: see billing.actual for when its fee is owed
-                result = self.backend.run(ctx)
+                try:
+                    result = self.backend.run(ctx)
+                finally:
+                    if credential is not None:  # the agent has finished: nothing that follows (checks, mirror) needs its login
+                        credential.close()
                 completed = True                # the agent delivered a study; from here on the agent fee is owed
 
                 # --- the platform's own verification
@@ -1233,7 +1256,7 @@ class Runner:
                         self._push(pid, gh, ws, clone_url)
 
                 self.db.event(pid, "phase", "Revising: your direction is being carried out", "publish")
-                credential = self._credential(pid, gh, p["repo_full_name"])
+                credential = self._credential(pid, gh, p["repo_full_name"], user)
                 agent_began = time.time()       # the author agent is at work from here (billing.actual)
                 try:
                     new_paper, checks, _ = venue.execute_revision(

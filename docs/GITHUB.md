@@ -95,14 +95,16 @@ it runs (`rhweb/agent/gitcred.py`, tests in `tests/test_gitcred.py`):
 
 | What | How |
 |---|---|
-| Whose login | The signed-in owner of that study. Never another account's, never the server's |
+| Whose login | The token GitHub gave that study's owner at sign-in. Never another account's, never the server's own `gh` login: a study started from the owner's access-code session gets none |
 | Where it is | `<data dir>/cred/<project id>/`: the token (mode 0600) and a credential helper, made when the agent starts |
 | How git finds it | The run's environment names the helper (`GIT_CONFIG_*`, `credential.https://github.com.helper`, `useHttpPath`). The token is not in the environment, in `.git/config` or in any argument |
 | What it answers for | `https://github.com/<owner>/<repo>` of this study. Any other repository, host or protocol gets nothing from the helper |
-| Other runs | Cannot read it: the macOS sandbox opens the folder to this run only, and with a Unix user per study (PR #50) it belongs to that user. On a host with neither, nothing separates two runs of the same server, so no login is handed out there and the activity log says so |
-| When it goes | When the run ends, however it ends: the token is overwritten and the folder removed. Folders a dead server left are removed at start-up |
+| Other runs | Cannot read it: the macOS sandbox opens the folder to this run only. No login is handed out, and the activity log says why, on a host without that guard (Linux today; giving the folder to the study's Unix user is planned with PR #50 and not written) and on a site whose review panel has a seat outside that guard (the `openai:` seat runs in codex's own sandbox, which does not refuse the data folder: take it off `RH_REVIEW_PANEL` and `RH_REVIEW_CHAIR` to use this setting) |
+| Other helpers | The run's git is told to forget every other credential helper (keychain, cache, `gh`), so a push that worked does not store the token anywhere else |
+| When it goes | When the agent has finished (a study) or the revision run ends, however that happens: the token is overwritten and the folder removed. Folders a dead server left are removed at start-up, which assumes one server per data folder |
 | The repository | Still created by the platform, in the owner's account, before the agent starts. The agent pushes commits; it does not create or delete repositories |
-| The mirror | Unchanged. The platform's copy stays the source: a push by the agent of the study's own commits is "in line" or "behind", anything else on `main` is overwritten at the next stage |
+| The mirror | Unchanged. The platform's copy stays the source: a push by the agent of the study's own commits is "in line" or "behind", anything else on `main` is overwritten at the next stage. A commit the agent pushed and then amended or rebased away is no longer part of the history, so the log reports it as changed from outside |
+| How the agent pushes | `git push https://github.com/<owner>/<repo>.git HEAD:main` (the prompt says so). The workspace has no `origin` remote and the run cannot add one |
 
 What it does not do, and why it is off by default:
 

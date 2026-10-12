@@ -700,6 +700,7 @@ class ClaudeBackend:
     MCP servers out of the research agent; permission prompts are auto-denied, so the allow-list
     below is the whole capability set."""
     name = "claude"
+    uses_credential = True                      # its agent runs git: a run's own GitHub login is of use to it (rhweb/agent/gitcred.py)
     RUN_TOOLS = "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch"
 
     def __init__(self, bin_path: str = "claude", model: str = "opus", fast_model: str = "sonnet", brand: str = "the platform"):
@@ -807,7 +808,7 @@ class ClaudeBackend:
         cred = ctx.credential
         if cred is not None:
             prompt += ("\n\nThis run is signed in to GitHub as the study's owner, for this study's repository only "
-                       f"({cred.repo}): `git push origin HEAD:main` works here. Push only this study's own commits, and only there. "
+                       f"({cred.repo}): `git push {cred.url} HEAD:main` works here. Push only this study's own commits, and only there. "
                        "The platform also mirrors the workspace after every stage, and its copy is the one that counts.")
         cmd = self.run_command(prompt, allow=[ctx.workspace],
                                read=[shim_dir, *_interpreter_home(ctx.python), *([cred.dir] if cred is not None else [])])

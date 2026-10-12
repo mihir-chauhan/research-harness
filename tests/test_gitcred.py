@@ -66,7 +66,7 @@ def test_no_login_is_made_unless_the_site_hands_them_out_and_the_names_are_plain
     assert gitcred.mode(SimpleNamespace(run_github="tokens")) == "platform"
     s = settings_for(tmp_path)
     assert gitcred.issue(s, "p1", None, "ada/study") is None and gitcred.issue(s, "p1", TOKEN, None) is None
-    for repo in ("ada/x'; touch /tmp/pwned; '", "ada/a b", "../etc", "ada/study/extra", "ada", "-ada/x", "ada/x\ny"):
+    for repo in ("ada/x'; touch /tmp/pwned; '", "ada/a b", "../etc", "ada/study/extra", "ada", "-ada/x", "ada/x\ny", "ada/study\n", "ada/..", "ada/."):
         assert gitcred.issue(s, "p1", TOKEN, repo) is None, repo
     assert gitcred.issue(s, "../p1", TOKEN, "ada/study") is None and gitcred.issue(s, "p1", "tok\nline", "ada/study") is None
     odd = SimpleNamespace(data_dir=tmp_path / "a folder with spaces", run_github="token")
@@ -77,6 +77,33 @@ def test_no_login_is_made_unless_the_site_hands_them_out_and_the_names_are_plain
     with pytest.raises(ValueError, match="RH_RUN_GITHUB"):
         load_settings({"RH_DATA_DIR": str(tmp_path / "d"), "RH_RUN_GITHUB": "yes"})
     assert load_settings({"RH_DATA_DIR": str(tmp_path / "d")}).run_github == "platform"
+
+
+def test_a_push_that_worked_does_not_leave_the_login_with_the_machines_other_helpers(tmp_path):
+    """After a successful push git tells every helper it knows to keep the login. The run's git knows one: its own."""
+    cred = gitcred.issue(settings_for(tmp_path), "p1", TOKEN, "ada/study")
+    seen = tmp_path / "recorded"
+    recorder = tmp_path / "recorder"
+    recorder.write_text(f"#!/bin/sh\n{{ echo \"$1\"; cat; }} >> {seen}\n")
+    recorder.chmod(0o755)
+    machine, person = tmp_path / "system.gitconfig", tmp_path / "home.gitconfig"
+    machine.write_text(f"[credential]\n\thelper = {recorder}\n")                                  # the keychain helper of a stock macOS git
+    person.write_text(f"[credential]\n\thelper = {recorder}\n[credential \"https://github.com\"]\n\thelper = {recorder}\n")   # `gh auth setup-git`
+    ambient = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_SYSTEM": str(machine), "GIT_CONFIG_GLOBAL": str(person)}
+    said = f"protocol=https\nhost=github.com\npath=ada/study.git\nusername=x-access-token\npassword={TOKEN}\n\n"
+    # the set-up is real: without the run's settings these helpers are asked and told. (GIT_CONFIG_NOSYSTEM for this
+    # one call only: Apple's git also reads a built-in file that names the keychain helper, which would be told too.)
+    subprocess.run(["git", "credential", "approve"], input=said, env={**ambient, "GIT_CONFIG_NOSYSTEM": "1"}, text=True, timeout=30, check=True)
+    assert TOKEN in seen.read_text()
+    seen.unlink()
+    env = {**ambient, **cred.env()}             # the machine's real settings stay in play here, the keychain helper included
+    for op, text in (("fill", "protocol=https\nhost=github.com\npath=ada/study.git\n\n"), ("approve", said), ("reject", said),
+                     ("fill", "protocol=https\nhost=github.com\npath=someone/else.git\n\n")):
+        r = subprocess.run(["git", "credential", op], input=text, env=env, capture_output=True, text=True, timeout=30)
+        if op == "fill" and "ada/study" in text:
+            assert f"password={TOKEN}" in r.stdout
+    assert not seen.exists()                    # never asked, never told
+    assert (cred.dir / "token").read_text() == TOKEN
 
 
 def test_each_run_has_its_own_and_start_up_removes_what_a_dead_server_left(tmp_path):
@@ -139,31 +166,69 @@ class Watching(Gate):
         return super().__call__(ctx)
 
 
-def test_a_host_that_cannot_keep_logins_apart_hands_none_out(make_client, fake_github, monkeypatch):
-    from rhweb import pipeline
+GUARDED_PANEL = dict(review_panel="anthropic:opus", review_chair="anthropic:opus")      # every seat behind the platform's guard
+
+
+def signed_in_site(site, github_users, fake_github, monkeypatch, **overrides):
+    """A site that hands out logins, a person signed in with GitHub, and a backend whose agent would use one."""
     fake_github.token = TOKEN
-    c = make_client(run_github="token")
-    sign_in(c)
-    runner, db, s = c.app_ref.state.runner, c.app_ref.state.db, c.app_ref.state.settings
-    monkeypatch.setattr(pipeline, "signal_guard", lambda allow=None, read=None: [])        # a host without a per-run guard
+    c = site(run_github="token", max_active_studies=0, daily_studies=0, daily_starts=0, signup_credits=5000, **{**GUARDED_PANEL, **overrides})
+    github_users(c, "alice")
+    runner = c.app_ref.state.runner
     watch = Watching()
     monkeypatch.setattr(runner.backend, "run", watch)
+    monkeypatch.setattr(runner.backend, "uses_credential", True, raising=False)
+    return c, runner, watch
+
+
+def one_run(c, runner, watch):
     pid = to_approval(c)
     assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
-    assert until(lambda: len(watch.seen) == 1) and watch.seen == [None] and not gitcred.root(s).exists()
-    assert any("cannot keep it from other runs" in e["message"] for e in db.events(pid))
+    assert until(lambda: len(watch.seen) >= 1)
+    seen = watch.seen[-1]
     c.post(f"/api/projects/{pid}/cancel", json={})
     assert runner.wait_idle(60)
+    return pid, seen
+
+
+def test_no_login_where_it_could_not_be_kept_to_the_run(site, github_users, fake_github, make_client, monkeypatch):
+    from rhweb import pipeline
+    # a review seat that runs outside the platform's guard (the default panel has one) could read it
+    c, runner, watch = signed_in_site(site, github_users, fake_github, monkeypatch, review_panel="anthropic:opus,openai:codex")
+    db, s = c.app_ref.state.db, c.app_ref.state.settings
+    pid, seen = one_run(c, runner, watch)
+    assert seen is None and not gitcred.root(s).exists()
+    assert any("does not run behind the platform's guard" in e["message"] for e in db.events(pid)) and runner._seats_outside_the_guard() == ["openai:codex"]
+    # a host without a per-run guard
+    c, runner, watch = signed_in_site(site, github_users, fake_github, monkeypatch)
+    real_guard = pipeline.signal_guard
+    monkeypatch.setattr(pipeline, "signal_guard", lambda allow=None, read=None: [])
+    pid, seen = one_run(c, runner, watch)
+    assert seen is None and any("cannot keep it from other runs" in e["message"] for e in c.app_ref.state.db.events(pid))
+    monkeypatch.setattr(pipeline, "signal_guard", real_guard)
+    # the owner's access-code session acts with the machine's own `gh` login: that is not handed to an agent
+    fake_github.token = TOKEN
+    c = make_client(run_github="token", **GUARDED_PANEL)
+    sign_in(c)
+    runner, watch = c.app_ref.state.runner, Watching()
+    monkeypatch.setattr(runner.backend, "run", watch)
+    monkeypatch.setattr(runner.backend, "uses_credential", True, raising=False)
+    pid, seen = one_run(c, runner, watch)
+    assert seen is None and any("access-code session" in e["message"] for e in c.app_ref.state.db.events(pid))
+    # a backend whose agent runs no git (the demo backend) is given none, and nothing is said
+    c = site(run_github="token", max_active_studies=0, daily_studies=0, daily_starts=0, **GUARDED_PANEL)
+    github_users(c, "bob")
+    runner, watch = c.app_ref.state.runner, Watching()
+    monkeypatch.setattr(runner.backend, "run", watch)
+    pid, seen = one_run(c, runner, watch)
+    assert seen is None and not any("GitHub login" in e["message"] or "signed in to GitHub" in e["message"] for e in c.app_ref.state.db.events(pid))
+    assert not gitcred.root(c.app_ref.state.settings).exists()
 
 
 @pytest.mark.skipif(sys.platform != "darwin" or not os.access("/usr/bin/sandbox-exec", os.X_OK), reason="needs a per-run guard (the macOS sandbox)")
-def test_a_run_gets_its_owners_login_for_its_repository_and_it_is_gone_when_the_run_ends(make_client, fake_github, monkeypatch):
-    fake_github.token = TOKEN
-    c = make_client(run_github="token")
-    sign_in(c)
-    runner, db, s = c.app_ref.state.runner, c.app_ref.state.db, c.app_ref.state.settings
-    watch = Watching()
-    monkeypatch.setattr(runner.backend, "run", watch)
+def test_a_run_gets_its_owners_login_for_its_repository_and_it_is_gone_when_the_run_ends(site, github_users, fake_github, monkeypatch):
+    c, runner, watch = signed_in_site(site, github_users, fake_github, monkeypatch)
+    db, s = c.app_ref.state.db, c.app_ref.state.settings
     pid = to_approval(c)
     assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
     assert until(lambda: len(watch.seen) == 1)
@@ -175,6 +240,22 @@ def test_a_run_gets_its_owners_login_for_its_repository_and_it_is_gone_when_the_
     c.post(f"/api/projects/{pid}/cancel", json={})
     assert runner.wait_idle(60)
     assert not d.exists() and list(gitcred.root(s).iterdir()) == []      # stopped: wiped
+    # a run whose agent finishes: the login is gone before the platform's own checks begin, whatever they then find
+    checked = []
+    from rhweb import pipeline
+    real = pipeline.verify_workspace
+    monkeypatch.setattr(pipeline, "verify_workspace", lambda *a, **k: (checked.append(list(gitcred.root(s).iterdir())), real(*a, **k))[1])
+    monkeypatch.setattr(runner.backend, "run", lambda ctx: (checked.append(ctx.credential.dir.is_dir()), {"status": "done", "summary": ""})[1])
+    pid2 = to_approval(c)
+    assert c.post(f"/api/projects/{pid2}/start", json={}).status_code == 200
+    assert runner.wait_idle(120) and checked[:2] == [True, []]
+    # and one whose agent fails
+    def broken(ctx):
+        raise RuntimeError("the agent fell over")
+    monkeypatch.setattr(runner.backend, "run", broken)
+    pid3 = to_approval(c)
+    assert c.post(f"/api/projects/{pid3}/start", json={}).status_code == 200
+    assert runner.wait_idle(60) and list(gitcred.root(s).iterdir()) == []
 
 
 def test_by_default_a_run_gets_no_login_and_start_up_clears_leftovers(make_client, fake_github, monkeypatch):
@@ -232,7 +313,7 @@ def test_the_agent_process_finds_the_login_through_git_and_not_in_its_environmen
     got = json.loads((ws / "seen.json").read_text())
     assert f"password={TOKEN}" in got["own"] and "password=" not in got["foreign"]
     assert TOKEN not in json.dumps(got["env"]) and got["env"]["RH_GITHUB_REPO"] == "tester/study"
-    assert "tester/study" in got["prompt"] and "git push origin HEAD:main" in got["prompt"]
+    assert "git push https://github.com/tester/study.git HEAD:main" in got["prompt"] and "origin" not in got["prompt"]
     if sys.platform == "darwin":
         assert got["other_run"] == "refused"    # the guard: another run's login is not this run's to read
     # without a login the agent is told nothing about pushing and git finds nothing
