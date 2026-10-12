@@ -517,7 +517,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         email, idea = str(form.get("email", "")).strip()[:254], str(form.get("idea", "")).strip()[:MAX_SEED]
         if str(form.get("website", "")).strip():            # a field people cannot see: only a script fills it in
             return RedirectResponse("/access?sent=1", status_code=303)
-        if not EMAIL.fullmatch(email):
+        if not EMAIL.fullmatch(email) or not mail.ADDRESS.fullmatch(email):     # an address the mailer would refuse is refused here
             return RedirectResponse("/access?error=email", status_code=303)
         ip, t = client_ip(request), time.time()
         if (db.one("SELECT COUNT(*) AS n FROM access_requests WHERE ip=? AND ts > ?", (ip, t - 3600))["n"] >= 5
@@ -537,7 +537,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         mailer.send(email, *invites.acknowledgement(s.brand))
         if mailer.owner:
             link = f"{s.public_url}/access/approve?t={invites.new_token(db, email)}" if s.public_url else ""    # never a host name a request typed
-            mailer.send(mailer.owner, *invites.notification(s.brand, email, idea, link), reply_to=email)
+            # no Reply-To of the visitor's: a reply quotes the note, and the note holds the link that approves them
+            mailer.send(mailer.owner, *invites.notification(s.brand, email, idea, link))
 
     def approval(request: Request, state: str, row: dict | None = None, token: str = "", status: int = 200) -> HTMLResponse:
         r = page(request, "access_approve.html", status=status, state=state, token=token, email=(row or {}).get("email", ""),

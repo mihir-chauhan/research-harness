@@ -8,7 +8,6 @@ not fail because the mail did, and the log is read by more people than the setti
 from __future__ import annotations
 
 import hashlib
-import logging
 import re
 import smtplib
 import ssl
@@ -20,7 +19,6 @@ import requests
 from . import security
 from .config import Settings
 
-log = logging.getLogger("rhweb")
 ADDRESS = re.compile(r"[^@\s\x00-\x1f\x7f<>,;\"]{1,64}@[^@\s.\x00-\x1f\x7f<>,;\"]{1,63}(\.[^@\s.\x00-\x1f\x7f<>,;\"]{1,63})+")
 RESEND_URL = "https://api.resend.com/emails"
 TIMEOUT = 15

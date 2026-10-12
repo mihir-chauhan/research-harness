@@ -116,8 +116,9 @@ def notification(brand: str, email: str, idea: str, link: str) -> tuple[str, str
     return (f"{brand}: invitation request from {plain(email, 100)}",
             (f"Someone asked for an invitation to {brand}.\n\n"
              f"{how}\n"
-             "Replying to this message writes to them. Everything below this line was typed by the visitor;\n"
-             "a link in it is theirs, not the site's.\n"
+             "Do not forward this message or reply to it with its text: whoever has the link above can send the\n"
+             "invitation. To write to the visitor, start a new message to their address.\n\n"
+             "Everything below this line was typed by the visitor; a link in it is theirs, not the site's.\n"
              "----\n"
              f"Address: {plain(email, 254)}\n"
              f"Idea: {plain(idea, 1200) or '(none given)'}\n"))

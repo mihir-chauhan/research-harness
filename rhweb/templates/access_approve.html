@@ -14,7 +14,7 @@
     <p>{{ email }} now has an invitation code. It works once, for {{ days }} days.</p>
   </section>
   {% else %}
-  {% if state == "failed" %}<p class="alert" role="alert">The invitation was not sent: the mail did not go out. Nothing was changed, so you can try again.</p>{% endif %}
+  {% if state == "failed" %}<p class="alert" role="alert">The invitation was not sent just now: the mail did not go out, or another click is already sending it. You can try again in a moment.</p>{% endif %}
   {% if not can_sign_in %}<p class="alert" role="alert">GitHub sign-in is not switched on for this site yet, so the person cannot use a code today.</p>{% endif %}
   <section class="card">
     <h2>{{ email }}</h2>

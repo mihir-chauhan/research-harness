@@ -73,7 +73,7 @@ def test_a_request_is_acknowledged_and_the_owner_gets_an_approval_link(make_clie
     assert "A short confirmation is on its way" in c.get("/access?sent=1").text
     (ack,), (note,) = outbox.to("ada@example.org"), outbox.to("owner@example.org")
     assert ack["from"] == "Stemma <invites@stemma.example>" and "Your request is saved" in ack["text"] and "reply_to" not in ack
-    assert note["reply_to"] == "ada@example.org" and "curriculum" in note["text"]
+    assert "reply_to" not in note and "curriculum" in note["text"]         # a reply to the note must not carry its link to the visitor
     assert f"{SITE}/access/approve?t=" in note["text"]
     assert note["text"].index("/access/approve?t=") < note["text"].index("----") < note["text"].index("curriculum")   # the site's link, then their words
     row = c.app_ref.state.db.one("SELECT * FROM access_requests")
@@ -143,6 +143,25 @@ def test_approving_sends_a_code_that_one_account_uses_once(make_client, outbox, 
     github_login(other, "eve")
     assert other.post("/invite", data={"code": code}, follow_redirects=False).headers["location"] == "/invite?error=code"
     assert not other.app_ref.state.can_run({"login": "eve"})
+
+
+def test_an_address_the_mailer_would_refuse_is_refused_on_the_form(make_client, outbox):
+    c = invite_only(make_client, public_url=SITE)
+    for bad in ('a"b@example.org', "a,b@example.org", "<a@example.org>", "a;b@example.org"):
+        assert ask(c, bad).headers["location"] == "/access?error=email", bad
+    assert outbox.sent == [] and c.app_ref.state.db.one("SELECT COUNT(*) AS n FROM access_requests")["n"] == 0
+
+
+def test_without_the_web_flow_an_invited_account_logs_in_once_more(make_client, outbox, github_login):
+    c = invite_only(make_client, public_url=SITE)
+    db, settings = c.app_ref.state.db, c.app_ref.state.settings
+    ask(c)
+    code = invites.new_code()
+    invites.issue(db, "ada@example.org", code)
+    github_login(c, "ada")
+    settings.github_client_secret = ""                      # only the code-based GitHub sign-in is left
+    assert c.post("/invite", data={"code": code}, follow_redirects=False).headers["location"] == "/login"
+    assert invites.is_invited(db, "ada") and "Log in first" in c.get("/invite").text        # invited, and signed out
 
 
 def test_requests_from_strangers_cannot_use_up_the_invitations(make_client, outbox):
