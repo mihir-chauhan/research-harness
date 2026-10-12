@@ -3,7 +3,7 @@
 # named tunnel started next to the server, so it listens on loopback and has no public port of its own.
 FROM python:3.12-slim-bookworm
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git sqlite3 poppler-utils tini \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git openssl sqlite3 poppler-utils tini \
     && rm -rf /var/lib/apt/lists/*
 # cloudflared: the pinned release for this machine's architecture
 ARG CLOUDFLARED_VERSION=2026.9.3
