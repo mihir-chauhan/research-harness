@@ -37,6 +37,8 @@ class Settings:
     run_cpus: float = 2.0                  # cores one run may use (0: no cap)
     run_memory_mb: int = 3072              # hard memory limit of one run (0: no cap)
     run_pids: int = 512                    # processes and threads one run may have (0: no cap)
+    run_github: str = "platform"           # platform: the agent has no GitHub login, the platform mirrors | token: the run gets
+                                           # its owner's token for its own repository, wiped at the end (rhweb/agent/gitcred.py)
     github_client_id: str = ""
     github_client_secret: str = ""
     allowed_users: set[str] = field(default_factory=set)   # GitHub logins allowed to start compute
@@ -141,6 +143,9 @@ def load_settings(env: dict | None = None) -> Settings:
     run_limits = (e.get("RH_RUN_LIMITS") or "auto").strip().lower()
     if run_limits not in ("auto", "require", "off"):       # a mistyped "require" must not quietly mean "auto"
         raise ValueError(f"RH_RUN_LIMITS must be auto, require or off (it is {run_limits!r})")
+    run_github = (e.get("RH_RUN_GITHUB") or "platform").strip().lower()
+    if run_github not in ("platform", "token"):
+        raise ValueError(f"RH_RUN_GITHUB must be platform or token (it is {run_github!r})")
     s = Settings(
         brand=e.get("RH_BRAND", "Stemma"),
         tagline=e.get("RH_TAGLINE", "Research has changed."),
@@ -155,6 +160,7 @@ def load_settings(env: dict | None = None) -> Settings:
         max_queue=max(0, int(e.get("RH_MAX_QUEUE", "200"))),
         queue_timeout_s=max(0, int(e.get("RH_QUEUE_TIMEOUT", "86400"))),
         run_limits=run_limits,
+        run_github=run_github,
         cgroup_root=(e.get("RH_CGROUP_ROOT") or "").strip(),
         run_cpus=max(0.0, float(e.get("RH_RUN_CPUS", "2"))),
         run_memory_mb=max(0, int(e.get("RH_RUN_MEMORY_MB", "3072"))),

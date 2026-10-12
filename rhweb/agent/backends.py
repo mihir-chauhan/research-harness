@@ -60,6 +60,8 @@ class RunContext:
     # a revision after a review round: {"round", "direction" (written by a person), "direction_author", "reviews",
     # "meta_review", "decision"}. Only `revise` reads it; without a direction there is no revision.
     revision: dict = field(default_factory=dict)
+    # the run's own GitHub login, when the site hands one out (rhweb/agent/gitcred.py); None: the agent has none
+    credential: object | None = None
 
 
 def revision_direction(ctx: RunContext) -> str:
@@ -802,8 +804,14 @@ class ClaudeBackend:
         shim_dir = ctx.workspace.parent.parent.parent / "bin"
         ensure_rh_shim(shim_dir, ctx.python)
         # its own workspace to write; the shim folder to read; no other study's workspace, review copy or transcript
-        cmd = self.run_command(prompt, allow=[ctx.workspace], read=[shim_dir, *_interpreter_home(ctx.python)])
-        env = _claude_env(harness_env({**ctx.env, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
+        cred = ctx.credential
+        if cred is not None:
+            prompt += ("\n\nThis run is signed in to GitHub as the study's owner, for this study's repository only "
+                       f"({cred.repo}): `git push origin HEAD:main` works here. Push only this study's own commits, and only there. "
+                       "The platform also mirrors the workspace after every stage, and its copy is the one that counts.")
+        cmd = self.run_command(prompt, allow=[ctx.workspace],
+                               read=[shim_dir, *_interpreter_home(ctx.python), *([cred.dir] if cred is not None else [])])
+        env = _claude_env(harness_env({**ctx.env, **(cred.env() if cred is not None else {}), "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
                                        "OPENBLAS_NUM_THREADS": "2", "VECLIB_MAXIMUM_THREADS": "2",
                                        "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
         # The transcript holds every tool result and host path the agent saw. It stays out of the

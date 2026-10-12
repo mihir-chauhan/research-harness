@@ -32,6 +32,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_MAX_RUNS_PER_USER` | of the `RH_MAX_JOBS` places, how many one account's runs may hold (`0`: no limit of its own) | `0` |
 | `RH_MAX_QUEUE`, `RH_QUEUE_TIMEOUT` | runs that may wait in line (a start beyond it gets 503), and seconds a run may wait for a place before it fails, uncharged. `0` turns either off | `200`, `86400` |
 | `RH_CGROUP_ROOT`, `RH_RUN_LIMITS` | a cgroup v2 directory for the kernel limits of each run (see "Many runs on one machine"); `auto` applies them where that directory works, `require` refuses runs where it does not, `off` | unset, `auto` |
+| `RH_RUN_GITHUB` | `platform`: the agent has no GitHub login and the platform mirrors the study. `token`: each run gets its owner's GitHub token for its own repository, in a folder only that run reads, wiped when it ends (docs/GITHUB.md: read what it costs first) | `platform` |
 | `RH_RUN_CPUS`, `RH_RUN_MEMORY_MB`, `RH_RUN_PIDS` | one run's cap on cores, memory (hard) and processes. `0` lifts one | `2`, `3072`, `512` |
 | `RH_SIGNUP_CREDITS` | credits granted to a new account | `500` |
 | `RH_RATE_READ`, `RH_RATE_WRITE` | requests per minute one address may make: page and API reads, and form posts and other changes. `0` turns a limit off. Requests from this machine itself (the watchdog, study agents searching the library) are not counted | `300`, `40` |

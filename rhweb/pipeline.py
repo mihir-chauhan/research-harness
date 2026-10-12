@@ -28,6 +28,7 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing, blind
+from .agent import gitcred
 from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, run_guard, signal_guard, stop_tree
 from .db import DB
 from . import mirror
@@ -913,6 +914,21 @@ class Runner:
                 self.db.event(pid, "error", "Taken out of the queue: no place came free in time")
         return got == "run"
 
+    def _credential(self, pid: str, gh, repo: str | None):
+        """This run's own GitHub login (the owner's token, for the study's repository), or None: RH_RUN_GITHUB=platform,
+        no repository, no token, or a host that cannot keep one run's login from another run. The caller closes it
+        when the run ends, however it ends."""
+        if gitcred.mode(self.s) != "token" or not repo or not getattr(gh, "token", None):
+            return None
+        if not signal_guard(allow=[self.s.workspaces_dir]):     # no per-run guard here: every run could read every run's login
+            self.db.event(pid, "log", "No GitHub login for this run: this host cannot keep it from other runs. The platform "
+                                      "mirrors the study as usual", "repo")
+            return None
+        cred = gitcred.issue(self.s, pid, gh.token, repo)
+        if cred is not None:
+            self.db.event(pid, "log", f"This run is signed in to GitHub as its owner, for {repo} only, until it ends", "repo")
+        return cred
+
     def queue_state(self, pid: str) -> dict | None:
         """Where a waiting run stands, for its study page."""
         pos = self.queue.position(pid)
@@ -1018,6 +1034,7 @@ class Runner:
             gh: GitHub | None = None
             clone_url = None
             interrupted = completed = False
+            credential = None                   # the run's own GitHub login, where the site hands one out
             agent_began = None                  # when the author agent started working (None: the run never got that far)
             final: dict = {}                    # the terminal project fields, written once in `finally`
             final_event: tuple | None = None
@@ -1044,8 +1061,9 @@ class Runner:
                     if kind == "phase" and message.split(": ")[-1].startswith("done"):
                         self._push(pid, gh, ws, clone_url)
 
+                credential = self._credential(pid, gh, full)
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
-                                 emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume,
+                                 emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 agent_began = time.time()       # the author agent is at work from here: see billing.actual for when its fee is owed
@@ -1078,6 +1096,8 @@ class Runner:
             except (AgentError, GitHubError) as e:
                 final, final_event = dict(status="failed", error=str(e)[:600]), ("error", str(e)[:1000], None)
             finally:
+                if credential is not None:      # before anything else: the run is over, so is its login
+                    credential.close()
                 # Settle and release first, then make the terminal status visible: the moment a person can
                 # press "run again", this thread no longer holds the project's credit hold or its cancel switch.
                 with self.lock:
@@ -1198,6 +1218,7 @@ class Runner:
             gh: GitHub | None = None
             clone_url = f"https://github.com/{p['repo_full_name']}.git" if p["repo_full_name"] else None
             interrupted = completed = False
+            credential = None
             agent_began = None
             final: dict = {}
             final_event: tuple | None = None
@@ -1212,12 +1233,13 @@ class Runner:
                         self._push(pid, gh, ws, clone_url)
 
                 self.db.event(pid, "phase", "Revising: your direction is being carried out", "publish")
+                credential = self._credential(pid, gh, p["repo_full_name"])
                 agent_began = time.time()       # the author agent is at work from here (billing.actual)
                 try:
                     new_paper, checks, _ = venue.execute_revision(
                         self.db, self.s, self.backend, paper, ws, python=python, emit=emit_and_push, cancel=cancel,
                         timeout_s=self.s.job_timeout_s, resolver=self.resolver, resume=resume, project=p,
-                        transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
+                        transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", credential=credential,
                         env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 except venue.RevisionFailed as e:
                     completed = True            # the agent delivered a revision; it did not pass
@@ -1243,6 +1265,8 @@ class Runner:
                 final = dict(status="failed", error=f"The revision did not finish: {str(e)[:500]} Send another direction, or withdraw the paper.")
                 final_event = ("error", str(e)[:1000], None)
             finally:
+                if credential is not None:
+                    credential.close()
                 with self.lock:
                     if not interrupted:
                         used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,

@@ -34,7 +34,7 @@ from rh import knowledge, venues
 
 from . import billing, blind, github, library, mirror, security, venue
 from . import ontology
-from .agent import backends, limits
+from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
 from .db import DB, now
@@ -170,6 +170,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         log.info("%s; %d run(s) at once", limits.describe(s), s.max_concurrent_jobs)
+        gitcred.sweep(s)                       # a run's GitHub login a dead server left behind: no run is going, none is in use
         runner.resume_interrupted()            # runs that were in flight when the server stopped
         yield
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
