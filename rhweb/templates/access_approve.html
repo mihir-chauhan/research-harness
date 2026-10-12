@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Invitation request: {{ brand }}{% endblock %}
+{% block main %}
+<div class="page auth">
+  <h1>Invitation request</h1>
+  {% if state == "gone" %}
+  <section class="card" role="status">
+    <h2>Nothing to approve here</h2>
+    <p>This link was already used, or a newer note replaced it. <code>rhweb requests</code> on the server lists every request and where it stands.</p>
+  </section>
+  {% elif state == "sent" %}
+  <section class="card" role="status">
+    <h2>Invitation sent</h2>
+    <p>{{ email }} now has an invitation code. It works once, for {{ days }} days.</p>
+  </section>
+  {% else %}
+  {% if state == "failed" %}<p class="alert" role="alert">The invitation was not sent: the mail did not go out. Nothing was changed, so you can try again.</p>{% endif %}
+  {% if not can_sign_in %}<p class="alert" role="alert">GitHub sign-in is not switched on for this site yet, so the person cannot use a code today.</p>{% endif %}
+  <section class="card">
+    <h2>{{ email }}</h2>
+    <p>{% if idea %}{{ idea }}{% else %}<span class="note">No idea given.</span>{% endif %}</p>
+    <form class="stack" method="post" action="/access/approve">
+      <input type="hidden" name="t" value="{{ token }}">
+      <div class="actions"><button class="btn" type="submit">Send the invitation</button></div>
+      <p class="note">This mails the address above a code that lets one GitHub account start studies here.</p>
+    </form>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

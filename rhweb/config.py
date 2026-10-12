@@ -68,6 +68,15 @@ class Settings:
     quota_exempt: set[str] = field(default_factory=set)    # logins the daily limits do not apply to (the owner)
     test_checkout: bool = False            # the no-card top-up button; off with a model backend unless switched on
     github_scopes: str = "repo read:user"  # what the GitHub sign-in asks for
+    # ---- outgoing mail (rhweb/mail.py): the invitation flow. Nothing is sent without mail_from and one way out
+    mail_from: str = ""                    # the sender, e.g. "Stemma <invites@stemma.pub>"
+    mail_notify: str = ""                  # the owner's address: a note for every new request for an invitation
+    resend_api_key: str = ""               # way out 1: Resend's HTTP API
+    smtp_host: str = ""                    # way out 2: an SMTP account (587 with STARTTLS, or 465)
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    mail_daily: int = 90                   # mails the site sends in 24 hours at most (0: no limit)
     git_mirror: str = ""                   # a plain git remote per study, mirrored like the GitHub repository: a path or URL
                                            # template with {login}, {slug}, {id} (docs/GITHUB.md)
 
@@ -178,6 +187,14 @@ def load_settings(env: dict | None = None) -> Settings:
         test_checkout=e.get("RH_TEST_CHECKOUT", "1" if e.get("RH_AGENT", "mock") == "mock" else "0") in ("1", "true", "yes"),
         github_scopes=" ".join((e.get("RH_GITHUB_SCOPES") or "repo read:user").split()),
         git_mirror=(e.get("RH_GIT_MIRROR") or "").strip(),
+        mail_from=(e.get("RH_MAIL_FROM") or "").strip(),
+        mail_notify=(e.get("RH_MAIL_NOTIFY") or "").strip(),
+        resend_api_key=(e.get("RH_RESEND_API_KEY") or "").strip(),
+        smtp_host=(e.get("RH_SMTP_HOST") or "").strip(),
+        smtp_port=int(e.get("RH_SMTP_PORT") or "587"),
+        smtp_user=(e.get("RH_SMTP_USER") or "").strip(),
+        smtp_password=e.get("RH_SMTP_PASSWORD") or "",
+        mail_daily=max(0, int(e.get("RH_MAIL_DAILY") or "90")),
     )
     for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)
