@@ -138,6 +138,9 @@ def load_settings(env: dict | None = None) -> Settings:
     e = os.environ if env is None else env
     data_dir = Path(e.get("RH_DATA_DIR") or (HARNESS_ROOT / "data")).expanduser().resolve()
     sec = _load_secrets(data_dir)
+    run_limits = (e.get("RH_RUN_LIMITS") or "auto").strip().lower()
+    if run_limits not in ("auto", "require", "off"):       # a mistyped "require" must not quietly mean "auto"
+        raise ValueError(f"RH_RUN_LIMITS must be auto, require or off (it is {run_limits!r})")
     s = Settings(
         brand=e.get("RH_BRAND", "Stemma"),
         tagline=e.get("RH_TAGLINE", "Research has changed."),
@@ -151,7 +154,7 @@ def load_settings(env: dict | None = None) -> Settings:
         max_runs_per_user=max(0, int(e.get("RH_MAX_RUNS_PER_USER", "0"))),
         max_queue=max(0, int(e.get("RH_MAX_QUEUE", "200"))),
         queue_timeout_s=max(0, int(e.get("RH_QUEUE_TIMEOUT", "86400"))),
-        run_limits=(e.get("RH_RUN_LIMITS") or "auto").strip().lower(),
+        run_limits=run_limits,
         cgroup_root=(e.get("RH_CGROUP_ROOT") or "").strip(),
         run_cpus=max(0.0, float(e.get("RH_RUN_CPUS", "2"))),
         run_memory_mb=max(0, int(e.get("RH_RUN_MEMORY_MB", "3072"))),

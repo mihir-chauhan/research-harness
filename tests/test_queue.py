@@ -90,6 +90,15 @@ def test_waiting_ends_with_a_place_a_cancel_or_the_wait_limit():
     stop.set()
     t.join(5)
     assert got == ["cancelled"]
+    # taken out of the line with its switch never set: the waiting thread still learns of it at its next look
+    q.enter("w", 2)
+    got = []
+    t = threading.Thread(target=lambda: got.append(q.wait_turn("w", None, threading.Event())))
+    t.start()
+    time.sleep(0.05)
+    assert q.withdraw("w")
+    t.join(5)
+    assert got == ["cancelled"] and not t.is_alive()
     # the wait limit
     q.enter("t", 3)
     q.waiting["t"].entered -= 100
@@ -271,6 +280,52 @@ def test_stop_then_start_of_a_queued_run_keeps_it_in_line_and_the_machine_within
     assert runner.wait_idle(60) and runner.queue.snapshot() == {"running": 0, "waiting": 0, "capacity": 1}
 
 
+def test_a_run_stopped_between_getting_its_place_and_starting_gives_the_place_back(client, monkeypatch):
+    """The machine is free, so the start is given a place at once; Stop arrives before the run's thread has looked."""
+    sign_in(client)
+    runner, db, ledger = client.app_ref.state.runner, client.app_ref.state.db, client.app_ref.state.ledger
+    gate = Gate()
+    monkeypatch.setattr(runner.backend, "run", gate)
+    pid, other = to_approval(client), to_approval(client)
+    before = ledger.balance(db.project(pid)["user_id"])
+    for stopped_first in (True, False):
+        with runner.lock:
+            runner.ledger.hold(db.project(pid)["user_id"], pid, int(db.project(pid)["est_credits"]))
+            cancel = runner._enqueue(pid, db.project(pid)["user_id"], phase="repo", error=None)
+        assert runner.queue.snapshot()["running"] == 1 and db.project(pid)["status"] == "queued"     # the place is its own already
+        if stopped_first:
+            runner.cancel(pid)                  # Stop: the row says cancelled, the entry is not waiting, so nothing is withdrawn
+            runner._run(pid, cancel)            # the thread, late
+        else:
+            db.update_project(pid, status="cancelled")      # the same, seen from a thread whose switch was never set
+            runner.ledger.settle(db.project(pid)["user_id"], pid, 0)
+            runner._run(pid, cancel)
+        assert runner.queue.snapshot() == {"running": 0, "waiting": 0, "capacity": 1} and gate.started == []
+        assert ledger.balance(db.project(pid)["user_id"]) == before
+    # the place is usable, and the study can be started again
+    assert client.post(f"/api/projects/{other}/start", json={}).status_code == 200
+    assert until(lambda: gate.started == [other])
+    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.get(f"/api/projects/{pid}").json()["queue"]["position"] == 1
+    for p in (pid, other):
+        runner.cancel(p)
+    gate.go.set()
+    assert runner.wait_idle(60) and runner.queue.snapshot() == {"running": 0, "waiting": 0, "capacity": 1}
+
+
+def test_an_error_while_joining_the_line_leaves_nothing_behind(client, monkeypatch):
+    sign_in(client)
+    runner, db = client.app_ref.state.runner, client.app_ref.state.db
+    pid = to_approval(client)
+    with runner.lock:
+        cancel = runner._enqueue(pid, db.project(pid)["user_id"], phase="repo", error=None)
+    assert runner.queue.snapshot()["running"] == 1
+    monkeypatch.setattr(runner.queue, "wait_turn", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        runner._take_place(pid, cancel)
+    assert runner.queue.snapshot() == {"running": 0, "waiting": 0, "capacity": 1}
+
+
 def test_several_run_at_once_up_to_the_cap_and_accounts_take_turns(site, github_users, monkeypatch):
     c = site(max_concurrent_jobs=2, max_active_studies=0, daily_studies=0, daily_starts=0, signup_credits=5000)
     runner = c.app_ref.state.runner
@@ -401,6 +456,14 @@ def test_without_a_group_runs_go_unlimited_unless_limits_are_required(tmp_path):
         with pytest.raises(limits.LimitsUnavailable):
             limits.open_cage(limit_settings(root, "require"), "x")
     assert "runs are refused" in limits.describe(limit_settings(None, "require"))
+
+
+def test_a_mistyped_limits_mode_is_refused_not_read_as_auto(tmp_path):
+    from rhweb.config import load_settings
+    with pytest.raises(ValueError, match="RH_RUN_LIMITS"):
+        load_settings({"RH_DATA_DIR": str(tmp_path / "d"), "RH_RUN_LIMITS": "required"})
+    assert load_settings({"RH_DATA_DIR": str(tmp_path / "d"), "RH_RUN_LIMITS": " Require "}).run_limits == "require"
+    assert limits.mode(SimpleNamespace(run_limits="required")) == "require"          # and a settings object built by hand fails closed
 
 
 def test_required_limits_that_cannot_be_applied_refuse_the_agent_run(tmp_path, monkeypatch):

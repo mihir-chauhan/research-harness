@@ -878,36 +878,40 @@ class Runner:
         """A new attempt of the run joins the line (called with the lock held, or before any thread of it exists).
         Returns the attempt's cancel switch, which is also its name in the line: hand it to the attempt's thread."""
         at = time.time() if queued_at is None else queued_at
+        cancel = self.cancels[pid] = threading.Event()         # before the row says "queued": a Stop that sees the row finds this switch
         self.db.update_project(pid, status="queued", queued_at=at, **fields)
-        cancel = self.cancels[pid] = threading.Event()
         self.queue.enter(pid, user_id, at, cancel, new_attempt=True)
         return cancel
 
     def _take_place(self, pid: str, cancel: threading.Event) -> bool:
-        """Wait in line. True: the run holds a place (give it back with `queue.leave`). False: it left the
-        line, cancelled or after waiting longer than a run may; a run that waited too long is failed here, uncharged."""
-        p = self.db.project(pid)
-        if not p or p["status"] != "queued":
-            return False
-        self.queue.enter(pid, p["user_id"], p["queued_at"], cancel)     # a queued run is in the line whoever queued it (in it already: no change)
-        got = self.queue.wait_turn(pid, cancel, cancel, getattr(self.s, "queue_timeout_s", 0))
-        if got == "run":
-            return True
+        """Wait in line. True: the attempt holds a place (give it back with `queue.leave`). False: it is out of
+        the line and holds nothing: stopped, or it waited longer than a run may (that run is failed here, uncharged)."""
+        got = ""
+        try:
+            p = self.db.project(pid)
+            if p and p["status"] == "queued":
+                self.queue.enter(pid, p["user_id"], p["queued_at"], cancel)     # a queued run is in the line whoever queued it (in it already: no change)
+                got = self.queue.wait_turn(pid, cancel, cancel, getattr(self.s, "queue_timeout_s", 0))
+        finally:
+            if got != "run":                    # stopped before it began, or an error here: whatever this attempt had in the line is given back
+                self.queue.leave(pid, cancel)
         if got == "timeout":
+            failed = False
             with self.lock:
                 p = self.db.project(pid)
-                if p and p["status"] == "queued":
+                if p and p["status"] == "queued" and self.cancels.get(pid) is cancel:      # still this attempt's row
                     hours = self.s.queue_timeout_s / 3600
                     self.db.update_project(pid, status="failed", error=f"The run waited {hours:g} hours for a free place and was "
                                            "taken out of the queue. Nothing was charged. Start it again when the site is less busy.")
                     self.ledger.settle(p["user_id"], pid, 0)
-                    if self.cancels.get(pid) is cancel:
-                        del self.cancels[pid]
+                    del self.cancels[pid]
+                    failed = True
                     if p["paper_id"]:           # a queued revision: the paper waits for a direction again
                         from . import venue
                         venue.revision_failed(self.db, self.s, p["paper_id"])
-            self.db.event(pid, "error", "Taken out of the queue: no place came free in time")
-        return False
+            if failed:
+                self.db.event(pid, "error", "Taken out of the queue: no place came free in time")
+        return got == "run"
 
     def queue_state(self, pid: str) -> dict | None:
         """Where a waiting run stands, for its study page."""
@@ -1082,7 +1086,8 @@ class Runner:
                                               agent_seconds=time.time() - agent_began if agent_began else 0.0)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
-                    self.cancels.pop(pid, None)
+                    if self.cancels.get(pid) is cancel:
+                        del self.cancels[pid]
                     self.user_cancelled.discard(pid)
                     if final:
                         self.db.update_project(pid, **final)
@@ -1246,7 +1251,8 @@ class Runner:
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                         if new_paper is None and paper:     # no new version: the paper waits for a direction again
                             venue.revision_failed(self.db, self.s, paper["id"])
-                    self.cancels.pop(pid, None)
+                    if self.cancels.get(pid) is cancel:
+                        del self.cancels[pid]
                     self.user_cancelled.discard(pid)
                     if final:                   # (after an error nobody expected, `_guard` marks the study failed)
                         self.db.update_project(pid, **final)

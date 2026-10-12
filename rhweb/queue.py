@@ -124,14 +124,14 @@ class RunQueue:
                 return "run" if held is not None and held.token is token else "cancelled"
         while not e.turn.wait(0.2):
             why = "cancelled" if cancel.is_set() else "timeout" if timeout_s and time.time() - e.entered > timeout_s else ""
-            if why:
-                with self.lock:
-                    if self.waiting.get(pid) is e:
-                        del self.waiting[pid]
-                        return why
-                    if self.running.get(pid) is e:
-                        return "run"            # the place was granted while we looked: the attempt has it
+            with self.lock:
+                if self.running.get(pid) is e:
+                    return "run"                # the place was granted while we looked: the attempt has it
+                if self.waiting.get(pid) is not e:
                     return "cancelled"          # taken out of the line by someone else (`withdraw`, a newer attempt)
+                if why:
+                    del self.waiting[pid]
+                    return why
         return "run"
 
     def withdraw(self, pid: str) -> bool:

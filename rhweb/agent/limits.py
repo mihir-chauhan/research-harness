@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 NEEDED = ("cpu", "memory", "pids")
+MODES = ("auto", "require", "off")
 PERIOD_US = 100_000
 # the run's first process puts itself in the group, then becomes the command: nothing of the run is ever outside it
 ENTER = 'echo $$ > "$0" && exec "$@"'
@@ -55,8 +56,8 @@ def problem(settings) -> str:
 
 
 def mode(settings) -> str:
-    m = str(getattr(settings, "run_limits", "auto") or "auto").lower()
-    return m if m in ("auto", "require", "off") else "auto"
+    m = str(getattr(settings, "run_limits", "auto") or "auto").strip().lower()
+    return m if m in MODES else "require"       # a value we do not know is not a reason to run unlimited (load_settings refuses it)
 
 
 def active(settings) -> bool:

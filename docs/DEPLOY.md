@@ -170,7 +170,8 @@ docker run --cgroupns=host -v /sys/fs/cgroup/stemma-runs:/sys/fs/cgroup/stemma-r
   -e RH_CGROUP_ROOT=/sys/fs/cgroup/stemma-runs -e RH_RUN_LIMITS=require -e RH_MAX_JOBS=50 ...
 ```
 
-With `RH_RUN_LIMITS=require` a run is refused when the limits cannot be applied; the start-up log says which
+The host needs cgroup v2 and Linux 5.14 or newer (`cgroup.kill`, which ends a run's leftovers; peak memory
+is reported from 5.19). With `RH_RUN_LIMITS=require` a run is refused when the limits cannot be applied; the start-up log says which
 it is. Size the machine as `RH_MAX_JOBS x RH_RUN_MEMORY_MB` if every run may reach its limit at once, or less
 if you accept that the kernel stops the biggest process of a run that goes over while memory is short.
 Limits cover the author agent's run (study or revision). The platform's own re-runs and the reviewers are
