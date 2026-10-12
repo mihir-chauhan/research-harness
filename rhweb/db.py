@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS ledger (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id),
   ts TEXT NOT NULL, delta INTEGER NOT NULL,
-  kind TEXT NOT NULL,              -- grant | purchase_test | hold | release | charge
+  kind TEXT NOT NULL,              -- grant | grant_paid | purchase | purchase_test | hold | release | charge
   project_id TEXT, note TEXT
 );
 CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id);
@@ -100,7 +100,8 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
                  ("papers", "score", "REAL"),          # the latest mean overall score of the panel
                  ("projects", "queued_at", "REAL"),    # when the run joined the line (epoch seconds); kept across restarts (rhweb/queue.py)
-                 ("projects", "mirror_state", "TEXT")] # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
+                 ("projects", "mirror_state", "TEXT"), # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
+                 ("ledger", "pool", "TEXT")]           # free | paid: which kind of credit the row moves (rhweb/billing.py); older rows have none
 
 
 def now() -> str:

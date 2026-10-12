@@ -32,7 +32,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, blind, github, library, mirror, security, venue
+from . import billing, blind, compute, github, library, mirror, security, venue
 from . import ontology
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
@@ -733,7 +733,15 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if p["status"] == "queued":
             out["queue"] = runner.queue_state(p["id"])     # {"position", "waiting", "running", "capacity"}
         if p["brief"]:
-            out["estimate"] = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
+            out["estimate"] = est = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
+            # why a start would be refused for lack of credits or of a GPU host, in the words the start itself would use
+            bal, gpu = ledger.balances(u["id"]), est["study_class"] == "gpu"
+            out["balances"] = bal
+            if gpu and not compute.gpu_ready(s):
+                out["start_blocked"] = {"reason": "gpu_closed", "message": str(compute.GpuUnavailable())}
+            elif (bal["paid"] if gpu else bal["total"]) < (p["est_credits"] or 0):
+                out["start_blocked"] = {"reason": "credits", "message":
+                                        billing.InsufficientCredits(bal["paid"] if gpu else bal["total"], p["est_credits"] or 0, gpu).message()}
         paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
         if paper:
             out["review"] = review_state(p, paper)
@@ -872,7 +880,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(503, str(e))
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "start")            # nothing was started
-            raise HTTPException(402, f"This run needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
+            raise HTTPException(402, e.message("This run"))
+        except compute.GpuUnavailable as e:
+            quotas.give_back(u, "start")            # nothing was started, nothing held
+            raise HTTPException(409, str(e))
         except Exception:
             quotas.give_back(u, "start")
             raise
@@ -974,7 +985,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(503, str(e))
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "revision")
-            raise HTTPException(402, f"The revision needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
+            raise HTTPException(402, e.message("The revision"))
+        except compute.GpuUnavailable as e:
+            quotas.give_back(u, "revision")
+            raise HTTPException(409, str(e))
         return {"ok": True, "status": "revising"}
 
     @app.post("/api/projects/{pid}/withdraw")
@@ -1028,11 +1042,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return FileResponse(f, media_type="image/png")
 
     # ------------------------------------------------------------------ credits
+    def test_checkout_open() -> bool:
+        """The no-card top-up gives paid credits, and paid credits rent GPUs: once a GPU host is connected it is
+        closed to everyone but the owner's session, whatever RH_TEST_CHECKOUT says."""
+        return s.test_checkout and not compute.gpu_ready(s)
+
     @app.get("/credits", response_class=HTMLResponse)
     def credits_page(request: Request):
         u = require_user(request)
-        return page(request, "credits.html", can_buy=s.test_checkout or u.get("session_auth") == "dev", packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
-                    history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30))
+        return page(request, "credits.html", can_buy=test_checkout_open() or u.get("session_auth") == "dev", packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
+                    history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30),
+                    balances=ledger.balances(u["id"]), gpu_open=compute.gpu_ready(s))
 
     @app.post("/api/credits/checkout")
     async def api_checkout(request: Request):
@@ -1041,7 +1061,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         # no card is asked for here, so this is not a way for anyone to hand themselves compute: the owner's
         # session always may; everyone else only where it is switched on, and then a few times a day
         if u.get("session_auth") != "dev":
-            if not s.test_checkout:
+            if not test_checkout_open():
                 raise HTTPException(403, "Buying credits is not open yet.")
             if not any(p["id"] == str(body.get("pack", "")) for p in billing.PACKS):
                 raise HTTPException(400, "Unknown credit pack.")
@@ -1049,7 +1069,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         r = checkout.buy(u["id"], str(body.get("pack", "")))
         if not r.ok:
             raise HTTPException(400, r.message)
-        return {"ok": True, "credits": r.credits, "balance": ledger.balance(u["id"]), "message": r.message, "test_mode": r.test_mode}
+        return {"ok": True, "credits": r.credits, "balance": ledger.balance(u["id"]), "balances": ledger.balances(u["id"]),
+                "message": r.message, "test_mode": r.test_mode}
 
     # ------------------------------------------------------------------ library (human pages)
     @app.get("/library", response_class=HTMLResponse)

@@ -44,7 +44,8 @@ class Settings:
     allowed_users: set[str] = field(default_factory=set)   # GitHub logins allowed to start compute
     dev_login: bool = True                 # access-code sign-in that acts as this machine's `gh` account
     public_url: str = ""                   # canonical base URL; empty = derive from each request
-    signup_credits: int = 500
+    signup_credits: int = 500              # the free allowance of a new account: pays for CPU studies only (rhweb/billing.py)
+    gpu_backend: str = ""                  # the GPU host GPU studies run on; empty = GPU studies are closed (rhweb/compute.py)
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
     min_pages: int = 4                     # a paper shorter than this is not publishable; there is no maximum
     # ---- the venue's review (rhweb/review.py); docs/REVIEW.md
@@ -171,6 +172,7 @@ def load_settings(env: dict | None = None) -> Settings:
         dev_login=e.get("RH_DEV_LOGIN", "1") not in ("0", "false", "no"),
         public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),
         signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
+        gpu_backend=(e.get("RH_GPU_BACKEND") or "").strip().lower(),
         show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
         # an https address means https cookies and HSTS, whatever RH_COOKIE_SECURE says: forgetting the switch must not weaken the site
         cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes") or (e.get("RH_PUBLIC_URL") or "").strip().lower().startswith("https://"),

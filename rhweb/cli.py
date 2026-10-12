@@ -2,7 +2,9 @@
 
   rhweb serve [--host 127.0.0.1] [--port 8787]       run the web platform
   rhweb code                                          print the owner's access code
-  rhweb grant <login> <credits>                       add credits to an account
+  rhweb grant <login> <credits> [--paid] [--note N]   add credits to an account (a negative number takes them back).
+                                                      Free credits pay for CPU studies; --paid credits also pay for GPU studies
+  rhweb balance <login>                               an account's free and paid credits and its last ledger rows
   rhweb scaffold <workspace> --seed S --title T ...   create a study workspace (same layout the site creates)
   rhweb submit <workspace> --login L [...]            verify a finished harness project and submit it to the venue
                                                       (status `submitted`; no review is started). Alias: import-paper
@@ -37,6 +39,9 @@ def main(argv=None) -> None:
     s = sp.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8787)
     sp.add_parser("code")
     s = sp.add_parser("grant"); s.add_argument("login"); s.add_argument("credits", type=int)
+    s.add_argument("--paid", action="store_true", help="grant them as paid credits (they also pay for GPU studies)")
+    s.add_argument("--note", default="")
+    s = sp.add_parser("balance"); s.add_argument("login")
     for name in ("submit", "import-paper"):         # `import-paper` is the older name of `submit`
         s = sp.add_parser(name); s.add_argument("workspace"); s.add_argument("--login", required=True)
         s.add_argument("--name"); s.add_argument("--field", default=""); s.add_argument("--subfield", default="")
@@ -162,8 +167,19 @@ def main(argv=None) -> None:
         print(f"{len(rows)} studies checked, {changed} outside change(s) undone")
     elif a.cmd == "grant":
         u = user_for(a.login)
-        billing.Ledger(db).add(u["id"], a.credits, "grant", note="granted from the command line")
-        print(f"{a.login}: balance {billing.Ledger(db).balance(u['id'])}")
+        ledger = billing.Ledger(db)
+        ledger.grant(u["id"], a.credits, paid=a.paid, note=a.note or "granted from the command line")
+        b = ledger.balances(u["id"])
+        print(f"{a.login}: balance {b['total']} ({b['free']} free, {b['paid']} paid)")
+    elif a.cmd == "balance":
+        u = db.one("SELECT * FROM users WHERE login=?", (a.login,))
+        if not u:
+            sys.exit(f"no account: {a.login}")
+        ledger = billing.Ledger(db)
+        b = ledger.balances(u["id"])
+        print(f"{a.login}: balance {b['total']} ({b['free']} free, {b['paid']} paid)")
+        for r in ledger.history(u["id"], 15):
+            print(f"  {r['ts']}  {r['delta']:+6d}  {r['pool']:4}  {r['kind']:13}  {r['project_id'] or '':12}  {r['note'] or ''}")
     elif a.cmd in ("submit", "import-paper"):
         u = user_for(a.login, a.name)
         ws = Path(a.workspace).resolve()
