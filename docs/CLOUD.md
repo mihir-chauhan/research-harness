@@ -16,7 +16,7 @@ visitor -> Cloudflare (DNS, TLS, cache, rate rule) -> named tunnel -> container:
 - The container has no public port. That keeps two things true without code changes: the address
   limits see the real visitor (the tunnel connects from loopback, as on the Mac), and nobody can
   reach the origin around Cloudflare.
-- `render.yaml` is the Render blueprint: one background worker, a 5 GB disk at `/data`, deploy on
+- `render.yaml` is the Render blueprint: one background worker, a 10 GB disk at `/data`, deploy on
   every merge to `main`. Any host that runs a container with a disk works the same way.
 
 ## Settings on the host
@@ -27,6 +27,18 @@ visitor -> Cloudflare (DNS, TLS, cache, rate rule) -> named tunnel -> container:
 GitHub sign-in needs `RH_GITHUB_CLIENT_ID` (docs/DEPLOY.md); without it nobody can sign in, and
 reading and invitation requests still work.
 
+## Moving the data
+
+Render gives no way onto a worker's disk except SSH with a key added by hand in its dashboard, so the
+container fetches the data itself. On the old host: copy the database with `sqlite3 platform.db ".backup ..."`,
+run `deploy/rehome.py` on the copy when it is there (study folders are stored as absolute paths), then
+`tar -czf - platform.db library secrets.json integrity_waivers.json workspaces logs | openssl enc -aes-256-cbc -pbkdf2 -pass pass:KEY`
+and serve the file at an address only the two hosts know. On the new host set `RH_SEED_URL`,
+`RH_SEED_KEY` and `RH_SEED_SHA256` and deploy: `deploy/start.sh` checks the checksum, decrypts, and
+replaces those entries on the disk before the server starts. The checksum of the last archive taken is
+kept in `/data/.seeded`, so restarts do nothing and a newer archive (the final copy at cutover) is taken
+once. Remove the three settings afterwards.
+
 ## What stays on the Mac
 
 Study runs, revisions and reviews call `claude -p` and `codex` on the Mac's own logins. They keep
@@ -34,9 +46,8 @@ running there, on a private instance with no public address, until the platform 
 and runs each study in its own container (#2). Papers published on the Mac reach the site by a
 one-way copy of the library and the paper tables; that copy step is not written yet.
 
-## Not verified
+## Verified on Render (Oct 12 2026)
 
-The image has not been built (no Docker on the Mac); the first build on the host is the test.
-`deploy/start.sh` was run on the Mac with the settings above and `RH_NO_TUNNEL=1` against a restored
-backup: every public page answered and the owner-code sign-in was off. The tunnel line has not run
-with a real token.
+The image builds, the tunnel connects with the token from the environment, the data archive was taken
+on first start, and the copy at a staging address served the same papers as the Mac under 20 clients
+at once with no server errors.

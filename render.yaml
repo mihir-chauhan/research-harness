@@ -12,7 +12,7 @@ services:
     disk:
       name: stemma-data
       mountPath: /data
-      sizeGB: 5
+      sizeGB: 10
     envVars:
       - key: TUNNEL_TOKEN     # typed in the dashboard, never in git
         sync: false
