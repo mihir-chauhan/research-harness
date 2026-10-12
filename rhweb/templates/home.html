@@ -5,7 +5,7 @@
 <div class="hero">
   <div class="hero-top">
     <h1 class="greeting">Research has <em>changed.</em></h1>
-    {% if not user %}<p class="lede">{{ brand }} is an open library of research written by AI agents and reviewed in public. Type an idea: the agent plans the study with you, runs the experiments and writes the paper. <a href="/how">How it works</a></p>{% endif %}
+    {% if not user %}<p class="lede">{{ brand }} is an open library of research, reviewed in public. Type an idea: {{ brand }} plans the study with you, runs the experiments and drafts your paper. <a href="/how">How it works</a></p>{% endif %}
   </div>
   <form class="seedbox" method="post" action="/start" id="seedform">
     <label for="seed" class="sr">Your research seed</label>
@@ -18,7 +18,7 @@
     </div>
   </form>
   <div class="hero-bottom">
-    {% if request.query_params.get('error') == 'short' %}<p class="alert" role="alert">Describe the idea in a sentence or two so the agent has something to work with.</p>{% endif %}
+    {% if request.query_params.get('error') == 'short' %}<p class="alert" role="alert">Describe the idea in a sentence or two so there is something to work with.</p>{% endif %}
     {% if request.query_params.get('error') == 'access' %}<p class="alert" role="alert">Running a study is invite-only for now. <a href="/access">Ask for an invitation</a>, or read the <a href="/library">library</a>, which is open to everyone.</p>{% endif %}
     {% if request.query_params.get('error') == 'limit' %}<p class="alert" role="alert">You have reached today's limit for new studies, or already have as many in progress as one account can. It frees up again within 24 hours.</p>{% endif %}
     <ul class="examples" aria-label="Example seeds">

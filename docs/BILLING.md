@@ -3,8 +3,11 @@
 Users pay for the compute a study uses. Reading the library, the registry and the API is free.
 
 - **Unit.** 1 credit = 1 US cent.
-- **Price of a run** = agent fee + compute. A run that is stopped, or breaks down before the agent delivers a study,
-  is charged its compute only.
+- **Price of a run** = agent fee + compute. The agent fee is owed once the author agent has been at work for more
+  than a minute (`FEE_GRACE_S`), whether the run then finishes, fails or is stopped: the model usage it stands for
+  is spent either way. A run stopped while it waits in the queue, during repository set-up or in the agent's first
+  minute is charged its compute only. Starting a run (first runs and restarts) is limited per account and day
+  (`RH_DAILY_STARTS`, default 6).
   - Agent fee: the model usage that plans, codes, analyses and writes. Flat per study size:
     quick 150 credits, full 2500 credits (`AGENT_FEE`).
   - Compute: machine time x the hourly rate of the hardware the run occupies (`COMPUTE_RATES`):
@@ -13,7 +16,9 @@ Users pay for the compute a study uses. Reading the library, the registry and th
 - **Hold, then settle.** Approving a brief puts the estimate on hold. When the run ends (finished,
   failed, stopped) the hold is released and the actual usage is charged, never more than the hold.
   A run that cannot start for lack of credits returns HTTP 402 and holds nothing.
-- **Welcome credits.** A new account gets `RH_SIGNUP_CREDITS` (default 500 = $5) once.
+- **Welcome credits.** An account that can start studies gets `RH_SIGNUP_CREDITS` (default 500 = $5) once: at
+  sign-in, or with its first study if it was invited after it last signed in. An account that cannot run anything
+  gets none.
 - **Packs.** Starter $10 = 1000, Lab $50 = 5500, Group $200 = 24000 credits (`PACKS`).
 
 ## What exists in code

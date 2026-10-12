@@ -44,11 +44,15 @@ def raw_review(overall=7.5, scores=None, rec="accept", number_check=None, reprod
             "reproduction": dict(reproduction or REPRODUCED), **extra}
 
 
-def review(overall=7.5, scores=None, family="anthropic", label=None, number_check=None, round=1, reproduction=None, runs_code=True) -> dict:
-    who = {"family": family, "model": "m", "label": label or f"{family} reviewer"}
+def review(overall=7.5, scores=None, family="anthropic", slot=None, number_check=None, round=1, reproduction=None, runs_code=True) -> dict:
+    who = {"family": family, "model": "m"}          # the backend; the record keeps only the seat (double blind)
     raw = raw_review(overall, scores, number_check=number_check, reproduction=reproduction)
     raw["_backend"] = {"runs_code": runs_code}      # what the backend that ran says about itself (set after parsing)
-    return rv.normalize_review(raw, who, round)
+    out = rv.normalize_review(raw, who, round)
+    if slot:
+        out["reviewer"] = rv.reviewer_identity(None, slot=slot)      # a round stamps the seat on the review it stores
+        out["slot"] = slot
+    return out
 
 
 FAIL = {"status": "fail", "checked": 9, "mismatches": [{"claim": "accuracy of 91.2%", "paper_value": "91.2", "log_value": "88.7",
@@ -113,27 +117,28 @@ def test_soundness_has_its_own_higher_floor():
 
 
 def test_one_failed_number_check_blocks_acceptance_and_is_named():
-    reviews = [review(9.0), review(9.0, family="openai", label="OpenAI reviewer", number_check=FAIL), review(9.0)]
+    reviews = [review(9.0, slot=1), review(9.0, family="openai", slot=2, number_check=FAIL), review(9.0, slot=3)]
     d = rv.decide(reviews, final_round=False, integrity_ok=True)
-    assert d["decision"] == "revise" and d["number_check_failed"] == ["OpenAI reviewer"]
-    assert any("number check failed" in r and "OpenAI reviewer" in r for r in d["reasons"])
+    assert d["decision"] == "revise" and d["number_check_failed"] == ["Reviewer 2"]     # named by its seat, never by who sits in it
+    assert any("number check failed" in r and "Reviewer 2" in r for r in d["reasons"])
+    assert not any("OpenAI" in r or "anthropic" in r.lower() for r in d["reasons"])
     assert rv.decide(reviews, final_round=True, integrity_ok=True)["decision"] == "reject"
 
 
 def test_a_review_that_checked_no_number_blocks_acceptance_when_the_paper_reports_numbers():
     none_checked = {"status": "pass", "checked": 0, "mismatches": []}
-    reviews = [review(9.0, label="Careful reviewer"), review(9.0, label="Lazy reviewer", number_check=none_checked)]
+    reviews = [review(9.0, slot=1), review(9.0, slot=2, number_check=none_checked)]
     d = rv.decide(reviews, final_round=False, integrity_ok=True, traced=14)
-    assert d["decision"] == "revise" and d["number_check_not_done"] == ["Lazy reviewer"] and d["traced"] == 14
-    assert any("number check not done" in r and "Lazy reviewer" in r and "14" in r and "Careful" not in r for r in d["reasons"])
+    assert d["decision"] == "revise" and d["number_check_not_done"] == ["Reviewer 2"] and d["traced"] == 14
+    assert any("number check not done" in r and "Reviewer 2" in r and "14" in r and "Reviewer 1" not in r for r in d["reasons"])
     assert rv.decide(reviews, final_round=True, integrity_ok=True, traced=14)["decision"] == "reject"
     # a paper that reports no numbers is exempt: there was nothing to compare
     exempt = rv.decide(reviews, final_round=True, integrity_ok=True, traced=0)
     assert exempt["decision"] == "accept" and exempt["number_check_not_done"] == []
     assert rv.decide(reviews, final_round=True, integrity_ok=True)["decision"] == "accept"
     # a failed check is named once, as a failure, not also as "not done"
-    both = rv.decide([review(9.0, label="A", number_check=FAIL), review(9.0, label="B")], final_round=False, integrity_ok=True, traced=3)
-    assert both["number_check_failed"] == ["A"] and both["number_check_not_done"] == []
+    both = rv.decide([review(9.0, slot=1, number_check=FAIL), review(9.0, slot=2)], final_round=False, integrity_ok=True, traced=3)
+    assert both["number_check_failed"] == ["Reviewer 1"] and both["number_check_not_done"] == []
     assert rv.integrity_traced({"ok": True, "traced": 14}) == 14 and rv.integrity_traced({"ok": True}) == 0
     assert rv.integrity_traced(True) == 0 and rv.integrity_traced({"traced": "many"}) == 0 and rv.integrity_traced(None) == 0
 
@@ -194,6 +199,39 @@ def test_combine_is_the_stricter_of_rule_and_chair():
         rv.combine("maybe", "accept")
 
 
+def test_a_lowered_bar_takes_the_revise_floor_down_with_it(monkeypatch):
+    st = rv.review_settings(env={"RH_ACCEPT_THRESHOLD": "4.5"})
+    assert st.thresholds() == {"accept": 4.5, "revise_floor": 4.5, "criterion_floor": 5.0, "soundness_floor": 6.0, "min_reviews": 2}
+    assert rv.review_settings({"accept_threshold": 4.5, "revise_floor": 4.0}).revise_floor == 4.0      # a lower floor is kept
+    assert rv.review_settings(env={"RH_ACCEPT_THRESHOLD": "8"}).revise_floor == 5.0                     # a higher bar leaves it
+    assert "overall is at least 4.5 and 'reject' below that" in rv.rule_text(st)
+    monkeypatch.setenv("RH_ACCEPT_THRESHOLD", "4.5")
+    passing = [review(4.5), review(4.5)]                               # 4.5 overall; every criterion 7
+    d = rv.decide(passing, final_round=True, integrity_ok=True)
+    assert d["decision"] == "accept" and any("meets the acceptance threshold 4.5" in r for r in d["reasons"])
+    assert rv.decide([review(4.5), review(4.4)], final_round=True, integrity_ok=True)["decision"] == "reject"
+    # only the overall bar moved: a criterion under its floor, a failed number check and the chair still block
+    low = [review(5.0, {"novelty": 4}), review(5.0, {"novelty": 4})]
+    d = rv.decide(low, final_round=False, integrity_ok=True)
+    assert d["decision"] == "revise" and any("novelty: panel mean 4.00 is below its floor 5" in r for r in d["reasons"])
+    assert not any("acceptance threshold" in r for r in d["reasons"])
+    assert rv.decide([review(4.6, {"novelty": 4}), review(4.4, {"novelty": 4})], final_round=False, integrity_ok=True)["decision"] == "revise"
+    assert rv.decide([review(4.4, {"novelty": 4})] * 2, final_round=False, integrity_ok=True)["decision"] == "reject"
+    assert rv.decide([review(6.0), review(6.0, number_check=FAIL)], final_round=True, integrity_ok=True)["decision"] == "reject"
+    assert rv.decide(passing, final_round=True, integrity_ok=True, chair_recommendation="reject")["decision"] == "reject"
+    assert rv.decide(passing, final_round=True, integrity_ok=False)["decision"] == "reject"
+
+
+def test_the_web_settings_carry_the_same_revise_floor(tmp_path):
+    from rhweb.config import load_settings
+    base = {"RH_DATA_DIR": str(tmp_path / "data"), "RH_AGENT": "mock", "RH_DEV_CODE": "test-code-1234"}
+    low = load_settings({**base, "RH_ACCEPT_THRESHOLD": "4.5"})
+    assert (low.accept_threshold, low.revise_floor) == (4.5, 4.5) and rv.review_settings(low).revise_floor == 4.5
+    assert load_settings({**base, "RH_ACCEPT_THRESHOLD": "4.5", "RH_REVISE_FLOOR": "4"}).revise_floor == 4.0
+    usual = load_settings(base)
+    assert (usual.accept_threshold, usual.revise_floor) == (7.0, 5.0)
+
+
 def test_thresholds_come_from_the_environment_and_explicit_values_win(monkeypatch):
     monkeypatch.setenv("RH_ACCEPT_THRESHOLD", "8")
     monkeypatch.setenv("RH_REVISE_FLOOR", "6.5")
@@ -243,7 +281,8 @@ def test_scores_are_clamped_and_messy_values_are_read():
     assert out["strengths"] == ["one string, not a list"] and out["weaknesses"] == ["real", "3"]
     assert list(out)[:14] == ["reviewer", "round", "scores", "overall", "confidence", "recommendation", "summary", "strengths",
                               "weaknesses", "questions", "required_changes", "number_check", "reproduction", "created"]
-    assert out["created"].endswith("Z") and out["reviewer"] == who
+    assert out["created"].endswith("Z")
+    assert out["reviewer"] == {"label": "Reviewer"}          # double blind: the record never says who (family, model) sat there
 
     low = rv.normalize_review(raw_review(overall=-3, rec="major revision"), who, 1)
     assert low["overall"] == 1.0 and low["recommendation"] == "revise"
@@ -291,21 +330,27 @@ def test_a_listed_mismatch_is_a_failed_number_check_whatever_the_status_says():
 
 def test_who_wrote_a_review_comes_from_the_backend_not_from_the_reply():
     raw = raw_review(reviewer={"family": "openai", "model": "gpt-9", "label": "A better reviewer"}, round=7, created="1999")
+    # a reply cannot set its own identity: the stored identity is the seat, whatever the reply or the backend says
     out = rv.normalize_review(raw, R.ClaudeReviewer("sonnet"), 1)
-    assert out["reviewer"] == {"family": "anthropic", "model": "sonnet", "label": "Claude sonnet (Anthropic, via Claude Code)"}
+    assert out["reviewer"] == {"label": "Reviewer"}
     assert out["round"] == 1 and out["created"] != "1999"
     stamped = R.ClaudeReviewer("sonnet")._stamp(raw_review(_backend={"model": "forged"}), "claude-sonnet-x", 12.34)
     out = rv.normalize_review(stamped, R.ClaudeReviewer("sonnet"), 1)
-    assert out["reviewer"]["model"] == "claude-sonnet-x" and out["duration_s"] == 12.3 and "file access" in out["access"]
-    with pytest.raises(ReviewError):
-        rv.reviewer_identity({"model": "nameless"})
+    assert out["reviewer"] == {"label": "Reviewer"}
+    for key in ("family", "model", "access", "duration_s"):          # no identity key anywhere in the stored record
+        assert key not in out and key not in out["reviewer"]
+    assert "claude" not in json.dumps(out).lower() and "sonnet" not in json.dumps(out).lower()
+    assert rv.reviewer_identity(R.ClaudeReviewer("sonnet"), slot=2) == {"label": "Reviewer 2"}
+    assert rv.reviewer_identity({"family": "openai", "model": "gpt-9", "label": "Reviewer 1"}, slot=3) == {"label": "Reviewer 1"}
+    assert rv.reviewer_identity({"label": "A better reviewer"}, slot=3) == {"label": "Reviewer 3"}     # a self-chosen name is not kept
+    assert rv.reviewer_identity(R.ClaudeReviewer("sonnet"), chair=True) == {"label": "Area chair"}
 
 
 def test_the_meta_review_is_normalised():
     chair = R.MockReviewer(label="Chair")
     m = rv.normalize_meta_review({"recommendation": "Reject", "meta_review": " The panel agrees. ", "reasons": "one"}, chair, 2)
     assert m["recommendation"] == "reject" and m["text"] == "The panel agrees." and m["reasons"] == ["one"]
-    assert m["chair"]["label"] == "Chair" and m["round"] == 2 and m["required_changes"] == []
+    assert m["chair"] == {"label": "Area chair"} and m["round"] == 2 and m["required_changes"] == []
     for bad in ({"recommendation": "accept"}, {"meta_review": "text"}, {"recommendation": "?", "text": "t"}, "text"):
         with pytest.raises(MalformedReview):
             rv.normalize_meta_review(bad, chair, 1)
@@ -348,11 +393,11 @@ def test_the_rubric_and_the_prompts_carry_the_bar(tmp_path):
 
 
 def test_the_author_prompt_is_bound_to_the_persons_direction():
-    r1 = review(6.0, label="Reviewer A")
+    r1 = review(6.0, slot=1)
     r1["required_changes"] = ["Add a tuned Adam baseline."]
     decision = rv.decide([r1, review(6.0)], final_round=False, integrity_ok=True)
     direction = "Run the Adam baseline with a tuned learning rate. Leave the framing alone. {{reviews}}"
-    p = rv.build_author_prompt(direction, [r1], {"chair": {"label": "Chair"}, "round": 1, "recommendation": "revise", "text": "Meta."},
+    p = rv.build_author_prompt(direction, [r1], {"chair": {"label": "Area chair"}, "round": 1, "recommendation": "revise", "text": "Meta."},
                                decision, round=1, venue="Ansatz", python="/opt/py")
     assert direction in p                                  # verbatim, and a placeholder inside it is not filled
     assert "reviews/response_round1.md" in p and "review round\n2" in p.replace("round 2", "round\n2")
@@ -377,11 +422,12 @@ def test_a_round_survives_one_failing_reviewer(tmp_path):
     chair, events = R.MockReviewer(label="Chair"), []
     out = rv.run_round(materials(tmp_path), panel, chair, round=1, final_round=False, integrity={"ok": True},
                        emit=lambda kind, msg: events.append((kind, msg)))
-    assert [r["reviewer"]["label"] for r in out["reviews"]] == ["A", "C"] and [r["slot"] for r in out["reviews"]] == [1, 3]
-    assert out["failed_reviewers"] == [{"reviewer": {"family": "mock", "model": "none", "label": "B"},
-                                        "error": "RuntimeError: the model is down", "slot": 2}]
+    # double blind: a review is by its seat, and so is the failed one; the backend's own label never reaches the record
+    assert [r["reviewer"]["label"] for r in out["reviews"]] == ["Reviewer 1", "Reviewer 3"] and [r["slot"] for r in out["reviews"]] == [1, 3]
+    assert out["failed_reviewers"] == [{"reviewer": {"label": "Reviewer 2"}, "error": "the model is down", "slot": 2}]
+    assert "RuntimeError" not in json.dumps(out)           # no exception class names in what is stored
     assert out["decision"]["decision"] == "accept" and out["decision"]["n_reviews"] == 2
-    assert out["meta_review"]["recommendation"] == "accept" and out["meta_review"]["chair"]["label"] == "Chair"
+    assert out["meta_review"]["recommendation"] == "accept" and out["meta_review"]["chair"] == {"label": "Area chair"}
     assert chair.calls[0]["rule_preview"]["rule_decision"] == "accept" and len(chair.calls[0]["reviews"]) == 2
     kinds = [k for k, _ in events]
     assert kinds.count("review") == 2 and kinds.count("error") == 1 and kinds[-1] == "decision"
@@ -440,7 +486,7 @@ def test_the_chair_in_a_round_can_be_stricter_and_is_required(tmp_path):
 
     # a chair that fails is asked three times in all; then the round has no decision
     broken = R.MockReviewer(error=RuntimeError("chair down"), label="Broken chair")
-    with pytest.raises(ReviewError, match="Broken chair.*did not return a meta-review in 3 attempts.*chair down"):
+    with pytest.raises(ReviewError, match="the area chair did not return a meta-review in 3 attempts.*chair down"):
         rv.run_round(materials(tmp_path), panel(), broken, round=1, final_round=False, integrity=True)
     assert len(broken.calls) == 3
 
@@ -485,8 +531,9 @@ def test_the_revision_round_gets_the_previous_reviews_the_direction_and_the_resp
             assert mark in prompt
         assert prompt.count("this is your own review from the previous round") == 1
         own = prompt.split("(this is your own review from the previous round)")[0].rsplit("### Reviewer", 1)[1]
-        assert own.startswith(f" {i + 1}: Mock reviewer {i + 1}")
-        assert "does not choose its own rebuttal strategy" in prompt
+        assert own.startswith(f" {i + 1} (round 1)")        # the prompt names a seat, not a system
+        assert "permitted to do only what that direction says" in prompt and "The author's direction for the revision" in prompt
+        assert "author agent" not in prompt
     chair_call = [c for c in chair.calls if c["kind"] == "meta_review"][-1]
     assert chair_call["previous"] is previous and chair_call["rule_preview"]["final_round"] is True
     meta_prompt = rv.build_meta_prompt(m, second["reviews"], chair_call["rule_preview"], previous=previous)
@@ -536,7 +583,8 @@ def test_the_mock_flows_cover_every_outcome(tmp_path):
     assert rv.run_round(m, *R.mock_panel(), round=1, final_round=False, integrity=True)["decision"]["decision"] == "accept"    # the default
     panel, _ = R.mock_panel()
     text = rv.normalize_review(panel[0].review(m, round=1, previous=None, rubric_prompt=""), panel[0], 1)
-    assert text["reviewer"]["family"] == "mock" and "no model read this paper" in text["summary"]
+    assert text["reviewer"] == {"label": "Reviewer"} and "family" not in text["reviewer"]     # even the demo's mock names no system
+    assert "no model read this paper" in text["summary"]
 
 
 # ============================================================================= the review copy
@@ -758,7 +806,9 @@ def test_the_demo_backend_gets_a_mock_panel(tmp_path, settings):
     assert settings.agent_backend == "mock"
     panel, chair = R.build_panel(settings, {"PATH": "", "RH_REVIEW_PANEL": "anthropic:opus"})
     assert len(panel) == 3 and all(isinstance(r, R.MockReviewer) for r in panel) and isinstance(chair, R.MockReviewer)
-    assert [r.identity() for r in panel] == [{"family": "mock", "model": "none", "label": f"Mock reviewer {i} (no model)"} for i in (1, 2, 3)]
+    # the operator side still knows what sits in each seat; the public identity is only "Reviewer"
+    assert [(r.family, r.model, r.label) for r in panel] == [("mock", "none", f"Mock reviewer {i} (no model)") for i in (1, 2, 3)]
+    assert [r.identity() for r in panel] == [{"label": "Reviewer"}] * 3
     out = rv.run_round(materials(tmp_path), panel, chair, round=1, final_round=False, integrity=True)
     assert out["decision"]["decision"] == "accept"                           # the demo study is accepted by default
     panel, chair = R.build_panel(settings, {"RH_MOCK_REVIEW": "reject"})
@@ -794,6 +844,7 @@ print("the final message is also printed")
 def test_the_claude_reviewer_runs_read_only_behind_the_guard_in_the_review_copy(tmp_path, monkeypatch):
     monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")           # hosts without sandbox-exec (the guard is tested in test_guard.py)
     monkeypatch.setenv("FAKE_LOG", str(tmp_path / "claude.json"))
+    monkeypatch.setenv("RH_AGENT_ENV_PASS", "FAKE_LOG")      # the reviewer's environment is an allow-list; the stand-in binary needs its log path
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-ds")
     monkeypatch.setenv("GH_TOKEN", "ghp")
@@ -816,7 +867,9 @@ def test_the_claude_reviewer_runs_read_only_behind_the_guard_in_the_review_copy(
     assert Path(seen["cwd"]).resolve() == m.root.resolve() and seen["keys"] == []      # no provider key, no repository token
     assert seen["argv"][1].startswith("RUBRIC-PROMPT") and "read-only copy of the submission" in seen["argv"][1]
     out = rv.normalize_review(raw, reviewer, 1)
-    assert out["overall"] == 6.5 and out["reviewer"]["family"] == "anthropic" and out["reviewer"]["model"] == "claude-opus-9-test"
+    assert raw["_backend"]["model"] == "claude-opus-9-test"            # the operator side (the backend's stamp) still knows the model
+    assert out["overall"] == 6.5 and out["reviewer"] == {"label": "Reviewer"}
+    assert not {"family", "model", "access", "duration_s"} & set(out) and "opus" not in json.dumps(out)    # the stored review says none of it
 
     preview = rv.decide([out, out], final_round=False, integrity_ok=True)
     fake_bin(tmp_path / "bin", "claude", FAKE_CLAUDE.replace("REVIEW", repr({"recommendation": "reject", "meta_review": "Not new."})))
@@ -859,7 +912,10 @@ def test_a_cli_reviewer_that_fails_or_overruns_is_a_review_error(tmp_path, monke
     # in a round, such reviewers are failed seats, not a failed round
     out = rv.run_round(m, [R.ClaudeReviewer("opus", str(broken)), R.MockReviewer(), R.MockReviewer()], R.MockReviewer(), round=1,
                        final_round=False, integrity=True)
-    assert len(out["reviews"]) == 2 and "exited 3" in out["failed_reviewers"][0]["error"]
+    assert len(out["reviews"]) == 2
+    failed = out["failed_reviewers"][0]          # what is stored says the seat and the exit code, never the tool or its stderr
+    assert failed["reviewer"] == {"label": "Reviewer 1"} and failed["error"] == "it stopped with code 3"
+    assert "claude" not in json.dumps(out).lower() and "not logged in" not in json.dumps(out)
 
 
 def test_no_reviewer_process_without_a_guard_unless_the_operator_opted_in(tmp_path, monkeypatch):
@@ -878,6 +934,7 @@ def test_no_reviewer_process_without_a_guard_unless_the_operator_opted_in(tmp_pa
 def test_the_codex_reviewer_reads_the_review_copy_and_reruns_in_a_copy_of_its_own(tmp_path, monkeypatch):
     monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")
     monkeypatch.setenv("FAKE_LOG", str(tmp_path / "codex.json"))
+    monkeypatch.setenv("RH_AGENT_ENV_PASS", "FAKE_LOG")      # the reviewer's environment is an allow-list; the stand-in binary needs its log path
     monkeypatch.setenv("OPENAI_API_KEY", "sk-openai")
     exe = fake_bin(tmp_path / "bin", "codex", FAKE_CODEX.replace("REVIEW", repr(raw_review(5.5, rec="revise", number_check=FAIL))))
     m = materials(tmp_path)
@@ -906,7 +963,9 @@ def test_the_codex_reviewer_reads_the_review_copy_and_reruns_in_a_copy_of_its_ow
     assert m.root.resolve() not in Path(argv[argv.index("-o") + 1]).resolve().parents      # nothing is written into the copy
     assert seen["prompt"].startswith("RUBRIC-PROMPT") and seen["schema"] == rv.review_schema() and seen["keys"] == []
     out = rv.normalize_review(raw, reviewer, 1)
-    assert out["reviewer"] == {"family": "openai", "model": "gpt-test-7", "label": "OpenAI (via Codex CLI, its default model)"}
+    assert raw["_backend"]["model"] == "gpt-test-7"                       # the operator side still knows the model
+    assert out["reviewer"] == {"label": "Reviewer"} and not {"family", "model", "access", "duration_s"} & set(out)
+    assert "gpt-test" not in json.dumps(out) and "codex" not in json.dumps(out).lower()
     assert out["number_check"]["status"] == "fail" and out["overall"] == 5.5
     if signal_guard():       # codex brings its own kernel sandbox, and macOS refuses one inside another
         assert reviewer.command(m.root, tmp_path / "o")[0] == str(exe)
@@ -914,8 +973,10 @@ def test_the_codex_reviewer_reads_the_review_copy_and_reruns_in_a_copy_of_its_ow
     preview = rv.decide([out, out], final_round=True, integrity_ok=True)
     fake_bin(tmp_path / "bin", "codex", FAKE_CODEX.replace("REVIEW", repr({"recommendation": "reject", "meta_review": "Mismatch stands.",
                                                                            "reasons": [], "required_changes": []})))
-    meta = rv.normalize_meta_review(reviewer.meta_review(m, [out, out], preview), reviewer, 1)
-    assert meta["recommendation"] == "reject" and meta["chair"]["model"] == "gpt-test-7"
+    raw_meta = reviewer.meta_review(m, [out, out], preview)
+    assert raw_meta["_backend"]["model"] == "gpt-test-7"                  # the operator side
+    meta = rv.normalize_meta_review(raw_meta, reviewer, 1)
+    assert meta["recommendation"] == "reject" and meta["chair"] == {"label": "Area chair"} and "gpt-test" not in json.dumps(meta)
     chair_run = json.loads((tmp_path / "codex.json").read_text())
     assert chair_run["schema"] == rv.meta_schema(final_round=True)
     chair_argv = chair_run["argv"]              # the chair runs nothing: read-only, and no writable directory
@@ -1019,8 +1080,9 @@ def test_the_api_reviewer_gets_the_paper_in_the_prompt_and_never_leaks_its_key(w
     assert prompt.startswith("RUBRIC-PROMPT") and "You have no file access" in prompt
     assert "| Momentum | 41.3 |" in prompt and "Table 1 reports 41.3 steps" in prompt and "14 numbers traced" in prompt
     out = rv.normalize_review(raw, reviewer, 1)
-    assert out["reviewer"]["family"] == "deepseek" and out["reviewer"]["model"] == "deepseek-chat-0101" and out["overall"] == 4.0
-    assert "no file access" in out["reviewer"]["label"] and out["access"].startswith("text only")
+    assert raw["_backend"]["model"] == "deepseek-chat-0101" and raw["_backend"]["access"].startswith("text only")     # operator side
+    assert out["reviewer"] == {"label": "Reviewer"} and out["overall"] == 4.0
+    assert not {"family", "model", "access", "duration_s"} & set(out) and "deepseek" not in json.dumps(out).lower()
 
     def refuses(url, headers=None, json=None, timeout=None):
         return FakeResponse(401, text="invalid key sk-secret-123")
@@ -1068,23 +1130,23 @@ def test_the_reproduction_check_is_normalised_like_the_number_check():
 
 
 def test_results_that_do_not_reproduce_block_acceptance_and_the_reviewer_is_named():
-    reviews = [review(9.0, label="A"), review(9.0, label="B", reproduction=NOT_REPRODUCED)]
+    reviews = [review(9.0, slot=1), review(9.0, slot=2, reproduction=NOT_REPRODUCED)]
     d = rv.decide(reviews, final_round=False, integrity_ok=True, traced=10)
-    assert d["decision"] == "revise" and d["reproduction_failed"] == ["B"] and d["reproduction_not_done"] == []
-    assert any("did not reproduce within the reported error (1 listed)" in r and "B" in r for r in d["reasons"])
+    assert d["decision"] == "revise" and d["reproduction_failed"] == ["Reviewer 2"] and d["reproduction_not_done"] == []
+    assert any("did not reproduce within the reported error (1 listed)" in r and "Reviewer 2" in r for r in d["reasons"])
     assert rv.decide(reviews, final_round=True, integrity_ok=True, traced=10)["decision"] == "reject"
-    fine = rv.decide([review(9.0, label="A"), review(9.0, label="B")], final_round=False, integrity_ok=True, traced=10)
+    fine = rv.decide([review(9.0, slot=1), review(9.0, slot=2)], final_round=False, integrity_ok=True, traced=10)
     assert fine["decision"] == "accept" and "the reproduction checks" in fine["reasons"][0]
 
 
 def test_a_reviewer_that_could_run_the_code_and_did_not_blocks_acceptance():
-    lazy = [review(9.0, label="A"), review(9.0, label="Lazy", reproduction=NOT_RUN)]
+    lazy = [review(9.0, slot=1), review(9.0, slot=2, reproduction=NOT_RUN)]
     d = rv.decide(lazy, final_round=False, integrity_ok=True, traced=10)
-    assert d["decision"] == "revise" and d["reproduction_not_done"] == ["Lazy"]
+    assert d["decision"] == "revise" and d["reproduction_not_done"] == ["Reviewer 2"]
     # a reviewer with no shell (a chat API) cannot run code: it does not block, as long as somebody on the panel did
-    mixed = [review(9.0, label="Agent"), review(9.0, label="Text only", reproduction=NOT_RUN, runs_code=False)]
+    mixed = [review(9.0, slot=1), review(9.0, slot=2, reproduction=NOT_RUN, runs_code=False)]
     assert rv.decide(mixed, final_round=False, integrity_ok=True, traced=10)["decision"] == "accept"
-    nobody = [review(9.0, label="T1", reproduction=NOT_RUN, runs_code=False), review(9.0, label="T2", reproduction=NOT_RUN, runs_code=False)]
+    nobody = [review(9.0, slot=1, reproduction=NOT_RUN, runs_code=False), review(9.0, slot=2, reproduction=NOT_RUN, runs_code=False)]
     d = rv.decide(nobody, final_round=False, integrity_ok=True, traced=10)
     assert d["decision"] == "revise" and any("no reviewer on this panel ran the study's code again" in r for r in d["reasons"])
     # a paper that reports no numbers has nothing to reproduce
@@ -1092,7 +1154,7 @@ def test_a_reviewer_that_could_run_the_code_and_did_not_blocks_acceptance():
 
 
 def test_reviews_from_before_the_reproduction_check_still_render_and_cannot_accept():
-    old = review(9.0, label="Old")
+    old = review(9.0, slot=1)
     old.pop("reproduction")
     assert "Reproduction check" not in rv.render_review_md(old)
     assert rv.decide([old, dict(old)], final_round=False, integrity_ok=True, traced=4)["decision"] == "revise"

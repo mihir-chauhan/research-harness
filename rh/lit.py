@@ -26,6 +26,7 @@ from pathlib import Path
 
 import requests
 
+from . import netpace
 from .netpace import pace
 
 LIBRARY_ID = re.compile(r"^lib[-:]", re.IGNORECASE)   # ids of the platform's own library; never arXiv ids
@@ -56,7 +57,9 @@ def _get(url, *, params=None, headers=None, retries=4, timeout=60):
     for i in range(retries):
         try:
             pace(url)
-            r = requests.get(url, params=params, headers=headers, timeout=timeout)
+            r = netpace.get(url, params=params, headers=headers, timeout=timeout)      # redirects: public https only, body capped
+        except netpace.Refused:
+            raise
         except requests.RequestException as e:
             last = e
             time.sleep(3 * 2 ** i)

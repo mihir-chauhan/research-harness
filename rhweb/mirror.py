@@ -18,6 +18,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import blind
 from .github import GitHubError, git
 
 BRANCH = "main"
@@ -34,7 +35,7 @@ def remote_heads(ws: Path, url: str, token: str | None = None) -> dict[str, str]
     except (subprocess.TimeoutExpired, OSError) as e:
         raise MirrorError(f"the mirror did not answer: {type(e).__name__}") from None
     if r.returncode != 0:
-        raise MirrorError(f"the mirror could not be read: {(r.stderr or r.stdout).strip()[-300:]}")
+        raise MirrorError(f"the mirror could not be read: {blind.tail(r.stderr or r.stdout, 300)}")
     heads = {}
     for line in r.stdout.splitlines():
         sha, _, ref = line.partition("\t")
@@ -79,7 +80,7 @@ def sync(ws: Path, url: str, *, token: str | None = None, expected: str | None =
         except (subprocess.TimeoutExpired, OSError) as e:
             raise MirrorError(f"git push did not finish: {type(e).__name__}") from None
         if r.returncode != 0:
-            raise MirrorError(f"git push failed: {(r.stderr or r.stdout).strip()[-300:]}")
+            raise MirrorError(f"git push failed: {blind.tail(r.stderr or r.stdout, 300)}")
         pushed = True
         after = remote_heads(ws, url, token).get(branch)
         if after != local:

@@ -7,7 +7,7 @@ registry, and a paper in IEEE conference format. Two ways to use it:
 - **The platform** (`rhweb/`): a website with a single prompt box. The agent asks clarifying
   questions, writes a brief, creates a GitHub repository for the user, runs the study in the
   background, builds `paper/main.pdf`, and one click submits the paper to a public,
-  machine-readable library, where a panel of AI reviewers (one per model family) and an area chair
+  machine-readable library, where a double-blind panel of reviewers and an area chair
   review it in public and a fixed rule decides. See [The platform](#the-platform).
 - **The harness** (`rh` CLI + Claude Code skills): run `/research <direction>` in a terminal for
   the full, self-looping programme described below.
@@ -26,7 +26,7 @@ scripts/serve.sh start                          # server + free public URL (Clou
 What a user does: type a seed, answer 3-5 questions, approve the brief and its cost estimate, watch
 the eight stations (clarify, brief, repository, literature, experiments, results, paper, publish),
 read the PDF, submit it for review. If the first round does not accept it, read the reviews and
-write the direction for the one revision (or withdraw); the author does what the direction says,
+write their direction for the one revision as the author (or withdraw); the revision does what the direction says,
 and a final round decides.
 
 | Piece | Where | Notes |

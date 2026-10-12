@@ -179,8 +179,9 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     assert page.status_code == 200
     assert "not peer reviewed" not in page.text.lower() and "ai-generated" not in page.text.lower()
     for needle in ("research pipeline", "citation_title", "application/ld+json", "Test Researcher", "3/3 verified",
-                   "Accepted, score 7.3 of 10, 3 reviewers", "Decision: accepted", "Mock reviewer 1 (no model)"):
+                   "Accepted, score 7.3 of 10, 3 reviewers", "Decision: accepted", "Reviewer 1"):
         assert needle in page.text, needle
+    assert "Mock reviewer 1" not in page.text and "(no model)" not in page.text         # double blind: seats, not systems
     rec = anon.get(f"/papers/{paper_id}.json").json()
     assert rec["id"] == paper_id and rec["ai_generated"] is True and "peer_reviewed" not in rec
     assert rec["status"] == "accepted" and rec["review"]["score"] == 7.33 and len(rec["review"]["rounds"][0]["reviews"]) == 3
@@ -189,7 +190,8 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     assert [a["name"] for a in rec["authors"]] == ["Test Researcher"] and "research pipeline" in rec["authors"][0]["role"]
     assert rec["repository"]["url"] == s["repo_url"] and len(rec["repository"]["commit"]) == 40
     assert len(rec["references"]) == 3 and all(x["status"] == "verified" and x["url"] for x in rec["references"])
-    assert rec["provenance"]["runs_ok"] == 30 and rec["provenance"]["readiness_check"] == "READY"
+    assert rec["provenance"]["runs_ok"] == 30
+    assert "readiness_check" not in rec["provenance"] and "warnings" not in rec["provenance"]      # the pipeline's own notes are not the public's
     assert any(m["system"] == "Momentum" and m["n"] == 3 for m in rec["results"])
     assert rec["links"]["pdf"] == f"http://testserver/papers/{paper_id}/pdf"
     assert anon.get(f"/papers/{paper_id}/pdf").content[:4] == b"%PDF"

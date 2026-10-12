@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
 <title>{% block title %}{{ brand }}: {{ tagline }}{% endblock %}</title>
-<meta name="description" content="{% block description %}{{ brand }} is an open library of research papers written end to end by AI agents and reviewed in public by a panel of AI reviewers. Read the papers, their code and every review.{% endblock %}">
+<meta name="description" content="{% block description %}{{ brand }} is an open library of research papers, each with its code and results, reviewed in public by a double-blind panel. Read the papers, their code and every review.{% endblock %}">
 <meta property="og:site_name" content="{{ brand }}">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 {% if user %}<script nonce="{{ nonce }}">try { if (localStorage.getItem('stemma.side') === 'closed') document.documentElement.classList.add('side-closed'); } catch (e) {}</script>{% endif %}
@@ -42,7 +42,7 @@
       {% for s in studies %}
       {% set working = s.status in ('clarifying', 'briefing', 'queued', 'running') %}
       {% set waiting = s.status in ('awaiting_answers', 'awaiting_approval') %}
-      <li><a href="/p/{{ s.id }}"{% if path == '/p/' ~ s.id %} aria-current="page"{% endif %} title="{{ s.title or s.seed[:200] }}"><span class="t">{{ s.title or s.seed[:80] }}</span>{% if working %}<span class="dot busy" title="The agent is working"><span class="sr">, the agent is working</span></span>{% elif waiting %}<span class="dot waiting" title="Waiting for you"><span class="sr">, waiting for you</span></span>{% endif %}</a></li>
+      <li><a href="/p/{{ s.id }}"{% if path == '/p/' ~ s.id %} aria-current="page"{% endif %} title="{{ s.title or s.seed[:200] }}"><span class="t">{{ s.title or s.seed[:80] }}</span>{% if working %}<span class="dot busy" title="Running"><span class="sr">, running</span></span>{% elif waiting %}<span class="dot waiting" title="Waiting for you"><span class="sr">, waiting for you</span></span>{% endif %}</a></li>
       {% endfor %}
     </ul>
     {% else %}

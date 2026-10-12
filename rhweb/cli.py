@@ -58,6 +58,7 @@ def main(argv=None) -> None:
     s.add_argument("--login", required=True); s.add_argument("--name"); s.add_argument("--repo-url")
     s.add_argument("--origin", choices=["user", "seed-corpus"], default="user"); s.add_argument("--venue", default="ieee-icra")
     sp.add_parser("papers")
+    sp.add_parser("blind", help="rewrite stored records and published files so that nothing names a model, a vendor, a tool or this machine")
     sp.add_parser("requests", help="people who asked for an invitation: when, email, the idea they typed")
     sp.add_parser("panel", help="the configured review panel and which seats this host can use")
     s = sp.add_parser("mirror", help="check the study repositories against the platform's copy and overwrite outside changes")
@@ -66,6 +67,28 @@ def main(argv=None) -> None:
 
     from .config import load_settings
     settings = load_settings()
+    if a.cmd == "blind":
+        from . import blind, library, venue
+        from .db import BLIND_VERSION, DB
+        db = DB(settings.db_path)
+        rows = "already done when the database was opened"      # DB() migrates once; a second pass would only hold the write lock
+        with db.conn() as c:
+            if c.execute("PRAGMA user_version").fetchone()[0] < BLIND_VERSION:
+                c.execute("BEGIN IMMEDIATE")
+                rows = blind.migrate(c)
+                c.execute(f"PRAGMA user_version={BLIND_VERSION}")
+                c.execute("COMMIT")
+        files = blind.blind_library(settings.library_dir)
+        papers = db.all("SELECT * FROM papers")
+        for p in papers:                        # metadata.json is the public record as of now
+            library.write_metadata(settings, p, venue.rounds(db, p))
+        left = []
+        for table, cols in (("reviews", "author, body"), ("papers", "ai, decision"), ("events", "message"), ("projects", "backend, error")):
+            for row in db.all(f"SELECT {cols} FROM {table}"):
+                left += blind.leaks(json.dumps(row, default=str))
+        print(f"rows rewritten: {rows}; files: {files}; metadata.json rewritten for {len(papers)} papers; "
+              f"hints left in stored records: {len(left)}" + (f" {sorted(set(left))[:20]}" if left else ""))
+        return
     if a.cmd == "serve":
         import uvicorn
         from .app import create_app
@@ -90,15 +113,20 @@ def main(argv=None) -> None:
         print(f"{len(seats)} reviewer seat(s) available, {need} needed; chair: {chair.label if chair is not None else 'none'}"
               + ("" if len(seats) >= need and chair is not None else "  -> rounds cannot be decided on this host"))
         return
-    from . import billing, library
+    from . import billing, library, security
     from .db import DB, now
     db = DB(settings.db_path)
 
+    def clean(text) -> str:
+        """Stored text on its way to the owner's terminal (a title a model wrote, an idea a stranger typed, a
+        progress line): one line of printable characters, so nothing in it can recolour, move or hide output."""
+        return "".join(ch for ch in " ".join(str(text or "").split()) if ch.isprintable())
+
     def user_for(login: str, name: str | None = None) -> dict:
-        u = db.one("SELECT * FROM users WHERE login=?", (login,))
+        u = security.user_by_login(db, login)           # one account per login, whatever its case
         if not u:
             db.run("INSERT INTO users(login, name, auth, created) VALUES (?,?,?,?)", (login, name or login, "dev", now()))
-            u = db.one("SELECT * FROM users WHERE login=?", (login,))
+            u = security.user_by_login(db, login)
         elif name and u["name"] != name:
             db.run("UPDATE users SET name=? WHERE id=?", (name, u["id"]))
             u["name"] = name
@@ -168,15 +196,14 @@ def main(argv=None) -> None:
         import time
         rows = db.all("SELECT email, idea, login, ts FROM access_requests ORDER BY ts DESC")
         for r in rows:
-            # what a stranger typed goes to the owner's terminal: printable characters only
-            clean = lambda text: "".join(ch for ch in " ".join((text or "").split()) if ch.isprintable())
+            # what a stranger typed goes to the owner's terminal: printable characters only (`clean`)
             print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['ts']))}  {clean(r['email']):<36} {clean(r['idea'])[:160]}")
         print(f"{len(rows)} request{'' if len(rows) == 1 else 's'}")
     elif a.cmd == "papers":
         for p in db.all("SELECT id, field, title, status, round, score, decision FROM papers ORDER BY id"):
             status = p["status"] + ("*" if library.pending(p) else "")           # *: a round is running
             score = f"{p['score']:.2f}" if p["score"] is not None else "-"
-            print(f"{p['id']}  {status:<15} r{p['round'] or 1}  {score:>5}  {p['field'] or '':<24} {p['title'][:80]}")
+            print(f"{p['id']}  {status:<15} r{p['round'] or 1}  {score:>5}  {clean(p['field']):<24} {clean(p['title'])[:80]}")      # a model wrote these
     elif a.cmd in ("review", "reviews", "direction", "revise", "withdraw"):
         from . import venue
         from .review import ReviewError
@@ -193,7 +220,7 @@ def main(argv=None) -> None:
                 print(json.dumps(venue.record(db, paper, settings.public_url), indent=2))
             elif a.cmd == "review":
                 out = venue.run_review(db, settings, a.paper_id, force=a.force,
-                                       emit=lambda kind, message: print(f"[{kind}] {message}", file=sys.stderr))
+                                       emit=lambda kind, message: print(f"[{clean(kind)}] {clean(message)}", file=sys.stderr))
                 print(json.dumps(out, indent=2))
             elif a.cmd == "direction":
                 # The text comes from a file a person wrote. This command only records it: it never composes one.
@@ -203,14 +230,14 @@ def main(argv=None) -> None:
                     stop(f"NOT RECORDED: cannot read {a.from_file}: {e}")
                 if not text.strip():
                     stop("NOT RECORDED: the file is empty. A direction is what a person wrote; there is no default.")
-                u = db.one("SELECT * FROM users WHERE login=?", (a.login,))
+                u = security.user_by_login(db, a.login)
                 if not u:
                     stop(f"NOT RECORDED: no account {a.login}")
                 p = venue.record_direction(db, settings, paper, u, text)
                 print(json.dumps({"id": p["id"], "status": p["status"], "round": p["round"], "direction_by": a.login,
                                   "next": f"rhweb revise {p['id']} <workspace>"}))
             elif a.cmd == "withdraw":
-                u = db.one("SELECT * FROM users WHERE login=?", (a.login,))
+                u = security.user_by_login(db, a.login)
                 if not u:
                     stop(f"no account {a.login}")
                 p = venue.withdraw(db, settings, paper, u)
@@ -225,7 +252,7 @@ def main(argv=None) -> None:
                 try:
                     p, checks, _ = venue.execute_revision(
                         db, settings, backend, paper, ws, python=default_python(settings), project=project,
-                        emit=lambda kind, message, phase=None: print(f"[{kind}] {message}", file=sys.stderr),
+                        emit=lambda kind, message, phase=None: print(f"[{clean(kind)}] {clean(message)}", file=sys.stderr),
                         transcript=settings.data_dir / "logs" / f"{paper['id']}.revision.jsonl")
                 except (venue.RevisionFailed, AgentError) as e:
                     venue.revision_failed(db, settings, paper["id"])

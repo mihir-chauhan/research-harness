@@ -118,6 +118,7 @@ def test_posts_from_another_site_are_refused(client):
 
 def test_a_forwarded_host_cannot_vouch_for_a_foreign_origin_on_a_site_with_an_address(make_client):
     c = make_client(public_url="https://stemma.example")
+    c.base_url = "https://stemma.example"       # an https site's cookie is Secure (AZ-3): the browser is on https too
     sign_in(c)
     r = c.post("/api/projects", json={"seed": SEED}, headers={"origin": "https://evil.example", "x-forwarded-host": "evil.example"})
     assert r.status_code == 403

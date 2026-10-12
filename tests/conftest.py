@@ -2,6 +2,7 @@
 resolver, so the suite runs offline and creates nothing outside tmp_path."""
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import time
@@ -92,7 +93,9 @@ def settings(tmp_path):
     from rhweb.config import load_settings
     return load_settings({"RH_DATA_DIR": str(tmp_path / "data"), "RH_AGENT": "mock", "RH_DEV_CODE": "test-code-1234",
                           "RH_SHOW_DEMO": "1", "RH_SIGNUP_CREDITS": "500", "RH_RATE_READ": "0", "RH_RATE_WRITE": "0",   # the suite polls fast; the limits have their own test
-                          "RH_MIN_PAGES": "1"})         # the demo study's paper is two pages; the real minimum (4) has its own test
+                          "RH_MIN_PAGES": "1",          # the demo study's paper is two pages; the real minimum (4) has its own test
+                          "RH_CACHE_TTL": "0",          # tests read what they just wrote; the short-lived store has its own test
+                          "RH_TRUSTED_HOSTS": "testserver"})     # the test client's Host, for the GitHub sign-in without a public address
 
 
 @pytest.fixture
@@ -121,7 +124,7 @@ def sign_in(client, code="test-code-1234"):
 
 
 def wait_for(client, pid, statuses, timeout=240):
-    end = time.time() + timeout
+    end = time.time() + timeout * float(os.environ.get("RH_TEST_WAIT", "1"))       # a loaded machine: RH_TEST_WAIT=5 waits five times as long
     state = None
     while time.time() < end:
         state = client.get(f"/api/projects/{pid}").json()

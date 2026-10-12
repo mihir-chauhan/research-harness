@@ -10,7 +10,7 @@
   {% if github_enabled %}
   <section class="card">
   <h2>GitHub</h2>
-  <p>The agent creates a repository in your account for each study and commits the code, the results and the paper there.</p>
+  <p>{{ brand }} creates a repository in your account for each study and commits the code, the results and the paper there.</p>
   {% if web_flow %}
     <p><a class="btn" href="/auth/github">Continue with GitHub</a></p>
   {% else %}
@@ -29,7 +29,7 @@
   <h2>Access code</h2>
   <form class="inline-form" method="post" action="/auth/dev">
     <label for="code" class="sr">Access code</label>
-    <input id="code" name="code" type="password" autocomplete="off" autocapitalize="off" placeholder="xxxx-xxxx-xxxx" required>
+    <input id="code" name="code" type="text" autocomplete="off" autocapitalize="off" placeholder="xxx-xxx" required>
     <button class="btn" type="submit">Log in</button>
   </form>
   </section>

@@ -20,12 +20,14 @@ import secrets
 import threading
 from pathlib import Path
 
-from . import library
+from rh import checks as rh_checks
+
+from . import blind, library
 from . import review as rv
 from .agent.backends import RunContext
 from .agent.reviewers import build_panel
 from .db import DB, now
-from .pipeline import commit_all, require_pages, results_summary, verify_workspace
+from .pipeline import commit_all, integrity_waiver, require_pages, results_summary, verify_workspace
 
 DIRECTION_MIN, DIRECTION_MAX = 20, 4000
 ROUND_KINDS = ("review", "meta_review", "decision")        # what a round writes (and what running it again replaces)
@@ -81,7 +83,7 @@ def rounds(db: DB, paper: dict) -> list[dict]:
                     "response": {"author": response["author"], "text": (response["body"] or {}).get("text", ""),
                                  "created": response["created"]} if response else None,
                     "withdrawal": {"author": withdrawal["author"], "created": withdrawal["created"]} if withdrawal else None})
-    return out
+    return blind.public(out)                # double blind, whatever an old row holds
 
 
 def record(db: DB, paper: dict, base: str = "") -> dict:
@@ -193,7 +195,7 @@ def run_review(db: DB, settings, paper_id: str, *, panel=None, chair=None, force
         previous = _previous(db, p, round_n)
         if round_n > 1 and not previous:
             raise rv.ReviewError(f"round {round_n} needs the record of round {round_n - 1}, and there is none")
-        materials = rv.materials_from_snapshot(library.paper_file(settings, paper_id, "source.tar.gz") or Path("/nonexistent"), copy,
+        materials = rv.materials_from_snapshot(library.review_snapshot(settings, paper_id) or Path("/nonexistent"), copy,
                                                commit=p.get("commit_sha"), title=p["title"], abstract=p["abstract"],
                                                field=" / ".join(x for x in (p.get("field"), p.get("subfield")) if x),
                                                integrity=integrity, venue=settings.brand)
@@ -206,7 +208,7 @@ def run_review(db: DB, settings, paper_id: str, *, panel=None, chair=None, force
             if getattr(settings, "agent_backend", None) == "mock" and (p.get("ai") or {}).get("backend") != "mock":
                 # the demo panel returns fixed scores: it must never decide a paper a real agent wrote
                 raise VenueError(f"{paper_id} was not written by the demo backend, and this process is configured with the demo "
-                                 "(mock) review panel: set RH_AGENT as the site has it (data/platform.env) and run the review again.")
+                                 "(mock) review panel: run the review with the site's own settings.")
             panel, default_chair = build_panel(settings)
             chair = chair or default_chair
         result = rv.run_round(materials, panel, chair, round=round_n, final_round=final_round, integrity=integrity,
@@ -238,11 +240,13 @@ def _store_round(db: DB, settings, paper_id: str, round_n: int, result: dict, de
         rows = [("review", r["reviewer"], r) for r in result["reviews"]]
         rows += [("meta_review", result["meta_review"]["chair"], result["meta_review"]),
                  ("decision", {"label": f"{settings.brand} decision rule, with the area chair's recommendation"}, decision)]
+        rows = [(kind, blind.public(author, "reviewer" if kind == "review" else "chair" if kind == "meta_review" else None),
+                 blind.public(body)) for kind, author, body in rows]        # nothing that names a system is ever stored
         for kind, author, body in rows:
             c.execute("INSERT INTO reviews(paper_id, round, kind, author, body, created) VALUES (?,?,?,?,?,?)",
                       (paper_id, round_n, kind, json.dumps(author), json.dumps(library.finite(body)), now()))
         c.execute("UPDATE papers SET status=?, decision=?, score=?, updated_at=? WHERE id=?",
-                  (status_after(decision), json.dumps(library.finite(decision)), decision["mean_overall"], now(), paper_id))
+                  (status_after(decision), json.dumps(library.finite(blind.public(decision))), decision["mean_overall"], now(), paper_id))
         c.execute("COMMIT")
 
 
@@ -255,7 +259,7 @@ def check_direction(paper: dict, text) -> str:
                          f"(status: {paper['status']}).")
     text = str(text or "").strip() if isinstance(text, str) else ""
     if len(text) < DIRECTION_MIN:
-        raise VenueError(f"Write the direction for the revision: what the author should do (at least {DIRECTION_MIN} characters).", 400)
+        raise VenueError(f"Write your direction for the revision: what you will do next (at least {DIRECTION_MIN} characters).", 400)
     if len(text) > DIRECTION_MAX:
         raise VenueError(f"The direction is too long: at most {DIRECTION_MAX} characters.", 400)
     return text
@@ -325,8 +329,8 @@ def write_review_files(ws: Path, ctx: dict) -> None:
     (d / f"round{n}_reviews.md").write_text("\n".join(parts).rstrip() + "\n")
     who = ctx.get("direction_author") or {}
     (d / f"round{n}_direction.md").write_text(
-        f"# Direction for the revision after round {n}\n\nWritten by {who.get('name') or who.get('login') or 'the owner'}"
-        f"{' (@' + who['login'] + ')' if who.get('login') else ''}. The author agent carries out this direction and nothing else.\n\n"
+        f"# The author's direction for the revision after round {n}\n\nWritten by {who.get('name') or who.get('login') or 'the author'}"
+        f"{' (@' + who['login'] + ')' if who.get('login') else ''}. The revision carries out this direction and nothing else.\n\n"
         f"{ctx['direction']}\n")
 
 
@@ -346,21 +350,27 @@ def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python
     if not (ws / "paper" / "sections").is_dir():
         raise VenueError("The study's workspace is not on this machine: the revision cannot run here.")
     write_review_files(ws, ctx_rev)
+    waiver = integrity_waiver(settings.data_dir, paper["id"])     # the owner's, for named run records of this paper only
+    # the author's own `rh check` shows what the platform will see: the waived ids, and none inherited from the server's environment
+    env = {**(env or {}), rh_checks.WAIVED_ENV: ",".join(waiver["run_ids"]) if waiver else ""}
+    if waiver:
+        emit("say", f"The owner ({waiver['approved_by']}) waived the run-record check for {len(waiver['run_ids'])} named run record(s) "
+                    "of this paper; every other check applies as before.", "paper")
     ctx = RunContext(project_id=(project or {}).get("id") or paper["id"], seed=(project or {}).get("seed") or "",
                      brief=(project or {}).get("brief") or {}, workspace=ws, python=python, brand=settings.brand, emit=emit,
                      cancel=cancel or threading.Event(), timeout_s=timeout_s or settings.job_timeout_s, env=env or {}, resume=resume,
                      transcript=transcript, revision=ctx_rev)
     result = backend.revise(ctx)
     emit("phase", "Checking the revised paper: build, run registry, citations", "paper")
-    checks = require_pages(verify_workspace(ws, resolver), settings.min_pages)
-    checks["agent_summary"] = str((result or {}).get("summary", ""))[:1000]
+    checks = require_pages(verify_workspace(ws, resolver, waiver), settings.min_pages)
+    checks["agent_summary"] = blind.scrub_prose(str((result or {}).get("summary", ""))[:1000])
     checks["results"] = results_summary(ws)
     letter = ws / "reviews" / f"response_round{n}.md"
     response = letter.read_text(errors="replace").strip() if letter.is_file() and not letter.is_symlink() else ""
     reasons = list(checks.get("reasons") or [])
     if not response:
         checks["passed"] = False
-        reasons.insert(0, f"the author wrote no response letter (reviews/response_round{n}.md)")
+        reasons.insert(0, f"the revision produced no response letter (reviews/response_round{n}.md)")
         checks["reasons"] = reasons
     (ws / "results" / "platform_check.json").write_text(json.dumps(checks, indent=2) + "\n")
     commit_all(ws, f"checks: verification of the revision after round {n}")
@@ -370,6 +380,5 @@ def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python
         new = library.store_revision(db, settings, paper, ws, checks=checks)
     except library.PublishError as e:
         raise RevisionFailed([str(e)], checks) from e
-    db.add_review_row(paper["id"], n, "response", {"label": f"{settings.brand} author agent", "model": getattr(backend, "model", "")},
-                      {"text": response[:60000]})
+    db.add_review_row(paper["id"], n, "response", {"label": "Response letter"}, {"text": blind.scrub_prose(response[:60000])})
     return _refresh_metadata(db, settings, new["id"]), checks, result or {}

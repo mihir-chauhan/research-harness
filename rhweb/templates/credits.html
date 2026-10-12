@@ -3,7 +3,7 @@
 {% block main %}
 <div class="page">
   <h1>Credits</h1>
-  <p>You have <strong class="mono" id="bal">{{ balance }}</strong> credits. One credit is one US cent. You pay for the compute a study uses: a fee for the agent's model usage plus machine time at the rate of the hardware.</p>
+  <p>You have <strong class="mono" id="bal">{{ balance }}</strong> credits. One credit is one US cent. You pay for the compute a study uses: a fee for the research run plus machine time at the rate of the hardware.</p>
   {% if can_buy %}
   <p class="alert"><span class="stamp">Test mode</span> Payments are not connected. Adding credits here charges nothing and no card is asked for.</p>
   {% else %}
@@ -22,12 +22,12 @@
   <p class="note" id="msg" role="status"></p>
 
   <h2>What a study costs</h2>
-  <p>A quick study (CPU, about 30 minutes of experiments) is estimated at <span class="mono">{{ quick.total }}</span> credits (${{ '%.2f' % quick.usd }}): {{ quick.agent_fee }} for the agent and {{ quick.compute }} for compute. The estimate is held when the run starts; when it ends you are charged for what was used and the rest is returned.</p>
+  <p>A quick study (CPU, about 30 minutes of experiments) is estimated at <span class="mono">{{ quick.total }}</span> credits (${{ '%.2f' % quick.usd }}): {{ quick.research_fee }} for the research run and {{ quick.compute }} for compute. The estimate is held when the run starts; when it ends you are charged for what was used and the rest is returned.</p>
   <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table>
     <thead><tr><th>Hardware</th><th>Credits per hour</th><th>USD per hour</th></tr></thead>
     <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td></tr>{% endfor %}</tbody>
   </table></div>
-  <p class="note">Agent fee per run: quick study {{ fee.quick }} credits, full study {{ fee.full }} credits. Rates are placeholders until real GPU capacity is connected; this server runs CPU studies only.</p>
+  <p class="note">Research fee per run: quick study {{ fee.quick }} credits, full study {{ fee.full }} credits. Rates are placeholders until real GPU capacity is connected; this server runs CPU studies only.</p>
 
   <h2>History</h2>
   {% if history %}

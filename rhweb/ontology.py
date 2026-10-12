@@ -28,7 +28,7 @@ import yaml
 
 from rh import knowledge
 
-from . import library
+from . import library, security
 from .db import DB
 
 ONTOLOGY_FILE = Path(knowledge.__file__).resolve().parent / "ontology.yaml"
@@ -173,8 +173,18 @@ def page_ids() -> list[str]:
     return [nid for nid, n in _static()["by_id"].items() if n["kind"] in PAGE_KINDS]
 
 
+_KEPT = security.Kept()                 # the index of one library, for settings.cache_ttl seconds
+
+
 def _index(db: DB, settings) -> dict[str, list[dict]]:
-    """node id -> the visible papers on that node or below it, newest first."""
+    """node id -> the visible papers on that node or below it, newest first. Reading every paper and matching
+    it against every topic is the costly part of each view of the graph, and none of them needs it fresher
+    than a few seconds: it is built once per `cache_ttl` and shared (read, never changed, by its callers)."""
+    return _KEPT.get((str(db.path), bool(settings.show_demo_papers)), lambda: _build_index(db, settings),
+                     ttl=getattr(settings, "cache_ttl", 0))
+
+
+def _build_index(db: DB, settings) -> dict[str, list[dict]]:
     st = _static()
     rows, _ = library.list_papers(db, settings, limit=10 ** 9)
     idx: dict[str, list[dict]] = {}

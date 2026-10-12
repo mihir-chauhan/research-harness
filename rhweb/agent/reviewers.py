@@ -242,19 +242,20 @@ class ClaudeReviewer(_Base):
     def available(self, env: dict | None = None) -> bool:
         return _on_path(self.bin, env)
 
-    def command(self, prompt: str) -> list[str]:
-        """The reviewer process, always behind the signal guard (see `guarded`)."""
+    def command(self, prompt: str, allow=None, read=None) -> list[str]:
+        """The reviewer process, always behind the signal guard (see `guarded`). `read`: the review copy; `allow`: this
+        reviewer's scratch folder. With them the sandbox refuses every other study's workspace, copy and scratch folder."""
         return guarded([self.bin, "-p", prompt, "--model", self.model, "--output-format", "json", "--safe-mode",
                         "--permission-prompts", "none", "--allowedTools", self.TOOLS, "--disallowedTools", self.DENIED,
-                        "--no-session-persistence"])
+                        "--no-session-persistence"], allow=allow, read=read)
 
-    def _ask(self, prompt: str, cwd: Path) -> tuple[str, str | None, float]:
+    def _ask(self, prompt: str, cwd: Path, rerun: Path | None = None) -> tuple[str, str | None, float]:
         try:
-            cmd = self.command(prompt)
+            cmd = self.command(prompt, allow=[rerun] if rerun else [], read=[cwd])
         except AgentError as e:
             raise ReviewError(str(e)) from e
         # this seat's reply is the process's own output, so nothing a rerun leaves behind can stand in for it
-        rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what=self.label)
+        rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what="the reviewer")
         if rc != 0:
             raise ReviewError(f"claude exited {rc}: {(err or out)[-300:]}")
         try:
@@ -268,7 +269,7 @@ class ClaudeReviewer(_Base):
     def review(self, materials: Materials, *, round: int, previous: dict | None, rubric_prompt: str) -> dict:
         with rerun_copy(materials) as copy:
             text, model, seconds = self._ask(rubric_prompt + "\n\n" + AGENT_ACCESS + "\n\n" + rerun_access(copy, self.timeout_s),
-                                             Path(materials.root))
+                                             Path(materials.root), rerun=copy.parent)
         return self._stamp(rv.parse_json_reply(text), model, seconds)
 
     def meta_review(self, materials: Materials, reviews: list[dict], rule_preview: dict, *, previous: dict | None = None) -> dict:
@@ -354,7 +355,7 @@ class CodexReviewer(_Base):
                 schema_file.write_text(json.dumps(schema))
             # with a rerun directory, temporary files of whatever the model runs go there, not where `last` lives
             rc, out, err, seconds = run_cli(self.command(cwd, last, schema_file, rerun), cwd=cwd, timeout_s=self.timeout_s,
-                                            stdin=prompt, what=self.label, env={"TMPDIR": str(rerun / "tmp")} if rerun else None)
+                                            stdin=prompt, what="the reviewer", env={"TMPDIR": str(rerun / "tmp")} if rerun else None)
             text = last.read_text(errors="replace") if last.exists() else ""
         if rc != 0:
             raise ReviewError(f"codex exited {rc}: {(err or out).strip()[-300:]}")

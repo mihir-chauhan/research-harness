@@ -22,6 +22,7 @@ from urllib.parse import quote
 
 import requests
 
+from . import netpace
 from .netpace import arxiv_cached, arxiv_store, pace
 
 UA = {"User-Agent": "research-harness/0.2 (citation verifier; mailto:research-harness@users.noreply.github.com)"}
@@ -132,7 +133,10 @@ def _get(url, params=None, headers=None, timeout=30, retries=3):
     for i in range(retries):
         try:
             pace(url)
-            r = requests.get(url, params=params, headers={**UA, **(headers or {})}, timeout=timeout)
+            # redirects (doi.org sends a DOI wherever its registrant chose) only to public https addresses, body capped
+            r = netpace.get(url, params=params, headers={**UA, **(headers or {})}, timeout=timeout)
+        except netpace.Refused:
+            raise
         except requests.RequestException as e:
             last = e
             time.sleep(2 * 2 ** i)

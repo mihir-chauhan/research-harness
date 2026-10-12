@@ -8,13 +8,13 @@ worked against a staging copy before these defences is a test in `tests/test_sec
 
 | Attack | Defence |
 |---|---|
-| Guessing the owner's access code | 60-bit code, 8 wrong tries per address per 15 minutes. The address is the one the server saw (through the tunnel: the one Cloudflare reports); headers a client types (`CF-Connecting-IP`, `X-Forwarded-For`) are ignored |
+| Guessing the owner's access code | The code is short (six letters, about 27 bits), so the limits carry the weight: at 200 guesses a day from everyone together, guessing it takes on the order of a thousand years. 8 wrong tries per address per 15 minutes, and for all addresses together 40 per 15 minutes and 200 per day: past either, the code is not checked for anyone until the window has passed (`access_code_locked_for_everyone` in the log), so changing address buys no guesses. The address is the one the server saw (through the tunnel: the one Cloudflare reports); headers a client types (`CF-Connecting-IP`, `X-Forwarded-For`) are ignored, and a caller on this machine that types its own `X-Forwarded-For` is counted as this machine |
 | Flooding | Per-address request budgets (`RH_RATE_READ`, `RH_RATE_WRITE`), 100 kB body limit, same address rule as above |
 | Stolen or copied session cookie | Sessions live in the database (`sessions`, hashed ids). Signing out deletes the session, so a copy of the cookie stops working. Sessions end after 30 idle days or 90 days. A new session id is issued at every sign-in. Cookie: HttpOnly, SameSite=Lax, Secure over https |
 | Cross-site requests (CSRF) | Every state-changing route refuses a request whose `Origin`, `Sec-Fetch-Site` or `Referer` names another site. JSON routes accept only `application/json`. A cross-site link cannot sign anyone out |
-| Script injection (XSS) | Templates escape everything; the scripts build text nodes, never HTML; a content security policy with a per-response nonce allows no inline script. Links built from stored data are `http(s)` only. The API explorer (third-party script from a CDN) runs in a sandboxed page with no cookies and no same-site rights |
+| Script injection (XSS) | Templates escape everything; the scripts build text nodes, never HTML; a content security policy with a per-response nonce allows no inline script. Links built from stored data are `http(s)` only. The API explorer (a third-party script, served from this site's own `/static/vendor` at an exact version, no CDN) runs in a sandboxed page with no cookies and no same-site rights. Text a model wrote is stored and served without control characters, and is escaped where the site writes XML or Markdown around it |
 | SQL injection | Every value is a bound parameter; column names come from code |
-| Reading files off the server | Paper files are looked up by a fixed name table. A study's workspace is written by model-made code, so the server reads or serves a file from it only when it is a real file inside the workspace (never a link out of it); the same rule applies when a paper is published |
+| Reading files off the server | Paper files are looked up by a fixed name table. A study's workspace is written by model-made code, so the server reads or serves a file from it only when it is a real file inside the workspace (never a link out of it, symbolic or hard, nor a file reached through a linked folder); the same rule applies to every file copied when a paper is published, and the platform's own report files are written as new files moved into place, never through a name the agent left there |
 | Open redirect, host header tricks | After sign-in the browser goes to a path on this site only. Links use `RH_PUBLIC_URL`; without one, a host header is used only if it looks like a host |
 | One account using up the machine | Per account, per 24 hours: `RH_DAILY_STUDIES` (3), `RH_DAILY_CHATS` (60), `RH_DAILY_REVISIONS` (6); at most `RH_MAX_ACTIVE_STUDIES` (2) at work at once (a draft waiting for its owner is not counted). Rewriting a brief counts as a question. The owner's access-code session and `RH_QUOTA_EXEMPT` logins are not limited |
 | Free credits | The no-card top-up is off with a model backend unless `RH_TEST_CHECKOUT=1`, and then limited to `RH_DAILY_CHECKOUTS` (2) a day |
@@ -34,7 +34,7 @@ secrets.
    and the files listed above. It does not block the network, the rest of the home folder, or the
    macOS keychain. Until each run has its own container or VM, the allow-list must stay limited to
    people trusted with a shell on this machine. This is the largest risk by far.
-2. **Reviewers run with a shell too** and read text the author's agent wrote, so a paper could try to
+2. **Reviewers run with a shell too** and read text the pipeline wrote, so a paper could try to
    instruct them. They are inside the same sandbox, and the copy they read is read-only.
 3. **The number check can be evaded by sources written to evade it** (docs/INTEGRITY.md §6, and the
    issues filed from this audit: numbers built from LaTeX tricks, numbers passed as command notes,

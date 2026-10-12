@@ -1,8 +1,15 @@
 # Review: how the venue decides
 
+> **Blind by rule (rhweb/blind.py).** The person who submits a paper is its author: they read the reviews and write
+> "your direction to continue", which is published as the author's own direction. Reviews are double blind. The public
+> record, the pages, the API, the activity log, error texts, the study repository's `reviews/` files and the source
+> snapshot name seats only ("Reviewer 1", "Reviewer 2", "Area chair") and never a model, a vendor or a tool. Which
+> systems hold the seats is configuration (`RH_REVIEW_PANEL`, below) and is visible to the operator only (`rhweb panel`).
+> Where this document says which system does what, it describes the operator's side.
+
 Every paper in the library is reviewed by AI, in public. No person reviews. A person does one
 thing in the process: after a round that does not accept the paper, the study's owner writes the
-direction for the revision (or withdraws the paper). The author agent carries out that direction
+direction for the revision (or withdraws the paper). The revision pipeline carries out that direction
 and nothing else.
 
 | Piece | Code |
@@ -38,7 +45,7 @@ submit ──▶ submitted ──round 1──▶ accepted
 3. **Not accepted in round 1.** Round 1 never ends a paper's review: both `revise` and `rejected`
    wait for the owner. The owner reads the reviews and writes the direction: what the author
    should do about them (run more tests, reframe, pivot). Or the owner withdraws the paper.
-4. **Revision.** The author agent gets the reviews and the direction, with instructions to do what
+4. **Revision.** The revision pipeline gets the reviews and the direction, with instructions to do what
    the direction says and nothing else (`rebuttal_author.md`): no strategy of its own, no answer to
    review points the direction does not cover, no change to the paper's claims beyond what the
    direction asks. It writes `reviews/response_round1.md`: per item of the direction, what was
@@ -60,7 +67,7 @@ This is the rule the code guards most carefully:
 - `rhweb direction <paper_id> --from-file F --login L` records a direction a person wrote, for
   owners who work without the web UI (the seed corpus). It refuses an empty file and a login that
   is not the paper's owner. It never composes text.
-- The author agent is called for a revision only through `venue.execute_revision`, which reads
+- The revision pipeline is called for a revision only through `venue.execute_revision`, which reads
   the direction from the `reviews` table and stops when there is none. The backends check again
   (`revision_direction`), and `review.build_author_prompt` refuses an empty direction.
 - The direction is published with the reviews, under the person's name.
@@ -131,8 +138,8 @@ reviewer's own reading and running of the study.
 | the platform's own integrity check passed for this version | | |
 | valid reviews | at least 2 | `RH_MIN_REVIEWS` |
 
-Otherwise, in round 1: `revise` when the mean overall is at least 5.0 (`RH_REVISE_FLOOR`),
-`rejected` below it. Both lead to the same next step (the owner's direction); the label tells the
+Otherwise, in round 1: `revise` when the mean overall is at least 5.0 (`RH_REVISE_FLOOR`, never
+above the acceptance threshold: a lower `RH_ACCEPT_THRESHOLD` takes it down with it), `rejected` below it. Both lead to the same next step (the owner's direction); the label tells the
 owner and the reader how far the paper is from the bar. In the final round: rejected.
 
 "The paper reports numbers" is the platform's count of traced numbers
@@ -193,13 +200,13 @@ trace are recomputed from the run registry). `RH_MOCK_REVIEW` picks the flow: `a
 ### Containment of the reviewers
 
 - The review copy is made from the stored source snapshot: regular files only, no links, nothing
-  outside it, and never the author agent's transcript. It is read-only on disk, its digest is
+  outside it, and never the revision pipeline's transcript. It is read-only on disk, its digest is
   checked after the reviews, and a round whose copy changed is discarded. It is deleted afterwards.
-- The Claude reviewer runs behind the platform's signal guard (`sandbox-exec`, as the author agent
+- The Claude reviewer runs behind the platform's signal guard (`sandbox-exec`, as the revision pipeline
   does), with provider API keys, repository tokens and platform secrets removed from its
   environment. It has a shell, and files and network are not confined (issue #2): it can read what
   the host user can read.
-- A reviewer runs the study's code, which the author agent wrote. It does so in a copy made for that reviewer alone,
+- A reviewer runs the study's code, which the revision pipeline wrote. It does so in a copy made for that reviewer alone,
   outside the review copy and the study. The same code already ran on this host during the study and in the
   platform's own re-execution, under the same guard.
 - The codex chair runs with `--sandbox read-only`. A codex reviewer runs with `--sandbox workspace-write`, one added
@@ -266,7 +273,7 @@ Table `reviews(id, paper_id, round, kind, author, body, created)`, one row per s
 | `meta_review` | `{family, model, label}` | the meta-review |
 | `decision` | the rule | the decision: means, thresholds, reasons, `failed_reviewers` |
 | `direction` | `{login, name}` | `{text}` |
-| `response` | the author agent | `{text}`: the response letter |
+| `response` | the revision pipeline | `{text}`: the response letter |
 | `withdrawal` | `{login, name}` | `{}` |
 
 `papers` gained `round`, `decision` (the latest decision; `{"pending": true}` while a round runs)
@@ -314,7 +321,7 @@ rounds in flight start again on restart; a revision in flight resumes like a stu
   is reproduced in part. The reviewers' reruns are their own account: the platform does not re-check them.
 - **Novelty is judged from what the reviewers know and what the paper cites.** Reviewers have no
   web access.
-- **Reviewer file confinement** is as for the author agent (issue #2).
+- **Reviewer file confinement** is as for the revision pipeline (issue #2).
 - **A failed revision leaves its commits in the study's repository.** The library keeps showing
   version 1; the next direction continues in the same workspace.
 - **Credits.** A revision holds the study's estimate and charges for what it uses, like a run.

@@ -6,12 +6,16 @@ GIT_CONFIG_* environment variables for that one command."""
 from __future__ import annotations
 
 import base64
+import logging
 import os
+import re
 import subprocess
+import threading
 from pathlib import Path
 
 import requests
 
+log = logging.getLogger("rhweb.github")
 API = "https://api.github.com"
 SCOPES = "repo read:user"
 
@@ -69,25 +73,130 @@ class GitHub:
         return mirror.sync(workspace, clone_url, token=self.token, expected=expected, branch=branch)
 
 
-def git_env(token: str | None) -> dict:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+# ------------------------------------------------------------------ the platform's own git commands (IN-9)
+# A study's repository is written by model-made code, and these commands run outside the sandbox, some with the push
+# credential. Git reads settings from four places and several of them name programs to run (hooks, core.fsmonitor,
+# core.pager, core.sshCommand, alias.*, filter.*, diff.external, credential.helper, url.*.insteadOf, include.path ...).
+# So: (1) the machine's and the user's settings are not read at all (GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL=/dev/null)
+# and the environment is built from a short list; (2) the repository's own `.git/config` is reduced, before every
+# command, to the few settings the platform itself writes (`GIT_LOCAL_KEYS`), with git's own parser, so a setting is
+# never read differently here and there; (3) the single-valued settings that name a program are also overridden on the
+# command line, which wins over the file; (4) the repository is named outright (`--git-dir`), so nothing is looked up
+# in parent folders, and a `.git` that is a link or a file is refused. On macOS the sandbox also refuses a run any
+# write to `.git/config` (rhweb/agent/backends.py), which closes the moment between (2) and the command.
+GIT_ENV_INHERIT = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "TZ", "SSH_AUTH_SOCK",       # ssh: a plain git mirror over ssh
+                   "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+                   "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO",
+                   "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
+GIT_OVERRIDES = ("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.pager=cat", "core.editor=true", "core.sshCommand=ssh",
+                 "core.askPass=", "core.attributesFile=/dev/null", "protocol.ext.allow=never", "commit.gpgSign=false",
+                 "tag.gpgSign=false", "push.gpgSign=false", "submodule.recurse=false", "push.recurseSubmodules=no")
+GIT_LOCAL_KEYS = re.compile(r"^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)"
+                            r"|user\.(name|email)|remote\.origin\.(url|fetch)|branch\.[A-Za-z0-9._/-]+\.(remote|merge))$")
+_clean: dict[str, tuple] = {}          # .git/config -> what it looked like when it was last found clean
+
+
+def git_env(token: str | None, cwd: Path | None = None) -> dict:
+    env = {k: os.environ[k] for k in GIT_ENV_INHERIT if k in os.environ}
+    env.update({k: v for k, v in os.environ.items() if k.startswith("LC_")})
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
+                "GIT_OPTIONAL_LOCKS": "0"})
+    if cwd is not None:
+        env["GIT_CEILING_DIRECTORIES"] = str(Path(os.path.realpath(cwd)).parent)       # never a repository further up
+    # the user's own credential helper (the keychain) is not asked: with a token the header below is the credential;
+    # a plain https mirror that needs a stored login names its helper in RH_GIT_CREDENTIAL_HELPER
+    keys = [("credential.helper", "")]
     if token:
         basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-        env.update({"GIT_CONFIG_COUNT": "2",
-                    "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader", "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
-                    "GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": ""})
+        keys.insert(0, ("http.https://github.com/.extraheader", f"AUTHORIZATION: basic {basic}"))
+    elif os.environ.get("RH_GIT_CREDENTIAL_HELPER"):
+        keys.append(("credential.helper", os.environ["RH_GIT_CREDENTIAL_HELPER"]))
+    env["GIT_CONFIG_COUNT"] = str(len(keys))
+    for i, (k, v) in enumerate(keys):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
     return env
 
 
+def _safe_value(key: str, value: str) -> bool:
+    if "\n" in value or "\x00" in value:
+        return False
+    if key == "remote.origin.url":                  # no option, no remote helper (`ext::sh -c ...`)
+        return bool(value) and not value.startswith("-") and "::" not in value
+    if key == "remote.origin.fetch":
+        return value == "+refs/heads/*:refs/remotes/origin/*"
+    return True
+
+
+def clean_config(gitdir: Path) -> list[str]:
+    """Reduce a study repository's own settings to the ones the platform writes. Returns the names removed."""
+    cfg, env = gitdir / "config", git_env(None)
+    if (gitdir / "commondir").exists() or (gitdir / "commondir").is_symlink():
+        raise GitHubError("the study's repository takes its settings from another folder (.git/commondir): refused")
+    try:
+        st = os.lstat(cfg)
+        seen = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode)
+    except OSError:
+        st, seen = None, None
+    if seen is not None and _clean.get(str(cfg)) == seen:
+        return []
+    entries: list[tuple[str, str]] = []
+    plain = st is not None and (st.st_mode & 0o170000) == 0o100000 and st.st_nlink == 1        # a file, not a link to one
+    if plain:
+        r = subprocess.run(["git", "config", "--file", str(cfg), "--no-includes", "--null", "--list"], cwd="/", env=env,
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise GitHubError(f"the study's repository settings cannot be read: {(r.stderr or r.stdout).strip()[-200:]}")
+        for item in r.stdout.split("\x00"):
+            if item:
+                key, _, value = item.partition("\n")
+                entries.append((key, value))
+    kept = [(k, v) for k, v in entries if GIT_LOCAL_KEYS.match(k) and _safe_value(k, v)]
+    dropped = sorted({k for k, v in entries if (k, v) not in kept})
+    if dropped or not plain:
+        tmp = gitdir / f"config.rh-{os.getpid()}-{threading.get_ident()}"
+        tmp.unlink(missing_ok=True)
+        have = {k for k, _ in kept}
+        for k, v in [(k, v) for k, v in (("core.repositoryformatversion", "0"), ("core.bare", "false")) if k not in have] + kept:
+            w = subprocess.run(["git", "config", "--file", str(tmp), "--add", k, v], cwd="/", env=env, capture_output=True, text=True, timeout=60)
+            if w.returncode != 0:
+                tmp.unlink(missing_ok=True)
+                raise GitHubError(f"the study's repository settings cannot be rewritten: {w.stderr.strip()[-200:]}")
+        os.replace(tmp, cfg)
+        log.warning("git: removed settings the platform did not write from %s: %s", cfg, ", ".join(dropped)[:400] or "(not a plain file)")
+    st = os.lstat(cfg)
+    _clean[str(cfg)] = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode)
+    return dropped
+
+
 def git(args: list[str], cwd: Path, token: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
-    # The repository is writable by the study agent: its hooks must never run in the platform's own
-    # (unsandboxed, token-carrying) git calls.
-    # (Other config keys that name programs, such as filters, are part of the file confinement tracked in issue #2.)
-    r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=cwd, env=git_env(token),
-                       capture_output=True, text=True, timeout=300)
+    # The repository is writable by the study agent: neither its hooks nor its settings may run anything in the
+    # platform's own (unsandboxed, token-carrying) git calls. See the note above `GIT_ENV_INHERIT`.
+    cwd, where = Path(cwd), []
+    gitdir = cwd / ".git"
+    if gitdir.is_symlink() or (gitdir.exists() and not gitdir.is_dir()):
+        raise GitHubError("the study's repository is not a plain one (.git is a link or a file): refused")
+    if gitdir.is_dir():
+        clean_config(gitdir)
+        where = ["--git-dir", str(gitdir), "--work-tree", str(cwd)]
+    cmd = ["git", *[x for o in GIT_OVERRIDES for x in ("-c", o)], *where, *args]
+    r = subprocess.run(cmd, cwd=cwd, env=git_env(token, cwd), capture_output=True, text=True, timeout=300)
     if check and r.returncode != 0:
         raise GitHubError(f"git {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()[-400:]}")
     return r
+
+
+def git_bytes(args: list[str], cwd: Path, timeout: int = 120) -> subprocess.CompletedProcess:
+    """`git` on a study with the same protections as `git`, returning bytes and never raising on a non-zero exit
+    (archives, object reads). A repository that is not a plain one gives a failed result, not a run."""
+    cwd, where = Path(cwd), []
+    gitdir = cwd / ".git"
+    if gitdir.is_symlink() or (gitdir.exists() and not gitdir.is_dir()):
+        return subprocess.CompletedProcess(["git", *args], 128, b"", b"not a plain repository")
+    if gitdir.is_dir():
+        clean_config(gitdir)
+        where = ["--git-dir", str(gitdir), "--work-tree", str(cwd)]
+    cmd = ["git", *[x for o in GIT_OVERRIDES for x in ("-c", o)], *where, *args]
+    return subprocess.run(cmd, cwd=cwd, env=git_env(None, cwd), capture_output=True, timeout=timeout)
 
 
 def git_push(workspace: Path, clone_url: str, token: str, branch: str = "main") -> None:

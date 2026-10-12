@@ -27,8 +27,8 @@ from rh import gitops, registry
 from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
-from . import billing
-from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, signal_guard, stop_tree
+from . import billing, blind
+from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, run_guard, signal_guard, stop_tree
 from .db import DB
 from . import mirror
 from .github import GitHub, GitHubError, git
@@ -141,10 +141,12 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
     """Create the standalone harness project that becomes the user's repository."""
     ws.parent.mkdir(parents=True, exist_ok=True)
     if not (ws / "state.json").exists():
-        r = subprocess.run([python, "-m", "rh.cli", "init", brief["slug"], "--direction", seed, "--path", str(ws),
-                            "--profile", "quick", "--venue", venue], capture_output=True, text=True, timeout=120, env=harness_env())
+        # what a person or a model wrote is never read as an option: values are attached to their option with "=", and
+        # the one positional (the slug) comes after "--". A seed such as "--venue=x" is a direction, nothing else.
+        r = subprocess.run([python, "-m", "rh.cli", "init", f"--direction={seed}", f"--path={ws}", "--profile=quick", f"--venue={venue}",
+                            "--", str(brief["slug"])], capture_output=True, text=True, timeout=120, env=harness_env())
         if r.returncode != 0:
-            raise AgentError(f"could not create the project: {(r.stdout + r.stderr)[-400:]}")
+            raise AgentError(f"could not create the project: {blind.tail(r.stdout + r.stderr, 400)}")
         rh(python, ws, "paper", "init")
     name = user.get("name") or user["login"]
     (ws / "paper" / "sections" / "author.tex").write_text(author_tex(brand, name, user["login"], repo_url, origin, key=brief["slug"]))
@@ -251,7 +253,7 @@ def _run_build(ws: Path, timeout: int) -> tuple[int, str]:
     """`rh paper build` in its own session. On timeout the whole tree goes (the LaTeX engine runs below
     `rh`), so nothing writes a PDF after the previous one was put back."""
     # -P: the workspace (cwd) is not on the import path, so agent-written files cannot stand in for the harness
-    proc = subprocess.Popen(signal_guard() + [sys.executable, "-P", "-m", "rh.cli", "paper", "build"], cwd=ws,
+    proc = subprocess.Popen(run_guard(allow=[ws]) + [sys.executable, "-P", "-s", "-m", "rh.cli", "paper", "build"], cwd=ws,
                             env=_claude_env(harness_env({"RH_PROJECT": str(ws)})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             start_new_session=True)
     try:
@@ -448,7 +450,8 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     out_log = scratch / f"{ident['run_id']}.out"
     with out_log.open("w") as lf:
         try:
-            proc = subprocess.Popen(signal_guard() + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
+            # its scratch copy to write, the workspace to read (its own .venv is not copied); no other study's folders
+            proc = subprocess.Popen(run_guard(allow=[scratch], read=[ws]) + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
                                     start_new_session=True)
         except OSError as e:
             return cannot(f"its command could not be started: {str(e).replace(str(copy), '.')}")
@@ -564,7 +567,65 @@ def reexecute_runs(ws: Path, n: int | None = None, run_ids: list[str] | None = N
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def check_integrity(ws: Path) -> dict:
+WAIVERS_FILE = "integrity_waivers.json"
+
+
+def integrity_waiver(data_dir: Path, paper_id: str) -> dict | None:
+    """The owner's waiver of the run-record check for one paper, or None: {"records", "run_ids", "approved_by",
+    "approved_at", "reason"} from <data dir>/integrity_waivers.json ({paper id: {...}}). The file is written
+    by hand by the person who runs the platform and is among the paths no agent may read or write
+    (rhweb/security.py). `records` maps a run id to the SHA-256 of that record's line in results/runs.jsonl
+    as the owner saw it (`registry_line_hashes`): the waiver holds for that record as it was, not for whatever
+    is later written under its id. A record that is not named still has to check out, and so does everything
+    else (numbers traced, runs that reproduce, citations, the build). An entry that does not say who approved
+    it and why is no waiver."""
+    try:
+        entry = json.loads((Path(data_dir) / WAIVERS_FILE).read_text()).get(paper_id)
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(entry, dict):
+        return None
+    records, who, why = entry.get("records"), entry.get("approved_by"), entry.get("reason")
+    if not isinstance(records, dict) or not records or not all(
+            isinstance(i, str) and re.fullmatch(r"[0-9A-Za-z_-]{1,64}", i) and isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h)
+            for i, h in records.items()):
+        return None
+    if not isinstance(who, str) or not who.strip() or not isinstance(why, str) or not why.strip():
+        return None
+    return {"records": dict(sorted(records.items())), "run_ids": sorted(records), "approved_by": who.strip()[:80],
+            "approved_at": str(entry.get("approved_at") or "")[:40], "reason": why.strip()[:600]}
+
+
+def registry_line_hashes(runs_path: Path) -> dict[str, list[str]]:
+    """Run id -> the SHA-256 of every line of the registry that carries that id (one, in an honest registry).
+    The lines are the ones `rh.registry.read_rows` reads (the same split of the same text), so no row the
+    checks see is missing here. Raises ValueError when a line is not a JSON object: such a registry pins nothing."""
+    out: dict[str, list[str]] = {}
+    for line in Path(runs_path).read_text().splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("a registry line is not a JSON object")
+        if isinstance(row.get("run_id"), str):
+            out.setdefault(row["run_id"], []).append(hashlib.sha256(line.strip().encode()).hexdigest())
+    return out
+
+
+def waived_records(ws: Path, waiver: dict | None) -> set[str]:
+    """The run ids the waiver covers in this workspace now: named in it, present once in the registry, and
+    with the line the owner pinned. A record that was edited, or an id that was reused, is not covered; a
+    registry that cannot be read line by line covers nothing."""
+    if not waiver:
+        return set()
+    try:
+        have = registry_line_hashes(ProjectPaths(ws).runs)
+    except (OSError, ValueError):
+        return set()
+    return {rid for rid, pin in (waiver.get("records") or {}).items() if have.get(rid) == [pin]}
+
+
+def check_integrity(ws: Path, waiver: dict | None = None) -> dict:
     """The platform's re-check of every number: the trace of the paper's numbers to the registry, the run
     records against their logs, and a sample of runs executed again. Writes paper/number_trace.json and
     results/integrity_report.json into the workspace (they are committed and published with the paper)."""
@@ -573,10 +634,11 @@ def check_integrity(ws: Path) -> dict:
     try:
         tr = rh_numbers.trace(pp)
         hand, problems = rh_checks.run_records(pp, rh_numbers.groups_used(pp, tr))
+        problems, let_through = rh_checks.split_waived(problems, waived_records(ws, waiver))
         error = None
     except Exception as e:                      # a registry or source file that cannot be read is not a pass
         tr = {"numbers": [], "untraced": [], "constants": [], "summary": {"checked": 0, "traced": 0, "untraced": 0, "by_type": {}, "files": [], "ok": False}}
-        hand, problems, error = [], [], f"the numbers could not be traced: {str(e)[:200]}"
+        hand, problems, let_through, error = [], [], [], f"the numbers could not be traced: {str(e)[:200]}"
     reexec = [] if error else reexecute_runs(ws)
     loose = sorted(nondeterministic_metrics(ws))
     if not error and primary_metric(ws) in loose:   # a result cannot be exempted from being reproduced
@@ -589,10 +651,18 @@ def check_integrity(ws: Path) -> dict:
                  and all(r.get("match") is True for r in reexec if not r.get("skipped"))}
     if error:
         out["error"] = error
+    if let_through:                 # said in the report that is published with the paper and handed to the reviewers
+        status = {r.get("run_id"): r.get("status") for r in registry.read_rows(pp.runs)}
+        out["waived_run_problems"] = [{**p, "status": status.get(p["run_id"])} for p in let_through]
+        out["waiver"] = {k: waiver[k] for k in ("approved_by", "approved_at", "reason")}
     try:
-        rh_numbers.write_trace(pp, tr)
+        # both files are published with the paper. The folders are agent-written: each file is made new and moved into
+        # place, so a link the agent left at that name is replaced, not written through to wherever it points
+        from . import security
+        pp.paper.mkdir(parents=True, exist_ok=True)
+        security.write_inside(ws, pp.paper / rh_numbers.TRACE_NAME, json.dumps(tr, indent=1, allow_nan=False) + "\n")
         pp.results.mkdir(parents=True, exist_ok=True)
-        (pp.results / "integrity_report.json").write_text(json.dumps(out, indent=1) + "\n")
+        security.write_inside(ws, pp.results / "integrity_report.json", json.dumps(out, indent=1) + "\n")
     except (OSError, ValueError):
         pass
     return out
@@ -636,10 +706,11 @@ def paper_fingerprint(ws: Path) -> str:
     return h.hexdigest()
 
 
-def verify_workspace(ws: Path, resolver=None) -> dict:
+def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dict:
     """The platform's own final check, independent of what the agent says: the PDF exists, the run
     registry has real rows, every cited reference resolves, every number in the paper is traced to
-    the registry and a sample of runs gives the logged values when run again, and `rh check` is READY."""
+    the registry and a sample of runs gives the logged values when run again, and `rh check` is READY.
+    `waiver` (`integrity_waiver`) lets the named run records through the record check, and the report says so."""
     pp = ProjectPaths(ws)
     pdf = pp.paper / "main.pdf"
     # The PDF that is checked and published is one the platform compiled, now, from the sources it is
@@ -665,8 +736,8 @@ def verify_workspace(ws: Path, resolver=None) -> dict:
              "authors": ((r.get("resolved") or {}).get("authors") or [])[:8]} for r in rep["entries"] if r.get("cited")]}
     except Exception as e:
         out["citations"] = {"ok": False, "error": str(e)[:300], "cited": 0, "cited_verified": 0, "references": []}
-    out["integrity"] = check_integrity(ws)
-    fails, warns = rh_checks.run(pp, min_seeds=3)
+    out["integrity"] = check_integrity(ws, waiver) if waiver else check_integrity(ws)      # one argument without a waiver, as before
+    fails, warns = rh_checks.run(pp, min_seeds=3, waived=waived_records(ws, waiver))   # an explicit set: never from the environment
     out["rh_check"] = {"ready": not fails, "fails": fails[:30], "warns": warns[:30]}
     out["unsupported_numbers"] = rh_checks.prose_numbers(pp, df)
     # Re-executed runs are the study's code: if the PDF, its sources or the run registry are not byte for byte what
@@ -741,7 +812,7 @@ class Runner:
     def create_project(self, user: dict, seed: str) -> str:
         pid = uuid.uuid4().hex[:12]
         self.db.run("INSERT INTO projects(id, user_id, seed, status, phase, backend, created, updated) VALUES (?,?,?,?,?,?,?,?)",
-                    (pid, user["id"], seed.strip(), "clarifying", "clarify", self.backend.name, _now(), _now()))
+                    (pid, user["id"], seed.strip(), "clarifying", "clarify", blind.backend_tag(self.backend.name), _now(), _now()))
         self.db.event(pid, "phase", "Reading the seed and preparing questions", "clarify")
         self._spawn(self._clarify, pid)
         return pid
@@ -875,6 +946,7 @@ class Runner:
             gh: GitHub | None = None
             clone_url = None
             interrupted = completed = False
+            agent_began = None                  # when the author agent started working (None: the run never got that far)
             final: dict = {}                    # the terminal project fields, written once in `finally`
             final_event: tuple | None = None
             try:
@@ -903,7 +975,8 @@ class Runner:
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
                                  emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
-                                 env={"RH_LIBRARY_URL": f"http://127.0.0.1:{self.s_port()}"})
+                                 env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
+                agent_began = time.time()       # the author agent is at work from here: see billing.actual for when its fee is owed
                 result = self.backend.run(ctx)
                 completed = True                # the agent delivered a study; from here on the agent fee is owed
 
@@ -911,9 +984,10 @@ class Runner:
                 self.db.update_project(pid, phase="paper")
                 self.db.event(pid, "phase", "Checking the paper: build, run registry, citations", "paper")
                 checks = require_pages(verify_workspace(ws, self.resolver), self.s.min_pages)
-                checks["agent_summary"] = str(result.get("summary", ""))[:1000]
+                checks["agent_summary"] = blind.scrub_prose(str(result.get("summary", ""))[:1000])
                 checks["results"] = results_summary(ws)
-                (ws / "results" / "platform_check.json").write_text(json.dumps(checks, indent=2) + "\n")
+                from . import security
+                security.write_inside(ws, ws / "results" / "platform_check.json", json.dumps(checks, indent=2) + "\n")
                 commit_all(ws, "checks: final verification report")
                 self._push(pid, gh, ws, clone_url)
                 if checks["passed"]:
@@ -936,7 +1010,8 @@ class Runner:
                 # press "run again", this thread no longer holds the project's credit hold or its cancel switch.
                 with self.lock:
                     if not interrupted:     # an interrupted run keeps its hold and is charged when it finishes
-                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed)
+                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
+                                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                     self.cancels.pop(pid, None)
@@ -1023,7 +1098,7 @@ class Runner:
             self.user_cancelled.discard(pid)
             self.db.update_project(pid, status="queued", phase="publish", error=None, attempts=0)
             self.cancels[pid] = threading.Event()
-        self.db.event(pid, "phase", "Direction received. The revision is queued: the author will do what the direction says, "
+        self.db.event(pid, "phase", "Direction received. The revision is queued: it carries out what your direction says, "
                                     "and nothing else", "publish")
         self._spawn(self._revise, pid)
 
@@ -1048,6 +1123,7 @@ class Runner:
             gh: GitHub | None = None
             clone_url = f"https://github.com/{p['repo_full_name']}.git" if p["repo_full_name"] else None
             interrupted = completed = False
+            agent_began = None
             final: dict = {}
             final_event: tuple | None = None
             try:
@@ -1060,13 +1136,14 @@ class Runner:
                     if kind == "phase" and message.split(": ")[-1].startswith("done"):
                         self._push(pid, gh, ws, clone_url)
 
-                self.db.event(pid, "phase", "Revising: the author is carrying out your direction", "publish")
+                self.db.event(pid, "phase", "Revising: your direction is being carried out", "publish")
+                agent_began = time.time()       # the author agent is at work from here (billing.actual)
                 try:
                     new_paper, checks, _ = venue.execute_revision(
                         self.db, self.s, self.backend, paper, ws, python=python, emit=emit_and_push, cancel=cancel,
                         timeout_s=self.s.job_timeout_s, resolver=self.resolver, resume=resume, project=p,
                         transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
-                        env={"RH_LIBRARY_URL": f"http://127.0.0.1:{self.s_port()}"})
+                        env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 except venue.RevisionFailed as e:
                     completed = True            # the agent delivered a revision; it did not pass
                     self._push(pid, gh, ws, clone_url)
@@ -1093,7 +1170,8 @@ class Runner:
             finally:
                 with self.lock:
                     if not interrupted:
-                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed)
+                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
+                                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                         if new_paper is None and paper:     # no new version: the paper waits for a direction again

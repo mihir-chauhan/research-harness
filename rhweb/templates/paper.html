@@ -51,13 +51,13 @@
       {% if p.ai.origin == 'seed-corpus' %}
       <li>An autonomous study of the seed corpus: the topic was chosen to cover the field. {{ p.authors[0].name }} is the study's codename, not a person.</li>
       <li>The {{ brand }} research pipeline chose the question, searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
-      {% if p.ai.audited %}<li>An independent audit agent that did not write the paper checked it: re-ran experiments, compared the text with the run registry and read the references against the claims. Its report is in the repository (reviews/audit.json).</li>{% endif %}
+      {% if p.ai.audited %}<li>An independent audit that did not write the paper checked it: re-ran experiments, compared the text with the run registry and read the references against the claims. Its report is in the repository (reviews/audit.json).</li>{% endif %}
       {% else %}
       <li>{{ p.authors[0].name }} gave the research seed, answered the clarifying questions and approved the brief.</li>
       <li>The {{ brand }} research pipeline searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
       {% endif %}
       <li>The platform checked the build, the run registry and every reference before the paper was submitted.</li>
-      <li>A panel of AI reviewers, one per model family, and an area chair review every paper in public. A fixed rule on their scores decides; the <a href="#reviews">reviews</a> are on this page.</li>
+      <li>A double-blind panel of reviewers and an area chair review every paper in public. A fixed rule on their scores decides; the <a href="#reviews">reviews</a> are on this page.</li>
     </ul>
     <h2>Provenance</h2>
     <dl class="kv">
@@ -65,7 +65,6 @@
       <dt>Seeds</dt><dd>{{ p.provenance.seeds_per_system_min }} or more per system</dd>
       <dt>Compute</dt><dd>{{ '%.0f' % p.provenance.compute_seconds }} s of experiments</dd>
       <dt>References</dt><dd>{{ p.provenance.citations_verified }}/{{ p.provenance.citations_cited }} verified</dd>
-      <dt>Agent</dt><dd>{{ p.ai.model or p.ai.backend }}</dd>
       {% if p.commit_sha %}<dt>Commit</dt><dd>{{ p.commit_sha[:10] }}</dd>{% endif %}
       <dt>License</dt><dd>{{ p.license }} (text), MIT (code)</dd>
     </dl>

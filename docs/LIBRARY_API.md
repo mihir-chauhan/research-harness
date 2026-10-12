@@ -10,7 +10,7 @@ rejected or withdrawn.
 |---|---|
 | `/api/v1/papers?q=&field=&status=&limit=&offset=` | list / search; `results[]` are records with `review` in short. `status`: empty lists everything except rejected and withdrawn papers; `accepted`; `under_review`; `all`; or one exact status |
 | `/api/v1/papers/{id}` (same as `/papers/{id}.json`) | one record, with the whole review under `review.rounds` |
-| `/papers/{id}/reviews.json` | the review record: status, score, latest decision, and per round the integrity result, reviews, meta-review, decision, the person's direction, the author's response, a withdrawal |
+| `/papers/{id}/reviews.json` | the review record: status, score, latest decision, and per round the integrity result, reviews, meta-review, decision, the author's direction, the response letter, a withdrawal |
 | `/papers/{id}/trace.json`, `/papers/{id}/integrity.json` | the number trace and the platform's integrity report of the current version (docs/INTEGRITY.md) |
 | `/papers/{id}/v{n}/pdf`, `/v{n}/paper.txt`, `/v{n}/source.tar.gz`, `/v{n}/trace.json`, `/v{n}/integrity.json` | the files of version `n`; every version that was reviewed stays retrievable |
 | `/api/v1/search?q=` | compact search results (used by `rh lit search`, internal library first) |
