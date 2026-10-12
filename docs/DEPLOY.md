@@ -28,7 +28,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_MAIL_NOTIFY` | the owner's address: one note per new request for an invitation, with the link that approves it | unset |
 | `RH_RESEND_API_KEY` | way out 1: a Resend API key (the sender's domain must be verified there). A secret: `platform.env` or the host's secret store, never git | unset |
 | `RH_SMTP_HOST`, `RH_SMTP_PORT`, `RH_SMTP_USER`, `RH_SMTP_PASSWORD` | way out 2, used when there is no Resend key: an SMTP account (587 with STARTTLS, or 465). The password is a secret | unset, `587` |
-| `RH_MAIL_DAILY` | mails the site sends in 24 hours at most, the owner's notes counted apart (`0`: no limit). One address never gets more than 4 a day | `90` |
+| `RH_MAIL_DAILY` | in 24 hours at most this many acknowledgements, this many notes to the owner and this many invitations, each counted apart so that requests from strangers cannot use up the invitations (`0`: no limit). One address is acknowledged at most 4 times a day. The counts are in memory: a restart starts them again | `90` |
 | `RH_DEV_LOGIN` | `0` disables the owner's access-code sign-in | `1` |
 | `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |
 | `RH_HOST_CHECK` | with `RH_PUBLIC_URL` set, a proxied request for any other host name gets 421 (only `/healthz` answers). `0` switches that off, for a proxy that rewrites the Host header | `1` |
@@ -71,10 +71,13 @@ directory and is not in git. `rhweb code` prints the owner's access code.
 2. Opening the link shows the request and a button. The button mails the visitor a code (`xxxx-xxxx-xxxx`, once,
    30 days). `rhweb invite <email>` does the same from the server, and prints the code when mail is not configured.
 3. The visitor logs in with GitHub and enters the code on `/invite`. Their login goes into `invited_users` and can
-   start studies from then on, next to `RH_ALLOWED_USERS`. Taking an invitation back: delete the row.
+   start studies from then on (GitHub is asked once more right after, so that the token that creates the study's
+   repository is kept: it is dropped for accounts that cannot start studies), next to `RH_ALLOWED_USERS`. Taking an invitation back: delete the row.
 
 The approval link is the permission to invite: whoever has the owner's mail can send one invitation with it, to the
-address that asked, and nothing else. Tokens and codes are stored as SHA-256 only. If a mail fails, the request
+address that asked, and nothing else. The link works for 30 days after the request, and it is in the server's
+access log once it has been opened (the log is readable by the server's user only). In the database, tokens and
+codes are SHA-256 only. If a mail fails, the request
 page still answers, an approval changes nothing and can be repeated, and the log has `event=mail_failed` with the
 kind of error (never a key or a server's reply).
 

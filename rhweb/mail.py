@@ -24,7 +24,7 @@ log = logging.getLogger("rhweb")
 ADDRESS = re.compile(r"[^@\s\x00-\x1f\x7f<>,;\"]{1,64}@[^@\s.\x00-\x1f\x7f<>,;\"]{1,63}(\.[^@\s.\x00-\x1f\x7f<>,;\"]{1,63})+")
 RESEND_URL = "https://api.resend.com/emails"
 TIMEOUT = 15
-PER_ADDRESS_A_DAY = 4          # mails one address gets from this site in 24 hours, whoever asks
+PER_ADDRESS_A_DAY = 4          # acknowledgements one address gets in 24 hours, whoever asks
 
 
 def one_line(text, limit: int = 200) -> str:
@@ -38,23 +38,34 @@ class Mailer:
         self.owner = one_line(s.mail_notify)
         self.resend_key = s.resend_api_key
         self.smtp = (s.smtp_host, s.smtp_port, s.smtp_user, s.smtp_password)
-        self.site = security.Budget(s.mail_daily, 86400)                 # everything this site sends in 24 hours
-        self.owner_budget = security.Budget(s.mail_daily, 86400)         # the owner's notes have their own count: a flood of
-        self.address = security.Budget(PER_ADDRESS_A_DAY, 86400)         # requests must not use up the invitations' room
+        # Three counts of RH_MAIL_DAILY each, kept apart so that a flood of requests from strangers cannot use up
+        # what the owner sends: acknowledgements (anyone can cause one), the owner's notes, and invitations (only
+        # the owner causes one). In memory, like the site's other budgets: a restart starts them again.
+        self.site = security.Budget(s.mail_daily, 86400)
+        self.owner_budget = security.Budget(s.mail_daily, 86400)
+        self.invitations = security.Budget(s.mail_daily, 86400)
+        self.address = security.Budget(PER_ADDRESS_A_DAY, 86400)         # acknowledgements one address gets, whoever asks
 
     @property
     def enabled(self) -> bool:
         return bool(ADDRESS.fullmatch(parseaddr(self.sender)[1]) and (self.resend_key or self.smtp[0]))
 
-    def send(self, to: str, subject: str, text: str, reply_to: str = "") -> bool:
-        """True when the provider took the message. False (and one log line) for anything else."""
+    def send(self, to: str, subject: str, text: str, reply_to: str = "", invitation: bool = False) -> bool:
+        """True when the provider took the message. False (and one log line) for anything else.
+        `invitation`: the owner decided to send this one; it is counted with the invitations only."""
         to, reply_to = (to or "").strip(), (reply_to or "").strip()
         if not self.enabled or not ADDRESS.fullmatch(to) or (reply_to and not ADDRESS.fullmatch(reply_to)):
             return False
         mine = to.lower() == self.owner.lower()
         key = hashlib.sha256(to.lower().encode()).hexdigest()            # the budgets keep no address
-        if not (self.owner_budget.allow("owner") if mine else self.address.allow(key) and self.site.allow("site")):
-            security.audit("mail_held", limit="owner" if mine else "day")
+        if invitation:
+            room, limit = self.invitations.allow("invitations"), "invitations"
+        elif mine:
+            room, limit = self.owner_budget.allow("owner"), "owner"
+        else:
+            room, limit = self.address.allow(key) and self.site.allow("site"), "day"
+        if not room:
+            security.audit("mail_held", limit=limit)
             return False
         try:
             if self.resend_key:

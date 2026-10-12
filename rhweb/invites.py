@@ -14,6 +14,8 @@ import time
 from .db import DB
 
 INVITE_DAYS = 30
+APPROVE_DAYS = 30                                  # an approval link works this long after the request it is for
+SENDING_S = 120                                    # an approval that began this long ago and never finished is over
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"       # no 0/o, 1/i/l: the code is typed from a mail
 GROUPS, GROUP = 3, 4                               # xxxx-xxxx-xxxx: about 59 bits
 
@@ -39,21 +41,29 @@ def new_token(db: DB, email: str) -> str:
     return token
 
 
-def waiting(db: DB, token: str) -> dict | None:
-    """The request an approval link belongs to, while it is still waiting."""
+# A request is waiting while nothing was sent for it: never approved, or an approval began (status 'sending',
+# invited_ts = when) and the server stopped before it finished.
+WAITING = "(COALESCE(status, 'pending')='pending' OR (status='sending' AND invited_ts < ?))"
+
+
+def waiting(db: DB, token: str, t: float | None = None) -> dict | None:
+    """The request an approval link belongs to, while it is still waiting and the link has not run out."""
     if not token or len(token) > 200:
         return None
-    return db.one("SELECT * FROM access_requests WHERE approve_hash=? AND COALESCE(status, 'pending')='pending'", (digest(token),))
+    t = time.time() if t is None else t
+    return db.one(f"SELECT * FROM access_requests WHERE approve_hash=? AND ts > ? AND {WAITING}",
+                  (digest(token), t - APPROVE_DAYS * 86400, t - SENDING_S))
 
 
-def claim(db: DB, email: str) -> bool:
+def claim(db: DB, email: str, t: float | None = None) -> bool:
     """Take a waiting request for sending its invitation. False when someone else just did (a second click)."""
-    return db.changed("UPDATE access_requests SET status='sending' WHERE email=? AND COALESCE(status, 'pending')='pending'", (email,)) == 1
+    t = time.time() if t is None else t
+    return db.changed(f"UPDATE access_requests SET status='sending', invited_ts=? WHERE email=? AND {WAITING}", (t, email, t - SENDING_S)) == 1
 
 
 def release(db: DB, email: str) -> None:
     """The mail did not go out: the request waits again, and its approval link still works."""
-    db.run("UPDATE access_requests SET status='pending' WHERE email=? AND status='sending'", (email,))
+    db.run("UPDATE access_requests SET status='pending', invited_ts=NULL WHERE email=? AND status='sending'", (email,))
 
 
 def issue(db: DB, email: str, code: str, t: float | None = None) -> None:
@@ -101,14 +111,16 @@ def acknowledgement(brand: str) -> tuple[str, str]:
 
 
 def notification(brand: str, email: str, idea: str, link: str) -> tuple[str, str]:
-    how = (f"Approve it (one more tap on the page confirms, then the code is sent):\n{link}\n" if link else
+    how = (f"Approve it (one more tap on the page confirms, then the code is sent; the link works for {APPROVE_DAYS} days):\n{link}\n" if link else
            f"To send the invitation code, run on the server:\n  rhweb invite {plain(email, 254)}\n")
     return (f"{brand}: invitation request from {plain(email, 100)}",
             (f"Someone asked for an invitation to {brand}.\n\n"
-             f"Address: {plain(email, 254)}\n"
-             f"Idea: {plain(idea, 1200) or '(none given)'}\n\n"
              f"{how}\n"
-             "The text above was typed by the visitor. Replying to this message writes to them.\n"))
+             "Replying to this message writes to them. Everything below this line was typed by the visitor;\n"
+             "a link in it is theirs, not the site's.\n"
+             "----\n"
+             f"Address: {plain(email, 254)}\n"
+             f"Idea: {plain(idea, 1200) or '(none given)'}\n"))
 
 
 def invitation(brand: str, code: str, base: str) -> tuple[str, str]:

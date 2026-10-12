@@ -400,7 +400,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(400, "That account name cannot be used here.")
         # a GitHub token is kept only for an account that can start studies (it is what creates and pushes the
         # study's repository); anyone else is recognised by name and their token is dropped at once
-        keep = token and (login.lower() in s.allowed_users if s.allowed_users else backend.name == "mock")
+        keep = token and (invites.is_invited(db, login) or (login.lower() in s.allowed_users if s.allowed_users else backend.name == "mock"))
         enc = fernet.encrypt(token.encode()).decode() if keep else None
         with user_lock:
             u = security.user_by_login(db, login)       # "Alice" and "alice" are one account, as they are at GitHub
@@ -563,7 +563,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not mailer.enabled or not invites.claim(db, row["email"]):
             return approval(request, "failed", row, token, status=503)
         code = invites.new_code()
-        if not await run_in_threadpool(mailer.send, row["email"], *invites.invitation(s.brand, code, s.public_url)):
+        if not await run_in_threadpool(lambda: mailer.send(row["email"], *invites.invitation(s.brand, code, s.public_url), invitation=True)):
             invites.release(db, row["email"])
             return approval(request, "failed", row, token, status=503)
         invites.issue(db, row["email"], code)
@@ -592,6 +592,16 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return RedirectResponse("/invite?error=code", status_code=303)
         security.audit("invitation_used", request, login=u["login"])
         welcome(u)                                          # the welcome credits, now that the account can start studies
+        if u["session_auth"] == "github" and not u.get("token_enc"):
+            # The GitHub token of an account that could not start studies was dropped when it signed in. Now it is
+            # needed (it creates the study's repository), so the account signs in once more and it is kept.
+            request.session["next"] = "/invite"
+            if s.github_web_flow:
+                return RedirectResponse("/auth/github", status_code=303)
+            sessions.close(request.session.get("sid"))
+            request.session.clear()
+            request.session["next"] = "/invite"
+            return RedirectResponse("/login", status_code=303)
         return RedirectResponse("/invite", status_code=303)
 
     @app.get("/healthz")

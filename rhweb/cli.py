@@ -208,8 +208,8 @@ def main(argv=None) -> None:
         if not row:                                 # invited without having asked on the site
             db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", (email, "", time.time()))
         mailer, code = Mailer(settings), invites.new_code()
-        if mailer.enabled and not mailer.send(email, *invites.invitation(settings.brand, code, settings.public_url)):
-            sys.exit("the mail was not sent (see the log); nothing was changed")
+        if mailer.enabled and not mailer.send(email, *invites.invitation(settings.brand, code, settings.public_url), invitation=True):
+            sys.exit("the mail was not sent (see the log); no code was issued")
         invites.issue(db, email, code)
         print(f"invitation sent to {email}" if mailer.enabled else
               f"mail is not configured: pass this code on yourself (works once, {invites.INVITE_DAYS} days): {code}")

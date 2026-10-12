@@ -75,6 +75,7 @@ def test_a_request_is_acknowledged_and_the_owner_gets_an_approval_link(make_clie
     assert ack["from"] == "Stemma <invites@stemma.example>" and "Your request is saved" in ack["text"] and "reply_to" not in ack
     assert note["reply_to"] == "ada@example.org" and "curriculum" in note["text"]
     assert f"{SITE}/access/approve?t=" in note["text"]
+    assert note["text"].index("/access/approve?t=") < note["text"].index("----") < note["text"].index("curriculum")   # the site's link, then their words
     row = c.app_ref.state.db.one("SELECT * FROM access_requests")
     token = approval_token(outbox)
     assert row["approve_hash"] == invites.digest(token) and token not in str(row)       # the token itself is stored nowhere
@@ -126,9 +127,13 @@ def test_approving_sends_a_code_that_one_account_uses_once(make_client, outbox, 
     assert c.post("/invite", data={"code": code}, follow_redirects=False).headers["location"] == "/login"     # signed out: no redeeming
     assert github_login(c, "ada").headers["location"] == "/invite"          # back to the code after signing in
     assert not can_run({"login": "ada"}) and 'name="code"' in c.get("/invite").text
+    assert db.one("SELECT token_enc FROM users WHERE login='ada'")["token_enc"] is None     # cannot start studies: no token is kept
     assert c.post("/invite", data={"code": "abcd-efgh-jkmn"}, follow_redirects=False).headers["location"] == "/invite?error=code"
     assert c.post("/invite", data={"code": code}, headers={"origin": "https://evil.example"}).status_code == 403
-    assert c.post("/invite", data={"code": f"  {code.upper().replace('-', ' ')} "}, follow_redirects=False).headers["location"] == "/invite"
+    # the right code, however it is typed. GitHub is asked once more, so that the token a study's repository needs is kept
+    assert c.post("/invite", data={"code": f"  {code.upper().replace('-', ' ')} "}, follow_redirects=False).headers["location"] == "/auth/github"
+    assert github_login(c, "ada").headers["location"] == "/invite"
+    assert db.one("SELECT token_enc FROM users WHERE login='ada'")["token_enc"]
     assert can_run({"login": "Ada"}) and "You are in" in c.get("/invite").text
     assert db.one("SELECT status, login, code_hash FROM access_requests") == {"status": "redeemed", "login": "ada", "code_hash": None}
     assert c.post("/api/projects", json={"seed": "Does a curriculum help a small transformer learn?"}).status_code == 200
@@ -138,6 +143,29 @@ def test_approving_sends_a_code_that_one_account_uses_once(make_client, outbox, 
     github_login(other, "eve")
     assert other.post("/invite", data={"code": code}, follow_redirects=False).headers["location"] == "/invite?error=code"
     assert not other.app_ref.state.can_run({"login": "eve"})
+
+
+def test_requests_from_strangers_cannot_use_up_the_invitations(make_client, outbox):
+    c = invite_only(make_client, public_url=SITE, mail_daily=1)
+    ask(c)
+    token = approval_token(outbox)
+    ask(c, "bob@example.org")
+    assert not outbox.to("bob@example.org")                                 # the day's one acknowledgement is spent
+    assert "Invitation sent" in c.post("/access/approve", data={"t": token}).text and len(outbox.to("ada@example.org")) == 2
+
+
+def test_an_approval_link_runs_out_and_an_unfinished_approval_can_be_repeated(make_client, outbox):
+    import time
+    c = invite_only(make_client, public_url=SITE)
+    ask(c)
+    token, db, now = approval_token(outbox), c.app_ref.state.db, time.time()
+    assert invites.waiting(db, token, now + 29 * 86400) and invites.waiting(db, token, now + 31 * 86400) is None
+    assert invites.claim(db, "ada@example.org") and not invites.claim(db, "ada@example.org")     # a second click finds it taken
+    assert invites.waiting(db, token) is None and c.get(f"/access/approve?t={token}").status_code == 404
+    later = now + invites.SENDING_S + 5                                     # the server stopped before the mail went out
+    assert invites.waiting(db, token, later)["email"] == "ada@example.org" and invites.claim(db, "ada@example.org", later)
+    invites.release(db, "ada@example.org")
+    assert "Invitation sent" in c.post("/access/approve", data={"t": token}).text
 
 
 def test_a_code_runs_out_and_guesses_are_limited(make_client, outbox, github_login):
@@ -185,7 +213,8 @@ def test_mail_limits_and_addresses(settings, outbox):
     assert m.send("a@b.co", "one\r\nBcc: evil@example.org", "t") and outbox.sent[0]["subject"] == "one Bcc: evil@example.org"
     assert [m.send("a@b.co", "s", "t") for _ in range(4)] == [True, True, False, False]        # the site's three a day
     assert not m.send("c@d.ee", "s", "t")
-    assert all(m.send("owner@example.org", "s", "t") for _ in range(3))                        # the owner's notes are counted apart
+    assert all(m.send("owner@example.org", "s", "t") for _ in range(3))                        # the owner's notes are counted apart,
+    assert [m.send("a@b.co", "s", "t", invitation=True) for _ in range(4)] == [True] * 3 + [False]    # and so are invitations
     settings.mail_daily = 0
     m = mail.Mailer(settings)
     assert [m.send("a@b.co", "s", "t") for _ in range(6)] == [True] * 4 + [False] * 2          # one address: four a day, whoever asks
@@ -268,7 +297,7 @@ def test_an_older_database_gains_the_invitation_columns(tmp_path):
     path = tmp_path / "old.db"
     with sqlite3.connect(path) as c:
         c.execute("CREATE TABLE access_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, idea TEXT, login TEXT, ip TEXT, ts REAL NOT NULL)")
-        c.execute("INSERT INTO access_requests(email, idea, ts) VALUES ('old@example.org', 'kept', 1)")
+        c.execute("INSERT INTO access_requests(email, idea, ts) VALUES ('old@example.org', 'kept', strftime('%s', 'now'))")
     db = DB(path)
     assert db.one("SELECT email, idea, status, approve_hash, code_hash, invited_ts FROM access_requests") == {
         "email": "old@example.org", "idea": "kept", "status": None, "approve_hash": None, "code_hash": None, "invited_ts": None}
