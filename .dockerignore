@@ -1,0 +1,8 @@
+.git
+.venv
+.beads
+data
+projects
+tests
+**/__pycache__
+*.pyc

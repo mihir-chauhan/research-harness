@@ -1,0 +1,9 @@
+# The smallest interpreter the harness and the demo study need: for a quick local build of the agents image
+# (docker build --build-arg SCI_REQUIREMENTS=deploy/requirements-sci-min.txt --build-arg SCI_TORCH=0 ...).
+numpy
+scipy
+pandas
+matplotlib
+pyyaml
+requests
+rich

@@ -2,6 +2,7 @@
 endpoints. `create_app()` wires settings, storage, the agent backend and the background runner."""
 from __future__ import annotations
 
+import asyncio
 import gzip
 import hmac
 import json
@@ -33,13 +34,14 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import admin, billing, blind, gate, github, invites, library, mail, mirror, security, track, venue
+from . import admin, agents, billing, blind, gate, github, invites, library, mail, mirror, security, track, venue
 from . import ontology
-from .agent import backends
+from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
 from .db import DB, now
-from .pipeline import STATIONS, Runner, transcript_in_history
+from .pipeline import STATIONS, Runner, platform_checks, transcript_in_history
+from .queue import QueueFull
 
 HERE = Path(__file__).resolve().parent
 STATION_LABELS = {"clarify": "Clarify", "brief": "Brief", "repo": "Repository", "literature": "Literature",
@@ -62,14 +64,18 @@ log = logging.getLogger("rhweb")
 class BodyLimit:
     """Refuses a request body larger than `limit` bytes, whether or not it declares its length."""
 
-    def __init__(self, app, limit: int = MAX_BODY):
-        self.app, self.limit = app, limit
+    def __init__(self, app, limit: int = MAX_BODY, larger: list | None = None):
+        self.app, self.default, self.larger = app, limit, larger or []      # larger: [(compiled path pattern, bytes)], first match wins
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
             return await self.app(scope, receive, send)
+        limit = next((n for rx, n in self.larger if rx.fullmatch(scope.get("path") or "")), self.default)
+        return await self._limited(scope, receive, send, limit)
+
+    async def _limited(self, scope, receive, send, limit: int):
         declared = dict(scope["headers"]).get(b"content-length", b"")
-        if declared.isdigit() and int(declared) > self.limit:
+        if declared.isdigit() and int(declared) > limit:
             return await PlainTextResponse("That request is too large.", status_code=413)(scope, receive, send)
         seen = 0
 
@@ -78,7 +84,7 @@ class BodyLimit:
             message = await receive()
             if message["type"] == "http.request":
                 seen += len(message.get("body", b""))
-                if seen > self.limit:
+                if seen > limit:
                     raise HTTPException(413, "That request is too large.")
             return message
 
@@ -133,7 +139,19 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return github.GitHub(tok) if tok else None
 
     gh_for = github_for or default_github_for
+    # RH_EXECUTOR=remote: the model CLIs and everything that runs model-written code are on another machine, which
+    # calls this one for its work (rhweb/remote.py). This server then refuses to run such commands itself.
+    rem = None
+    if s.executor == "remote":
+        from . import remote as remote_mod
+        from .remote_backend import RemoteBackend, remote_panel
+        rem = remote_mod.Remote(db, s)
+        rem.sweep()
+        backend = RemoteBackend(rem, s, name=backend.name)
+    backends.refuse_local("this site hands model work to its executor" if rem is not None else None)
     runner = Runner(s, db, backend, gh_for, resolver)
+    if rem is not None and s.agent_backend != "mock":           # (the demo panel is fixed scores: nothing to hand over)
+        runner.make_panel = lambda: remote_panel(rem, s)
     ledger = billing.Ledger(db)
     checkout = billing.TestCheckout(ledger)
     publish_lock = threading.Lock()
@@ -164,15 +182,20 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return Response(raw, media_type=media_type, headers=headers)
     security.lock_down(s.data_dir)
     backends.protect(security.protected_paths(s.data_dir))     # the agents' sandbox refuses them this server's keys and database
+    if rem is None:
+        agents.check_host(s)                                   # the container: prove the per-study users hold, or studies are refused
     pending_seeds: dict[str, tuple[str, float]] = {}     # ticket -> (seed typed before sign-in, when)
     chat_lock, chatting = threading.Lock(), set()        # one assistant answer at a time per study
     publishing: set[str] = set()                         # studies whose publication is being verified right now
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        log.info("%s; %d run(s) at once", limits.describe(s), s.max_concurrent_jobs)
+        gitcred.sweep(s)                       # a run's GitHub login a dead server left behind: no run is going, none is in use
         runner.resume_interrupted()            # runs that were in flight when the server stopped
         yield
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
+        runner.queue.close()
 
     # `version` is the API's (the /api/v1 routes), not the software's: nothing served names a release of this code or of
     # the framework under it. The explorer page is ours (api_docs below), built from files this site serves itself.
@@ -182,14 +205,19 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     secure = bool(s.cookie_secure) or s.public_url.lower().startswith("https://")
     app.add_middleware(SessionMiddleware, secret_key=s.session_secret, session_cookie="rh_session", same_site="lax",
                        https_only=secure, max_age=60 * 60 * 24 * 30)
-    app.add_middleware(BodyLimit)
+    # an executor sends progress lines and, at the end of a job, the study's folder: those two addresses take more.
+    # (They read nothing before the token is checked.)
+    app.add_middleware(BodyLimit, larger=[(re.compile(r"/internal/executor/jobs/[0-9a-f]{32}/folder"), s.remote_max_mb * 2**20 + 2**20),
+                                          (re.compile(r"/internal/executor/.*"), 2_000_000)] if s.executor == "remote" else None)
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     limiter = RateLimit(s.rate_read, s.rate_write)
     refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
     code_lock_log = security.Budget(1, 60)               # and one a minute while the access code is locked for everyone
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
-    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access", "/invite")
+    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login", "/access", "/invite",
+               "/internal/")
     mailer = mail.Mailer(s)
+    runner.mailer = mailer                               # a mail when a study ends (rhweb/notify.py)
     invite_tries = security.Budget(8, 900)               # invitation codes one address, and one account, may try in 15 minutes
     invites.configure(s.token_key)                       # the hashes of short codes are keyed with a secret that is not in the database
     gate.ensure(db)
@@ -242,7 +270,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             if host.rstrip(".") not in (public_host, "www." + public_host):
                 return Response("Misdirected request.\n", status_code=421, media_type="text/plain",
                                 headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
-        if not local and not path.startswith("/static/") and path != "/healthz":     # this machine's own tools are not counted
+        # the executor calls often (a heartbeat per job); with its token it is not a visitor. Without it, it is one.
+        from_executor = rem is not None and path.startswith("/internal/executor/") and remote_mod.token_ok(s, bearer(request))
+        if not local and not from_executor and not path.startswith("/static/") and path != "/healthz":     # this machine's own tools are not counted
             wait = limiter.retry_after(client_ip(request), "read" if request.method in ("GET", "HEAD", "OPTIONS") else "write")
             if wait:
                 if refusal_log.allow(client_ip(request)):
@@ -255,6 +285,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                                                     status_code=429, headers={"Retry-After": str(wait)}))
         request.state.nonce = secrets.token_urlsafe(16)
         return harden(request, await call_next(request))
+
+    def bearer(request: Request) -> str:
+        auth = request.headers.get("authorization", "")
+        return auth[7:].strip() if auth[:7].lower() == "bearer " else ""
 
     def harden(request: Request, response):
         path, h = request.url.path, response.headers
@@ -649,6 +683,116 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     async def healthz():                    # nothing is read or computed, and it is answered on the event loop itself:
         return {"ok": True}                 # no database, no worker thread, so it stays quick when the workers are busy
 
+    # ------------------------------------------------------------------ the line (docs/QUEUE.md)
+    @app.get("/api/queue")
+    def api_queue():
+        """How many studies run, how many wait and how long recent ones took. Numbers only: no study, no account."""
+        out = runner.queue_stats()
+        if rem is not None:
+            out["machine"] = "ready" if rem.status()["connected"] else "away"       # is an executor calling in
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/queue/{pid}")
+    def api_queue_mine(request: Request, pid: str):
+        """Where one study stands, for its owner: its place in line, or that it runs, or how it ended."""
+        _, p = own_project(request, pid)
+        out = {"status": p["status"], "queued_at": p.get("queued_at"), "started_at": p.get("started_at") if p["status"] != "queued" else None}
+        if p["status"] == "queued":
+            out.update(runner.queue_state(pid) or {"position": None, **runner.queue.snapshot()})
+        else:
+            out.update(runner.queue.snapshot())
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    # ------------------------------------------------------------------ the executor's addresses (rhweb/remote.py, docs/EXECUTOR.md)
+    # They answer only the holder of the token; to anyone else they do not exist. The executor calls; nothing here calls it.
+    JOB_ID = re.compile(r"[0-9a-f]{32}")
+
+    def executor_call(request: Request, jid: str | None = None) -> None:
+        if rem is None or not remote_mod.token_ok(s, bearer(request)) or (jid is not None and not JOB_ID.fullmatch(jid)):
+            raise HTTPException(404, "Not found.")
+
+    async def executor_body(request: Request) -> dict:
+        try:
+            body = await request.json()
+        except (ValueError, RecursionError):
+            raise HTTPException(400, "Invalid JSON.")
+        if not isinstance(body, dict) or not str(body.get("executor") or "").strip():
+            raise HTTPException(400, "Expected a JSON object that names the executor.")
+        return body
+
+    @app.post("/internal/executor/claim", include_in_schema=False)
+    async def executor_claim(request: Request):
+        executor_call(request)
+        body = await executor_body(request)
+        kinds = [str(k)[:20] for k in body.get("kinds") or [] if isinstance(k, str)][:20] or None
+        try:
+            wait = max(0.0, min(25.0, float(body.get("wait") or 0)))
+        except (TypeError, ValueError):
+            wait = 0.0
+        end = time.time() + wait
+        while True:                             # held open until there is work: the executor asks again at once
+            job = await run_in_threadpool(rem.claim, str(body["executor"]), kinds)
+            if job is not None:
+                return job
+            if time.time() >= end or await request.is_disconnected():
+                return Response(status_code=204)
+            await asyncio.sleep(0.5)
+
+    @app.get("/internal/executor/jobs/{jid}/folder", include_in_schema=False)
+    def executor_folder(request: Request, jid: str, lease: str = ""):
+        executor_call(request, jid)
+        if not rem.owns(jid, lease) or not rem.in_file(jid).is_file():
+            raise HTTPException(410, "Not your job.")
+        return FileResponse(rem.in_file(jid), media_type="application/gzip", headers={"Cache-Control": "no-store"})
+
+    @app.post("/internal/executor/jobs/{jid}/beat", include_in_schema=False)
+    async def executor_beat(request: Request, jid: str):
+        executor_call(request, jid)
+        body = await executor_body(request)
+        events = body.get("events") if isinstance(body.get("events"), list) else []
+        out = await run_in_threadpool(rem.beat, jid, str(body.get("lease") or ""), events)
+        if out is None:
+            raise HTTPException(410, "Not your job.")
+        return out
+
+    @app.put("/internal/executor/jobs/{jid}/folder", include_in_schema=False)
+    async def executor_send_folder(request: Request, jid: str, lease: str = ""):
+        executor_call(request, jid)
+        if not rem.owns(jid, lease):
+            raise HTTPException(410, "Not your job.")
+        dest, limit, seen = rem.out_file(jid), s.remote_max_mb * 2**20, 0
+        part = dest.with_name(dest.name + ".part")
+        try:
+            with part.open("wb") as f:
+                async for chunk in request.stream():
+                    seen += len(chunk)
+                    if seen > limit:
+                        raise HTTPException(413, "That folder is too large.")
+                    f.write(chunk)
+            if not rem.owns(jid, lease):        # the lease ran out while it was on its way
+                raise HTTPException(410, "Not your job.")
+            os.replace(part, dest)
+        finally:
+            part.unlink(missing_ok=True)
+        return {"ok": True, "bytes": seen}
+
+    @app.post("/internal/executor/jobs/{jid}/release", include_in_schema=False)
+    async def executor_release(request: Request, jid: str):
+        executor_call(request, jid)
+        body = await executor_body(request)
+        if not await run_in_threadpool(rem.release, jid, str(body.get("lease") or "")):
+            raise HTTPException(410, "Not your job.")
+        return {"ok": True}
+
+    @app.post("/internal/executor/jobs/{jid}/done", include_in_schema=False)
+    async def executor_done(request: Request, jid: str):
+        executor_call(request, jid)
+        body = await executor_body(request)
+        result = body.get("result") if isinstance(body.get("result"), dict) else {}
+        if not await run_in_threadpool(rem.finish, jid, str(body.get("lease") or ""), bool(body.get("ok")), result, str(body.get("error") or "")):
+            raise HTTPException(410, "Not your job.")
+        return {"ok": True}
+
     # ------------------------------------------------------------------ field graph (page and public API)
     @app.get("/fields", response_class=HTMLResponse)
     @app.get("/fields/{node_id:path}", response_class=HTMLResponse)
@@ -875,6 +1019,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                "stations": stations, "balance": ledger.balance(u["id"]),
                "est_credits": p["est_credits"], "charged_credits": p["charged_credits"],
                "events": db.events(p["id"], after)}
+        if p["status"] == "queued":
+            out["queue"] = runner.queue_state(p["id"])     # {"position", "waiting", "running", "capacity"}
         if p["brief"]:
             out["estimate"] = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
         paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
@@ -938,8 +1084,33 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         raw = body.get("answers") if isinstance(body.get("answers"), dict) else {}
         ids = {q["id"] for q in (p["questions"] or {}).get("questions", [])} | {"notes"}
         answers = {k: str(v).strip()[:1500] for k, v in raw.items() if k in ids and str(v).strip()}
-        runner.submit_answers(pid, answers)
-        return {"ok": True}
+        if not s.auto_start:
+            runner.submit_answers(pid, answers)
+            return {"ok": True}
+        # RH_AUTO_START: the study joins the line in this request. The rules of a start apply here.
+        if not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview.")
+        try:
+            quotas.room(u)
+        except security.QuotaExceeded as e:
+            raise HTTPException(429, str(e))
+        spend(request, u, "start")
+        try:
+            if not runner.submit_answers(pid, answers):
+                quotas.give_back(u, "start")        # a second copy of the same request: the first one put the study in line
+                raise HTTPException(409, "This project is not waiting for answers.")
+        except billing.InsufficientCredits as e:
+            quotas.give_back(u, "start")
+            raise HTTPException(402, f"A study needs at least {e.needed} credits and you have {e.balance}. Add credits, then answer again.")
+        except QueueFull as e:
+            quotas.give_back(u, "start")
+            raise HTTPException(503, str(e))
+        except HTTPException:
+            raise
+        except Exception:
+            quotas.give_back(u, "start")
+            raise
+        return {"ok": True, "queued": True, "queue": runner.queue_state(pid)}
 
     @app.post("/api/projects/{pid}/brief/revise")
     async def api_revise_brief(request: Request, pid: str):
@@ -1010,6 +1181,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         spend(request, u, "start")
         try:
             runner.start(pid)
+        except QueueFull as e:
+            quotas.give_back(u, "start")            # nothing was started
+            raise HTTPException(503, str(e))
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "start")            # nothing was started
             raise HTTPException(402, f"This run needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
@@ -1044,7 +1218,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 try:
                     paper = library.publish_workspace(db, s, Path(p["workspace"]), user=u, project=p, repo_url=p["repo_url"],
                                                       field=p["field"] or "", subfield=p["subfield"] or "", backend_name=p["backend"],
-                                                      model=backend.model, resolver=resolver, seed=p["seed"])
+                                                      model=backend.model, resolver=resolver, seed=p["seed"],
+                                                      # an executor builds the paper and runs the code again; this server does neither
+                                                      checks=platform_checks(backend, Path(p["workspace"]), resolver, s.min_pages)
+                                                      if rem is not None else None)
                 except library.PublishError as e:
                     raise HTTPException(422, str(e))
                 db.update_project(pid, paper_id=paper["id"])
@@ -1109,6 +1286,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         except venue.VenueError as e:
             quotas.give_back(u, "revision")         # nothing was started
             raise HTTPException(e.code, str(e))
+        except QueueFull as e:
+            quotas.give_back(u, "revision")
+            raise HTTPException(503, str(e))
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "revision")
             raise HTTPException(402, f"The revision needs {e.needed} credits and you have {e.balance}. Add credits to start it.")

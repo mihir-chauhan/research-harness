@@ -17,8 +17,9 @@ the code. It is written by the platform and never read back.
 1. **A seed starts a study.** The person signs in with GitHub and types an idea. The platform
    creates a private repository in **the person's own account** (`<login>/<study-slug>`).
 2. **The agent develops on the platform.** All development happens in the study workspace
-   (`<data dir>/workspaces/<login>/<slug>-<id>`), which is a git repository of its own. The agent
-   has no GitHub credential and does not push.
+   (`<data dir>/workspaces/<login>/<slug>-<id>`), which is a git repository of its own. By default
+   the agent has no GitHub credential and does not push (see "A run signed in as its owner" for the
+   other setting).
 3. **The platform mirrors.** After the scaffold, after every finished stage, after the final checks,
    after a revision and at submission, the platform pushes the workspace to the repository.
 4. **Nothing comes back.** The platform never fetches, pulls, clones or merges from the repository.
@@ -82,9 +83,43 @@ In place:
 - OAuth sign-in, both flows (`rhweb/github.py`): the redirect flow and the device flow.
 - The person's token is stored encrypted (`users.token_enc`) and used only by the platform's own
   git and API calls. It is passed to git through the environment of that one command, never written
-  to `.git/config`, never given to the agent or to a reviewer.
+  to `.git/config`, never given to a reviewer, and given to the agent only with `RH_RUN_GITHUB=token`
+  (below).
 - Repository creation in the person's account, private by default; made public only when the person
   asks at submission and the last mirror succeeded.
+
+## A run signed in as its owner (`RH_RUN_GITHUB=token`)
+
+Off by default. With it on, each run (study or revision) gets its owner's GitHub login for the time
+it runs (`rhweb/agent/gitcred.py`, tests in `tests/test_gitcred.py`):
+
+| What | How |
+|---|---|
+| Whose login | The token GitHub gave that study's owner at sign-in. Never another account's, never the server's own `gh` login: a study started from the owner's access-code session gets none |
+| Where it is | `<data dir>/cred/<project id>/`: the token (mode 0600) and a credential helper, made when the agent starts |
+| How git finds it | The run's environment names the helper (`GIT_CONFIG_*`, `credential.https://github.com.helper`, `useHttpPath`). The token is not in the environment, in `.git/config` or in any argument |
+| What it answers for | `https://github.com/<owner>/<repo>` of this study. Any other repository, host or protocol gets nothing from the helper |
+| Other runs | Cannot read it: the macOS sandbox opens the folder to this run only. No login is handed out, and the activity log says why, on a host without that guard (Linux today; giving the folder to the study's Unix user is planned with PR #50 and not written) and on a site whose review panel has a seat outside that guard (the `openai:` seat runs in codex's own sandbox, which does not refuse the data folder: take it off `RH_REVIEW_PANEL` and `RH_REVIEW_CHAIR` to use this setting) |
+| Other helpers | The run's git is told to forget every other credential helper (keychain, cache, `gh`), so a push that worked does not store the token anywhere else |
+| When it goes | When the agent has finished (a study) or the revision run ends, however that happens: the token is overwritten and the folder removed. Folders a dead server left are removed at start-up, which assumes one server per data folder |
+| The repository | Still created by the platform, in the owner's account, before the agent starts. The agent pushes commits; it does not create or delete repositories |
+| The mirror | Unchanged. The platform's copy stays the source: a push by the agent of the study's own commits is "in line" or "behind", anything else on `main` is overwritten at the next stage. A commit the agent pushed and then amended or rebased away is no longer part of the history, so the log reports it as changed from outside |
+| How the agent pushes | `git push https://github.com/<owner>/<repo>.git HEAD:main` (the prompt says so). The workspace has no `origin` remote and the run cannot add one |
+
+What it does not do, and why it is off by default:
+
+- **The token is not short-lived and not limited to one repository.** An OAuth app's token does not
+  expire and `repo` is the narrowest scope that can create and push a private repository; it reaches
+  every repository of the person. The helper only answers for one repository, but the run can read
+  the token file, and a study agent reads web pages and papers. A run that is talked into sending
+  the token somewhere has handed over the person's GitHub account, not one repository, until the
+  person revokes it. Only the copy in the run's folder is short-lived.
+- **Fixing that needs a GitHub App** (item 3 below): a token minted per run, limited to that one
+  repository with "Contents: write", which GitHub itself expires after an hour. The folder, the
+  helper and the wipe stay as they are; only where the token comes from changes
+  (`gitcred.issue`). It needs the owner to register the app in a browser.
+- The agent's transcript (`<data dir>/logs/`, never published) would hold the token if the agent
+  printed it. Exclude `cred/` from backups of the data folder.
 
 Not in place yet (it needs the owner, in a browser):
 

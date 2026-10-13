@@ -13,6 +13,7 @@ import math
 import os
 import re
 import shutil
+from contextlib import contextmanager, nullcontext
 import subprocess
 import sys
 import threading
@@ -28,9 +29,12 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing, blind
-from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, run_guard, signal_guard, stop_tree
+from .agent import gitcred, jail
+from .agent.backends import (AgentError, Cancelled, RunContext, _claude_env, default_python, guard_for, harness_env, jail_for, rh,
+                             signal_guard, stop_tree)
 from .db import DB
 from . import mirror
+from .queue import QueueFull, RunQueue
 from .github import GitHub, GitHubError, git
 
 STATIONS = ["clarify", "brief", "repo", "literature", "experiments", "results", "paper", "publish"]     # "publish": submission and review
@@ -149,6 +153,23 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
             raise AgentError(f"could not create the project: {blind.tail(r.stdout + r.stderr, 400)}")
         rh(python, ws, "paper", "init")
     name = user.get("name") or user["login"]
+    with jail.as_owner(ws):                     # the platform's own files in the study's directory: written as the study's user
+        _scaffold_files(ws, brand=brand, seed=seed, brief=brief, answers=answers, questions=questions, user=user, name=name,
+                        repo_url=repo_url, origin=origin)
+    if not (ws / ".git").exists():
+        git(["init", "-q", "-b", "main"], ws)
+    git(["config", "user.name", name], ws)
+    git(["config", "user.email", f"{user['login']}@users.noreply.github.com"], ws)
+    if jail.required():                         # the container: the hook is written, and git is asked, as the study's user
+        r = subprocess.run(jail_for(ws) + [python, "-P", "-s", "-c", "from pathlib import Path; from rh import gitops; gitops.init(Path('.'))"],
+                           cwd=ws, env=_claude_env(harness_env({"RH_PROJECT": str(ws)})), capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            raise AgentError(f"could not prepare the study's repository: {(r.stdout + r.stderr)[-300:]}")
+    else:
+        gitops.init(ws)  # commit-msg hook
+
+
+def _scaffold_files(ws: Path, *, brand: str, seed: str, brief: dict, answers, questions, user: dict, name: str, repo_url, origin: str) -> None:
     (ws / "paper" / "sections" / "author.tex").write_text(author_tex(brand, name, user["login"], repo_url, origin, key=brief["slug"]))
     (ws / "BRIEF.md").write_text(brief_md(seed, brief, answers, questions))
     (ws / "LICENSE").write_text(LICENSE_MIT.format(year=time.strftime("%Y"), holder=name))
@@ -164,19 +185,15 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
         "- `paper/`: the paper in IEEE conference format (`paper/main.pdf`), `paper/citations.json`: the reference check\n\n"
         "Every number in the paper comes from `results/runs.jsonl`. Reproduce a run with the command recorded in its "
         "`provenance.command` field. Code: MIT. Paper text and figures: CC BY 4.0.\n")
-    if not (ws / ".git").exists():
-        git(["init", "-q", "-b", "main"], ws)
-    git(["config", "user.name", name], ws)
-    git(["config", "user.email", f"{user['login']}@users.noreply.github.com"], ws)
-    gitops.init(ws)  # commit-msg hook
 
 
 def keep_transcript_private(ws: Path) -> None:
     """A workspace made by an older version tracks the raw agent transcript: ignore and untrack it."""
     gi = ws / ".gitignore"
-    text = gi.read_text() if gi.exists() else ""
-    if TRANSCRIPT not in text.splitlines():
-        gi.write_text(text + ("" if text.endswith("\n") or not text else "\n") + TRANSCRIPT + "\n")
+    with jail.as_owner(ws):
+        text = gi.read_text() if gi.exists() else ""
+        if TRANSCRIPT not in text.splitlines():
+            gi.write_text(text + ("" if text.endswith("\n") or not text else "\n") + TRANSCRIPT + "\n")
     if git(["ls-files", "--error-unmatch", TRANSCRIPT], ws, check=False).returncode == 0:
         git(["rm", "--cached", "-q", TRANSCRIPT], ws)
 
@@ -193,6 +210,37 @@ def commit_all(ws: Path, message: str) -> bool:
 def head_sha(ws: Path) -> str | None:
     r = git(["rev-parse", "HEAD"], ws, check=False)
     return r.stdout.strip() or None
+
+
+def _scaffold_mark(ws: Path) -> Path:
+    return Path(ws).parent / f".{Path(ws).name}.scaffolding"
+
+
+@contextmanager
+def fresh_scaffold(ws: Path):
+    """Around the making of a NEW study folder, up to and including its first commit. A note beside the folder says
+    it is being made; it is taken away when the making is over. A kill in between leaves the note, and the next
+    attempt knows the folder is half made (`discard_half_made`). An error leaves it too: the next attempt starts clean."""
+    mark = _scaffold_mark(ws)
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(f"{time.time():.0f}\n")
+    yield
+    mark.unlink(missing_ok=True)
+
+
+def discard_half_made(ws: Path) -> bool:
+    """Remove a study folder whose making was cut short, so that it is made again whole instead of a run continuing
+    in half a folder. Only on that evidence (the note `fresh_scaffold` leaves): a folder without the note is never
+    touched, whatever state it is in. True when one was removed."""
+    ws, mark = Path(ws), _scaffold_mark(ws)
+    if not mark.is_file() or mark.is_symlink():
+        return False
+    if ws.is_dir() and not ws.is_symlink():
+        shutil.rmtree(ws, ignore_errors=True)
+    if ws.exists() or ws.is_symlink():
+        return False                            # it could not be removed: the note stays, nothing runs in it as if it were whole
+    mark.unlink(missing_ok=True)
+    return True
 
 
 def pdf_pages(pdf: Path) -> int | None:
@@ -231,21 +279,24 @@ def build_paper(ws: Path, timeout: int = 900) -> tuple[bool, str]:
     the LaTeX engine). Runs behind the signal guard where there is one: the sources are agent-written."""
     pdf = ws / "paper" / "main.pdf"
     kept = pdf.with_name("main.pdf.before-platform-build")
-    if pdf.exists():                            # moved aside: whatever engine runs, a PDF that exists afterwards is this build's
-        pdf.replace(kept)
+    with jail.as_owner(ws):
+        if pdf.exists():                        # moved aside: whatever engine runs, a PDF that exists afterwards is this build's
+            pdf.replace(kept)
     try:
         rc, output = _run_build(ws, timeout)
-        ok, note = rc == 0 and pdf.exists(), ""
+        with jail.as_owner(ws):
+            ok, note = rc == 0 and pdf.exists(), ""
         if not ok:                              # the engine's own error lines, without this machine's paths
             lines = [l.strip().replace(str(ws) + "/", "").replace(str(ws), ".") for l in output.splitlines() if l.strip()]
             errs = [l for l in lines if l.lower().startswith(("error", "!")) or "undefined control sequence" in l.lower()]
             note = ("the sources do not compile: " + " | ".join((errs or lines[-2:])[:3]))[:300] if lines else "the sources do not compile"
     except (OSError, subprocess.SubprocessError) as e:
         ok, note = False, f"build did not run: {str(e)[:120]}"
-    if ok:
-        kept.unlink(missing_ok=True)
-    elif kept.exists():                         # leave the workspace as it was found (a partial PDF of the failed build goes)
-        kept.replace(pdf)
+    with jail.as_owner(ws):
+        if ok:
+            kept.unlink(missing_ok=True)
+        elif kept.exists():                     # leave the workspace as it was found (a partial PDF of the failed build goes)
+            kept.replace(pdf)
     return ok, note
 
 
@@ -253,7 +304,7 @@ def _run_build(ws: Path, timeout: int) -> tuple[int, str]:
     """`rh paper build` in its own session. On timeout the whole tree goes (the LaTeX engine runs below
     `rh`), so nothing writes a PDF after the previous one was put back."""
     # -P: the workspace (cwd) is not on the import path, so agent-written files cannot stand in for the harness
-    proc = subprocess.Popen(run_guard(allow=[ws]) + [sys.executable, "-P", "-s", "-m", "rh.cli", "paper", "build"], cwd=ws,
+    proc = subprocess.Popen(guard_for([ws]) + [sys.executable, "-P", "-s", "-m", "rh.cli", "paper", "build"], cwd=ws,
                             env=_claude_env(harness_env({"RH_PROJECT": str(ws)})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             start_new_session=True)
     try:
@@ -422,9 +473,10 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
                         continue
                 targets.append(q)
     targets.append(target)
-    for t in targets:                           # the copy holds the metrics the original run wrote: never read those back
-        t.unlink(missing_ok=True)
-        t.parent.mkdir(parents=True, exist_ok=True)
+    with jail.as_owner(copy):                   # the copy is full of the study's own files and links: as its user, not as root
+        for t in targets:                       # the copy holds the metrics the original run wrote: never read those back
+            t.unlink(missing_ok=True)
+            t.parent.mkdir(parents=True, exist_ok=True)
     # the interpreter: the one the command names; a bare name is the recorded one, else the experiment interpreter's
     exe = argv[0]
     if os.sep not in exe:
@@ -439,7 +491,7 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
             at = Path(experiment_python())      # a bare "python": the interpreter experiments run with, not the server's
         argv[0] = str(at)
     env = backends._claude_env(harness_env({"RH_PROJECT": str(copy), "RH_SEED": str(row.get("seed")), "RH_METRICS_FILE": str(target),
-                                            "RH_RUN_LOG": str(scratch / f"{ident['run_id']}.rh.log")}))
+                                            "RH_RUN_LOG": str(scratch / "runlogs" / f"{ident['run_id']}.rh.log")}))
     for k in [k for k in env if re.search(r"SECRET|TOKEN|PASSWORD|API_KEY", k, re.IGNORECASE)]:
         env.pop(k)                              # model-written code runs here: nothing of the server's goes with it
     recorded_env = prov.get("env") if isinstance(prov.get("env"), dict) else None
@@ -450,8 +502,11 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
     out_log = scratch / f"{ident['run_id']}.out"
     with out_log.open("w") as lf:
         try:
-            # its scratch copy to write, the workspace to read (its own .venv is not copied); no other study's folders
-            proc = subprocess.Popen(run_guard(allow=[scratch], read=[ws]) + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
+            # macOS: its scratch copy to write, the workspace to read (its own .venv is not copied); no other study's folders.
+            # The container: the copy and a folder for the run's own log are the re-run's; the platform's log of it
+            # (out_log, in the scratch folder itself) is not
+            mine = [copy, scratch / "runlogs"] if jail.enabled() else [scratch]
+            proc = subprocess.Popen(guard_for(mine, read=[ws]) + argv, cwd=run_cwd, env=env, stdout=lf, stderr=subprocess.STDOUT,
                                     start_new_session=True)
         except OSError as e:
             return cannot(f"its command could not be started: {str(e).replace(str(copy), '.')}")
@@ -466,15 +521,16 @@ def _reexecute_row(ws: Path, copy: Path, row: dict, scratch: Path) -> list[dict]
         tail = " ".join(out_log.read_text(errors="ignore").replace(str(copy), ".").split())[-200:]
         return cannot(f"running it again exited with code {rc}: {tail}")
     got = None
-    for t in targets:
-        try:
-            found = registry.load_metrics_file(t) if t.is_file() else None
-        except (SystemExit, ValueError, OSError):
-            found = None
-        if found is not None and (got is None or set(logged) <= set(found)):
-            got = found
-            if set(logged) <= set(found):
-                break
+    with jail.as_owner(copy):
+        for t in targets:
+            try:
+                found = registry.load_metrics_file(t) if t.is_file() else None
+            except (SystemExit, ValueError, OSError):
+                found = None
+            if found is not None and (got is None or set(logged) <= set(found)):
+                got = found
+                if set(logged) <= set(found):
+                    break
     if got is None:
         return cannot("running it again wrote no metrics file" + (f" at {mf}" if mf else ""))
     out = []
@@ -555,7 +611,22 @@ def reexecute_runs(ws: Path, n: int | None = None, run_ids: list[str] | None = N
     try:
         copy = scratch / "project"
         try:
-            shutil.copytree(ws, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc"))
+            (scratch / "runlogs").mkdir()
+            if jail.enabled():
+                # The copy is made with the study's own file permissions, into a folder that is the study's for
+                # that moment: whatever the study left or swaps in while it is read, a link included, can bring
+                # along nothing the study could not read itself. Then the copy becomes a new user's, never the study's.
+                os.chmod(scratch, 0o711)        # the users pass through to the copy; the platform's logs here stay root's
+                copy.mkdir()
+                owner = os.lstat(ws).st_uid
+                if jail.in_range(owner):
+                    os.chown(copy, owner, owner)
+                with jail.as_owner(ws):
+                    shutil.copytree(ws, copy, symlinks=True, dirs_exist_ok=True,
+                                    ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc"))
+                jail.claim(copy, new_id=True)
+            else:
+                shutil.copytree(ws, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc"))
         except (OSError, shutil.Error) as e:
             return [{"run_id": r.get("run_id"), "system": r.get("name"), "task": r.get("task"), "seed": r.get("seed"), "metric": None,
                      "logged": None, "rerun": None, "match": False, "error": f"the workspace could not be copied: {str(e)[:200]}"} for r in rows]
@@ -657,12 +728,14 @@ def check_integrity(ws: Path, waiver: dict | None = None) -> dict:
         out["waiver"] = {k: waiver[k] for k in ("approved_by", "approved_at", "reason")}
     try:
         # both files are published with the paper. The folders are agent-written: each file is made new and moved into
-        # place, so a link the agent left at that name is replaced, not written through to wherever it points
+        # place, so a link the agent left at that name is replaced, not written through to wherever it points; and in
+        # the container they are written as the study's user, like every platform write there
         from . import security
-        pp.paper.mkdir(parents=True, exist_ok=True)
-        security.write_inside(ws, pp.paper / rh_numbers.TRACE_NAME, json.dumps(tr, indent=1, allow_nan=False) + "\n")
-        pp.results.mkdir(parents=True, exist_ok=True)
-        security.write_inside(ws, pp.results / "integrity_report.json", json.dumps(out, indent=1) + "\n")
+        with jail.as_owner(ws):
+            pp.paper.mkdir(parents=True, exist_ok=True)
+            security.write_inside(ws, pp.paper / rh_numbers.TRACE_NAME, json.dumps(tr, indent=1, allow_nan=False) + "\n")
+            pp.results.mkdir(parents=True, exist_ok=True)
+            security.write_inside(ws, pp.results / "integrity_report.json", json.dumps(out, indent=1) + "\n")
     except (OSError, ValueError):
         pass
     return out
@@ -729,7 +802,8 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
     out["seeds"] = int(main.groupby("name").seed.nunique().min()) if not main.empty else 0
     out["compute_seconds"] = round(float(sum((p or {}).get("duration_s") or 0 for p in df.provenance)), 1) if not df.empty else 0.0
     try:
-        rep = rh_citations.verify_paper(pp.paper, resolver or rh_citations.FreshResolver(), use_cache=False)
+        with jail.as_owner(ws):                 # it writes paper/citations.json: as the study's user, like every platform write there
+            rep = rh_citations.verify_paper(pp.paper, resolver or rh_citations.FreshResolver(), use_cache=False)
         out["citations"] = {**rep["summary"], "references": [
             {"key": r["key"], "status": r["status"], "title": (r.get("resolved") or {}).get("title") or r.get("title"),
              "url": (r.get("resolved") or {}).get("url"), "year": (r.get("resolved") or {}).get("year"),
@@ -762,13 +836,47 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
     return out
 
 
+def make_queue(settings):
+    """The line of waiting runs: in Postgres when the site is given a database for it, otherwise in memory."""
+    per_user, waiting = getattr(settings, "max_runs_per_user", 0), getattr(settings, "max_queue", 0)
+    if getattr(settings, "queue_url", ""):
+        from .pgqueue import PgQueue
+        return PgQueue(settings.queue_url, settings.max_concurrent_jobs, per_user, waiting, site=getattr(settings, "queue_site", "default"))
+    return RunQueue(settings.max_concurrent_jobs, per_user, waiting, order=getattr(settings, "queue_order", "fifo"))
+
+
+def platform_checks(backend, ws: Path, resolver, min_pages: int, waiver: dict | None = None) -> dict:
+    """The platform's checks of a study with the length rule applied. They build the paper and execute runs again,
+    so a site that hands model work to an executor has them made there (`backend.checks`, rhweb/remote_backend.py)."""
+    remote_checks = getattr(backend, "checks", None)
+    if callable(remote_checks):
+        return remote_checks(ws, waiver)
+    return require_pages(verify_workspace(ws, resolver, waiver), min_pages)
+
+
+class _Place:
+    """A run's place on the machine: given back however the run ends."""
+
+    def __init__(self, queue: RunQueue, pid: str, token: object):
+        self.queue, self.pid, self.token = queue, pid, token
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.queue.leave(self.pid, self.token)
+        return False
+
+
 class Runner:
     """Background execution. One instance per app."""
 
     def __init__(self, settings, db: DB, backend, github_for, resolver=None):
         self.s, self.db, self.backend, self.github_for, self.resolver = settings, db, backend, github_for, resolver
         self.ledger = billing.Ledger(db)
-        self.slots = threading.BoundedSemaphore(max(1, settings.max_concurrent_jobs))
+        # studies and revisions wait here for one of the machine's places: first come, first served (docs/QUEUE.md)
+        self.queue = make_queue(settings)
+        self.slots = self.queue                 # acquire()/release() take a place out of use
         self.cancels: dict[str, threading.Event] = {}
         self.threads: list[threading.Thread] = []
         self.lock = threading.Lock()
@@ -778,17 +886,22 @@ class Runner:
         # review rounds are model calls, not study compute: their own, small number of slots
         self.review_slots = threading.BoundedSemaphore(max(1, int(getattr(settings, "max_reviews", 2))))
         self.make_panel = None                  # () -> (panel, chair); None = the configured panel (tests put their own here)
+        # the questions, a brief written before the line, and the study assistant: short model calls, a few at a time
+        self.intake = threading.BoundedSemaphore(max(1, int(getattr(settings, "max_intake", 3))))
+        self.mailer = None                      # rhweb/mail.py's, when the site has one: a mail when a study ends
+        if hasattr(backend, "detach"):          # an executor's job outlives a restart of this site, not a person's Stop
+            backend.detach = lambda project_id: self.stopping and project_id not in self.user_cancelled
 
     # ------------------------------------------------------------ helpers
-    def _spawn(self, fn, pid: str) -> None:
-        t = threading.Thread(target=self._guard, args=(fn, pid), daemon=True, name=f"{fn.__name__}-{pid}")
+    def _spawn(self, fn, pid: str, *args) -> None:
+        t = threading.Thread(target=self._guard, args=(fn, pid, *args), daemon=True, name=f"{fn.__name__}-{pid}")
         with self.lock:
             self.threads = [x for x in self.threads if x.is_alive()] + [t]
         t.start()
 
-    def _guard(self, fn, pid: str) -> None:
+    def _guard(self, fn, pid: str, *args) -> None:
         try:
-            fn(pid)
+            fn(pid, *args)
         except Exception as e:  # last line of defence: never leave a project stuck in an active state
             traceback.print_exc()
             self.db.event(pid, "error", f"internal error: {e}")
@@ -818,20 +931,45 @@ class Runner:
         return pid
 
     def _clarify(self, pid: str) -> None:
-        p = self.db.project(pid)
-        try:
-            q = self.backend.clarify(p["seed"])
-        except AgentError as e:
-            self.db.update_project(pid, status="failed", error=f"Could not prepare questions: {e}")
-            self.db.event(pid, "error", str(e), "clarify")
+        problem = None
+        with self.intake:                       # a few of these calls at once; the rest wait here
+            p = self.db.project(pid)
+            if not p or p["status"] != "clarifying" or self.stopping:
+                return
+            try:
+                q = self.backend.clarify(p["seed"])
+            except AgentError as e:
+                q, problem = None, e
+        if problem is not None:
+            self.db.update_project(pid, status="failed", error=f"Could not prepare questions: {problem}")
+            self.db.event(pid, "error", str(problem), "clarify")
             return
         self.db.update_project(pid, questions=q, status="awaiting_answers", field=q.get("field"), subfield=q.get("subfield"))
         self.db.event(pid, "phase", "Questions ready", "clarify")
 
-    def submit_answers(self, pid: str, answers: dict) -> None:
-        self.db.update_project(pid, answers=answers, status="briefing", phase="brief")
-        self.db.event(pid, "phase", "Writing the research brief", "brief")
-        self._spawn(self._brief, pid)
+    def submit_answers(self, pid: str, answers: dict) -> bool:
+        """The answers are in. With `auto_start` the study joins the line here, before this returns: from then on it
+        does not need its owner's browser (the brief is written when its turn comes). Raises billing.InsufficientCredits
+        and queue.QueueFull, with nothing stored. Without `auto_start` the brief is written now and waits for approval.
+        False when this call changed nothing (the same answers arrived twice and the first already put the study in line)."""
+        if not getattr(self.s, "auto_start", False):
+            self.db.update_project(pid, answers=answers, status="briefing", phase="brief")
+            self.db.event(pid, "phase", "Writing the research brief", "brief")
+            self._spawn(self._brief, pid)
+            return True
+        with self.lock:
+            p = self.db.project(pid)
+            if p["status"] != "awaiting_answers":
+                return False
+            self.queue.check_room()
+            need, have = billing.estimate("quick", "cpu", 30)["total"], self.ledger.balance(p["user_id"])
+            if have < need:                     # the real estimate comes with the brief; an account that cannot pay the smallest one is told now
+                raise billing.InsufficientCredits(have, need)
+            self.user_cancelled.discard(pid)
+            cancel = self._enqueue(pid, p["user_id"], answers=answers, phase="brief", error=None, started_at=None)
+        self.db.event(pid, "phase", "Answers received. The study is in line and starts by itself; you can close this page", "brief")
+        self._spawn(self._run, pid, cancel)
+        return True
 
     def revise_brief(self, pid: str, note: str) -> None:
         """The owner asked for a change before approving: the note joins their earlier notes and the brief is written again."""
@@ -843,13 +981,16 @@ class Runner:
         self._spawn(self._brief, pid)
 
     def _brief(self, pid: str) -> None:
-        p = self.db.project(pid)
-        try:
-            b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
-        except AgentError as e:
-            self.db.update_project(pid, status="failed", error=f"Could not write the brief: {e}")
-            self.db.event(pid, "error", str(e), "brief")
-            return
+        with self.intake:
+            p = self.db.project(pid)
+            if not p or p["status"] != "briefing" or self.stopping:
+                return
+            try:
+                b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
+            except AgentError as e:
+                self.db.update_project(pid, status="failed", error=f"Could not write the brief: {e}")
+                self.db.event(pid, "error", str(e), "brief")
+                return
         est = billing.estimate("quick", b.get("hardware", "cpu"), b.get("est_minutes", 30))
         self.db.update_project(pid, brief=b, status="awaiting_approval", title=b["title"], slug=b["slug"],
                                field=b.get("field") or p.get("field"), subfield=b.get("subfield") or p.get("subfield"),
@@ -857,19 +998,196 @@ class Runner:
         self.db.event(pid, "phase", "Brief ready for approval", "brief")
 
     # ------------------------------------------------------------ run
+    def _enqueue(self, pid: str, user_id: int, queued_at: float | None = None, **fields) -> threading.Event:
+        """A new attempt of the run joins the line (called with the lock held, or before any thread of it exists).
+        Returns the attempt's cancel switch, which is also its name in the line: hand it to the attempt's thread."""
+        at = time.time() if queued_at is None else queued_at
+        cancel = self.cancels[pid] = threading.Event()         # before the row says "queued": a Stop that sees the row finds this switch
+        self.db.update_project(pid, status="queued", queued_at=at, **fields)
+        self.queue.enter(pid, user_id, at, cancel, new_attempt=True)
+        return cancel
+
+    def _take_place(self, pid: str, cancel: threading.Event) -> bool:
+        """Wait in line. True: the attempt holds a place (give it back with `queue.leave`). False: it is out of
+        the line and holds nothing: stopped, or it waited longer than a run may (that run is failed here, uncharged)."""
+        got = ""
+        try:
+            p = self.db.project(pid)
+            if p and p["status"] == "queued":
+                self.queue.enter(pid, p["user_id"], p["queued_at"], cancel)     # a queued run is in the line whoever queued it (in it already: no change)
+                got = self.queue.wait_turn(pid, cancel, cancel, getattr(self.s, "queue_timeout_s", 0))
+        finally:
+            if got != "run":                    # stopped before it began, or an error here: whatever this attempt had in the line is given back
+                self.queue.leave(pid, cancel)
+        if got == "timeout":
+            failed = False
+            with self.lock:
+                p = self.db.project(pid)
+                if p and p["status"] == "queued" and self.cancels.get(pid) is cancel:      # still this attempt's row
+                    hours = self.s.queue_timeout_s / 3600
+                    self.db.update_project(pid, status="failed", error=f"The run waited {hours:g} hours for a free place and was "
+                                           "taken out of the queue. Nothing was charged. Start it again when the site is less busy.")
+                    self.ledger.settle(p["user_id"], pid, 0)
+                    del self.cancels[pid]
+                    failed = True
+                    if p["paper_id"]:           # a queued revision: the paper waits for a direction again
+                        from . import venue
+                        venue.revision_failed(self.db, self.s, p["paper_id"])
+            if failed:
+                self.db.event(pid, "error", "Taken out of the queue: no place came free in time")
+        return got == "run"
+
+    def _credential(self, pid: str, gh, repo: str | None, user: dict | None = None):
+        """This run's own GitHub login (the owner's token, for the study's repository), or None: RH_RUN_GITHUB=platform,
+        no repository, no token, or a host that cannot keep one run's login from another run. The caller closes it
+        when the run ends, however it ends."""
+        if (gitcred.mode(self.s) != "token" or not repo or not getattr(gh, "token", None)
+                or not getattr(self.backend, "uses_credential", False)):       # (a backend whose agent runs no git has no use for one)
+            return None
+        why = ""
+        if (user or {}).get("auth") == "dev":   # the access-code session acts with this machine's own `gh` login: not a person's token
+            why = "it was started from the owner's access-code session, which has no GitHub sign-in of its own"
+        elif not signal_guard(allow=[self.s.workspaces_dir]):     # no per-run guard here: every run could read every run's login
+            why = "this host cannot keep it from other runs"
+        elif jail.enabled():                    # the per-study users: the login's folder is the platform's (root's), which the
+            why = "a run under its own user cannot read it on this host"       # study's user cannot read (rhweb/agent/gitcred.py)
+        elif self._seats_outside_the_guard():
+            # (which seat is in docs/GITHUB.md: the activity log names no model)
+            why = "the review panel has a seat that does not run behind the platform's guard and could read it"
+        if why:
+            self.db.event(pid, "log", f"No GitHub login for this run: {why}. The platform mirrors the study as usual", "repo")
+            return None
+        cred = gitcred.issue(self.s, pid, gh.token, repo)
+        if cred is not None:
+            try:
+                self.db.event(pid, "log", f"This run is signed in to GitHub as its owner, for {repo} only, until its agent has finished", "repo")
+            except BaseException:
+                cred.close()
+                raise
+        return cred
+
+    def _seats_outside_the_guard(self) -> list[str]:
+        """Review seats whose model CLI runs in its own sandbox instead of the platform's (`reviewers.codex_guard`): that
+        sandbox does not refuse the data folder, so such a reviewer could read the login of a run in flight."""
+        import os
+        seats = f"{os.environ.get('RH_REVIEW_PANEL') or self.s.review_panel},{os.environ.get('RH_REVIEW_CHAIR') or self.s.review_chair}"
+        return sorted({x.strip() for x in seats.split(",") if x.strip().lower().split(":")[0] == "openai"})
+
+    def _admit(self, pid: str, p: dict, cancel: threading.Event) -> bool:
+        """A study that joined the line with its answers has its place: write its brief and hold its estimate. This is
+        the one place such a study is charged for, as `start` is for a study started by hand. False: it does not run
+        (it failed here, was stopped, or the server is stopping), and nothing stays held unless it will continue."""
+        self.db.update_project(pid, status="running", phase="brief")
+        self.db.event(pid, "phase", "A place came free. Writing the research brief", "brief")
+        self.ledger.settle(p["user_id"], pid, 0)        # a hold an earlier, cut-short attempt at this step left: there is one hold, made below
+        problem = ""
+        try:
+            b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
+        except Cancelled:
+            b = None
+        except AgentError as e:
+            b, problem = None, f"Could not write the brief: {str(e)[:500]}"
+        if b is not None:
+            est = billing.estimate("quick", b.get("hardware", "cpu"), b.get("est_minutes", 30))
+            # the hold first, the brief second: a study that has a brief has its hold (a kill between the two leaves a
+            # hold and no brief, and this step is simply done again)
+            try:
+                self.ledger.hold(p["user_id"], pid, int(est["total"]))
+            except billing.InsufficientCredits as e:
+                problem = (f"This study needs {e.needed} credits and the account has {e.balance}. Add credits, then start it "
+                           "from this page.")
+            self.db.update_project(pid, brief=b, title=b["title"], slug=b["slug"], field=b.get("field") or p.get("field"),
+                                   subfield=b.get("subfield") or p.get("subfield"), est_credits=est["total"])
+            self.db.event(pid, "phase", "Brief ready", "brief")
+        if b is not None and not problem and not cancel.is_set():
+            return True
+        with self.lock:
+            if not problem and self.stopping and pid not in self.user_cancelled:
+                self.db.update_project(pid, status="queued")           # it continues after the restart; a hold it has is kept
+                self.db.event(pid, "log", "Server stopping; the study keeps its place in line")
+            else:
+                self.ledger.settle(p["user_id"], pid, 0)
+                if problem:
+                    self.db.update_project(pid, status="failed", error=problem)
+                else:
+                    self.db.update_project(pid, status="cancelled", error="Cancelled.")
+                self.db.event(pid, "error" if problem else "log", problem or "Run cancelled", "brief")
+            if self.cancels.get(pid) is cancel:
+                del self.cancels[pid]
+            self.user_cancelled.discard(pid)
+        if problem:
+            self._notify(pid)
+        return False
+
+    def _used(self, pid: str, p: dict, started: float, agent_began: float | None, completed: bool) -> int:
+        """Credits a run that has ended used. On this machine the clock runs from the start. With an executor it runs
+        from when a machine took the work: waiting for one is not the person's cost, and work no machine ever took
+        costs nothing."""
+        took = getattr(self.backend, "work_began", None)
+        if callable(took):
+            began = took(pid)
+            if not began:
+                return 0
+            started = agent_began = max(float(began), started)
+        return billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
+                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
+
+    def _notify(self, pid: str) -> None:
+        """A mail to the study's owner about how it ended, where the site sends mail. Never the reason anything fails."""
+        try:
+            from . import notify
+            notify.study_ended(self.db, self.s, self.mailer, pid)
+        except Exception:
+            traceback.print_exc()
+
+    def _recent_runs(self) -> dict:
+        """What the last finished studies took: minutes, and (where it was measured) memory and CPU."""
+        rows = self.db.all("SELECT checks FROM projects WHERE status='done' AND checks IS NOT NULL ORDER BY updated DESC LIMIT 20")
+        use = [u for u in ((r["checks"] or {}).get("usage") if isinstance(r["checks"], dict) else None for r in rows) if isinstance(u, dict)]
+        out: dict = {}
+        secs = [u["seconds"] for u in use if isinstance(u.get("seconds"), (int, float))]
+        if secs:
+            out["avg_run_minutes"] = round(sum(secs) / len(secs) / 60, 1)
+        mem = [u["peak_memory_mb"] for u in use if isinstance(u.get("peak_memory_mb"), (int, float))]
+        if mem:
+            out["avg_peak_memory_mb"], out["max_peak_memory_mb"] = round(sum(mem) / len(mem)), round(max(mem))
+        cpu = [u["cpu_seconds"] for u in use if isinstance(u.get("cpu_seconds"), (int, float))]
+        if cpu:
+            out["avg_cpu_minutes"] = round(sum(cpu) / len(cpu) / 60, 1)
+        return out
+
+    def queue_stats(self) -> dict:
+        """The public numbers of the line (`GET /api/queue`)."""
+        url = bool(getattr(self.s, "queue_url", ""))
+        out = {**self.queue.snapshot(), "order": "fifo" if url else getattr(self.s, "queue_order", "fifo"),
+               "store": "postgres" if url else "memory"}
+        out.update(self._recent_runs())
+        return out
+
+    def queue_state(self, pid: str) -> dict | None:
+        """Where a waiting run stands, for its study page."""
+        pos = self.queue.position(pid)
+        if pos is None:
+            return None
+        out = {"position": pos, "ahead": pos - 1, **self.queue.snapshot()}
+        avg = self._recent_runs().get("avg_run_minutes")
+        if avg:                                 # every `capacity` runs that end move the line up by that many
+            out["eta_minutes"] = round(avg * (pos / max(1, out["capacity"])), 1)
+        return out
+
     def start(self, pid: str) -> None:
-        """Hold the estimate and queue the run. Raises billing.InsufficientCredits."""
+        """Hold the estimate and queue the run. Raises billing.InsufficientCredits and queue.QueueFull."""
         with self.lock:                     # two start requests for one project: the second is a no-op
             p = self.db.project(pid)
             if p["status"] in ("queued", "running"):
                 return
+            self.queue.check_room()             # a full line refuses before anything is held
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
             self.notes[pid] = p["error"] or ""      # a rerun is told why the last attempt ended
             self.user_cancelled.discard(pid)
-            self.db.update_project(pid, status="queued", phase="repo", error=None)
-            self.cancels[pid] = threading.Event()
+            cancel = self._enqueue(pid, p["user_id"], phase="repo", error=None, started_at=None)
         self.db.event(pid, "phase", "Queued", "repo")
-        self._spawn(self._run, pid)
+        self._spawn(self._run, pid, cancel)
 
     def shutdown(self, timeout: float = 25) -> None:
         """The server is stopping: stop every agent with it (they would otherwise keep running with no
@@ -893,6 +1211,7 @@ class Runner:
             ev.set()
         p = self.db.project(pid)
         if p and p["status"] == "queued":
+            self.queue.withdraw(pid)            # out of the line at once: the runs behind it move up
             self.db.update_project(pid, status="cancelled")
             self.ledger.settle(p["user_id"], pid, 0)
             if p["paper_id"]:                   # a queued revision: the paper waits for a direction again
@@ -903,24 +1222,35 @@ class Runner:
         """After a restart: re-queue runs that were in flight (the harness state is resumable)."""
         n = 0
         from . import venue
-        for p in self.db.all("SELECT id, attempts, user_id, paper_id FROM projects WHERE status IN ('queued','running')"):
-            if (p["attempts"] or 0) >= 3:
-                self.db.update_project(p["id"], status="failed", error="The run was interrupted three times by a server restart.")
-                self.ledger.settle(p["user_id"], p["id"], 0)
-                if p["paper_id"]:
-                    venue.revision_failed(self.db, self.s, p["paper_id"])
-                continue
-            self.db.update_project(p["id"], status="queued")
-            self.db.event(p["id"], "log", "Server restarted; resuming the run")
-            self.cancels[p["id"]] = threading.Event()
-            self._spawn(self._revise if p["paper_id"] else self._run, p["id"])     # a study with a paper is being revised
+        # Runs that were going get their places back first, then the line in the order it was joined. Each group is
+        # entered whole before any place is handed out, so the places go by turn and not to whoever is read first.
+        rows = self.db.all("SELECT id, status, attempts, user_id, paper_id, queued_at FROM projects WHERE status IN ('queued','running') "
+                           "ORDER BY COALESCE(queued_at, 0), created, id")
+        starts = []
+        for was in ("running", "queued"):
+            with self.queue.refilling():
+                for p in (r for r in rows if r["status"] == was):
+                    if (p["attempts"] or 0) >= 3:
+                        self.db.update_project(p["id"], status="failed", error="The run was interrupted three times by a server restart.")
+                        self.ledger.settle(p["user_id"], p["id"], 0)
+                        if p["paper_id"]:
+                            venue.revision_failed(self.db, self.s, p["paper_id"])
+                        continue
+                    cancel = self._enqueue(p["id"], p["user_id"], p["queued_at"])
+                    self.db.event(p["id"], "log", "Server restarted; resuming the run")
+                    starts.append((self._revise if p["paper_id"] else self._run, p["id"], cancel))     # a study with a paper is being revised
+        for fn, pid, cancel in starts:
+            self._spawn(fn, pid, cancel)
             n += 1
         # review rounds that were running: the round starts again (it stores nothing until it has a decision)
         for paper in self.db.all("SELECT id FROM papers WHERE json_extract(decision, '$.pending') = 1"):
             self._spawn_review(paper["id"])
             n += 1
-        for p in self.db.all("SELECT id FROM projects WHERE status IN ('clarifying','briefing')"):
-            self.db.update_project(p["id"], status="failed", error="Interrupted by a server restart. Start again from the home page.")
+        # the questions and the brief are made from what is stored: they are simply made again
+        for p in self.db.all("SELECT id, status FROM projects WHERE status IN ('clarifying','briefing') ORDER BY created, id"):
+            self.db.event(p["id"], "log", "Server restarted; picking this up again")
+            self._spawn(self._clarify if p["status"] == "clarifying" else self._brief, p["id"])
+            n += 1
         return n
 
     def _emit(self, pid: str):
@@ -931,21 +1261,31 @@ class Runner:
                 self.db.update_project(pid, phase=station)
         return emit
 
-    def _run(self, pid: str) -> None:
-        cancel = self.cancels.setdefault(pid, threading.Event())
-        with self.slots:
+    def _run(self, pid: str, cancel: threading.Event | None = None) -> None:
+        cancel = cancel or self.cancels.setdefault(pid, threading.Event())     # this attempt's switch, and its name in the line
+        if not self._take_place(pid, cancel):
+            return
+        with _Place(self.queue, pid, cancel):
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
+            if not p.get("started_at"):         # when it first got a place this time in line (a restart does not move it)
+                self.db.update_project(pid, started_at=time.time())
+            if not p["brief"]:                  # it joined the line with its answers (auto_start): the brief is written now
+                if not self._admit(pid, p, cancel):
+                    return
+                p = self.db.project(pid)
             user = self.db.one("SELECT * FROM users WHERE id=?", (p["user_id"],))
             started = time.time()
             resume = (p["attempts"] or 0) > 0 and bool(p["workspace"]) and Path(p["workspace"]).exists()
             self.db.update_project(pid, status="running", phase="repo", attempts=(p["attempts"] or 0) + 1)
+            remote_ws = bool(getattr(self.backend, "makes_workspace", False))      # the folder is made where the agent runs
             emit, python = self._emit(pid), default_python(self.s)
             ws = Path(p["workspace"]) if p["workspace"] else self.s.workspaces_dir / user["login"] / f"{p['slug']}-{pid[:6]}"
             gh: GitHub | None = None
             clone_url = None
             interrupted = completed = False
+            credential = None                   # the run's own GitHub login, where the site hands one out
             agent_began = None                  # when the author agent started working (None: the run never got that far)
             final: dict = {}                    # the terminal project fields, written once in `finally`
             final_event: tuple | None = None
@@ -961,33 +1301,51 @@ class Runner:
                     self.db.event(pid, "log", "No GitHub credential for this account: working in a local repository only", "repo")
                 clone_url = f"https://github.com/{full}.git" if full else None
                 self.db.update_project(pid, workspace=str(ws), repo_url=repo_url, repo_full_name=full)
-                scaffold_workspace(ws, python=python, brand=self.s.brand, seed=p["seed"], brief=p["brief"], answers=p["answers"],
-                                   questions=p["questions"], user=user, venue=p["venue"], repo_url=repo_url)
-                if commit_all(ws, "scaffold: project, brief and paper template"):
-                    self._push(pid, gh, ws, clone_url)
+                if not remote_ws:
+                    if discard_half_made(ws):       # killed in the middle of making the folder: made again, and nothing to resume
+                        resume = False
+                    with (fresh_scaffold(ws) if not ws.exists() else nullcontext()):
+                        scaffold_workspace(ws, python=python, brand=self.s.brand, seed=p["seed"], brief=p["brief"], answers=p["answers"],
+                                           questions=p["questions"], user=user, venue=p["venue"], repo_url=repo_url)
+                        committed = commit_all(ws, "scaffold: project, brief and paper template")
+                    if committed:
+                        self._push(pid, gh, ws, clone_url)
 
                 # --- research run
                 def emit_and_push(kind: str, message: str, phase: str | None = None) -> None:
                     emit(kind, message, phase)
-                    if kind == "phase" and message.split(": ")[-1].startswith("done"):
-                        self._push(pid, gh, ws, clone_url)
+                    if not remote_ws and kind == "phase" and message.split(": ")[-1].startswith("done"):
+                        self._push(pid, gh, ws, clone_url)      # (with an executor the folder, and its history, arrive when the run ends)
 
+                credential = self._credential(pid, gh, full, user)
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
-                                 emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume,
+                                 emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
+                if remote_ws:
+                    ctx.scaffold = {"answers": p["answers"], "questions": p["questions"], "venue": p["venue"], "repo_url": repo_url,
+                                    "user": {"login": user["login"], "name": user.get("name")}}
                 agent_began = time.time()       # the author agent is at work from here: see billing.actual for when its fee is owed
-                result = self.backend.run(ctx)
+                try:
+                    result = self.backend.run(ctx)
+                finally:
+                    if credential is not None:  # the agent has finished: nothing that follows (checks, mirror) needs its login
+                        credential.close()
                 completed = True                # the agent delivered a study; from here on the agent fee is owed
 
                 # --- the platform's own verification
                 self.db.update_project(pid, phase="paper")
                 self.db.event(pid, "phase", "Checking the paper: build, run registry, citations", "paper")
-                checks = require_pages(verify_workspace(ws, self.resolver), self.s.min_pages)
+                checks = platform_checks(self.backend, ws, self.resolver, self.s.min_pages)
                 checks["agent_summary"] = blind.scrub_prose(str(result.get("summary", ""))[:1000])
                 checks["results"] = results_summary(ws)
+                # what the run took, where it was measured: the number of places follows these (docs/QUEUE.md)
+                checks["usage"] = {**{k: v for k, v in (getattr(ctx, "usage", None) or {}).items()
+                                      if k in ("cpu_seconds", "peak_memory_mb", "oom_kills") and isinstance(v, (int, float))},
+                                   "seconds": round(time.time() - agent_began)}
                 from . import security
-                security.write_inside(ws, ws / "results" / "platform_check.json", json.dumps(checks, indent=2) + "\n")
+                with jail.as_owner(ws):
+                    security.write_inside(ws, ws / "results" / "platform_check.json", json.dumps(checks, indent=2) + "\n")
                 commit_all(ws, "checks: final verification report")
                 self._push(pid, gh, ws, clone_url)
                 if checks["passed"]:
@@ -1006,20 +1364,24 @@ class Runner:
             except (AgentError, GitHubError) as e:
                 final, final_event = dict(status="failed", error=str(e)[:600]), ("error", str(e)[:1000], None)
             finally:
+                if credential is not None:      # before anything else: the run is over, so is its login
+                    credential.close()
                 # Settle and release first, then make the terminal status visible: the moment a person can
                 # press "run again", this thread no longer holds the project's credit hold or its cancel switch.
                 with self.lock:
                     if not interrupted:     # an interrupted run keeps its hold and is charged when it finishes
-                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
-                                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
+                        used = self._used(pid, p, started, agent_began, completed)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
-                    self.cancels.pop(pid, None)
+                    if self.cancels.get(pid) is cancel:
+                        del self.cancels[pid]
                     self.user_cancelled.discard(pid)
                     if final:
                         self.db.update_project(pid, **final)
                 if final_event:
                     self.db.event(pid, *final_event)
+                if not interrupted:
+                    self._notify(pid)
 
     # ------------------------------------------------------------ the venue: review rounds and the revision
     def start_review(self, paper_id: str) -> None:
@@ -1089,6 +1451,7 @@ class Runner:
             venue.check_direction(paper, text)
             if not p["workspace"] or not Path(p["workspace"]).exists():
                 raise venue.VenueError("The study's workspace is not on this server: the revision cannot run here.")
+            self.queue.check_room()
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
             try:
                 venue.record_direction(self.db, self.s, paper, user, text)
@@ -1096,23 +1459,26 @@ class Runner:
                 self.ledger.settle(p["user_id"], pid, 0)
                 raise
             self.user_cancelled.discard(pid)
-            self.db.update_project(pid, status="queued", phase="publish", error=None, attempts=0)
-            self.cancels[pid] = threading.Event()
+            cancel = self._enqueue(pid, p["user_id"], phase="publish", error=None, attempts=0, started_at=None)
         self.db.event(pid, "phase", "Direction received. The revision is queued: it carries out what your direction says, "
                                     "and nothing else", "publish")
-        self._spawn(self._revise, pid)
+        self._spawn(self._revise, pid, cancel)
 
-    def _revise(self, pid: str) -> None:
+    def _revise(self, pid: str, cancel: threading.Event | None = None) -> None:
         """The revision run: the author backend carries out the stored direction in the study's workspace,
         the platform checks the result, the next version is stored and the final review round starts."""
         from . import venue
         from .library import PublishError
-        cancel = self.cancels.setdefault(pid, threading.Event())
+        cancel = cancel or self.cancels.setdefault(pid, threading.Event())
         new_paper = None
-        with self.slots:
+        if not self._take_place(pid, cancel):
+            return
+        with _Place(self.queue, pid, cancel):
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
+            if not p.get("started_at"):         # when it first got a place this time in line (a restart does not move it)
+                self.db.update_project(pid, started_at=time.time())
             paper = venue.get(self.db, p["paper_id"] or "")
             user = self.db.one("SELECT * FROM users WHERE id=?", (p["user_id"],))
             started = time.time()
@@ -1123,6 +1489,7 @@ class Runner:
             gh: GitHub | None = None
             clone_url = f"https://github.com/{p['repo_full_name']}.git" if p["repo_full_name"] else None
             interrupted = completed = False
+            credential = None
             agent_began = None
             final: dict = {}
             final_event: tuple | None = None
@@ -1137,12 +1504,13 @@ class Runner:
                         self._push(pid, gh, ws, clone_url)
 
                 self.db.event(pid, "phase", "Revising: your direction is being carried out", "publish")
+                credential = self._credential(pid, gh, p["repo_full_name"], user)
                 agent_began = time.time()       # the author agent is at work from here (billing.actual)
                 try:
                     new_paper, checks, _ = venue.execute_revision(
                         self.db, self.s, self.backend, paper, ws, python=python, emit=emit_and_push, cancel=cancel,
                         timeout_s=self.s.job_timeout_s, resolver=self.resolver, resume=resume, project=p,
-                        transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
+                        transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", credential=credential,
                         env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 except venue.RevisionFailed as e:
                     completed = True            # the agent delivered a revision; it did not pass
@@ -1168,20 +1536,24 @@ class Runner:
                 final = dict(status="failed", error=f"The revision did not finish: {str(e)[:500]} Send another direction, or withdraw the paper.")
                 final_event = ("error", str(e)[:1000], None)
             finally:
+                if credential is not None:
+                    credential.close()
                 with self.lock:
                     if not interrupted:
-                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
-                                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
+                        used = self._used(pid, p, started, agent_began, completed)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                         if new_paper is None and paper:     # no new version: the paper waits for a direction again
                             venue.revision_failed(self.db, self.s, paper["id"])
-                    self.cancels.pop(pid, None)
+                    if self.cancels.get(pid) is cancel:
+                        del self.cancels[pid]
                     self.user_cancelled.discard(pid)
                     if final:                   # (after an error nobody expected, `_guard` marks the study failed)
                         self.db.update_project(pid, **final)
                 if final_event:
                     self.db.event(pid, *final_event)
+                if not interrupted and final.get("status") == "failed":       # (a revision that passed goes on to its review round)
+                    self._notify(pid)
         if new_paper is not None:
             try:
                 self.start_review(new_paper["id"])

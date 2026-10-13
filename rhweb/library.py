@@ -29,7 +29,7 @@ from rh import knowledge
 
 from . import blind, security
 from .db import DB, now
-from .github import git
+from .github import git, study_git
 from .pipeline import PROVENANCE_PHRASE, TRANSCRIPT, byline, codename, commit_all, head_sha, require_pages, results_summary, verify_workspace
 
 LICENSE = "CC-BY-4.0"
@@ -116,8 +116,7 @@ def _source_tarball(ws: Path, dest: Path) -> None:
     """Snapshot of the committed repository (git archive), so nothing untracked or ignored leaks."""
     # plain tar from git, compressed here: the repository's own config (tar.<format>.command, hooks,
     # fsmonitor) is agent-writable and must not choose a program for the server to run
-    from . import github
-    r = github.git_bytes(["archive", "--format=tar", "HEAD", "--", ".", f":(exclude){TRANSCRIPT}"], ws)
+    r = study_git(["archive", "--format=tar", "HEAD", "--", ".", f":(exclude){TRANSCRIPT}"], ws)
     if r.returncode == 0:
         raw = gzip.compress(r.stdout)
         keep = dest.with_name(ORIGINAL)         # what the checks ran on, byte for byte: for the reviewers' copies, never for download

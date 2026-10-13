@@ -13,6 +13,18 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+@pytest.fixture(autouse=True)
+def _passable_tmp(tmp_path):
+    """In the agents image the suite runs as root and studies run as users of their own (rhweb/agent/jail.py).
+    pytest keeps its folders root-only; a data disk is not, so open the way down to this test's folder."""
+    from rhweb.agent import jail
+    if jail.enabled():
+        import os
+        for d in (tmp_path, tmp_path.parent, tmp_path.parent.parent):
+            os.chmod(d, 0o755)
+    yield
+
+
 KNOWN_ARXIV = {
     "1412.6980": {"title": "Adam: A Method for Stochastic Optimization", "authors": ["Diederik P. Kingma", "Jimmy Ba"], "year": 2014,
                   "url": "https://arxiv.org/abs/1412.6980", "arxiv": "1412.6980"},

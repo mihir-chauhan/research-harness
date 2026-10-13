@@ -1,0 +1,78 @@
+# Render blueprint for the Stemma site (docs/CLOUD.md). A background worker, not a web service: it has no
+# public port; visitors arrive through the Cloudflare tunnel the container opens itself.
+#
+# What runs where (docs/EXECUTOR.md, docs/QUEUE.md):
+#   here      the site, the accounts, the library and the queue (first come, first served; kept on the disk)
+#   elsewhere the executor: a machine with the model logins that calls this site for its work. This service
+#             runs no model CLI and no model-written code (RH_EXECUTOR=remote).
+# Health: deploy/start.sh asks the server's /healthz every 30 s and ends the container when it stops answering,
+# and Render starts a new one. (Render's own health checks exist for web services only; a disk can belong to one
+# service and a worker takes no inbound traffic, which is why the site is one worker behind a tunnel.)
+# render.agents.yaml is the other shape: site and agents in one larger service, no executor.
+# This file describes the service; it is not synced to it. Apply the queue and executor settings in the dashboard
+# at the moment the executor is connected: with RH_EXECUTOR=remote and no executor, every study waits.
+services:
+  - type: worker
+    name: stemma-web
+    runtime: docker
+    plan: standard            # 1 CPU, 2 GB. The server with the library loaded uses about 450 MB under load.
+    region: ohio
+    branch: main
+    autoDeploy: false         # deployed by hand: the settings below switch the site to an executor, which must exist first
+    dockerfilePath: ./Dockerfile
+    disk:
+      name: stemma-data
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: TUNNEL_TOKEN     # typed in the dashboard, never in git
+        sync: false
+      - key: RH_GITHUB_CLIENT_ID      # the GitHub sign-in app; values are set with deploy/render_env.py, never written here
+        sync: false
+      - key: RH_GITHUB_CLIENT_SECRET
+        sync: false
+      - key: RH_PUBLIC_URL
+        value: https://stemma.pub
+      - key: RH_COOKIE_SECURE
+        value: "1"
+      - key: RH_AGENT         # the model backend's rules (studies by invitation) without a model on this host
+        value: claude
+      - key: RH_ALLOWED_USERS  # the owner, and one beta tester let in by name (Oct 13 2026); nobody else
+        value: mihir-chauhan,avikam-chauhan
+      - key: RH_DEV_LOGIN     # no owner access code on a public host
+        value: "0"
+      - key: RH_SIGNUP_CREDITS
+        value: "0"
+      - key: RH_RATE_READ
+        value: "1500"
+      # ---- the queue and the executor
+      - key: RH_EXECUTOR      # remote: model work is done by the executor box; this service refuses to run any itself
+        value: remote
+      - key: RH_EXECUTOR_TOKEN_SHA256   # SHA-256 of the executor's token; typed in the dashboard. The token itself lives on the box only
+        sync: false
+      - key: RH_AUTO_START    # a study joins the line when its answers arrive; nobody has to stay on the page
+        value: "1"
+      - key: RH_QUEUE_ORDER
+        value: fifo
+      - key: RH_MAX_JOBS      # places the line hands out at once: the same number as RH_MAX_JOBS on the executor
+        value: "12"
+      - key: RH_MAX_REVIEWS
+        value: "3"
+      - key: RH_MAX_INTAKE
+        value: "4"
+      - key: RH_MAX_QUEUE
+        value: "200"
+      # ---- payments (the credits work; names only, typed in the dashboard when that ships)
+      - key: RH_STRIPE_SECRET_KEY
+        sync: false
+      - key: RH_STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: RH_STRIPE_LIVE
+        sync: false
+      # Invitation mails (docs/DEPLOY.md, "Invitations"). Without a key nothing is sent and requests are only stored.
+      - key: RH_MAIL_FROM
+        value: Stemma <invites@stemma.pub>
+      - key: RH_MAIL_NOTIFY   # the owner's own address; typed in the dashboard, never in git
+        sync: false
+      - key: RH_RESEND_API_KEY   # a sending-only key; typed in the dashboard, never in git
+        sync: false
