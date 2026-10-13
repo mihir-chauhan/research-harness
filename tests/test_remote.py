@@ -223,3 +223,35 @@ def test_jobs_are_handed_out_oldest_first_and_status_says_if_an_executor_is_ther
     assert rem.claim("box")["id"] == "j0" and rem.claim("box")["id"] == "j2" and rem.claim("box") is None
     st = rem.status()
     assert st["working"] == 3 and st["connected"] is True
+
+
+def test_a_failed_run_still_hands_its_folder_back(rem, tmp_path):
+    ws, stop = tmp_path / "site" / "ws", threading.Event()
+
+    def handle(job):
+        box = make_ws(tmp_path / "box")
+        (box / "paper" / "main.tex").write_text("half done")
+        remote.pack(rem.out_file(job["id"]), box)
+        rem.finish(job["id"], "box1", False, None, "the run exceeded its time limit")
+
+    executor(rem, "box1", handle, stop)
+    try:
+        with pytest.raises(remote.RemoteError, match="time limit"):
+            rem.call("run", {}, key="run:p9", back=ws)
+    finally:
+        stop.set()
+    assert (ws / "paper" / "main.tex").read_text() == "half done" and git(ws, "log", "--format=%s").split() == ["one"]
+    # and a failed run that sent something unusable fails the same way, with the workspace as it was
+    stop2 = threading.Event()
+
+    def bad(job):
+        _tar(rem.out_file(job["id"]), [("tree/.git/config", "file", b"x")])
+        rem.finish(job["id"], "box1", False, None, "broke")
+
+    executor(rem, "box1", bad, stop2)
+    try:
+        with pytest.raises(remote.RemoteError, match="broke"):
+            rem.call("run", {}, key="run:p9", back=ws)
+    finally:
+        stop2.set()
+    assert (ws / "paper" / "main.tex").read_text() == "half done"

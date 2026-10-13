@@ -229,6 +229,7 @@ class Executor:
                 self._finish(job, False, error="stopped")
                 return
             except (AgentError, remote.RemoteError) as e:
+                self._send_what_is_there(job, stage)
                 self._finish(job, False, error=str(e))
                 return
             if job.lost:
@@ -256,6 +257,20 @@ class Executor:
                 with self.lock:
                     self.busy[lane] -= 1
 
+    def _send_what_is_there(self, job: Job, stage: Path) -> None:
+        """A study or revision that failed: its folder goes back all the same, so the site has the log and the
+        partial work and a second run starts from them. Best effort; the failure is reported either way."""
+        if job.kind not in HEAVY or job.lost:
+            return
+        try:
+            rel = str(job.args.get("workspace") or "")
+            ws = self.s.workspaces_dir / rel
+            if SAFE_REL.fullmatch(rel) and ws.is_dir():
+                packed = remote.pack(stage / "out.tar.gz", ws, max_mb=int(getattr(self.s, "remote_max_mb", 2048)))
+                self._retry(lambda: self.site.send_folder(job.id, packed), tries=2)
+        except Exception as e:
+            log.warning("job %s: the failed run's folder could not be sent (%s)", job.id[:8], type(e).__name__)
+
     def _retry(self, fn, tries: int = 6):
         wait = 2.0
         for i in range(tries):
@@ -282,8 +297,8 @@ class Executor:
         if not SAFE_REL.fullmatch(rel):
             raise AgentError("the job names no usable folder")
         ws = self.s.workspaces_dir / rel
-        if ws.is_dir() and job.attempt > 1:
-            return ws, True                     # our own earlier attempt: the harness state in it is resumable
+        if ws.is_dir() and (job.attempt > 1 or not job.has_folder):
+            return ws, True                     # what an earlier attempt left here: the harness state in it is resumable
         if job.has_folder:
             got = self.site.folder(job.id, stage / "in.tar.gz")
             if ws.exists():

@@ -213,7 +213,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
     code_lock_log = security.Budget(1, 60)               # and one a minute while the access code is locked for everyone
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
-    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access", "/invite")
+    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login", "/access", "/invite",
+               "/internal/")
     mailer = mail.Mailer(s)
     runner.mailer = mailer                               # a mail when a study ends (rhweb/notify.py)
     invite_tries = security.Budget(8, 900)               # invitation codes one address, and one account, may try in 15 minutes

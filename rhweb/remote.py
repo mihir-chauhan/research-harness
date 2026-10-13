@@ -100,7 +100,8 @@ def _git(args: list[str], cwd: Path, timeout: int = 300) -> subprocess.Completed
            "GIT_AUTHOR_NAME": "platform", "GIT_AUTHOR_EMAIL": "platform@localhost",
            "GIT_COMMITTER_NAME": "platform", "GIT_COMMITTER_EMAIL": "platform@localhost"}
     return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*", "-c", "core.fsmonitor=false",
-                           "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "gc.auto=0", *args],
+                           "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "gc.auto=0",
+                           "-c", "fetch.fsckObjects=true", "-c", "transfer.fsckObjects=true", *args],
                           cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
 
 
@@ -259,6 +260,7 @@ class Remote:
             if job["state"] == "done":
                 break
             if job["state"] == "failed":
+                self._back(jid, back, required=False)       # what a failed run left is still the study: its log and partial work
                 self._take(jid)
                 raise RemoteError(job["error"] or "the executor could not do it")
             if job["state"] == "cancelled":
@@ -294,18 +296,30 @@ class Remote:
             result = json.loads(job["result"] or "{}")
         except ValueError:
             result = {}
-        if back is not None:
-            out = self.out_file(jid)
-            if not out.is_file():
-                self._take(jid)
-                raise RemoteError("the executor finished without sending the folder back")
-            stage = self.dir / f"{jid}.unpacked"
-            try:
-                install(unpack(out, stage), Path(back))
-            finally:
-                shutil.rmtree(stage, ignore_errors=True)
-        self._take(jid)
+        try:
+            self._back(jid, back, required=True)
+        finally:
+            self._take(jid)
         return result
+
+    def _back(self, jid: str, back: Path | None, *, required: bool) -> None:
+        """Take the folder the executor sent for this job, if the caller wants one."""
+        if back is None:
+            return
+        out = self.out_file(jid)
+        if not out.is_file():
+            if required:
+                raise RemoteError("the executor finished without sending the folder back")
+            return
+        stage = self.dir / f"{jid}.unpacked"
+        try:
+            install(unpack(out, stage), Path(back))
+        except RemoteError:
+            if required:
+                raise
+            log.warning("job %s: the folder of the failed run could not be taken", jid)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
 
     def _find_or_make(self, kind: str, args: dict, key: str, tree, extra) -> dict:
         with self.lock:

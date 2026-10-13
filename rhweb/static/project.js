@@ -351,8 +351,10 @@
   function queueLine(q) {
     if (!q || !q.position) return 'Waiting for a free place';
     const ahead = q.position - 1;
+    const eta = q.eta_minutes ? ' It should start in about ' + (q.eta_minutes < 90 ? Math.max(1, Math.round(q.eta_minutes)) + ' minutes' : Math.round(q.eta_minutes / 60) + ' hours') + '.' : '';
     return (ahead ? 'Number ' + q.position + ' in line: ' + ahead + (ahead === 1 ? ' run is' : ' runs are') + ' ahead of yours. '
-                  : 'Next in line. ') + 'The site runs ' + q.capacity + (q.capacity === 1 ? ' study' : ' studies') + ' at once. You can close this page';
+                  : 'Next in line. ') + 'The site runs ' + q.capacity + (q.capacity === 1 ? ' study' : ' studies') + ' at once, first come, first served.' + eta
+           + ' You can close this page: the study starts by itself';
   }
 
   function render(s) {

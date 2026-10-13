@@ -19,6 +19,12 @@ visitor -> Cloudflare (DNS, TLS, cache, rate rule) -> named tunnel -> container:
 - `render.yaml` is the Render blueprint: one background worker, a 10 GB disk at `/data`, deploy on
   every merge to `main`. Any host that runs a container with a disk works the same way.
 
+## Where studies run
+
+Not in this container. Either the larger image that holds the agents too (docs/AGENTS_CLOUD.md,
+`render.agents.yaml`), or, as `render.yaml` is written, an executor on another machine that calls this site for
+its work (`RH_EXECUTOR=remote`, docs/EXECUTOR.md). The queue is the site's in both (docs/QUEUE.md).
+
 ## Settings on the host
 
 `TUNNEL_TOKEN` (secret, from `cloudflared tunnel token stemma`), `RH_PUBLIC_URL`, `RH_COOKIE_SECURE=1`,

@@ -159,7 +159,8 @@ def main() -> int:
     data = Path(tempfile.mkdtemp(prefix="stemma-load-"))
     env = {**os.environ, "RH_DATA_DIR": str(data), "RH_AGENT": "mock", "RH_MAX_JOBS": str(a.jobs), "RH_AUTO_START": "1", "RH_QUEUE_ORDER": "fifo",
            "RH_RATE_READ": "0", "RH_RATE_WRITE": "0", "RH_DEV_LOGIN": "0", "RH_PORT": str(a.port), "RH_MAX_QUEUE": "200",
-           "RH_DAILY_STUDIES": "0", "RH_DAILY_STARTS": "0", "RH_PUBLIC_URL": "", "RH_ALLOWED_USERS": "", "RH_MOCK_REVIEW": "accept"}
+           "RH_DAILY_STUDIES": "0", "RH_DAILY_STARTS": "0", "RH_PUBLIC_URL": "", "RH_ALLOWED_USERS": "", "RH_MOCK_REVIEW": "accept",
+           "RH_MIN_PAGES": "1"}          # the demo study's paper is two pages; the length rule has its own tests
     for k in ("RH_QUEUE_URL", "RH_GITHUB_CLIENT_ID", "RH_GITHUB_CLIENT_SECRET", "RH_MAIL_FROM", "RH_RESEND_API_KEY", "TUNNEL_TOKEN"):
         env.pop(k, None)
     if a.pg:

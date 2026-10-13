@@ -34,6 +34,14 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_HOST_CHECK` | with `RH_PUBLIC_URL` set, a proxied request for any other host name gets 421 (only `/healthz` answers). `0` switches that off, for a proxy that rewrites the Host header | `1` |
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
 | `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
+| `RH_QUEUE_ORDER` | `fifo`: first come, first served. `fair`: accounts take turns (docs/QUEUE.md) | `fifo` |
+| `RH_AUTO_START` | `1`: a study joins the line when its answers arrive and starts by itself; the brief is written when its turn comes. `0`: the brief is written first and the person presses Start | `0` |
+| `RH_MAX_INTAKE` | question, brief and chat calls to the model at once; the rest wait | `3` |
+| `RH_RUN_THREADS` | threads a numeric library may use inside one run | `2` |
+| `RH_QUEUE_URL`, `RH_QUEUE_SITE` | a Postgres address keeps the line there instead of in memory (needs the `queue` extra); the name of this deployment in that database | empty, `default` |
+| `RH_EXECUTOR` | `local`: this server runs the model CLIs. `remote`: an executor on another machine takes that work and this server runs none of it (docs/EXECUTOR.md) | `local` |
+| `RH_EXECUTOR_TOKEN_SHA256` (or `RH_EXECUTOR_TOKEN`) | on the site: the SHA-256 of the executor's token, or the token. On the executor: `RH_EXECUTOR_TOKEN`, `RH_SITE_URL`, `RH_EXECUTOR_NAME` | empty |
+| `RH_REMOTE_MAX_MB` | the largest study folder that travels between site and executor | `2048` |
 | `RH_MAX_RUNS_PER_USER` | of the `RH_MAX_JOBS` places, how many one account's runs may hold (`0`: no limit of its own) | `0` |
 | `RH_MAX_QUEUE`, `RH_QUEUE_TIMEOUT` | runs that may wait in line (a start beyond it gets 503), and seconds a run may wait for a place before it fails, uncharged. `0` turns either off | `200`, `86400` |
 | `RH_CGROUP_ROOT`, `RH_RUN_LIMITS` | a cgroup v2 directory for the kernel limits of each run (see "Many runs on one machine"); `auto` applies them where that directory works, `require` refuses runs where it does not, `off` | unset, `auto` |

@@ -4,7 +4,7 @@
 FROM python:3.12-slim-bookworm
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git sqlite3 poppler-utils tini \
-        procps util-linux xz-utils bzip2 unzip less build-essential libgomp1 libfontconfig1 libgraphite2-3 libharfbuzz0b libicu72 libssl3 \
+        procps util-linux xz-utils bzip2 unzip less build-essential libgsl-dev libgomp1 libfontconfig1 libgraphite2-3 libharfbuzz0b libicu72 libssl3 \
     && rm -rf /var/lib/apt/lists/*
 ARG CLOUDFLARED_VERSION=2026.9.3
 RUN arch="$(dpkg --print-architecture)" \
