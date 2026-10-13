@@ -135,7 +135,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     runner = Runner(s, db, backend, gh_for, resolver)
     ledger = billing.Ledger(db)
     checkout = billing.TestCheckout(ledger)
-    stripe = billing.StripeCheckout(ledger, s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_live)
+    stripe = billing.StripeCheckout(ledger, s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_live, tax=s.stripe_tax)
     if s.stripe_secret_key and not stripe.ready:
         log.warning("Stripe is not switched on: %s", "a live key needs RH_STRIPE_LIVE=1" if s.stripe_webhook_secret else "RH_STRIPE_WEBHOOK_SECRET is missing")
     publish_lock = threading.Lock()
@@ -1057,6 +1057,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         u = require_user(request)
         card = stripe.ready and can_run(u)          # credits buy compute: an account that cannot run anything is not sold any
         return page(request, "credits.html", card=card, card_test=card and not stripe.live, paid_return=request.query_params.get("paid"),
+                    payment=stripe.payment_of(u["id"], request.query_params.get("payment", "")), payments=stripe.payments(u["id"]),
                     can_buy=card or (not stripe.ready and (test_checkout_open() or u.get("session_auth") == "dev")), packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
                     history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30),
                     balances=ledger.balances(u["id"]), gpu_open=compute.gpu_ready(s))
@@ -1098,10 +1099,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         except billing.PaymentError as e:
             security.audit("stripe_webhook_refused", request, why=str(e))
             raise HTTPException(400, "Signature check failed.")
-        added = await run_in_threadpool(stripe.fulfil, event)
-        if added:
-            security.audit("stripe_purchase", request, credits=added, stripe_event=str(event.get("id", ""))[:64])
-        return {"ok": True, "credits": added}
+        done = await run_in_threadpool(stripe.handle, event)
+        if done["credits"]:
+            security.audit("stripe_credits", request, credits=done["credits"], what=done["handled"], stripe_event=str(event.get("id", ""))[:64])
+        return {"ok": True, **done}
 
     # ------------------------------------------------------------------ library (human pages)
     @app.get("/library", response_class=HTMLResponse)

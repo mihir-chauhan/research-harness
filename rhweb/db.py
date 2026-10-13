@@ -46,10 +46,23 @@ CREATE TABLE IF NOT EXISTS ledger (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id),
   ts TEXT NOT NULL, delta INTEGER NOT NULL,
-  kind TEXT NOT NULL,              -- grant | grant_paid | purchase | purchase_test | hold | release | charge
+  kind TEXT NOT NULL,              -- grant | grant_paid | purchase | purchase_test | refund | dispute | dispute_won | hold | release | charge
   project_id TEXT, note TEXT
 );
 CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id);
+CREATE TABLE IF NOT EXISTS payments (              -- one row per card payment page we opened (rhweb/billing.py: StripeCheckout)
+  id TEXT PRIMARY KEY,             -- our own name for the payment (also in the processor's metadata)
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  pack TEXT NOT NULL, credits INTEGER NOT NULL, amount INTEGER NOT NULL,     -- amount in cents, before tax
+  session_id TEXT UNIQUE, payment_intent TEXT,
+  status TEXT NOT NULL,            -- open | paid | failed | expired | refunded | disputed
+  refunded INTEGER NOT NULL DEFAULT 0,             -- credits taken back by refunds so far
+  receipt_url TEXT, livemode INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL, updated TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS payments_user ON payments(user_id, created);
+CREATE INDEX IF NOT EXISTS payments_intent ON payments(payment_intent);
+CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT, ts TEXT NOT NULL);   -- webhook events already acted on
 CREATE TABLE IF NOT EXISTS papers (
   id TEXT PRIMARY KEY,             -- lib-YYMM-NNNNN
   project_id TEXT, user_id INTEGER,

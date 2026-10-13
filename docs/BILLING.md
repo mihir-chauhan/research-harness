@@ -80,28 +80,46 @@ All of these cost nothing while no run is going. What connecting one takes:
 
 ## Buying credits by card (Stripe Checkout)
 
-Built, and **off until the keys are in the server's environment**. With keys it runs in Stripe's test mode;
-real money needs one more switch.
+Built, and **off until the keys are in the server's environment**. With test keys it runs in Stripe's test
+mode; real money needs live keys and one more switch. Test or live is decided by environment values only:
+there is no key in the code or the repository.
 
 How it works (`billing.StripeCheckout`, routes in `rhweb/app.py`):
 1. "Buy" on `/credits` posts to `/api/credits/checkout`. The server asks Stripe for a Checkout Session for
-   that pack (price and name sent inline from `PACKS`: **no products or prices to create in the dashboard**)
-   and sends the browser to Stripe's page. The card is typed there. No card data reaches this server, and no
-   Stripe script runs on the site (the publishable key is not needed).
-2. Coming back to `/credits?paid=1` gives nothing: it only says the credits are on their way.
-3. Stripe calls `POST /stripe/webhook`. The server checks the `Stripe-Signature` header with the webhook
-   secret (HMAC-SHA256, at most 5 minutes old), then adds the pack's credits to the paid pool only if the
-   event is a paid `checkout.session.completed` (or `async_payment_succeeded`) for one of our packs, the
-   amount and currency Stripe reports are the pack's price, the mode (test or live) matches the key, and
-   the account exists. The ledger row carries `ref = stripe:<session id>`, which is unique: the same
-   payment reported twice adds credits once.
-4. Only accounts that may start studies can buy. With Stripe on, the no-card test top-up is closed for everyone.
+   that pack (price and name sent inline from `PACKS`: **no products or prices to create in the dashboard**),
+   notes it in the `payments` table, and sends the browser to Stripe's page. The card is typed there. No
+   card data reaches this server and no Stripe script runs on the site (the publishable key is not needed).
+2. **Success and cancel pages.** Stripe sends the browser back to `/credits?paid=1&payment=<id>` or
+   `/credits?paid=0`. Coming back adds nothing: the page reads the payment's row and says "Payment received",
+   "on its way" or "did not go through".
+3. **The webhook.** Stripe calls `POST /stripe/webhook`. The server checks the `Stripe-Signature` header with
+   the webhook secret (HMAC-SHA256 over the raw body, at most 5 minutes old) and refuses anything else (400).
+4. **No double credit.** Every event id is acted on once (`stripe_events`), and every thing an event reports
+   is one ledger row with a unique `ref` (`stripe:<session>`, `stripe:refund:...`, `stripe:dispute:...`): a
+   repeat, a retry or two deliveries at the same moment change nothing more.
+
+| Event | What the site does |
+|---|---|
+| `checkout.session.completed`, `checkout.session.async_payment_succeeded` | Paid: the pack's credits go to the paid pool, if the session is a one-off payment for one of our packs, the amount before tax and the currency are the pack's price in USD, the mode (test or live) is the key's, and the account exists. Completed but not yet paid (a slow payment method): nothing until the money arrives |
+| `checkout.session.async_payment_failed`, `checkout.session.expired` | No credits were given, none are taken. The payment's row says `failed` or `expired` |
+| `charge.succeeded` | Keeps the address of Stripe's receipt page; the credits page links it |
+| `charge.refunded` | Takes back the same share of the pack's credits as the share of money refunded (all of them for a full refund), once. Credits already spent are taken back too: the balance goes below zero and nothing can start until it is topped up |
+| `charge.dispute.created` | Withdraws that payment's remaining credits while the dispute is open |
+| `charge.dispute.closed` | Won: the withdrawn credits are returned. Lost: they stay withdrawn |
+
+A payment that was taken but cannot be matched (the pack's price changed while the page was open, another
+currency, an account that is gone) gets **no** credits by guesswork: the server log gets a line
+`stripe: PAID BUT NOT FULFILLED session=... `, the row says `unfulfilled`, and the owner settles it by hand
+(`rhweb grant <login> <n> --paid`, or a refund in the dashboard). Search the log for it after any price change.
+
+Only accounts that may start studies can buy. With Stripe on, the no-card test top-up is closed for everyone.
 
 | Setting | What | Default |
 |---|---|---|
-| `RH_STRIPE_SECRET_KEY` | Stripe secret key (`sk_test_...`, later `sk_live_...`) | empty: card payments off |
-| `RH_STRIPE_WEBHOOK_SECRET` | signing secret of the webhook endpoint (`whsec_...`) | empty: card payments off |
+| `RH_STRIPE_SECRET_KEY` | Stripe secret key (`sk_test_...` or `sk_live_...`) | empty: card payments off |
+| `RH_STRIPE_WEBHOOK_SECRET` | signing secret of the webhook endpoint (`whsec_...`); test and live each have their own | empty: card payments off |
 | `RH_STRIPE_LIVE` | `1` lets a live key work. Without it a live key is ignored (a line in the log says so) | `0` |
+| `RH_STRIPE_TAX` | `1` asks Stripe Tax to add sales tax at checkout (set Stripe Tax up in the dashboard first) | `0` |
 
 Keys live in the server's environment file only: never in the repository, never in a log. The agent's
 environment is an allow-list and drops every name with SECRET in it, so a study never sees them.
@@ -111,31 +129,50 @@ environment is an allow-list and drops every name with SECRET in it, so a study 
 1. Stripe dashboard, **Test mode** on. Developers > API keys: copy the **Secret key** (`sk_test_...`).
 2. Developers > Webhooks > Add endpoint (an "event destination"):
    - URL: `https://stemma.pub/stripe/webhook`
-   - Events: `checkout.session.completed` and `checkout.session.async_payment_succeeded`
+   - Events (8): `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+     `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.succeeded`,
+     `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`
    - Save, then reveal the **Signing secret** (`whsec_...`).
 3. On the server, add to the environment file and restart:
    `RH_STRIPE_SECRET_KEY=sk_test_...` and `RH_STRIPE_WEBHOOK_SECRET=whsec_...`
 4. Try it: `/credits` shows "Stripe is in test mode". Buy the Starter pack with card `4242 4242 4242 4242`,
-   any future date, any CVC. Within seconds the balance shows 1000 more purchased credits, and
-   `rhweb balance <login>` shows a `purchase` row. In Stripe, the webhook's page shows a 200.
-5. Send the same event again from the webhook's page ("Resend"): the answer is `{"credits": 0}` and the
-   balance does not move.
+   any future date, any CVC. You land on "Payment received. 1000 credits..." with a Receipt link, and
+   `rhweb balance <login>` shows a `purchase` row. In Stripe, the webhook's page shows 200s.
+5. Resend that event from the webhook's page: the answer says `duplicate` and the balance does not move.
+6. Refund the payment in the dashboard (Payments > the payment > Refund): the 1000 credits are taken back.
+   Card `4000 0000 0000 0259` makes a payment that is disputed: the credits are withdrawn.
+   Card `4000 0000 0000 0002` is declined on Stripe's page: nothing reaches the site.
 
-### Going live (the owner; real money)
+### Go-live checklist (the owner; real money)
 
-1. Activate the Stripe account (business details, bank account). Settings > Business: the public name and
-   the statement descriptor people will see on their card statement.
-2. Decide the pack prices (`PACKS` in `rhweb/billing.py`) and the refund policy, and say so on the site.
-3. Dashboard with Test mode **off**: copy the live secret key (`sk_live_...`); add the webhook endpoint
-   again in live mode (same URL, same two events; live has its own `whsec_...`).
-4. On the server: `RH_STRIPE_SECRET_KEY=sk_live_...`, `RH_STRIPE_WEBHOOK_SECRET=<live whsec>`,
+1. **Business details.** Activate the Stripe account: legal name or business, address, tax ID or SSN, bank
+   account for payouts. Settings > Business > Public details: the name, support email and site people see;
+   the **statement descriptor** (what appears on a card statement, e.g. `STEMMA.PUB`).
+2. **Receipts.** Settings > Emails (Customer emails): switch on "Successful payments" and "Refunds". Stripe
+   then emails a receipt to the address typed at checkout. The credits page links the same receipt.
+3. **Tax.** Decide with an accountant whether sales tax or VAT applies to compute credits where your buyers
+   are. If it does: set up Stripe Tax (Settings > Tax: origin address, product tax category, registrations),
+   then set `RH_STRIPE_TAX=1`. If not, leave it off.
+4. **Products and prices.** None to create in Stripe. Confirm the packs in `rhweb/billing.py: PACKS`
+   (Starter $10 = 1000, Lab $50 = 5500, Group $200 = 24000). Change them only when no checkout page is open,
+   or expect a "PAID BUT NOT FULFILLED" line to settle by hand.
+5. **Refund policy and terms.** Write them, link them on the site and in Stripe's Checkout settings
+   (Settings > Checkout and Payment Links > Policies).
+6. **Payment methods.** Settings > Payment methods: cards on. Slow methods (bank debits) work, with credits
+   arriving when the money does; switch them off if you want cards only. Leave Adaptive Pricing as it is:
+   the site asks for USD on every checkout.
+7. **Live keys.** Dashboard with Test mode **off**: Developers > API keys, copy `sk_live_...`.
+8. **Live webhook.** Add the endpoint again in live mode: `https://stemma.pub/stripe/webhook`, the same 8
+   events. Copy its own `whsec_...`.
+9. **Server.** `RH_STRIPE_SECRET_KEY=sk_live_...`, `RH_STRIPE_WEBHOOK_SECRET=<live whsec>`,
    `RH_STRIPE_LIVE=1`, restart. `/credits` no longer says test mode.
-5. Buy the smallest pack with a real card once and check the ledger row, then refund it in the dashboard.
+10. **One real purchase.** Buy the smallest pack with a real card, check the credits and the receipt email,
+    then refund it in the dashboard and check the credits are taken back.
+11. **Watch.** Stripe's webhook page should show only 200s (a 429 during a burst is retried by Stripe). Turn
+    on Radar's default rules and dispute emails. Back up `platform.db`: the ledger is the record of who paid.
 
-### Not built yet
+### Not built
 
-- Refunds and disputes do not take credits back by themselves: refund in the dashboard, then
-  `rhweb grant <login> -<credits> --paid --note "refund <session id>"`. (Next: handle `charge.refunded`.)
-- Receipts are Stripe's own emails (switch them on in Settings > Emails). No invoices, no tax handling
-  (Stripe Tax is a setting and a decision).
+- Invoices with a buyer's company details (Stripe can make them; it charges for it).
+- A page for the owner listing payments: use the Stripe dashboard and `rhweb balance <login>`.
 - Per-account spending limits and a low-balance warning before long GPU runs.

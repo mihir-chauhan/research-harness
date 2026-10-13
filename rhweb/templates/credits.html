@@ -5,7 +5,9 @@
   <h1>Credits</h1>
   <p>You have <strong class="mono" id="bal">{{ balance }}</strong> credits: <span class="mono" id="bal-free">{{ balances.free }}</span> free and <span class="mono" id="bal-paid">{{ balances.paid }}</span> purchased. One credit is one US cent. You pay for the compute a study uses: a fee for the research run plus machine time at the rate of the hardware.</p>
   <p>Free credits pay for CPU studies. A GPU study is paid for with purchased credits only{% if not gpu_open %}, and GPU studies are not open yet: this server runs CPU studies only{% endif %}.</p>
-  {% if paid_return == '1' %}<p class="alert" role="status">Thank you. Your credits are added as soon as the payment is confirmed, usually within a few seconds: reload this page to see them.</p>
+  {% if paid_return == '1' and payment and payment.status == 'paid' %}<p class="alert" role="status">Payment received. {{ payment.credits }} credits were added to your purchased credits.{% if payment.receipt_url %} <a href="{{ payment.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</p>
+  {% elif paid_return == '1' and payment and payment.status == 'failed' %}<p class="alert" role="status">The payment did not go through. Nothing was added, and nothing is owed.</p>
+  {% elif paid_return == '1' %}<p class="alert" role="status">Thank you. Your credits are added as soon as the payment is confirmed, usually within a few seconds: reload this page to see them.</p>
   {% elif paid_return == '0' %}<p class="alert" role="status">The payment was not completed. Nothing was charged.</p>{% endif %}
   {% if card %}
   <p class="alert">{% if card_test %}<span class="stamp">Test mode</span> Stripe is in test mode: no real card is charged. {% endif %}You pay by card on Stripe's page. Card details never reach this site.</p>
@@ -33,6 +35,14 @@
     <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td><td>{% if k == 'cpu' %}free or purchased credits{% else %}purchased credits{% if not gpu_open %} (not open yet){% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   <p class="note">Research fee per run: quick study {{ fee.quick }} credits, full study {{ fee.full }} credits. GPU rates are placeholders until a GPU host is connected.</p>
+
+  {% if payments %}
+  <h2>Card payments</h2>
+  <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table>
+    <thead><tr><th>When</th><th>Pack</th><th>Paid</th><th>Credits</th><th>Status</th><th>Receipt</th></tr></thead>
+    <tbody>{% for q in payments %}<tr><td class="mono">{{ q.created[:16].replace('T', ' ') }}</td><td>{{ q.pack | capitalize }}</td><td class="mono">${{ '%.2f' % (q.amount / 100) }}</td><td class="mono">{{ q.credits }}</td><td>{{ q.status }}{% if q.refunded and q.status != 'refunded' %} ({{ q.refunded }} credits refunded){% endif %}</td><td>{% if q.receipt_url %}<a href="{{ q.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
 
   <h2>History</h2>
   {% if history %}

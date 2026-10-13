@@ -47,7 +47,7 @@ secrets.
    one Mac can. There is no second server.
 6. **Credits become money when the Stripe keys are set.** The card is typed on Stripe's page, never here. Credits
    are added only by the webhook, whose signature is checked, once per payment, and only for the pack's own
-   price; the browser returning from the payment page adds nothing. A live key is ignored without
+   price; the browser returning from the payment page adds nothing. Refunds and disputes take the credits back, once each. A live key is ignored without
    `RH_STRIPE_LIVE=1`. The keys are environment values and never reach a study (docs/BILLING.md).
 7. **The access code is the keys to the machine.** Whoever has it acts as the owner's GitHub account.
    Keep it out of chats and screenshots; `RH_DEV_LOGIN=0` turns it off once GitHub sign-in is set up.
