@@ -50,6 +50,19 @@ from the dashboard are listed under **Security**.
   All images of a print run: "Download all QR images (zip)".
 - **QR scans** tab: the same scans on a map and one by one, with a CSV of everything.
 
+## Things to know
+
+- The dashboard needs the site to be public over https (`RH_PUBLIC_URL=https://...`): that is what makes its
+  cookies `Secure` and `__Host-` prefixed.
+- Access codes are six letters, so wrong guesses are counted for everyone together as well (200 in 15 minutes,
+  1500 a day, `rhweb/gate.py`). While that limit is reached nobody's code is checked. To clear it by hand:
+  `DELETE FROM gate_attempts`.
+- A code that is not on the list is still counted when scanned, but one address can add only 10 such scans an
+  hour, and 300 scans an hour in all.
+- The map on the QR scans page loads its tiles from tile.openstreetmap.org, which sees the dashboard's host name
+  as the referring site (their tile policy asks for it). Nothing else is fetched from another host.
+- Pages read at most the newest 50,000 scans of a range.
+
 ## What is not here
 
 No page changes an account's credits or deletes anything but a code from the list (its scans stay). Grants are

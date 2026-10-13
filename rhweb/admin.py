@@ -2,8 +2,8 @@
 map, payments, failed runs. A separate application that answers only on its own host name
 (RH_ADMIN_HOST); the public site has no route, link or word for it.
 
-Getting in takes two things: a long passphrase, of which the server holds only a scrypt hash
-(RH_ADMIN_PASS_HASH), and the six digits of an authenticator app (RH_ADMIN_TOTP_SECRET). Wrong tries
+Getting in takes a long password, of which the server holds only a scrypt hash (RH_ADMIN_PASS_HASH),
+and, when RH_ADMIN_TOTP_SECRET is set, the six digits of an authenticator app as well. Wrong tries
 are counted in the database and slow each address down, sessions are short and live on the server,
 every form carries a token of its session, and every sign-in (and every refusal) is written to a
 log the dashboard shows. docs/ADMIN.md has the whole account."""
@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS admin_audit (           -- sign-ins, refusals and wha
 
 # ---------------------------------------------------------------------- the two secrets
 def new_passphrase(groups: int = 5, size: int = 6) -> str:
-    """Thirty symbols from the system's random source in five groups: about 148 bits."""
+    """Symbols from the system's random source in groups: five bits each, so five groups of six are about
+    148 bits and the four groups of five that `rhweb admin-setup` makes about 99."""
     return "-".join("".join(secrets.choice(WORDS) for _ in range(size)) for _ in range(groups))
 
 
@@ -282,6 +283,8 @@ class Data:
     """Read-only questions to the site's database. Tables that belong to work not merged yet (card payments)
     are asked for only when they exist."""
 
+    MOST_SCANS = 50_000                            # scans one page of the dashboard reads at most
+
     def __init__(self, db: DB, tz):
         self.db, self.tz = db, tz
 
@@ -431,7 +434,7 @@ class Data:
             sql, args = sql + " AND code=?", args + [code]
         if not bots:
             sql += " AND bot=0"
-        rows = self.db.all(sql + " ORDER BY ts DESC", tuple(args))
+        rows = self.db.all(sql + f" ORDER BY ts DESC LIMIT {self.MOST_SCANS}", tuple(args))      # the newest; a longer range is read from the CSV of a shorter one
         points, places, codes, devices = {}, {}, {}, {}
         for r in rows:
             where = ", ".join(x for x in (r["city"], r["region"], r["country"]) if x) or "Unknown place"
@@ -571,6 +574,8 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
     doors = security.Budget(40, 60)                # sign-in tries a minute from everywhere: scrypt is work, and this bounds it
     work = threading.Semaphore(2)                  # passphrase checks at once
     alerts = security.Budget(1, 3600)              # one mail an hour about a right passphrase with wrong codes
+    locked_log = security.Budget(1, 300)           # a refused try while locked is written down once in five minutes per address,
+                                                   # so that hammering the door cannot push the real sign-ins out of the log
     ver = int(max(f.stat().st_mtime for f in (HERE / "admin_static").glob("*.*")))
 
     def visitor(request: Request) -> str:
@@ -714,7 +719,8 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
             return login_page(request, "The form had expired. Try again.", 400)
         wait = wait_for(v, t)
         if wait or shut(t) or not doors.allow("everyone"):
-            audit("sign_in_locked", request, f"wait {wait}s" if wait else "second step shut" if shut(t) else "busy")
+            if locked_log.allow(v):
+                audit("sign_in_locked", request, f"wait {wait}s" if wait else "second step shut" if shut(t) else "busy")
             minutes = max(1, -(-wait // 60)) if wait else 15
             return login_page(request, f"Too many tries. Wait {minutes} minute{'s' if minutes != 1 else ''} and try again.", 429)
 
@@ -724,7 +730,10 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
                         match_totp(s.admin_totp_secret, str(form.get("code", "")), t) if two_step else None)
 
         good, step = await run_in_threadpool(check)
-        fresh = not two_step or (step is not None and db.one("SELECT 1 AS x FROM admin_codes WHERE counter=?", (step,)) is None)
+        # an authenticator code works once: taking it is one INSERT, so two sign-ins at the same instant cannot both have it
+        fresh = not two_step or (step is not None and good and db.changed("INSERT OR IGNORE INTO admin_codes(counter) VALUES (?)", (step,)) == 1)
+        if two_step and step is None:
+            fresh = False
         if not (good and fresh):
             db.run("INSERT INTO admin_attempts(ts, visitor, kind) VALUES (?,?,?)", (t, v, "second" if good else "fail"))
             db.run("DELETE FROM admin_attempts WHERE ts < ?", (t - 7 * 86400,))
@@ -735,7 +744,6 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
                                         "If that was not you, change the passphrase now (docs/ADMIN.md).\n")
             return login_page(request, FAILED, 401)
         if two_step:
-            db.run("INSERT OR IGNORE INTO admin_codes(counter) VALUES (?)", (step,))
             db.run("DELETE FROM admin_codes WHERE counter < ?", (step - 20,))
         db.run("DELETE FROM admin_attempts WHERE visitor=?", (v,))
         db.run("DELETE FROM admin_sessions WHERE seen < ? OR created < ?", (t - IDLE_S, t - MAX_S))

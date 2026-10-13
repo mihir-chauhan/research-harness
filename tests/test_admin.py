@@ -69,6 +69,40 @@ def test_a_wrong_password_is_refused_and_slows_the_address_down(owner):
     assert owner.call("get", "/").status_code == 200
 
 
+def test_sessions_end_by_themselves_and_all_at_once(owner):
+    owner.admin_sign_in()
+    db = db_of(owner)
+    assert owner.call("get", "/").status_code == 200
+    db.run("UPDATE admin_sessions SET seen=seen-?", (admin.IDLE_S + 5,))                # nobody used it for half an hour
+    assert owner.call("get", "/").status_code == 303 and db.one("SELECT COUNT(*) AS n FROM admin_sessions")["n"] == 0
+    owner.admin_sign_in()
+    db.run("UPDATE admin_sessions SET created=created-?", (admin.MAX_S + 5,))           # used all along, but a working day old
+    assert owner.call("get", "/placements").status_code == 303
+    owner.admin_sign_in()
+    other = db.run("INSERT INTO admin_sessions(sid, csrf, created, seen) VALUES ('another-phone', 'x', ?, ?)", (time.time(), time.time()))
+    assert other and owner.call("post", "/logout", data={"csrf": owner.csrf(), "everywhere": "1"}).status_code == 303
+    assert db.one("SELECT COUNT(*) AS n FROM admin_sessions")["n"] == 0 and owner.call("get", "/").status_code == 303
+
+
+def test_the_dashboards_forms_are_small(owner):
+    """The dashboard sits beside the site, not inside it: it has the site's limit on what a request may send."""
+    page = owner.call("get", "/login")
+    token = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    big = owner.call("post", "/login", data={"csrf": token, "passphrase": "x" * 300_000})
+    assert big.status_code == 413
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM admin_attempts")["n"] == 0
+
+
+def test_codes_nobody_made_cannot_fill_the_list(owner):
+    for i in range(15):
+        owner.cookies.clear()
+        owner.get(f"/q/made-up-{i}", headers=PHONE, follow_redirects=False)
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM qr_scans")["n"] == 10            # the rest were sent on, uncounted
+    track.add_codes(db_of(owner), ["017"])
+    owner.get("/q/017", headers=PHONE, follow_redirects=False)                          # a listed code is still counted
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM qr_scans WHERE code='017'")["n"] == 1
+
+
 def test_a_form_without_the_sessions_token_changes_nothing(owner):
     owner.admin_sign_in()
     assert owner.call("post", "/placements/add", data={"code": "poster", "csrf": "guess"}).status_code == 403
@@ -87,6 +121,10 @@ def test_with_an_authenticator_secret_the_six_digits_are_needed_too(make_client)
     token = re.search(r'name="csrf" value="([^"]+)"', c.get("/login", headers=h).text).group(1)
     good = c.post("/login", headers=h, data={"csrf": token, "passphrase": PASSWORD, "code": admin.totp(secret, int(time.time() // 30))}, follow_redirects=False)
     assert good.status_code == 303 and good.headers["location"] == "/"
+    c.cookies.clear()
+    token = re.search(r'name="csrf" value="([^"]+)"', c.get("/login", headers=h).text).group(1)
+    again = c.post("/login", headers=h, data={"csrf": token, "passphrase": PASSWORD, "code": admin.totp(secret, int(time.time() // 30))}, follow_redirects=False)
+    assert again.status_code == 401                                                     # the same six digits work once
 
 
 def test_a_scan_is_recorded_on_the_redirect_and_phones_are_told_apart(owner):

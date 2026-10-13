@@ -65,6 +65,7 @@ class Tracker:
         self.db, self.tz = db, tz                  # the days of `activity` are cut in the dashboard's time zone
         self.key = hashlib.sha256(("visitor " + secret).encode()).digest()
         self.budget = security.Budget(300, 3600)   # rows one address can add in an hour (a campus shares few addresses)
+        self.unlisted = security.Budget(10, 3600)  # of which scans of codes that are not on the list
         self.lock, self.seen = threading.Lock(), {}
         with db.conn() as c:
             c.executescript(SCHEMA)
@@ -84,6 +85,10 @@ class Tracker:
         try:
             ip = security.client_ip(request)
             if not self.budget.allow(ip) or self.db.one("SELECT COUNT(*) AS n FROM qr_scans")["n"] >= MAX_ROWS:
+                return
+            # a code nobody made is counted too (a flyer printed before it was listed), but an address gets few of those:
+            # invented codes cannot fill the list or the table
+            if self.db.one("SELECT 1 AS x FROM qr_codes WHERE code=?", (code,)) is None and not self.unlisted.allow(ip):
                 return
             h, ua = request.headers, security.plain_text(request.headers.get("user-agent", ""))[:300]
             self.db.run("INSERT INTO qr_scans(ts, code, visitor, country, region, city, lat, lon, ua, device, bot) VALUES (?,?,?,?,?,?,?,?,?,?,?)",

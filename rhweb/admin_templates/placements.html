@@ -39,7 +39,7 @@
   <h2>Add one code</h2>
   <form class="stack" method="post" action="/placements/add?{{ rng.query }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>Code <input type="text" name="code" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_-]*" placeholder="e.g. 251 or library-poster" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+    <label>Code <input type="text" name="code" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" placeholder="e.g. 251 or library-poster" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
     <label>Print run or purpose <input type="text" name="campaign" maxlength="80" placeholder="optional"></label>
     <button class="btn small" type="submit">Add and open</button>
   </form>
