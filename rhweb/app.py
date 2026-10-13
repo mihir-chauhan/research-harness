@@ -34,7 +34,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import admin, agents, billing, blind, gate, github, invites, library, mail, mirror, security, track, venue
+from . import admin, agents, billing, blind, compute, gate, github, invites, library, mail, mirror, security, track, venue
 from . import ontology
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
@@ -153,11 +153,15 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     if rem is not None and s.agent_backend != "mock":           # (the demo panel is fixed scores: nothing to hand over)
         runner.make_panel = lambda: remote_panel(rem, s)
     ledger = billing.Ledger(db)
+    ledger.apply_pending_grants(s.pending_grants)       # the owner's grants from the settings: each once, ever
     checkout = billing.TestCheckout(ledger)
+    stripe = billing.StripeCheckout(ledger, s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_live, tax=s.stripe_tax)
+    if s.stripe_secret_key and not stripe.ready:
+        log.warning("Stripe is not switched on: %s", "a live key needs RH_STRIPE_LIVE=1" if s.stripe_webhook_secret else "RH_STRIPE_WEBHOOK_SECRET is missing")
     publish_lock = threading.Lock()
     sessions = security.Sessions(db)                     # signed-in browsers: signing out ends them on the server
     quotas = security.Quotas(db, {"study": s.daily_studies, "chat": s.daily_chats, "revision": s.daily_revisions,
-                                  "checkout": s.daily_checkouts, "start": s.daily_starts}, max_active=s.max_active_studies,
+                                  "checkout": s.daily_checkouts, "card": s.daily_card_checkouts, "start": s.daily_starts}, max_active=s.max_active_studies,
                              exempt=s.quota_exempt)
     kept = security.Kept(s.cache_ttl)                    # costly signed-out answers, built once per cache_ttl seconds (BL-2)
     user_lock = threading.Lock()                         # one account per login: two first sign-ins at once make one row
@@ -1028,7 +1032,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if p["status"] == "queued":
             out["queue"] = runner.queue_state(p["id"])     # {"position", "waiting", "running", "capacity"}
         if p["brief"]:
-            out["estimate"] = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
+            out["estimate"] = est = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
+            # why a start would be refused for lack of credits or of a GPU host, in the words the start itself would use
+            bal, gpu = ledger.balances(u["id"]), est["study_class"] == "gpu"
+            out["balances"] = bal
+            if p["status"] not in ("awaiting_approval", "failed", "cancelled"):
+                pass                                # nothing to start: a run in progress has its hold already
+            elif gpu and not compute.gpu_allowed(s, billing.plan_of(db, u["id"])):
+                out["start_blocked"] = {"reason": "gpu_closed", "message": str(compute.GpuUnavailable())}
+            elif (bal["paid"] if gpu else bal["total"]) < (p["est_credits"] or 0):
+                out["start_blocked"] = {"reason": "credits", "message":
+                                        billing.InsufficientCredits(bal["paid"] if gpu else bal["total"], p["est_credits"] or 0, gpu).message()}
         paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
         if paper:
             out["review"] = review_state(p, paper)
@@ -1192,7 +1206,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(503, str(e))
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "start")            # nothing was started
-            raise HTTPException(402, f"This run needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
+            raise HTTPException(402, e.message("This run"))
+        except compute.GpuUnavailable as e:
+            quotas.give_back(u, "start")            # nothing was started, nothing held
+            raise HTTPException(409, str(e))
         except Exception:
             quotas.give_back(u, "start")
             raise
@@ -1297,7 +1314,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(503, str(e))
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "revision")
-            raise HTTPException(402, f"The revision needs {e.needed} credits and you have {e.balance}. Add credits to start it.")
+            raise HTTPException(402, e.message("The revision"))
+        except compute.GpuUnavailable as e:
+            quotas.give_back(u, "revision")
+            raise HTTPException(409, str(e))
         return {"ok": True, "status": "revising"}
 
     @app.post("/api/projects/{pid}/withdraw")
@@ -1351,20 +1371,42 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return FileResponse(f, media_type="image/png")
 
     # ------------------------------------------------------------------ credits
+    def test_checkout_open() -> bool:
+        """The no-card top-up gives paid credits for nothing: it is closed to everyone but the owner's session once
+        a GPU host is connected or card payments are on, whatever RH_TEST_CHECKOUT says."""
+        return s.test_checkout and not compute.gpu_ready(s) and not stripe.ready
+
     @app.get("/credits", response_class=HTMLResponse)
     def credits_page(request: Request):
         u = require_user(request)
-        return page(request, "credits.html", can_buy=s.test_checkout or u.get("session_auth") == "dev", packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
-                    history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30))
+        mine = stripe.payment_of(u["id"], request.query_params.get("payment", ""))
+        card = stripe.ready and can_run(u)          # credits buy compute: an account that cannot run anything is not sold any
+        return page(request, "credits.html", card=card, card_test=card and not stripe.live, payment=mine, payments=stripe.payments(u["id"]),
+                    # back from the payment page: said only for a payment of this account's (or the plain "not completed")
+                    paid_return=request.query_params.get("paid") if mine or request.query_params.get("paid") == "0" else None,
+                    can_buy=card or (not stripe.ready and (test_checkout_open() or u.get("session_auth") == "dev")), packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
+                    history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30),
+                    balances=ledger.balances(u["id"]), plans=billing.PLANS, plan=billing.plan_of(db, u["id"]),
+                    gpu_open=compute.gpu_allowed(s, billing.plan_of(db, u["id"])))
 
     @app.post("/api/credits/checkout")
     async def api_checkout(request: Request):
         body = await json_body(request)
         u = require_user(request)
+        if stripe.ready:                            # the card is typed on Stripe's page; credits come by the webhook below, not from here
+            if not can_run(u):
+                raise HTTPException(403, "Compute is invite-only during the preview.")
+            spend(request, u, "card")
+            try:
+                url = await run_in_threadpool(stripe.start, u["id"], str(body.get("pack", "")), base_url(request))
+            except billing.PaymentError as e:
+                quotas.give_back(u, "card")         # no page was opened
+                raise HTTPException(400 if "Unknown" in str(e) else 502, f"{e} Nothing was charged.")
+            return {"ok": True, "url": url}
         # no card is asked for here, so this is not a way for anyone to hand themselves compute: the owner's
         # session always may; everyone else only where it is switched on, and then a few times a day
         if u.get("session_auth") != "dev":
-            if not s.test_checkout:
+            if not test_checkout_open():
                 raise HTTPException(403, "Buying credits is not open yet.")
             if not any(p["id"] == str(body.get("pack", "")) for p in billing.PACKS):
                 raise HTTPException(400, "Unknown credit pack.")
@@ -1372,7 +1414,24 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         r = checkout.buy(u["id"], str(body.get("pack", "")))
         if not r.ok:
             raise HTTPException(400, r.message)
-        return {"ok": True, "credits": r.credits, "balance": ledger.balance(u["id"]), "message": r.message, "test_mode": r.test_mode}
+        return {"ok": True, "credits": r.credits, "balance": ledger.balance(u["id"]), "balances": ledger.balances(u["id"]),
+                "message": r.message, "test_mode": r.test_mode}
+
+    @app.post("/stripe/webhook")
+    async def stripe_webhook(request: Request):
+        """Stripe tells the site a payment went through. No session and no origin check: the signature is what
+        says who is speaking. Anything unsigned, altered or old is refused; a payment already counted adds nothing."""
+        if not stripe.ready:
+            raise HTTPException(404, "Not found.")
+        try:
+            event = stripe.verify(await request.body(), request.headers.get("stripe-signature", ""))
+        except billing.PaymentError as e:
+            security.audit("stripe_webhook_refused", request, why=str(e))
+            raise HTTPException(400, "Signature check failed.")
+        done = await run_in_threadpool(stripe.handle, event)
+        if done["credits"]:
+            security.audit("stripe_credits", request, credits=done["credits"], what=done["handled"], stripe_event=str(event.get("id", ""))[:64])
+        return {"ok": True, **done}
 
     # ------------------------------------------------------------------ library (human pages)
     @app.get("/library", response_class=HTMLResponse)
