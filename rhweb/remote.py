@@ -22,6 +22,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -190,13 +191,24 @@ def install(unpacked: Path, workspace: Path) -> None:
     if old_git.is_dir() and not old_git.is_symlink():      # the site's own repository goes on: its remotes, its mirror state
         shutil.move(str(old_git), str(tree / ".git"))
     if bundle.is_file():
-        if not (tree / ".git").exists():
+        made = not (tree / ".git").exists()
+        if made:
             r = _git(["init", "-q", "-b", "main"], tree)
             if r.returncode != 0:
                 raise RemoteError("the study's repository could not be made: " + r.stderr[-200:])
         r = _git(["fetch", "-q", "--no-tags", str(bundle), "HEAD"], tree)
         if r.returncode != 0:
             raise RemoteError("the study's history could not be read: " + r.stderr[-200:])
+        if made:
+            # the repository's own identity (the study's owner, as the scaffold set it): later commits here are made
+            # under it, on a host that has no identity of its own. Two plain values, never a path or a command.
+            who = _git(["log", "-1", "--format=%an%n%ae", "FETCH_HEAD"], tree).stdout.splitlines()
+            name = "".join(ch for ch in (who[0] if who else "") if ch.isprintable())[:100].strip() or "study"
+            mail = (who[1] if len(who) > 1 else "").strip()[:200]
+            if not re.fullmatch(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,120}", mail):
+                mail = "study@users.noreply.github.com"
+            _git(["config", "user.name", name], tree)
+            _git(["config", "user.email", mail], tree)
         head = _git(["symbolic-ref", "-q", "--short", "HEAD"], tree).stdout.strip() or "main"
         for args in (["update-ref", f"refs/heads/{head}", "FETCH_HEAD"], ["reset", "-q", "--mixed", "FETCH_HEAD"]):
             r = _git(args, tree)

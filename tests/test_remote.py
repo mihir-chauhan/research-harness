@@ -57,6 +57,9 @@ def test_a_folder_goes_out_and_comes_back_with_its_history_and_without_its_git_f
     remote.install(box, tmp_path / "boxws")
     bws = tmp_path / "boxws"
     assert git(bws, "log", "--format=%s").split() == ["one"] and git(bws, "status", "--porcelain") == ""
+    # a repository made from a hand-over carries the study's own identity: commits can be made in it on a host that has none
+    assert subprocess.run(["git", "config", "--local", "user.email"], cwd=bws, capture_output=True, text=True).stdout.strip() == "t@t"
+    assert subprocess.run(["git", "config", "--local", "user.name"], cwd=bws, capture_output=True, text=True).stdout.strip() == "t"
     (bws / "paper" / "main.tex").write_text("better")
     (bws / "results").mkdir()
     (bws / "results" / "r.json").write_text("{}")
