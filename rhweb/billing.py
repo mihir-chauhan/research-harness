@@ -215,9 +215,17 @@ class Ledger:
 
     def grant_signup(self, user_id: int, credits: int) -> None:
         """The welcome credits, once per account. A grant the owner made before the person's first sign-in
-        (`rhweb grant` for a login that has no account yet) does not stand in for them: it comes on top."""
-        if credits > 0 and not self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND note=?", (user_id, WELCOME)):
-            self.add(user_id, credits, "grant", note=WELCOME)
+        (`rhweb grant` for a login that has no account yet, or a pair in RH_PENDING_GRANTS) does not stand in for
+        them: it comes on top. One thing does stand in for them: free credits the owner wrote into the ledger by
+        hand under OWNER_GRANT_NOTE (a row with no `ref`; the settings' grants have one) for an account that was
+        there already and could not run anything yet. Those were its credits, and letting it in later does not
+        give them a second time."""
+        if credits <= 0 or self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND note=?", (user_id, WELCOME)):
+            return
+        if self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND delta > 0 AND ref IS NULL AND lower(note) LIKE ?",
+                       (user_id, OWNER_GRANT_NOTE.lower() + "%")):
+            return
+        self.add(user_id, credits, "grant", note=WELCOME)
 
     def hold(self, user_id: int, project_id: str, credits: int, paid_only: bool = False) -> None:
         """Put the estimate on hold: free credits first, then paid ones. `paid_only` (a GPU study) takes it
