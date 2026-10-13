@@ -14,14 +14,13 @@ if [ "${SKIP_BUILD:-0}" != 1 ]; then
 fi
 TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
 HASH=$(printf %s "$TOKEN" | shasum -a 256 | cut -d' ' -f1)
-CODE="smoke-$(python3 -c "import secrets; print(secrets.token_hex(6))")"
 cleanup() { docker rm -f stemma-smoke-site stemma-smoke-box >/dev/null 2>&1 || true; docker network rm stemma-smoke >/dev/null 2>&1 || true; rm -f "$JAR"; }
 JAR=$(mktemp); trap cleanup EXIT
 cleanup; JAR=$(mktemp)
 docker network create stemma-smoke >/dev/null
 docker run -d --name stemma-smoke-site --network stemma-smoke -p "127.0.0.1:$PORT:8787" \
   -e RH_AGENT=mock -e RH_EXECUTOR=remote -e RH_EXECUTOR_TOKEN_SHA256="$HASH" -e RH_AUTO_START=1 -e RH_MAX_JOBS=2 \
-  -e RH_DEV_LOGIN=1 -e RH_DEV_CODE="$CODE" -e RH_MIN_PAGES=1 -e RH_RATE_WRITE=0 -e RH_RATE_READ=0 \
+  -e RH_DEV_LOGIN=0 -e RH_MIN_PAGES=1 -e RH_RATE_WRITE=0 -e RH_RATE_READ=0 \
   "$SITE_IMG" python -m rhweb.cli serve --host 0.0.0.0 --port 8787 >/dev/null
 # the executor: a control group for its runs when this Docker host has one to hand over (deploy/box/setup.sh makes it on a real box)
 CG=""; [ -d /sys/fs/cgroup/stemma-runs ] && CG="--cgroupns=host -v /sys/fs/cgroup/stemma-runs:/cgroup-runs:rw -e RH_CGROUP_ROOT=/cgroup-runs"
@@ -36,7 +35,21 @@ curl -fsS -m 5 "$B/healthz" >/dev/null || { echo "FAIL: the site did not start";
 j() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/internal/executor/claim" -H 'Content-Type: application/json' -d '{"executor":"x"}')" = 404 ] \
   || { echo "FAIL: the executor's address answered without the token"; exit 1; }
-curl -s -c "$JAR" -o /dev/null -X POST "$B/auth/dev" --data-urlencode "code=$CODE"
+# an account and its signed-in browser, written into the site container's own database (the site has no sign-in bypass)
+COOKIE=$(docker exec -i stemma-smoke-site python - <<'PY'
+import base64, json
+from itsdangerous import TimestampSigner
+from rhweb import billing, security
+from rhweb.config import load_settings
+from rhweb.db import DB, now
+s = load_settings(); db = DB(s.db_path)
+uid = db.run("INSERT INTO users(login, name, auth, created) VALUES (?,?,?,?)", ("smoke", "Smoke Test", "github", now()))
+billing.Ledger(db).grant_signup(uid, 5000)
+sid = security.Sessions(db).open(uid, "github")
+print(TimestampSigner(s.session_secret).sign(base64.b64encode(json.dumps({"sid": sid}).encode())).decode())
+PY
+)
+printf '127.0.0.1\tFALSE\t/\tFALSE\t0\trh_session\t%s\n' "$COOKIE" > "$JAR"
 PID=$(curl -s -b "$JAR" -X POST "$B/api/projects" -H 'Content-Type: application/json' \
   -d '{"seed":"Is momentum more robust than plain gradient descent to ill-conditioned least squares problems?"}' | j 'd["id"]')
 echo "study $PID"

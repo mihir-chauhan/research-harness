@@ -234,6 +234,8 @@ def main() -> int:
         st, mine = http("GET", f"{srv.base}/api/queue/{pids[-1]}", cookies[-1])
         out["one_persons_view"] = mine
         peak, seen_waiting, killed_at, restarts = 0, 0, None, 0
+        # (with a separate executor the questions take a while, and the first studies can be over before the last answers are in)
+        over_already = sum(1 for r in rows(data, "SELECT status FROM projects") if r["status"] in ("done", "failed", "cancelled"))
         end = time.time() + a.timeout
         while time.time() < end:
             try:
@@ -275,8 +277,8 @@ def main() -> int:
             problems.append(f"{len(not_done)} studies did not finish: {not_done[:3]}")
         if peak > a.jobs:
             problems.append(f"{peak} studies ran at once; the limit is {a.jobs}")
-        if seen_waiting < a.users - a.jobs - 1:
-            problems.append(f"the line was never longer than {seen_waiting}; expected about {a.users - a.jobs}")
+        if seen_waiting < a.users - a.jobs - over_already - 1:
+            problems.append(f"the line was never longer than {seen_waiting}; expected about {a.users - a.jobs - over_already}")
         line = [r for r in final if r["id"] in set(pids)]
         overtakes = [(x["id"], y["id"]) for x, y in zip(line, line[1:])
                      if x["started_at"] is None or y["started_at"] is None or y["started_at"] < x["started_at"] - 0.25]

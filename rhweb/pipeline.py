@@ -211,6 +211,19 @@ def head_sha(ws: Path) -> str | None:
     return r.stdout.strip() or None
 
 
+def discard_half_made(ws: Path) -> bool:
+    """A study folder whose scaffold never finished (the server was killed while it was being made) holds nothing
+    of the study yet: no commit exists in it. It is removed, so that the scaffold is made again whole instead of a
+    run continuing in half a folder. True when one was removed."""
+    ws = Path(ws)
+    if not ws.is_dir() or ws.is_symlink():
+        return False
+    if (ws / ".git").exists() and git(["rev-parse", "--verify", "-q", "HEAD^{commit}"], ws, check=False).returncode == 0:
+        return False
+    shutil.rmtree(ws, ignore_errors=True)
+    return not ws.exists()
+
+
 def pdf_pages(pdf: Path) -> int | None:
     if not shutil.which("pdfinfo"):
         return None
@@ -933,7 +946,7 @@ class Runner:
             if have < need:                     # the real estimate comes with the brief; an account that cannot pay the smallest one is told now
                 raise billing.InsufficientCredits(have, need)
             self.user_cancelled.discard(pid)
-            cancel = self._enqueue(pid, p["user_id"], answers=answers, phase="brief", error=None)
+            cancel = self._enqueue(pid, p["user_id"], answers=answers, phase="brief", error=None, started_at=None)
         self.db.event(pid, "phase", "Answers received. The study is in line and starts by itself; you can close this page", "brief")
         self._spawn(self._run, pid, cancel)
 
@@ -1135,7 +1148,7 @@ class Runner:
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
             self.notes[pid] = p["error"] or ""      # a rerun is told why the last attempt ended
             self.user_cancelled.discard(pid)
-            cancel = self._enqueue(pid, p["user_id"], phase="repo", error=None)
+            cancel = self._enqueue(pid, p["user_id"], phase="repo", error=None, started_at=None)
         self.db.event(pid, "phase", "Queued", "repo")
         self._spawn(self._run, pid, cancel)
 
@@ -1219,7 +1232,8 @@ class Runner:
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
-            self.db.update_project(pid, started_at=time.time())        # when this attempt got its place
+            if not p.get("started_at"):         # when it first got a place this time in line (a restart does not move it)
+                self.db.update_project(pid, started_at=time.time())
             if not p["brief"]:                  # it joined the line with its answers (auto_start): the brief is written now
                 if not self._admit(pid, p, cancel):
                     return
@@ -1251,6 +1265,8 @@ class Runner:
                 clone_url = f"https://github.com/{full}.git" if full else None
                 self.db.update_project(pid, workspace=str(ws), repo_url=repo_url, repo_full_name=full)
                 if not remote_ws:
+                    if discard_half_made(ws):       # killed in the middle of making the folder: made again, and nothing to resume
+                        resume = False
                     scaffold_workspace(ws, python=python, brand=self.s.brand, seed=p["seed"], brief=p["brief"], answers=p["answers"],
                                        questions=p["questions"], user=user, venue=p["venue"], repo_url=repo_url)
                     if commit_all(ws, "scaffold: project, brief and paper template"):
@@ -1405,7 +1421,7 @@ class Runner:
                 self.ledger.settle(p["user_id"], pid, 0)
                 raise
             self.user_cancelled.discard(pid)
-            cancel = self._enqueue(pid, p["user_id"], phase="publish", error=None, attempts=0)
+            cancel = self._enqueue(pid, p["user_id"], phase="publish", error=None, attempts=0, started_at=None)
         self.db.event(pid, "phase", "Direction received. The revision is queued: it carries out what your direction says, "
                                     "and nothing else", "publish")
         self._spawn(self._revise, pid, cancel)
@@ -1423,7 +1439,8 @@ class Runner:
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
-            self.db.update_project(pid, started_at=time.time())        # when this attempt got its place
+            if not p.get("started_at"):         # when it first got a place this time in line (a restart does not move it)
+                self.db.update_project(pid, started_at=time.time())
             paper = venue.get(self.db, p["paper_id"] or "")
             user = self.db.one("SELECT * FROM users WHERE id=?", (p["user_id"],))
             started = time.time()

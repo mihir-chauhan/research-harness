@@ -341,9 +341,11 @@ class Executor:
         return require_pages(verify_workspace(ws, self.resolver, job.args.get("waiver") or None), pages)
 
     def _do_run(self, job: Job, stage: Path):
-        from .pipeline import commit_all, scaffold_workspace
+        from .pipeline import commit_all, discard_half_made, scaffold_workspace
         a = job.args
         ws, resumed = self._workspace(job, stage)
+        if discard_half_made(ws):               # this machine died while it was making the folder: made again whole
+            resumed = False
         if not ws.is_dir():                     # a new study: its folder is made here, where the experiment interpreter is
             sc = a.get("scaffold") or {}
             scaffold_workspace(ws, python=default_python(self.s), brand=str(a.get("brand") or self.s.brand), seed=str(a.get("seed") or ""),

@@ -165,3 +165,28 @@ def test_a_restart_makes_the_questions_again_and_keeps_the_line_in_order(make_cl
         assert until(lambda: gate2.started == [first, second], 60)
         assert r2.wait_idle(60)
     slow.set()                                  # (the dead server's thread, let go)
+
+
+def test_a_folder_whose_scaffold_was_cut_short_is_made_again(tmp_path):
+    import subprocess
+
+    from rhweb.pipeline import discard_half_made
+    half = tmp_path / "half"
+    (half / "paper").mkdir(parents=True)
+    (half / "state.json").write_text("{}")                # the server was killed between two steps of the scaffold
+    assert discard_half_made(half) is True and not half.exists()
+    inited = tmp_path / "inited"
+    inited.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=inited, check=True)       # a repository, but nothing committed yet
+    assert discard_half_made(inited) is True and not inited.exists()
+    whole = tmp_path / "whole"
+    whole.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=whole, check=True)
+    (whole / "a.txt").write_text("x")
+    subprocess.run(["git", "add", "-A"], cwd=whole, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "scaffold"], cwd=whole, check=True)
+    assert discard_half_made(whole) is False and (whole / "a.txt").exists()       # a study with a commit is never touched
+    assert discard_half_made(tmp_path / "nothing") is False
+    link = tmp_path / "link"
+    link.symlink_to(whole)
+    assert discard_half_made(link) is False and whole.exists()
