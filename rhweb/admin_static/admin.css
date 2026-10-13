@@ -167,3 +167,16 @@ td.acts form { display: flex; gap: 0.35rem; justify-content: flex-end; }
   .card { padding: 0.9rem 0.85rem 1rem; border-radius: 12px; }
   td.acts form { flex-direction: column; }
 }
+
+/* the printed codes */
+.stack { display: flex; flex-direction: column; gap: 0.7rem; max-width: 30rem; }
+.stack input { width: 100%; font-size: 1rem; }             /* 16px: a phone does not zoom into the field */
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
+.crumb { margin: 1rem 0 0; font-size: 0.88rem; }
+.codehead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.codehead p { margin: 0.2rem 0; }
+.codename { font: 700 2.2rem/1.1 var(--mono); margin: 0; letter-spacing: 0.04em; }
+.codehead .link { font-size: 0.82rem; color: var(--graphite); overflow-wrap: anywhere; user-select: all; }
+.qr { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+.qr img { background: #fff; border-radius: 10px; border: 1px solid var(--rule); display: block; }
+.codelink { font: 700 0.95rem/1 var(--mono); display: inline-block; padding: 0.3rem 0; }

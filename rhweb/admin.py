@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import invites, security
+from . import invites, security, track
 from .config import Settings
 from .db import DB
 
@@ -117,7 +117,9 @@ def otpauth_uri(secret: str, account: str, issuer: str) -> str:
 
 
 def configured(s: Settings) -> bool:
-    return bool(s.admin_host and s.admin_pass_hash.startswith("scrypt$") and len(s.admin_totp_secret) >= 16)
+    """The dashboard exists with a host name and a passphrase hash. An authenticator secret is a second step
+    on top; one that is set but too short to be one switches the dashboard off, not the second step."""
+    return bool(s.admin_host and s.admin_pass_hash.startswith("scrypt$") and (not s.admin_totp_secret or len(s.admin_totp_secret) >= 16))
 
 
 class HostSplit:
@@ -134,6 +136,24 @@ class HostSplit:
             if name == self.host:
                 return await self.other(scope, receive, send)
         await self.app(scope, receive, send)
+
+
+class Forward:
+    """What the short host name of the printed codes answers: /q/<code> goes to the same path on the site,
+    anything else to the site's start page. Nothing is counted or stored here."""
+
+    def __init__(self, site: str):
+        self.site = site.rstrip("/")
+
+    async def __call__(self, scope, receive, send):
+        from .track import CODE
+        path = scope.get("path", "")
+        code = path[3:] if path.startswith("/q/") else ""
+        target = f"{self.site}/q/{code}" if CODE.fullmatch(code) else self.site + "/"
+        await send({"type": "http.response.start", "status": 302,
+                    "headers": [(b"location", target.encode()), (b"cache-control", b"no-store"), (b"referrer-policy", b"no-referrer"),
+                                (b"x-robots-tag", b"noindex"), (b"content-length", b"0")]})
+        await send({"type": "http.response.body", "body": b""})
 
 
 # ---------------------------------------------------------------------- days and ranges
@@ -241,6 +261,8 @@ class Range:
 
 def csv_cell(value) -> str:
     """A cell that a spreadsheet shows and does not run: text starting with = + - @ gets an apostrophe."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):      # a number is a number, also a negative one
+        return str(value)
     text = "" if value is None else str(value)
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
@@ -434,6 +456,63 @@ class Data:
                 "table": [{"day": d.isoformat(), "scans": n} for d, n in zip(rng.days, rng.per_day([r["ts"] for r in rows]))][::-1],
                 "all_codes": [r["code"] for r in self.db.all("SELECT code FROM qr_scans GROUP BY code ORDER BY COUNT(*) DESC LIMIT 400")]}
 
+    def placements(self, rng: Range, code: str = "") -> dict:
+        """Every code that was made or scanned: where it hangs, its scans in the range and ever, the different
+        phones, and what came of them (accounts, invitation requests and ideas that arrived through it)."""
+        codes = {r["code"]: {**r, "registered": True} for r in self.db.all("SELECT * FROM qr_codes" + (" WHERE code=?" if code else ""), (code,) if code else ())}
+        blank = {"campaign": "", "created": None, "place": "", "notes": "", "lat": None, "lon": None, "placed_ts": None, "registered": False}
+        only = (" AND code=?", (code,)) if code else ("", ())
+
+        def fill(sql: str, args: tuple, *names: str) -> None:
+            for r in self.db.all(sql, args):
+                if r["code"]:
+                    row = codes.setdefault(r["code"], {"code": r["code"], **blank})
+                    for n in names:
+                        row[n] = r[n] or 0
+
+        fill("SELECT code, COUNT(*) AS scans, COUNT(DISTINCT visitor) AS phones FROM qr_scans WHERE bot=0 AND ts>=? AND ts<?" + only[0] + " GROUP BY code",
+             (rng.t0, rng.t1) + only[1], "scans", "phones")
+        fill("SELECT code, COUNT(*) AS scans_all, COUNT(DISTINCT visitor) AS phones_all, MAX(ts) AS last FROM qr_scans WHERE bot=0" + only[0] + " GROUP BY code",
+             only[1], "scans_all", "phones_all", "last")
+        fill("SELECT source AS code, COUNT(*) AS signups FROM users WHERE source IS NOT NULL" + only[0].replace("code", "source") + " GROUP BY source", only[1], "signups")
+        fill("SELECT source AS code, COUNT(*) AS requests FROM access_requests WHERE source IS NOT NULL" + only[0].replace("code", "source") + " GROUP BY source",
+             only[1], "requests")
+        fill("SELECT source AS code, COUNT(*) AS ideas FROM prompt_log WHERE source IS NOT NULL" + only[0].replace("code", "source") + " GROUP BY source", only[1], "ideas")
+        rows = list(codes.values())
+        for r in rows:
+            for n in ("scans", "phones", "scans_all", "phones_all", "last", "signups", "requests", "ideas"):
+                r.setdefault(n, 0)
+            r["placed"] = bool(r["placed_ts"])
+            r["rate"] = round(100 * r["signups"] / r["phones_all"]) if r["phones_all"] else None
+        rows.sort(key=lambda r: (-r["scans"], -r["scans_all"], not r["placed"], r["code"]))
+        places = {}
+        for r in rows:
+            if r["place"]:
+                p = places.setdefault(r["place"], {"place": r["place"], "codes": 0, "scans": 0, "scans_all": 0, "signups": 0})
+                p["codes"], p["scans"], p["scans_all"], p["signups"] = p["codes"] + 1, p["scans"] + r["scans"], p["scans_all"] + r["scans_all"], p["signups"] + r["signups"]
+        return {"rows": rows, "registered": sum(1 for r in rows if r["registered"]), "placed": sum(1 for r in rows if r["placed"]),
+                "scans": sum(r["scans"] for r in rows), "scans_all": sum(r["scans_all"] for r in rows), "signups": sum(r["signups"] for r in rows),
+                "requests": sum(r["requests"] for r in rows), "scanned": sum(1 for r in rows if r["scans_all"]),
+                "busy": [r for r in rows if r["scans_all"] or r["placed"] or r["signups"] or r["requests"]],
+                "places": sorted(places.values(), key=lambda p: (-p["scans"], -p["scans_all"], p["place"])),
+                "campaigns": sorted({r["campaign"] for r in rows if r["campaign"]})}
+
+    def placement(self, rng: Range, code: str) -> dict | None:
+        """One code: its row, its scans per day in the range, its latest scans and who came through it."""
+        d = self.placements(rng, code)
+        if not d["rows"]:
+            return None
+        stamps = [r["ts"] for r in self.db.all("SELECT ts FROM qr_scans WHERE code=? AND bot=0 AND ts>=? AND ts<?", (code, rng.t0, rng.t1))]
+        scans = self.db.all("SELECT ts, visitor, city, region, country, device, bot FROM qr_scans WHERE code=? ORDER BY id DESC LIMIT 100", (code,))
+        for r in scans:
+            r["place"] = ", ".join(x for x in (r["city"], r["region"], r["country"]) if x)
+        per_day = rng.per_day(stamps)
+        return {"row": d["rows"][0], "scans": scans,
+                "chart": {"days": [x.isoformat() for x in rng.days], "series": [{"name": "Scans", "values": per_day}]},
+                "table": [{"day": x.isoformat(), "scans": n} for x, n in zip(rng.days, per_day) if n][::-1],
+                "accounts": self.db.all("SELECT login, created FROM users WHERE source=? ORDER BY created DESC LIMIT 100", (code,)),
+                "asked": self.db.all("SELECT email, ts, status FROM access_requests WHERE source=? ORDER BY ts DESC LIMIT 100", (code,))}
+
     def revenue(self, rng: Range) -> dict:
         kinds = self.db.all("SELECT kind, COUNT(*) AS n, SUM(delta) AS credits FROM ledger WHERE ts>=? AND ts<? GROUP BY kind ORDER BY kind", (rng.iso0, rng.iso1))
         out = {"kinds": kinds, "payments": None,
@@ -553,6 +632,8 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         pause = min(WAIT_S * 2 ** (len(fails) - FREE_TRIES), WAIT_MOST_S)
         return max(0, int(fails[-1]["ts"] + pause - t) + 1) if fails[-1]["ts"] + pause > t else 0
 
+    two_step = bool(s.admin_totp_secret)
+
     def shut(t: float) -> bool:
         """True while a right passphrase has met too many wrong codes: whoever has it gets no more guesses at the second step."""
         return (db.one("SELECT COUNT(*) AS n FROM admin_attempts WHERE kind='second' AND ts>?", (t - SECOND_STEP[1],)) or {"n": 0})["n"] >= SECOND_STEP[0]
@@ -569,10 +650,12 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         h["Cache-Control"] = "no-store" if not request.url.path.startswith("/assets/") else "private, max-age=3600"
         h["X-Content-Type-Options"] = "nosniff"
         h["X-Frame-Options"] = "DENY"
-        h["Referrer-Policy"] = "no-referrer"
+        # same-origin, not no-referrer: under no-referrer a browser posts a form with "Origin: null", and every form
+        # here must say it comes from this host. Nothing is sent to any other site either way.
+        h["Referrer-Policy"] = "same-origin"
         h["Cross-Origin-Opener-Policy"] = "same-origin"
         h["Cross-Origin-Resource-Policy"] = "same-origin"
-        h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+        h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(self), payment=()"      # the place of a flyer, from the owner's phone
         if secure:
             h["Strict-Transport-Security"] = "max-age=31536000"
         h["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
@@ -601,7 +684,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
 
     def login_page(request: Request, error: str = "", status: int = 200) -> HTMLResponse:
         token = secrets.token_urlsafe(24)
-        r = tpl.TemplateResponse(request, "login.html", {"brand": s.brand, "v": ver, "error": error, "token": token}, status_code=status)
+        r = tpl.TemplateResponse(request, "login.html", {"brand": s.brand, "v": ver, "error": error, "token": token, "two_step": two_step}, status_code=status)
         set_cookie(r, pre_cookie, token, 900)
         return r
 
@@ -619,7 +702,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
             return RedirectResponse("/", status_code=303)
         return login_page(request)
 
-    FAILED = "That did not work. Check the passphrase and the six digits, and try again."
+    FAILED = "That did not work. Check the password" + (" and the six digits" if two_step else "") + ", and try again."
 
     @app.post("/login")
     async def sign_in(request: Request):
@@ -637,10 +720,11 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
 
         def check() -> tuple[bool, int | None]:
             with work:
-                return verify_passphrase(s.admin_pass_hash, str(form.get("passphrase", "")).strip()), match_totp(s.admin_totp_secret, str(form.get("code", "")), t)
+                return (verify_passphrase(s.admin_pass_hash, str(form.get("passphrase", "")).strip()),
+                        match_totp(s.admin_totp_secret, str(form.get("code", "")), t) if two_step else None)
 
         good, step = await run_in_threadpool(check)
-        fresh = step is not None and db.one("SELECT 1 AS x FROM admin_codes WHERE counter=?", (step,)) is None
+        fresh = not two_step or (step is not None and db.one("SELECT 1 AS x FROM admin_codes WHERE counter=?", (step,)) is None)
         if not (good and fresh):
             db.run("INSERT INTO admin_attempts(ts, visitor, kind) VALUES (?,?,?)", (t, v, "second" if good else "fail"))
             db.run("DELETE FROM admin_attempts WHERE ts < ?", (t - 7 * 86400,))
@@ -650,8 +734,9 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
                                         f"Someone typed the right admin passphrase with a wrong authenticator code ({place(request) or 'place unknown'}).\n\n"
                                         "If that was not you, change the passphrase now (docs/ADMIN.md).\n")
             return login_page(request, FAILED, 401)
-        db.run("INSERT OR IGNORE INTO admin_codes(counter) VALUES (?)", (step,))
-        db.run("DELETE FROM admin_codes WHERE counter < ?", (step - 20,))
+        if two_step:
+            db.run("INSERT OR IGNORE INTO admin_codes(counter) VALUES (?)", (step,))
+            db.run("DELETE FROM admin_codes WHERE counter < ?", (step - 20,))
         db.run("DELETE FROM admin_attempts WHERE visitor=?", (v,))
         db.run("DELETE FROM admin_sessions WHERE seen < ? OR created < ?", (t - IDLE_S, t - MAX_S))
         sid = secrets.token_urlsafe(32)
@@ -678,7 +763,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         return r
 
     # ------------------------------------------------------------------ pages
-    TABS = (("", "Overview"), ("invitations", "Invitations"), ("users", "Users"), ("research", "Research"), ("scans", "QR scans"),
+    TABS = (("", "Overview"), ("invitations", "Invitations"), ("users", "Users"), ("research", "Research"), ("placements", "QR codes"), ("scans", "QR scans"),
             ("revenue", "Credits"), ("errors", "Errors"), ("security", "Security"))
 
     def rng_of(request: Request) -> Range:
@@ -820,6 +905,131 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         return csv_response("stemma-users.csv", ["login", "name", "signed_up_utc", "source", "invited", "studies", "papers", "credits_balance", "credits_spent", "last_active_utc"],
                             ([r["login"], r["name"], r["created"], r["source"], r["invited"], r["studies"], r["papers"], r["balance"], r["spent"],
                               epoch_iso(r["last"]) if r["last"] else ""] for r in d["everyone"]))
+
+    # ------------------------------------------------------------------ the printed codes and where they hang
+    qr_base = f"https://{s.qr_host}" if s.qr_host else (s.public_url or own)
+
+    def placements_view(request: Request, row: dict, note: dict | None = None, status: int = 200) -> HTMLResponse:
+        rng = rng_of(request)
+        r = view(request, row, "placements", "placements.html", rng=rng, d=data.placements(rng), note=note, everything=request.query_params.get("show") == "all",
+                 qr_base=qr_base)
+        r.status_code = status
+        return r
+
+    def code_of(code: str) -> str:
+        if not track.CODE.fullmatch(code):
+            raise HTTPException(404, "Not found.")
+        return code
+
+    def placement_view(request: Request, row: dict, code: str, note: dict | None = None, status: int = 200) -> HTMLResponse:
+        rng = rng_of(request)
+        d = data.placement(rng, code_of(code))
+        if d is None:
+            raise HTTPException(404, "Not found.")
+        r = view(request, row, "placements", "placement.html", rng=rng, d=d, c=d["row"], note=note, link=track.qr_link(qr_base, code), sub=f"placements/{code}")
+        r.status_code = status
+        return r
+
+    @app.get("/placements", response_class=HTMLResponse)
+    def placements_page(request: Request):
+        return placements_view(request, need(request))
+
+    @app.post("/placements/add")
+    async def placements_add(request: Request):
+        """Register codes: one by name, or a numbered run (start and count) as the flyers carry them."""
+        row = need(request)
+        form = await form_of(request, row)
+        name, campaign = str(form.get("code", "")).strip()[:32], security.plain_text(str(form.get("campaign", ""))).strip()[:80]
+        try:
+            start, count = int(str(form.get("start", "") or 0)), int(str(form.get("count", "") or 0))
+        except ValueError:
+            return placements_view(request, row, {"error": "Start and count are whole numbers."}, 400)
+        if name:
+            if not track.CODE.fullmatch(name) or name.lower() == "add":
+                return placements_view(request, row, {"error": "A code is letters, digits, dashes and underscores, up to 32, starting with a letter or digit."}, 400)
+            codes = [name]
+        elif 1 <= count <= 2000 and 0 <= start <= 999_999:
+            codes = track.numbered(start, count)
+        else:
+            return placements_view(request, row, {"error": "Give a code, or a start number and a count (1 to 2000)."}, 400)
+        new = track.add_codes(db, codes, campaign)
+        audit("codes_added", request, f"{codes[0]}..{codes[-1]} ({new} new)" if len(codes) > 1 else codes[0])
+        if len(codes) == 1 and new:
+            return RedirectResponse(f"/placements/{codes[0]}?{rng_of(request).query}", status_code=303)
+        return placements_view(request, row, {"ok": f"{new} new code{'s' if new != 1 else ''} added" + (f" ({len(codes) - new} were there already)." if new < len(codes) else ".")})
+
+    @app.get("/placements.csv")
+    def placements_csv(request: Request):
+        need(request)
+        rng = rng_of(request)
+        d = data.placements(rng)
+        return csv_response(f"stemma-qr-codes-{rng.first}-{rng.last}.csv",
+                            ["code", "link", "campaign", "place", "notes", "lat", "lon", "placed_utc", "scans_in_range", "phones_in_range", "scans_all_time",
+                             "phones_all_time", "last_scan_utc", "accounts", "invitation_requests", "ideas"],
+                            ([r["code"], track.qr_link(qr_base, r["code"]), r["campaign"], r["place"], r["notes"], r["lat"], r["lon"],
+                              epoch_iso(r["placed_ts"]) if r["placed_ts"] else "", r["scans"], r["phones"], r["scans_all"], r["phones_all"],
+                              epoch_iso(r["last"]) if r["last"] else "", r["signups"], r["requests"], r["ideas"]] for r in d["rows"]))
+
+    @app.get("/placements/qr.zip")
+    def placements_zip(request: Request):
+        """The PNG of every registered code (of one print run, with ?campaign=), named by its code."""
+        need(request)
+        import zipfile
+        campaign = request.query_params.get("campaign", "")[:80]
+        codes = [r["code"] for r in db.all("SELECT code FROM qr_codes" + (" WHERE campaign=?" if campaign else "") + " ORDER BY code LIMIT 2000", (campaign,) if campaign else ())]
+        if not codes:
+            raise HTTPException(404, "Not found.")
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+            for code in codes:
+                z.writestr(f"qr-{code}.png", track.qr_image(track.qr_link(qr_base, code)))
+        return Response(out.getvalue(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="stemma-qr-codes.zip"'})
+
+    @app.get("/placements/{code}", response_class=HTMLResponse)
+    def placement_page(request: Request, code: str):
+        return placement_view(request, need(request), code)
+
+    @app.get("/placements/{code}/qr.{kind}")
+    def placement_qr(request: Request, code: str, kind: str):
+        need(request)
+        if kind not in ("png", "svg") or db.one("SELECT 1 AS x FROM qr_codes WHERE code=?", (code_of(code),)) is None:
+            raise HTTPException(404, "Not found.")
+        body = track.qr_image(track.qr_link(qr_base, code), kind, f"QR code {code}")
+        headers = {"Content-Disposition": f'attachment; filename="stemma-qr-{code}.{kind}"'} if request.query_params.get("dl") == "1" else {}
+        return Response(body, media_type="image/png" if kind == "png" else "image/svg+xml", headers=headers)
+
+    @app.post("/placements/{code}")
+    async def placement_save(request: Request, code: str):
+        row = need(request)
+        form = await form_of(request, row)
+        code = code_of(code)
+        if form.get("remove"):
+            if track.remove_code(db, code):
+                audit("code_removed", request, code)
+            return RedirectResponse(f"/placements?{rng_of(request).query}", status_code=303)
+        if form.get("register"):                       # a code that was scanned but never registered
+            track.add_codes(db, [code])
+
+        def number(name: str, most: float) -> float | None:
+            text = str(form.get(name, "")).strip()
+            if not text:
+                return None
+            v = float(text)
+            if not -most <= v <= most:
+                raise ValueError
+            return round(v, 6)
+
+        try:
+            lat, lon = number("lat", 90), number("lon", 180)
+            if (lat is None) != (lon is None):
+                raise ValueError
+        except ValueError:
+            return placement_view(request, row, code, {"error": "Latitude and longitude are numbers (both or neither)."}, 400)
+        clean = lambda name, n: security.plain_text(str(form.get(name, ""))).strip()[:n]      # noqa: E731
+        if not track.place_code(db, code, clean("place", 120), clean("notes", 500), lat, lon, clean("campaign", 80)):
+            raise HTTPException(404, "Not found.")
+        audit("code_placed", request, f"{code}: {clean('place', 80)}")
+        return placement_view(request, row, code, {"ok": "Saved."})
 
     @app.get("/revenue", response_class=HTMLResponse)
     def revenue_page(request: Request):

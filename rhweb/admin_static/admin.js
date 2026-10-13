@@ -102,6 +102,22 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
   }
 
+  // ---- a flyer's place from this phone, and a question before a code is taken off the list
+  const placeForm = document.querySelector('[data-place]');
+  if (placeForm && navigator.geolocation) {
+    const b = placeForm.querySelector('[data-locate]'), note = placeForm.querySelector('[data-locate-note]');
+    b.hidden = false;
+    b.addEventListener('click', () => {
+      note.textContent = 'Asking the phone...';
+      navigator.geolocation.getCurrentPosition(p => {
+        placeForm.elements.lat.value = p.coords.latitude.toFixed(6);
+        placeForm.elements.lon.value = p.coords.longitude.toFixed(6);
+        note.textContent = 'Within about ' + Math.round(p.coords.accuracy) + ' m. Press Save to keep it.';
+      }, () => { note.textContent = 'The phone did not give a location.'; }, {enableHighAccuracy: true, timeout: 15000, maximumAge: 0});
+    });
+  }
+  document.querySelectorAll('form[data-confirm]').forEach(f => f.addEventListener('submit', ev => { if (!confirm(f.dataset.confirm)) ev.preventDefault(); }));
+
   // ---- the map of scans
   const mapBox = document.getElementById('map');
   if (mapBox && window.L) {

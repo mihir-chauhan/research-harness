@@ -31,6 +31,16 @@ CREATE TABLE IF NOT EXISTS qr_scans (              -- one row per opened /q/<cod
   bot INTEGER NOT NULL DEFAULT 0                   -- a link preview or crawler, by its user agent
 );
 CREATE INDEX IF NOT EXISTS qr_scans_ts ON qr_scans(ts);
+CREATE INDEX IF NOT EXISTS qr_scans_code ON qr_scans(code);
+CREATE TABLE IF NOT EXISTS qr_codes (              -- the codes that were made (printed), and where each one hangs
+  code TEXT PRIMARY KEY,
+  campaign TEXT NOT NULL DEFAULT '',               -- the print run or the purpose
+  created REAL NOT NULL,
+  place TEXT NOT NULL DEFAULT '',                  -- where it hangs, in the owner's words: a building, a board
+  notes TEXT NOT NULL DEFAULT '',
+  lat REAL, lon REAL,                              -- where it was put up, when the owner's phone said so
+  placed_ts REAL                                   -- when the place was last written down
+);
 CREATE TABLE IF NOT EXISTS activity (              -- one row per account per day it used the site
   day TEXT NOT NULL, user_id INTEGER NOT NULL,
   hits INTEGER NOT NULL DEFAULT 0, first REAL NOT NULL, last REAL NOT NULL,
@@ -44,6 +54,7 @@ CREATE TABLE IF NOT EXISTS prompt_log (            -- ideas typed into the promp
 CREATE INDEX IF NOT EXISTS prompt_log_ts ON prompt_log(ts);
 """
 CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+QV_COOKIE, QV_TOKEN = "qv", re.compile(r"[A-Za-z0-9_-]{16,40}")     # a random number per scanning phone; nothing else is in it
 BOTS = re.compile(r"bot|crawl|spider|preview|slurp|facebookexternalhit|whatsapp|telegram|slack|discord|embed|curl|wget|python-requests|"
                   r"headless|monitor|scan|fetch|http-client|okhttp|go-http", re.I)
 MAX_ROWS = 500_000                                 # a flood stops being recorded here; the redirect still happens
@@ -53,7 +64,7 @@ class Tracker:
     def __init__(self, db: DB, secret: str, tz=None):
         self.db, self.tz = db, tz                  # the days of `activity` are cut in the dashboard's time zone
         self.key = hashlib.sha256(("visitor " + secret).encode()).digest()
-        self.budget = security.Budget(30, 3600)    # rows one address can add in an hour
+        self.budget = security.Budget(300, 3600)   # rows one address can add in an hour (a campus shares few addresses)
         self.lock, self.seen = threading.Lock(), {}
         with db.conn() as c:
             c.executescript(SCHEMA)
@@ -63,7 +74,12 @@ class Tracker:
         without this server's key."""
         return hmac.new(self.key, security.code_key(ip).encode(), hashlib.sha256).hexdigest()[:16]
 
-    def scan(self, request: Request, code: str) -> None:
+    def phone(self, token: str) -> str:
+        """The same for the random number a scanning phone keeps in a cookie (QV_COOKIE): many phones share
+        one campus address, and a cookie tells them apart."""
+        return "c" + hmac.new(self.key, ("phone " + token).encode(), hashlib.sha256).hexdigest()[:15]
+
+    def scan(self, request: Request, code: str, token: str = "") -> None:
         """Record one scan. Never raises: the visitor is sent on whether or not this worked."""
         try:
             ip = security.client_ip(request)
@@ -71,7 +87,7 @@ class Tracker:
                 return
             h, ua = request.headers, security.plain_text(request.headers.get("user-agent", ""))[:300]
             self.db.run("INSERT INTO qr_scans(ts, code, visitor, country, region, city, lat, lon, ua, device, bot) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                        (time.time(), code, self.visitor(ip), _place(h.get("cf-ipcountry"), 2).upper() or None, _place(h.get("cf-region"), 80) or None,
+                        (time.time(), code, self.phone(token) if token else self.visitor(ip), _place(h.get("cf-ipcountry"), 2).upper() or None, _place(h.get("cf-region"), 80) or None,
                          _place(h.get("cf-ipcity"), 80) or None, _coord(h.get("cf-iplatitude"), 90), _coord(h.get("cf-iplongitude"), 180),
                          ua, device(ua), 1 if (not ua or BOTS.search(ua)) else 0))
         except Exception:
@@ -140,3 +156,54 @@ def device(ua: str) -> str:
     if "linux" in u or "cros" in u:
         return "Linux"
     return "other"
+
+
+# ---------------------------------------------------------------------- the codes themselves, and where they hang
+def add_codes(db: DB, codes: list[str], campaign: str = "", t: float | None = None) -> int:
+    """Register codes (a print run). A code that exists is left as it is. Returns how many were new."""
+    t, new = time.time() if t is None else t, 0
+    with db.conn() as c:
+        for code in codes:
+            if CODE.fullmatch(code):
+                new += c.execute("INSERT OR IGNORE INTO qr_codes(code, campaign, created) VALUES (?,?,?)", (code, campaign[:80], t)).rowcount
+    return new
+
+
+def numbered(start: int, count: int, width: int = 3) -> list[str]:
+    """The codes of a numbered print run: 001, 002, ... as the flyers carry them."""
+    return [f"{n:0{width}d}" for n in range(max(0, start), max(0, start) + max(0, min(count, 2000)))]
+
+
+def place_code(db: DB, code: str, place: str, notes: str, lat: float | None, lon: float | None, campaign: str | None = None, t: float | None = None) -> bool:
+    """Write down where a code hangs (or, with everything empty, that it hangs nowhere)."""
+    placed = bool(place or notes or lat is not None)
+    with db.conn() as c:
+        done = c.execute("UPDATE qr_codes SET place=?, notes=?, lat=?, lon=?, placed_ts=? WHERE code=?",
+                         (place[:120], notes[:500], lat, lon, (time.time() if t is None else t) if placed else None, code)).rowcount == 1
+        if done and campaign is not None:
+            c.execute("UPDATE qr_codes SET campaign=? WHERE code=?", (campaign[:80], code))
+    return done
+
+
+def remove_code(db: DB, code: str) -> bool:
+    """Take a code off the list. Its scans stay: they happened."""
+    with db.conn() as c:
+        return c.execute("DELETE FROM qr_codes WHERE code=?", (code,)).rowcount == 1
+
+
+def qr_link(base: str, code: str) -> str:
+    return f"{base.rstrip('/')}/q/{code}"
+
+
+def qr_image(link: str, kind: str = "png", caption: str = "") -> bytes:
+    """The QR code of `link` as a PNG or an SVG: error correction Q (a flyer gets scuffed), a quiet border."""
+    import io
+
+    import segno
+    out = io.BytesIO()
+    qr = segno.make(link, error="q", micro=False)
+    if kind == "svg":
+        qr.save(out, kind="svg", scale=10, border=4, xmldecl=False, title=caption or None)
+    else:
+        qr.save(out, kind="png", scale=20, border=4)
+    return out.getvalue()

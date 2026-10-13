@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}QR code {{ c.code }}: {{ brand }} admin{% endblock %}
+{% block main %}
+<p class="crumb"><a href="/placements?{{ rng.query }}">&larr; All QR codes</a></p>
+{% if note %}<section class="card flash" role="status">{% if note.error %}<p class="alert">{{ note.error }}</p>{% else %}<p><b>{{ note.ok }}</b></p>{% endif %}</section>{% endif %}
+<section class="card codehead">
+  <div>
+    <h1 class="codename">{{ c.code }}</h1>
+    <p>{% if c.place %}{{ c.place }}{% else %}<span class="note">Not placed yet</span>{% endif %}{% if c.campaign %} <span class="tag">{{ c.campaign }}</span>{% endif %}</p>
+    <p class="mono link">{{ link }}</p>
+  </div>
+  {% if c.registered %}
+  <div class="qr">
+    <img src="/placements/{{ c.code|urlencode }}/qr.svg" width="148" height="148" alt="QR code {{ c.code }}">
+    <div class="row"><a class="btn small" href="/placements/{{ c.code|urlencode }}/qr.png?dl=1">PNG</a>
+    <a class="btn ghost small" href="/placements/{{ c.code|urlencode }}/qr.svg?dl=1">SVG</a></div>
+  </div>
+  {% endif %}
+</section>
+<section class="tiles">
+  <div class="tile"><span class="k">Scans</span><span class="n">{{ c.scans }}</span><span class="d"><span>{{ rng.label }}</span></span></div>
+  <div class="tile"><span class="k">Different phones</span><span class="n">{{ c.phones }}</span><span class="d"><span>{{ rng.label }}</span></span></div>
+  <div class="tile"><span class="k">Scans ever</span><span class="n">{{ c.scans_all }}</span><span class="d"><span>{{ c.phones_all }} phones{% if c.last %}, last {{ c.last|when }}{% endif %}</span></span></div>
+  <div class="tile"><span class="k">Accounts</span><span class="n">{{ c.signups }}</span><span class="d"><span>{% if c.rate is not none %}{{ c.rate }}% of phones; {% endif %}{{ c.requests }} invitation requests, {{ c.ideas }} ideas typed</span></span></div>
+</section>
+{% if not rng.single %}{% set chart = {'title': 'Scans per day', 'data': d.chart} %}<section class="charts one">{% include "_chart.html" %}</section>{% endif %}
+
+<section class="card">
+  <h2>Where it hangs</h2>
+  {% if not c.registered %}<p class="note">This code was scanned but is not on your list. Saving adds it.</p>{% endif %}
+  <form class="stack" method="post" action="/placements/{{ c.code|urlencode }}?{{ rng.query }}" data-place>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if not c.registered %}<input type="hidden" name="register" value="1">{% endif %}
+    <label>Place <input type="text" name="place" maxlength="120" value="{{ c.place }}" placeholder="Building and spot, e.g. WALC, 1st floor board"></label>
+    <label>Notes <input type="text" name="notes" maxlength="500" value="{{ c.notes }}" placeholder="optional"></label>
+    <label>Print run <input type="text" name="campaign" maxlength="80" value="{{ c.campaign }}"></label>
+    <div class="pair"><label>Latitude <input type="text" name="lat" inputmode="decimal" maxlength="12" value="{{ c.lat if c.lat is not none else '' }}"></label>
+    <label>Longitude <input type="text" name="lon" inputmode="decimal" maxlength="12" value="{{ c.lon if c.lon is not none else '' }}"></label></div>
+    <div class="row"><button class="btn small" type="submit">Save</button>
+    <button class="btn ghost small" type="button" data-locate hidden>Use my location</button><span class="note" data-locate-note></span></div>
+  </form>
+  {% if c.placed %}<p class="note">Written down {{ c.placed_ts|when }}.{% if c.lat is not none %} <a href="https://www.openstreetmap.org/?mlat={{ c.lat }}&amp;mlon={{ c.lon }}#map=18/{{ c.lat }}/{{ c.lon }}" rel="noopener noreferrer" target="_blank">Open on a map</a>{% endif %}</p>{% endif %}
+</section>
+
+<div class="cols">
+<section class="card">
+  <h2>Per day <span class="note">days with scans, {{ rng.label }}</span></h2>
+  <div class="scroll"><table class="num"><thead><tr><th>Day</th><th>Scans</th></tr></thead>
+    <tbody>{% for r in d.table %}<tr><td>{{ r.day }}</td><td>{{ r.scans }}</td></tr>{% else %}<tr><td colspan="2" class="note">No scans in this range.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<section class="card">
+  <h2>Who came through it</h2>
+  <div class="scroll"><table><thead><tr><th>Account or address</th><th>What</th><th>When</th></tr></thead>
+  <tbody>{% for u in d.accounts %}<tr><td>{{ u.login }}</td><td><span class="tag done">account</span></td><td class="nw">{{ u.created|when }}</td></tr>{% endfor %}
+  {% for a in d.asked %}<tr><td>{{ a.email }}</td><td><span class="tag invited">asked for an invitation</span></td><td class="nw">{{ a.ts|when }}</td></tr>{% endfor %}
+  {% if not d.accounts and not d.asked %}<tr><td colspan="3" class="note">Nobody yet.</td></tr>{% endif %}</tbody></table></div>
+</section>
+</div>
+
+<section class="card">
+  <h2>Latest scans <span class="note">newest 100, all time</span> <a class="btn ghost small" href="/scans?r=all&amp;code={{ c.code|urlencode }}">On the map</a></h2>
+  <div class="scroll"><table><thead><tr><th>When</th><th>Place of the network</th><th>Device</th><th>Phone</th></tr></thead>
+  <tbody>{% for r in d.scans %}<tr><td class="nw">{{ r.ts|when }}</td><td>{{ r.place }}</td><td>{{ r.device }}{% if r.bot %} <span class="tag">bot</span>{% endif %}</td><td class="mono">{{ (r.visitor or '')[:6] }}</td></tr>
+  {% else %}<tr><td colspan="4" class="note">Not scanned yet.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+
+{% if c.registered %}
+<section class="card">
+  <form method="post" action="/placements/{{ c.code|urlencode }}?{{ rng.query }}" data-confirm="Take code {{ c.code }} off the list? Its scans are kept.">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="1">
+    <button class="btn ghost small" type="submit">Take this code off the list</button> <span class="note">Its link keeps working and its scans stay.</span>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

@@ -21,13 +21,14 @@
 <nav class="tabs" aria-label="Sections">
   {% for path, label in tabs %}<a href="/{{ path }}?{{ rng.query }}"{% if path == tab %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
 </nav>
+{% set here = sub or tab %}
 {% if tab != 'security' %}
-<form class="datebar" method="get" action="/{{ tab }}" data-datebar>
+<form class="datebar" method="get" action="/{{ here }}" data-datebar>
   {% block keep %}{% endblock %}
   <div class="step">
-    <a class="btn ghost small" href="/{{ tab }}?{{ rng.shifted(-(rng.days|length)) }}{{ extra }}" aria-label="Earlier" title="{% if rng.single %}Previous day{% else %}Previous {{ rng.days|length }} days{% endif %}">&larr;</a>
+    <a class="btn ghost small" href="/{{ here }}?{{ rng.shifted(-(rng.days|length)) }}{{ extra }}" aria-label="Earlier" title="{% if rng.single %}Previous day{% else %}Previous {{ rng.days|length }} days{% endif %}">&larr;</a>
     <strong class="span">{{ rng.label }}</strong>
-    {% if can_next %}<a class="btn ghost small" href="/{{ tab }}?{{ rng.shifted(rng.days|length) }}{{ extra }}" aria-label="Later" title="{% if rng.single %}Next day{% else %}Next {{ rng.days|length }} days{% endif %}">&rarr;</a>
+    {% if can_next %}<a class="btn ghost small" href="/{{ here }}?{{ rng.shifted(rng.days|length) }}{{ extra }}" aria-label="Later" title="{% if rng.single %}Next day{% else %}Next {{ rng.days|length }} days{% endif %}">&rarr;</a>
     {% else %}<span class="btn ghost small off" aria-hidden="true">&rarr;</span>{% endif %}
   </div>
   <div class="pick">
@@ -36,7 +37,7 @@
     <button class="btn small" type="submit">Show</button>
   </div>
   <div class="quick" role="group" aria-label="Quick ranges">
-    {% for key, label in quick %}<a class="chip{% if rng.quick == key %} on{% endif %}" href="/{{ tab }}?r={{ key }}{{ extra }}">{{ label }}</a>{% endfor %}
+    {% for key, label in quick %}<a class="chip{% if rng.quick == key %} on{% endif %}" href="/{{ here }}?r={{ key }}{{ extra }}">{{ label }}</a>{% endfor %}
   </div>
 </form>
 {% endif %}

@@ -673,11 +673,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/q/{code}", include_in_schema=False)
     def qr_redirect(request: Request, code: str):
         """The address inside a printed QR code (and any link that should be counted): the scan is recorded
-        (rhweb/track.py) and the visitor goes on to the start page. An unknown shape goes on too, uncounted."""
+        (rhweb/track.py) and the visitor goes on to the start page. An unknown shape goes on too, uncounted.
+        The phone keeps a random number in a cookie, so that two phones behind one campus address count as two."""
+        r = RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         if track.CODE.fullmatch(code):
-            tracker.scan(request, code)
+            token = request.cookies.get(track.QV_COOKIE, "")
+            if not track.QV_TOKEN.fullmatch(token):
+                token = secrets.token_urlsafe(18)
+                r.set_cookie(track.QV_COOKIE, token, max_age=400 * 86400, path="/q/", secure=secure, httponly=True, samesite="lax")
+            tracker.scan(request, code, token)
             request.session["src"] = code
-        return RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        return r
 
     @app.get("/healthz")
     async def healthz():                    # nothing is read or computed, and it is answered on the event loop itself:
@@ -1569,6 +1575,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     # routed, linked or named on the public site. Added last, so it is outermost: such a request never enters the site.
     if admin.configured(s):
         app.add_middleware(admin.HostSplit, host=s.admin_host, other=admin.create_admin(s, db, mailer, secure))
+    # The short host name inside the printed codes forwards to the site, where the scan is counted (and nowhere else).
+    if s.qr_host and s.public_url:
+        app.add_middleware(admin.HostSplit, host=s.qr_host, other=admin.Forward(s.public_url))
     return app
 
 

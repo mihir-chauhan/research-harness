@@ -328,7 +328,7 @@ def test_bl4_rotating_a_typed_address_shares_one_request_budget(make_client):
 
 # ====================================================================== BL-5: welcome credits
 def test_bl5_welcome_credits_go_only_to_accounts_that_can_run_studies(site, github_users):
-    c = site(allowed_users={"alice"})
+    c = site(allowed_users={"alice"}, signup_code=False)      # the door without the access code: an account that cannot run studies
     db, ledger = c.app_ref.state.db, c.app_ref.state.ledger
     github_users(c, "mallory")
     mallory = db.one("SELECT id FROM users WHERE login='mallory'")["id"]

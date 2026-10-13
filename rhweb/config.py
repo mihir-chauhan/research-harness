@@ -100,10 +100,11 @@ class Settings:
     smtp_password: str = ""
     mail_daily: int = 90                   # mails the site sends in 24 hours at most (0: no limit)
     signup_code: bool | None = None        # a new account needs an access code at the log-in page; None: whenever studies are by invitation
-    # ---- the owner's dashboard (rhweb/admin.py), served on its own host name and nowhere else. Off unless all three are set
+    # ---- the owner's dashboard (rhweb/admin.py), served on its own host name and nowhere else. Off unless host and hash are set
     admin_host: str = ""                   # e.g. admin.example.org
     admin_pass_hash: str = ""              # scrypt hash of the passphrase (`rhweb admin-setup` makes one); never the passphrase
-    admin_totp_secret: str = ""            # base32 secret of the authenticator app
+    admin_totp_secret: str = ""            # base32 secret of an authenticator app: with it, signing in takes its six digits too
+    qr_host: str = ""                      # a short host name printed in QR codes (go.example.org): it only forwards /q/<code> to the site
     admin_tz: str = "America/New_York"     # the time zone the dashboard's days are cut in
     git_mirror: str = ""                   # a plain git remote per study, mirrored like the GitHub repository: a path or URL
                                            # template with {login}, {slug}, {id} (docs/GITHUB.md)
@@ -262,6 +263,7 @@ def load_settings(env: dict | None = None) -> Settings:
         admin_pass_hash=(e.get("RH_ADMIN_PASS_HASH") or "").strip(),
         admin_totp_secret="".join((e.get("RH_ADMIN_TOTP_SECRET") or "").split()).upper(),
         admin_tz=(e.get("RH_ADMIN_TZ") or "America/New_York").strip(),
+        qr_host=(e.get("RH_QR_HOST") or "").strip().lower().rstrip("."),
     )
     for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)

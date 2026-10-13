@@ -55,6 +55,11 @@ def github_login(monkeypatch):
     return go
 
 
+def known(db, login):
+    """An account from before the access code was asked for at the door: it signs in as it always did."""
+    db.run("INSERT INTO users(login, auth, created) VALUES (?,?,?)", (login, "github", "2026-10-01T00:00:00Z"))
+
+
 def invite_only(make_client, **more):
     return make_client(allowed_users={"mihir-chauhan"}, github_client_id="id", github_client_secret="secret", **{**MAIL, **more})
 
@@ -118,30 +123,29 @@ def test_approving_sends_a_code_that_one_account_uses_once(make_client, outbox, 
     code = re.search(r"code: ([A-Z]{3}-[A-Z]{3})\n", invitation["text"]).group(1).lower()
     assert f"{SITE}/login" in invitation["text"] and code not in done.text.lower()
     row = db.one("SELECT * FROM access_requests")
-    assert row["status"] == "invited" and row["code_hash"] == invites.digest(code) and code not in str(row) and row["approve_hash"] is None
+    assert row["status"] == "invited" and row["code_hash"] == invites.code_digest(code) and code not in str(row) and row["approve_hash"] is None
     assert c.get(f"/access/approve?t={token}").status_code == 404           # the link is spent
     assert c.post("/access/approve", data={"t": token}).status_code == 404 and len(outbox.sent) == 3
 
+    # the code comes first (rhweb/gate.py): without it GitHub's answer makes no account
     can_run = c.app_ref.state.can_run
-    assert "Log in first" in c.get("/invite").text
-    assert c.post("/invite", data={"code": code}, follow_redirects=False).headers["location"] == "/login"     # signed out: no redeeming
-    assert github_login(c, "ada").headers["location"] == "/invite"          # back to the code after signing in
-    assert not can_run({"login": "ada"}) and 'name="code"' in c.get("/invite").text
-    assert db.one("SELECT token_enc FROM users WHERE login='ada'")["token_enc"] is None     # cannot start studies: no token is kept
-    assert c.post("/invite", data={"code": "abcd-efgh-jkmn"}, follow_redirects=False).headers["location"] == "/invite?error=code"
-    assert c.post("/invite", data={"code": code}, headers={"origin": "https://evil.example"}).status_code == 403
-    # the right code, however it is typed. GitHub is asked once more, so that the token a study's repository needs is kept
-    assert c.post("/invite", data={"code": f"  {code.upper().replace('-', ' ')} "}, follow_redirects=False).headers["location"] == "/auth/github"
-    assert github_login(c, "ada").headers["location"] == "/invite"
+    assert github_login(c, "ada").headers["location"] == "/login?error=code_needed"
+    assert db.one("SELECT 1 AS x FROM users WHERE login='ada'") is None
+    assert c.post("/auth/code", data={"code": "abc-def"}, follow_redirects=False).headers["location"] == "/login?error=code_wrong"
+    assert c.post("/auth/code", data={"code": code}, headers={"origin": "https://evil.example"}).status_code == 403
+    # the right code, however it is typed, opens the door; the sign-in that follows spends it and keeps the token a study's repository needs
+    assert c.post("/auth/code", data={"code": f"  {code.upper().replace('-', ' ')} "}, follow_redirects=False).headers["location"] == "/login"
+    assert db.one("SELECT status FROM access_requests")["status"] == "invited"          # not spent before an account takes it
+    assert github_login(c, "ada").headers["location"] == "/"
     assert db.one("SELECT token_enc FROM users WHERE login='ada'")["token_enc"]
     assert can_run({"login": "Ada"}) and "You are in" in c.get("/invite").text
-    assert db.one("SELECT status, login, code_hash FROM access_requests") == {"status": "redeemed", "login": "ada", "code_hash": None}
+    assert db.one("SELECT status, login FROM access_requests") == {"status": "redeemed", "login": "ada"}
     assert c.post("/api/projects", json={"seed": "Does a curriculum help a small transformer learn?"}).status_code == 200
     c.app_ref.state.runner.wait_idle(30)
 
-    other = invite_only(make_client, public_url=SITE)                       # a second account with the same code
-    github_login(other, "eve")
-    assert other.post("/invite", data={"code": code}, follow_redirects=False).headers["location"] == "/invite?error=code"
+    other = invite_only(make_client, public_url=SITE)                       # a second person with the same code
+    assert other.post("/auth/code", data={"code": code}, follow_redirects=False).headers["location"] == "/login?error=code_used"
+    assert github_login(other, "eve").headers["location"] == "/login?error=code_needed"
     assert not other.app_ref.state.can_run({"login": "eve"})
 
 
@@ -158,6 +162,7 @@ def test_without_the_web_flow_an_invited_account_logs_in_once_more(make_client, 
     ask(c)
     code = invites.new_code()
     invites.issue(db, "ada@example.org", code)
+    known(db, "ada")
     github_login(c, "ada")
     settings.github_client_secret = ""                      # only the code-based GitHub sign-in is left
     assert c.post("/invite", data={"code": code}, follow_redirects=False).headers["location"] == "/login"
@@ -195,6 +200,7 @@ def test_a_code_runs_out_and_guesses_are_limited(make_client, outbox, github_log
     invites.issue(db, "ada@example.org", code, t=0)                         # sent long ago
     assert not invites.redeem(db, code, "ada") and not invites.is_invited(db, "ada")
     invites.issue(db, "ada@example.org", code)
+    known(db, "mallory")
     github_login(c, "mallory")
     answers = [c.post("/invite", data={"code": invites.new_code()}, follow_redirects=False).headers["location"] for _ in range(9)]
     assert answers == ["/invite?error=code"] * 8 + ["/invite?error=attempts"]
@@ -291,8 +297,9 @@ def test_the_owner_invites_from_the_terminal(settings, outbox, monkeypatch, caps
     from rhweb.db import DB
     monkeypatch.setattr(config, "load_settings", lambda env=None: settings)
     cli(["invite", "Grace@Example.org"])                    # no mail configured: the code is printed to pass on
-    code = re.search(r": ([a-z0-9-]{14})$", capsys.readouterr().out.strip()).group(1)
+    code = re.search(r": ([a-z]{3}-[a-z]{3})$", capsys.readouterr().out.strip()).group(1)
     db = DB(settings.db_path)
+    assert db.one("SELECT code_hash FROM access_requests")["code_hash"] == invites.code_digest(code) != invites.digest(code)    # keyed, as the site looks it up
     assert invites.redeem(db, code, "grace") and invites.is_invited(db, "GRACE")
     with pytest.raises(SystemExit, match="already used"):
         cli(["invite", "grace@example.org"])
