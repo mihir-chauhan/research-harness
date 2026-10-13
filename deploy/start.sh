@@ -6,6 +6,13 @@
 set -eu
 PORT="${RH_PORT:-8787}"
 mkdir -p "$RH_DATA_DIR"
+# Codex's login, once: CODEX_AUTH_JSON (the content of an auth.json made by `codex login` elsewhere) is written to the
+# platform's own folder when there is none yet. After the first start the variable can be deleted on the host.
+if [ -n "${CODEX_AUTH_JSON:-}" ] && [ ! -s "$RH_DATA_DIR/agent-auth/codex/auth.json" ]; then
+  mkdir -p "$RH_DATA_DIR/agent-auth/codex" && chmod 700 "$RH_DATA_DIR/agent-auth" "$RH_DATA_DIR/agent-auth/codex"
+  ( umask 077; printf '%s' "$CODEX_AUTH_JSON" > "$RH_DATA_DIR/agent-auth/codex/auth.json" )
+fi
+unset CODEX_AUTH_JSON
 if [ "${RH_NO_TUNNEL:-0}" != "1" ] && [ -z "${TUNNEL_TOKEN:-}" ]; then
   echo "TUNNEL_TOKEN is not set: the site would be unreachable. Set it, or RH_NO_TUNNEL=1 for a local test."; exit 1
 fi
@@ -38,7 +45,8 @@ for _ in $(seq 1 60); do curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" >/dev/n
 curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" >/dev/null || { echo "the server did not start"; kill "$server" 2>/dev/null; exit 1; }
 if [ "${RH_NO_TUNNEL:-0}" = "1" ]; then wait "$server"; exit $?; fi
 # every hostname routed to this tunnel goes to the server; the token carries the tunnel's identity
-# cloudflared reads TUNNEL_TOKEN from the environment; as an argument it would be visible to every process here
+# the token stays in the environment (cloudflared reads TUNNEL_TOKEN itself): an argument can be listed by every
+# user in the container, and with Dockerfile.agents each study is one
 cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" run &
 tunnel=$!
 # leave as soon as either is gone; every 30 s also ask the server itself

@@ -32,7 +32,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, blind, github, library, mirror, security, venue
+from . import agents, billing, blind, github, library, mirror, security, venue
 from . import ontology
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
@@ -163,6 +163,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return Response(raw, media_type=media_type, headers=headers)
     security.lock_down(s.data_dir)
     backends.protect(security.protected_paths(s.data_dir))     # the agents' sandbox refuses them this server's keys and database
+    agents.check_host(s)                                       # the container: prove the per-study users hold, or studies are refused
     pending_seeds: dict[str, tuple[str, float]] = {}     # ticket -> (seed typed before sign-in, when)
     chat_lock, chatting = threading.Lock(), set()        # one assistant answer at a time per study
     publishing: set[str] = set()                         # studies whose publication is being verified right now

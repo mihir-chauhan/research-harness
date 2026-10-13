@@ -42,11 +42,16 @@ def leaky_env(monkeypatch):
 
 
 def test_only_listed_names_are_inherited(leaky_env):
+    model = lambda extra=None: backends._claude_env(extra, model=True)           # the model CLI's own process
     for env in (backends._claude_env(), backends._claude_env(backends.harness_env()), backends._claude_env({"RH_PROJECT": "/tmp/x"}),
-                reviewer_env(), reviewer_env({"TMPDIR": "/tmp/scratch"})):
+                model(), model(backends.harness_env()), model({"RH_PROJECT": "/tmp/x"}), reviewer_env(), reviewer_env({"TMPDIR": "/tmp/scratch"})):
         assert "leak-me" not in env.values(), sorted(k for k, v in env.items() if v == "leak-me")
         assert env.get("PATH") and env.get("HOME") and env["LC_ALL"] == "en_US.UTF-8" and env["RH_PYTHON"] == "/usr/bin/python3"
+    # the model login is on the list for the model CLI and the reviewers, and for nothing else (`rh`, the paper build, a re-run)
+    for env in (model(), model(backends.harness_env()), model({"RH_PROJECT": "/tmp/x"}), reviewer_env(), reviewer_env({"TMPDIR": "/tmp/scratch"})):
         assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "the-cli-login" and env["ANTHROPIC_AUTH_TOKEN"] == "gateway-login"
+    for env in (backends._claude_env(), backends._claude_env(backends.harness_env()), backends._claude_env({"RH_PROJECT": "/tmp/x"})):
+        assert "the-cli-login" not in env.values() and "gateway-login" not in env.values()
     assert backends._claude_env()["S2_API_KEY"] == "literature-search"
     assert "S2_API_KEY" not in reviewer_env()                      # a reviewer gets no provider key at all
 

@@ -24,6 +24,7 @@ from rh import checks as rh_checks
 
 from . import blind, library
 from . import review as rv
+from .agent import jail
 from .agent.backends import RunContext
 from .agent.reviewers import build_panel
 from .db import DB, now
@@ -321,6 +322,11 @@ def revision_failed(db: DB, settings, paper_id: str) -> None:
 def write_review_files(ws: Path, ctx: dict) -> None:
     """The round's reviews and the person's direction, as files of the study repository, so the
     repository carries the record the revision answers."""
+    with jail.as_owner(ws):                     # written into the study's directory as the study's user (rhweb/agent/jail.py)
+        _write_review_files(ws, ctx)
+
+
+def _write_review_files(ws: Path, ctx: dict) -> None:
     d = ws / "reviews"
     d.mkdir(exist_ok=True)
     n = ctx["round"]
@@ -372,7 +378,8 @@ def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python
         checks["passed"] = False
         reasons.insert(0, f"the revision produced no response letter (reviews/response_round{n}.md)")
         checks["reasons"] = reasons
-    (ws / "results" / "platform_check.json").write_text(json.dumps(checks, indent=2) + "\n")
+    with jail.as_owner(ws):
+        (ws / "results" / "platform_check.json").write_text(json.dumps(checks, indent=2) + "\n")
     commit_all(ws, f"checks: verification of the revision after round {n}")
     if not checks["passed"]:
         raise RevisionFailed(reasons or ["the revised study did not pass the platform's checks"], checks)

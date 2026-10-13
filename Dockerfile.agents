@@ -1,0 +1,63 @@
+# Stemma with its research agents: the site (Dockerfile) plus everything a study, a revision and a review
+# round need, so nothing runs on the Mac (docs/AGENTS_CLOUD.md). One container holds the server and the runs;
+# each run is a Unix user of its own (rhweb/agent/jail.py), which is why the server here is root.
+FROM python:3.12-slim-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git sqlite3 poppler-utils tini \
+        procps util-linux xz-utils bzip2 unzip less build-essential libgomp1 libfontconfig1 libgraphite2-3 libharfbuzz0b libicu72 libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+ARG CLOUDFLARED_VERSION=2026.9.3
+RUN arch="$(dpkg --print-architecture)" \
+    && curl -fsSL -o /usr/local/bin/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${arch}" \
+    && chmod +x /usr/local/bin/cloudflared && cloudflared --version
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+# ---- the model CLIs, as their makers publish them. Mode 0711: a study's user can run them and cannot read
+# them, and the kernel then keeps a running copy's memory and environment (where the login is) from that user.
+ARG CLAUDE_CODE_VERSION=2.1.296
+RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "${CLAUDE_CODE_VERSION}" \
+    && install -m 0711 "$(readlink -f /root/.local/bin/claude)" /usr/local/bin/claude \
+    && rm -rf /root/.local/share/claude /root/.local/bin/claude /root/.claude* \
+    && claude --version
+ARG CODEX_VERSION=0.162.1
+RUN case "$(dpkg --print-architecture)" in amd64) t=x86_64-unknown-linux-musl;; arm64) t=aarch64-unknown-linux-musl;; esac \
+    && if [ "${CODEX_VERSION}" = latest ]; then u="https://github.com/openai/codex/releases/latest/download/codex-${t}.tar.gz"; \
+       else u="https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-${t}.tar.gz"; fi \
+    && curl -fsSL "$u" | tar -xz -C /tmp && install -m 0711 "/tmp/codex-${t}" /usr/local/bin/codex && rm -f "/tmp/codex-${t}" \
+    && codex --version
+
+# ---- LaTeX: tectonic, with the files papers usually need fetched now (deploy/tectonic-jail.sh)
+COPY deploy/texwarm.tex /tmp/texwarm/main.tex
+ARG TECTONIC_VERSION=0.17.0
+RUN case "$(dpkg --print-architecture)" in amd64) t=x86_64-unknown-linux-musl;; arm64) t=aarch64-unknown-linux-musl;; esac \
+    && mkdir -p /opt/tectonic && curl -fsSL "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40${TECTONIC_VERSION}/tectonic-${TECTONIC_VERSION}-${t}.tar.gz" | tar -xz -C /opt/tectonic \
+    && cd /tmp/texwarm && TECTONIC_CACHE_DIR=/opt/tectonic-cache /opt/tectonic/tectonic main.tex \
+    && chmod -R a+rX,go-w /opt/tectonic-cache && rm -rf /tmp/texwarm
+COPY deploy/tectonic-jail.sh /usr/local/bin/tectonic
+
+# ---- the interpreter experiments run with (RH_PYTHON)
+ARG SCI_REQUIREMENTS=deploy/requirements-sci.txt
+ARG SCI_TORCH=1
+COPY ${SCI_REQUIREMENTS} /tmp/requirements-sci.txt
+RUN uv venv --python 3.12 /opt/sci \
+    && if [ "${SCI_TORCH}" = 1 ]; then uv pip install --no-cache --python /opt/sci/bin/python --index-url https://download.pytorch.org/whl/cpu torch; fi \
+    && uv pip install --no-cache --python /opt/sci/bin/python -r /tmp/requirements-sci.txt && rm /tmp/requirements-sci.txt
+
+# the platform is root and a study's files are its user's: git must not refuse them as "dubious ownership"
+RUN git config --system safe.directory '*'
+
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md ./
+COPY rh ./rh
+COPY rhweb ./rhweb
+COPY templates ./templates
+RUN uv sync --frozen --no-dev --extra web
+COPY deploy/start.sh deploy/hostcheck.sh deploy/texwarm.tex deploy/rehome.py /app/deploy/
+
+# RH_CODEX_SANDBOX=jail: codex's own sandbox needs namespaces a managed container does not hand out; the
+# reviewer's Unix user is the boundary instead. DISABLE_AUTOUPDATER: the image is the version.
+ENV RH_DATA_DIR=/data RH_PORT=8787 PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 \
+    RH_PYTHON=/opt/sci/bin/python RH_CODEX_BIN=/usr/local/bin/codex RH_CODEX_SANDBOX=jail \
+    DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 UV_NO_CACHE=1
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["/app/deploy/start.sh"]

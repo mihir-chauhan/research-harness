@@ -28,7 +28,7 @@ from rh import knowledge
 
 from .. import blind
 from .. import review as rv
-from . import limits
+from . import jail, limits
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 Emit = Callable[[str, str, str | None], None]   # (kind, message, phase)
@@ -313,10 +313,15 @@ KILL_SHIM = ("#!/bin/sh\n"
 
 
 def signal_guard(allow=None, read=None) -> list[str]:
-    """Command prefix that confines signals to the agent's own processes and its files to what `sandbox_profile`
-    leaves it; empty where there is no guard. `allow` / `read`: this run's own folders (see `sandbox_profile`)."""
+    """Command prefix that confines the agent's processes; empty where there is none. macOS: `sandbox-exec`, which
+    confines signals to the agent's own processes and its files to what `sandbox_profile` leaves it (`allow` / `read`:
+    this run's own folders). Linux with the server as root, i.e. in the container: a Unix user per study
+    (rhweb/agent/jail.py), which the kernel keeps from every other user's processes and files; the folders are
+    handed to that user by `guard_for`."""
     if sys.platform == "darwin" and os.access(SANDBOX_EXEC, os.X_OK):
         return [SANDBOX_EXEC, "-p", sandbox_profile(allow, read)]
+    if jail.enabled():
+        return jail.prefix()
     return []
 
 
@@ -330,21 +335,43 @@ def _interpreter_home(python: str) -> list[str]:
 
 
 def run_guard(allow=None, read=None) -> list[str]:
-    """`signal_guard` for one run's folders; empty where there is no guard (a test may switch `signal_guard` off)."""
+    """`signal_guard` for one run's folders; empty where there is no guard (a test may switch `signal_guard` off).
+    The jail's prefix comes back as it is: its folders are named by `guard_for`."""
     guard = signal_guard()
-    if not guard or (allow is None and read is None):
+    if not guard or jail.is_prefix(guard) or (allow is None and read is None):
         return guard
     return [SANDBOX_EXEC, "-p", sandbox_profile(allow, read)]
 
 
-def guarded(cmd: list[str], allow=None, read=None) -> list[str]:
-    """`cmd` behind the signal guard. Without a guard the run is refused unless the operator opted in
+def guard_for(own=None, *, read=None, codex_auth: bool = False) -> list[str]:
+    """The guard for a command that works in the directories `own` and reads the directories `read`.
+
+    macOS: the sandbox profile of this run, `own` to read and write and `read` to read only; with neither given
+    (None) the older profile, which leaves the workspaces as a whole open. The container: the jail hands `own` to the
+    study's user, the user that already owns the first of them. `read` is not named there: what a user may read is a
+    matter of who owns the files."""
+    guard = run_guard(own, read)
+    if not guard and jail.required() and not jail.unguarded_ok():
+        # the container with its jail off (RH_JAIL=0, or the self-check failed): the command would run as root
+        raise AgentError("this host has no process guard for model-written commands: it cannot run them as a study's own user "
+                         "(the jail is off, docs/AGENTS_CLOUD.md): refused")
+    return jail.with_own(guard, own or (), codex_auth=codex_auth)
+
+
+def guarded(cmd: list[str], own=None, *, read=None, codex_auth: bool = False) -> list[str]:
+    """`cmd` behind the guard (`guard_for`). Without a guard the run is refused unless the operator opted in
     (RH_ALLOW_UNGUARDED=1, e.g. inside a container that is itself the boundary)."""
-    guard = run_guard(allow, read)
+    guard = guard_for(own, read=read, codex_auth=codex_auth)
     if not guard and os.environ.get("RH_ALLOW_UNGUARDED") != "1":
-        raise AgentError("this host has no process guard for model-written commands (macOS sandbox-exec); "
-                         "run inside a container and set RH_ALLOW_UNGUARDED=1")
+        raise AgentError("this host has no process guard for model-written commands (macOS sandbox-exec, or the "
+                         "per-study users of the container: docs/AGENTS_CLOUD.md); run inside a container and set RH_ALLOW_UNGUARDED=1")
     return guard + cmd
+
+
+def prompt_on_stdin() -> bool:
+    """In the container every user can list every process with its arguments, so a prompt (a person's idea,
+    their direction for a revision) is never an argument there: the model CLI reads it from its input."""
+    return jail.enabled()
 
 
 def ensure_rh_shim(bin_dir: Path, python: str) -> Path:
@@ -385,7 +412,9 @@ def ensure_rh_shim(bin_dir: Path, python: str) -> Path:
 def rh(python: str, workspace: Path, *args: str, env: dict | None = None, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
     """Run an `rh` subcommand against a workspace."""
     e = _claude_env(harness_env({**(env or {}), "RH_PROJECT": str(workspace)}))      # it reads agent-written files: none of the server's secrets go along
-    r = subprocess.run([python, "-P", "-s", "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True, timeout=timeout)
+    # in the container it also runs as the study's own user, like everything else that touches the study's files
+    r = subprocess.run(jail_for(workspace) + [python, "-P", "-s", "-m", "rh.cli", *args], cwd=workspace, env=e, capture_output=True, text=True,
+                       timeout=timeout)
     if check and r.returncode != 0:
         raise AgentError(f"rh {' '.join(args[:3])} failed: {blind.tail(r.stdout + r.stderr, 600)}")
     return r
@@ -710,10 +739,12 @@ class ClaudeBackend:
 
     # ---- short structured calls
     def _ask(self, prompt: str, timeout: int = 240) -> dict:
-        cmd = [self.bin, "-p", prompt, "--model", self.fast_model, "--output-format", "json", "--safe-mode",
+        cmd = [self.bin, *_prompt_args(prompt), "--model", self.fast_model, "--output-format", "json", "--safe-mode",
                "--permission-prompts", "none", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
         try:
-            r = subprocess.run(guarded(cmd, allow=[]), capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env())
+            # no study's folder at all (macOS: a profile with none; the container: a user of its own, with no directory)
+            r = subprocess.run(guarded(cmd, []), capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env(model=True),
+                               **_prompt_input(prompt))
         except subprocess.TimeoutExpired as e:
             raise AgentError("the model took too long to answer") from e
         if r.returncode != 0:
@@ -738,14 +769,17 @@ class ClaudeBackend:
         for k, v in {"brand": self.brand, "status": str(info.get("status", "")), "title": str(info.get("title") or "(untitled)"),
                      "seed": str(info.get("seed", ""))[:2000], "history": past, "message": message[:2000]}.items():
             prompt = prompt.replace("{{" + k + "}}", v)
-        cmd = [self.bin, "-p", prompt, "--model", self.fast_model, "--output-format", "json", "--safe-mode", "--permission-prompts", "none",
+        cmd = [self.bin, *_prompt_args(prompt), "--model", self.fast_model, "--output-format", "json", "--safe-mode", "--permission-prompts", "none",
                "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
         cwd = str(workspace) if workspace and Path(workspace).is_dir() else "/tmp"
-        proc = subprocess.Popen(guarded(cmd, read=[cwd] if cwd != "/tmp" else []),      # this study's folder, to read; no other study's
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=_claude_env(),
-                                start_new_session=True)
+        study = [cwd] if cwd != "/tmp" else []
+        # macOS: this study's folder, to read; no other study's, and nothing to write. The container: the study's own
+        # user, the only one that can read its files (the model has no tool that writes: see the command above)
+        proc = subprocess.Popen(guarded(cmd, study if jail.enabled() else [], read=study),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=_claude_env(model=True),
+                                stdin=subprocess.PIPE if prompt_on_stdin() else subprocess.DEVNULL, start_new_session=True)
         try:
-            out, err = proc.communicate(timeout=timeout)
+            out, err = proc.communicate(prompt if prompt_on_stdin() else None, timeout=timeout)
         except subprocess.TimeoutExpired as e:
             stop_tree(proc.pid)
             proc.communicate()
@@ -771,11 +805,12 @@ class ClaudeBackend:
         return normalize_brief(self._ask(prompt, timeout=300), seed)
 
     # ---- the research run
-    def run_command(self, prompt: str, allow=None, read=None) -> list[str]:
-        """The agent process, always behind the signal guard (see `guarded`)."""
-        return guarded([self.bin, "-p", prompt, "--model", self.model_name, "--output-format", "stream-json", "--verbose", "--safe-mode",
+    def run_command(self, prompt: str, own=None, *, read=None) -> list[str]:
+        """The agent process, always behind the guard (see `guarded`). `own`: the study's directory; `read`: what it
+        may read besides (macOS: see `sandbox_profile`)."""
+        return guarded([self.bin, *_prompt_args(prompt), "--model", self.model_name, "--output-format", "stream-json", "--verbose", "--safe-mode",
                         "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--allowedTools", self.RUN_TOOLS,
-                        "--disallowedTools", "Agent", "--no-session-persistence"], allow=allow, read=read)
+                        "--disallowedTools", "Agent", "--no-session-persistence"], own, read=read)
 
     def run(self, ctx: RunContext) -> dict:
         prompt = (PROMPTS / "quick_study.md").read_text().format(brand=ctx.brand, python=ctx.python, max_run_minutes=10, max_total_minutes=45)
@@ -810,25 +845,28 @@ class ClaudeBackend:
             prompt += ("\n\nThis run is signed in to GitHub as the study's owner, for this study's repository only "
                        f"({cred.repo}): `git push {cred.url} HEAD:main` works here. Push only this study's own commits, and only there. "
                        "The platform also mirrors the workspace after every stage, and its copy is the one that counts.")
-        cmd = self.run_command(prompt, allow=[ctx.workspace],
+        cmd = self.run_command(prompt, [ctx.workspace],
                                read=[shim_dir, *_interpreter_home(ctx.python), *([cred.dir] if cred is not None else [])])
         env = _claude_env(harness_env({**ctx.env, **(cred.env() if cred is not None else {}), "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
                                        "OPENBLAS_NUM_THREADS": "2", "VECLIB_MAXIMUM_THREADS": "2",
-                                       "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
+                                       "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}), model=True)
         # The transcript holds every tool result and host path the agent saw. It stays out of the
         # workspace so it can never be committed, pushed or packed into the public source snapshot.
         log = ctx.transcript or ctx.workspace.parent / f".{ctx.workspace.name}.agent.jsonl"
         log.parent.mkdir(parents=True, exist_ok=True)
         pidfile = log.with_suffix(".pid")
         reap_previous(pidfile)                  # a server that died hard leaves its agent running: never two in one workspace
-        # the run's whole process tree under kernel limits, where the machine offers them (rhweb/agent/limits.py)
+        # the run's whole process tree under kernel limits, where the machine offers them (rhweb/agent/limits.py). The
+        # control group goes around everything else: its first process joins the group and then becomes the guard (in the
+        # container the jail's launcher, which is root), so the launcher, the study's user and all it starts are inside.
         try:
             cage = limits.open_cage(self.settings, ctx.project_id) if self.settings is not None else None
         except limits.LimitsUnavailable as e:
             raise AgentError(str(e))
         try:
             proc = subprocess.Popen(cage.wrap(cmd) if cage else cmd, cwd=ctx.workspace, env=env, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
+                                    stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                    stdin=subprocess.PIPE if prompt_on_stdin() else None, start_new_session=True)
         except BaseException:
             if cage:
                 cage.close()
@@ -836,6 +874,8 @@ class ClaudeBackend:
         started, final_text, seen_phase = time.time(), "", {}
         try:
             pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
+            if proc.stdin is not None:          # the container: the prompt is the process's input, not an argument others could list
+                threading.Thread(target=_feed, args=(proc, prompt), daemon=True).start()
             killer = threading.Thread(target=_watchdog, args=(proc, ctx, started), daemon=True)
             killer.start()
             with log.open("a") as lf:
@@ -964,14 +1004,28 @@ def _env_inherits(name: str, value: str) -> bool:
     return True
 
 
-def _claude_env(extra: dict | None = None) -> dict:
-    """Environment for the model subprocess: no API key (subscription login), no repo tokens."""
+MODEL_LOGIN = re.compile(r"^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|CODEX_API_KEY)$")
+
+
+def model_auth() -> str:
+    """How the model CLIs sign in on this host (RH_MODEL_AUTH): `subscription`, the CLI's own login (the
+    default, and what the Mac has always used), or `api`, a paid key per provider (docs/AGENTS_CLOUD.md)."""
+    return "api" if os.environ.get("RH_MODEL_AUTH", "").strip().lower() == "api" else "subscription"
+
+
+def _claude_env(extra: dict | None = None, *, model: bool = False) -> dict:
+    """Environment for a subprocess that works on a study: no repository token, no platform secret.
+
+    `model=True` is the model CLI itself, which also gets the model login: the CLI's subscription login
+    (CLAUDE_*, ANTHROPIC_AUTH_*), or with RH_MODEL_AUTH=api the provider keys. Everything else that runs here
+    (`rh`, the paper build, a run executed again) is model-written code or reads it, and gets no login at all."""
     extra = extra or {}
+    src = {**os.environ, **extra}
     # An allow-list (AG-2): a name this process merely inherited goes along only when it is known to be needed and
     # harmless (`_env_inherits`). A value the platform set itself for this call goes along whatever its name: the names
     # `harness_env` recorded, or, for a plain dict, the entries that differ from this process's own environment.
     explicit = set(extra.explicit) if isinstance(extra, _Env) else {k for k, v in extra.items() if os.environ.get(k) != v}
-    env = {k: v for k, v in {**os.environ, **extra}.items() if k in explicit or _env_inherits(k, v)}
+    env = {k: v for k, v in src.items() if k in explicit or _env_inherits(k, v)}
     # The second net, over everything, the platform's own values included: the names that were refused before the allow-list.
     for k in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "RH_GITHUB_CLIENT_SECRET", "RH_SESSION_SECRET", "RH_DEV_CODE",
               "RH_CAMPUS_KEY", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK", "SSH_ASKPASS", "GIT_ASKPASS", "CLAUDECODE"):
@@ -983,7 +1037,46 @@ def _claude_env(extra: dict | None = None) -> dict:
     keep = re.compile(r"^(CLAUDE_|ANTHROPIC_AUTH_|S2_API_KEY$)")
     for k in [k for k in env if re.search(r"_API_KEY$|_TOKEN$|SECRET|PASSWORD|^AWS_|^STRIPE_", k, re.IGNORECASE) and not keep.match(k)]:
         env.pop(k, None)
+    if not model:                           # by pattern too: a login under a name this file has not heard of
+        for k in [k for k in env if MODEL_LOGIN.match(k)
+                  or (re.match(r"^(CLAUDE_|ANTHROPIC_|OPENAI_|CODEX_)", k) and re.search(r"TOKEN|KEY|SECRET|AUTH", k))]:
+            env.pop(k, None)
+    else:
+        if model_auth() == "api":           # paid keys instead of a login: only the model CLI ever sees them
+            if src.get("ANTHROPIC_API_KEY"):   # Claude Code's; the Codex seat adds its own (reviewers.reviewer_env)
+                env["ANTHROPIC_API_KEY"] = src["ANTHROPIC_API_KEY"]
+            env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+        if jail.enabled() and os.environ.get("RH_CLAUDE_ENV_SCRUB") == "1":
+            # the commands the model starts do not inherit the login. Opt-in: on Linux it also switches on Claude
+            # Code's own sandbox, which needs namespaces a managed container may not hand out (docs/AGENTS_CLOUD.md)
+            env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
     return env
+
+
+def jail_for(workspace) -> list[str]:
+    """In the container, the prefix that runs a platform command on a study's files as that study's user
+    (rhweb/agent/jail.py). Empty everywhere else: on the Mac these commands run as before."""
+    if jail.enabled():
+        return jail.with_own(jail.prefix(), [workspace])
+    if jail.required() and not jail.unguarded_ok():
+        raise AgentError("this host cannot run a study's commands as the study's own user (the jail is off): refused")
+    return []
+
+
+def _prompt_args(prompt: str) -> list[str]:
+    return ["-p"] if prompt_on_stdin() else ["-p", prompt]
+
+
+def _prompt_input(prompt: str) -> dict:
+    return {"input": prompt} if prompt_on_stdin() else {}
+
+
+def _feed(proc: subprocess.Popen, prompt: str) -> None:
+    try:
+        proc.stdin.write(prompt)            # type: ignore[union-attr]
+        proc.stdin.close()                  # type: ignore[union-attr]
+    except (OSError, ValueError):
+        pass
 
 
 def _descendants(pid: int) -> list[int]:
