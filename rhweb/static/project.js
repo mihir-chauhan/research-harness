@@ -347,6 +347,14 @@
     $('reviseform').hidden = s.status !== 'awaiting_approval';
   }
 
+  // where a waiting run stands: its number in line and how many run at once
+  function queueLine(q) {
+    if (!q || !q.position) return 'Waiting for a free place';
+    const ahead = q.position - 1;
+    return (ahead ? 'Number ' + q.position + ' in line: ' + ahead + (ahead === 1 ? ' run is' : ' runs are') + ' ahead of yours. '
+                  : 'Next in line. ') + 'The site runs ' + q.capacity + (q.capacity === 1 ? ' study' : ' studies') + ' at once. You can close this page';
+  }
+
   function render(s) {
     const kids = [], late = [];
     const st = s.status;
@@ -360,7 +368,7 @@
     if (st === 'queued' || st === 'running') {
       kids.push(h('section', {}, h('h2', {}, st === 'queued' ? 'Queued' : (s.paper_id ? 'Your paper is being revised' : 'Your study is running')),
         s.paper_id ? h('p', {}, 'The revision carries out your direction, and nothing else. When it has finished and the checks pass, your paper is reviewed one last time.') : null,
-        h('p', {class: 'working'}, st === 'queued' ? 'Waiting for a free machine' : 'You can close this page. The study keeps running and every step is committed to the repository'),
+        h('p', {class: 'working'}, st === 'queued' ? queueLine(s.queue) : 'You can close this page. The study keeps running and every step is committed to the repository'),
         h('div', {class: 'actions'},
           s.repo_url ? h('a', {class: 'btn ghost', href: s.repo_url, target: '_blank', rel: 'noopener'}, 'Open the repository') : null,
           h('button', {class: 'btn ghost', type: 'button', onclick: async () => { if (confirm('Stop this study?')) { await post('/cancel'); signature = ''; tick(); } }}, 'Stop the study'))));
@@ -456,7 +464,7 @@
     head(s);
     const rv = s.review || {};
     const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, JSON.stringify(s.brief || '').length,
-      JSON.stringify(s.answers || '').length, !!s.checks, s.balance,
+      JSON.stringify(s.answers || '').length, !!s.checks, s.balance, (s.queue || {}).position, (s.queue || {}).capacity,
       rv.status, rv.round, rv.version, rv.in_progress, rv.error, rv.waiting_for_direction, rv.can_start_review, (rv.reviews || []).length].join('|');
     if (sig !== signature) { signature = sig; render(s); }
     appendEvents(s.events || [], s.status);

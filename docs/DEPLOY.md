@@ -29,6 +29,11 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_HOST_CHECK` | with `RH_PUBLIC_URL` set, a proxied request for any other host name gets 421 (only `/healthz` answers). `0` switches that off, for a proxy that rewrites the Host header | `1` |
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
 | `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
+| `RH_MAX_RUNS_PER_USER` | of the `RH_MAX_JOBS` places, how many one account's runs may hold (`0`: no limit of its own) | `0` |
+| `RH_MAX_QUEUE`, `RH_QUEUE_TIMEOUT` | runs that may wait in line (a start beyond it gets 503), and seconds a run may wait for a place before it fails, uncharged. `0` turns either off | `200`, `86400` |
+| `RH_CGROUP_ROOT`, `RH_RUN_LIMITS` | a cgroup v2 directory for the kernel limits of each run (see "Many runs on one machine"); `auto` applies them where that directory works, `require` refuses runs where it does not, `off` | unset, `auto` |
+| `RH_RUN_GITHUB` | `platform`: the agent has no GitHub login and the platform mirrors the study. `token`: each run gets its owner's GitHub token for its own repository, in a folder only that run reads, wiped when it ends (docs/GITHUB.md: read what it costs first) | `platform` |
+| `RH_RUN_CPUS`, `RH_RUN_MEMORY_MB`, `RH_RUN_PIDS` | one run's cap on cores, memory (hard) and processes. `0` lifts one | `2`, `3072`, `512` |
 | `RH_SIGNUP_CREDITS` | credits granted to a new account | `500` |
 | `RH_RATE_READ`, `RH_RATE_WRITE` | requests per minute one address may make: page and API reads, and form posts and other changes. `0` turns a limit off. Requests from this machine itself (the watchdog, study agents searching the library) are not counted | `300`, `40` |
 | `RH_MIN_PAGES` | shortest paper that can be submitted; there is no maximum | `4` |
@@ -144,3 +149,37 @@ put Cloudflare in front, or expect the limits to be shared.
 
 After an update that changes what is published, run `rhweb blind` once (the server also rewrites the library by itself at
 start when its rule version is behind) and purge the Cloudflare cache.
+
+## Many runs on one machine
+
+`RH_MAX_JOBS` runs go at once; the rest wait in line (`rhweb/queue.py`). A free place goes to the account
+with the fewest runs going, then to the run that has waited longest, so one account cannot hold the line.
+The study page shows the run's number in line. The line survives a restart in the same order.
+
+Each run's process tree can be put under kernel limits (`rhweb/agent/limits.py`, Linux cgroup v2): a cap on
+cores (`cpu.max`), a hard memory limit (`memory.max`, no swap) and a cap on processes (`pids.max`). When the
+run ends, whatever it left is killed with its group, and the activity log records the CPU time and peak
+memory it used. The server needs a cgroup directory of its own with the cpu, memory and pids controllers:
+
+```sh
+# on the host, once per boot (a systemd unit or the start script)
+mkdir -p /sys/fs/cgroup/stemma-runs
+echo "+cpu +memory +pids" > /sys/fs/cgroup/cgroup.subtree_control
+
+# the container sees the host's cgroup tree and gets that one directory writable
+docker run --cgroupns=host -v /sys/fs/cgroup/stemma-runs:/sys/fs/cgroup/stemma-runs \
+  -e RH_CGROUP_ROOT=/sys/fs/cgroup/stemma-runs -e RH_RUN_LIMITS=require -e RH_MAX_JOBS=50 ...
+```
+
+The host needs cgroup v2 and Linux 5.14 or newer (`cgroup.kill`, which ends a run's leftovers; peak memory
+is reported from 5.19). With `RH_RUN_LIMITS=require` a run is refused when the limits cannot be applied; the start-up log says which
+it is. Size the machine as `RH_MAX_JOBS x RH_RUN_MEMORY_MB` if every run may reach its limit at once, or less
+if you accept that the kernel stops the biggest process of a run that goes over while memory is short.
+Limits cover the author agent's run (study or revision). The platform's own re-runs and the reviewers are
+not in a group yet.
+
+The group's files belong to the server's user. The limits are binding only when a run is another user (the
+per-study Unix users of the agents container, PR #50): a run with the server's own user could rewrite its
+limit or leave its group, so without those users the limits guard against accidents (a leak, a runaway loop),
+not against a run that sets out to get around them. The line itself lives in the one server process: one
+machine, one line.

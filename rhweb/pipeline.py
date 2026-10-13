@@ -28,9 +28,11 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing, blind
+from .agent import gitcred
 from .agent.backends import AgentError, Cancelled, RunContext, _claude_env, default_python, harness_env, rh, run_guard, signal_guard, stop_tree
 from .db import DB
 from . import mirror
+from .queue import QueueFull, RunQueue
 from .github import GitHub, GitHubError, git
 
 STATIONS = ["clarify", "brief", "repo", "literature", "experiments", "results", "paper", "publish"]     # "publish": submission and review
@@ -762,13 +764,29 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
     return out
 
 
+class _Place:
+    """A run's place on the machine: given back however the run ends."""
+
+    def __init__(self, queue: RunQueue, pid: str, token: object):
+        self.queue, self.pid, self.token = queue, pid, token
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.queue.leave(self.pid, self.token)
+        return False
+
+
 class Runner:
     """Background execution. One instance per app."""
 
     def __init__(self, settings, db: DB, backend, github_for, resolver=None):
         self.s, self.db, self.backend, self.github_for, self.resolver = settings, db, backend, github_for, resolver
         self.ledger = billing.Ledger(db)
-        self.slots = threading.BoundedSemaphore(max(1, settings.max_concurrent_jobs))
+        # studies and revisions wait here for one of the machine's places: fair between accounts, in order within one
+        self.queue = RunQueue(settings.max_concurrent_jobs, getattr(settings, "max_runs_per_user", 0), getattr(settings, "max_queue", 0))
+        self.slots = self.queue                 # acquire()/release() take a place out of use
         self.cancels: dict[str, threading.Event] = {}
         self.threads: list[threading.Thread] = []
         self.lock = threading.Lock()
@@ -780,15 +798,15 @@ class Runner:
         self.make_panel = None                  # () -> (panel, chair); None = the configured panel (tests put their own here)
 
     # ------------------------------------------------------------ helpers
-    def _spawn(self, fn, pid: str) -> None:
-        t = threading.Thread(target=self._guard, args=(fn, pid), daemon=True, name=f"{fn.__name__}-{pid}")
+    def _spawn(self, fn, pid: str, *args) -> None:
+        t = threading.Thread(target=self._guard, args=(fn, pid, *args), daemon=True, name=f"{fn.__name__}-{pid}")
         with self.lock:
             self.threads = [x for x in self.threads if x.is_alive()] + [t]
         t.start()
 
-    def _guard(self, fn, pid: str) -> None:
+    def _guard(self, fn, pid: str, *args) -> None:
         try:
-            fn(pid)
+            fn(pid, *args)
         except Exception as e:  # last line of defence: never leave a project stuck in an active state
             traceback.print_exc()
             self.db.event(pid, "error", f"internal error: {e}")
@@ -857,19 +875,97 @@ class Runner:
         self.db.event(pid, "phase", "Brief ready for approval", "brief")
 
     # ------------------------------------------------------------ run
+    def _enqueue(self, pid: str, user_id: int, queued_at: float | None = None, **fields) -> threading.Event:
+        """A new attempt of the run joins the line (called with the lock held, or before any thread of it exists).
+        Returns the attempt's cancel switch, which is also its name in the line: hand it to the attempt's thread."""
+        at = time.time() if queued_at is None else queued_at
+        cancel = self.cancels[pid] = threading.Event()         # before the row says "queued": a Stop that sees the row finds this switch
+        self.db.update_project(pid, status="queued", queued_at=at, **fields)
+        self.queue.enter(pid, user_id, at, cancel, new_attempt=True)
+        return cancel
+
+    def _take_place(self, pid: str, cancel: threading.Event) -> bool:
+        """Wait in line. True: the attempt holds a place (give it back with `queue.leave`). False: it is out of
+        the line and holds nothing: stopped, or it waited longer than a run may (that run is failed here, uncharged)."""
+        got = ""
+        try:
+            p = self.db.project(pid)
+            if p and p["status"] == "queued":
+                self.queue.enter(pid, p["user_id"], p["queued_at"], cancel)     # a queued run is in the line whoever queued it (in it already: no change)
+                got = self.queue.wait_turn(pid, cancel, cancel, getattr(self.s, "queue_timeout_s", 0))
+        finally:
+            if got != "run":                    # stopped before it began, or an error here: whatever this attempt had in the line is given back
+                self.queue.leave(pid, cancel)
+        if got == "timeout":
+            failed = False
+            with self.lock:
+                p = self.db.project(pid)
+                if p and p["status"] == "queued" and self.cancels.get(pid) is cancel:      # still this attempt's row
+                    hours = self.s.queue_timeout_s / 3600
+                    self.db.update_project(pid, status="failed", error=f"The run waited {hours:g} hours for a free place and was "
+                                           "taken out of the queue. Nothing was charged. Start it again when the site is less busy.")
+                    self.ledger.settle(p["user_id"], pid, 0)
+                    del self.cancels[pid]
+                    failed = True
+                    if p["paper_id"]:           # a queued revision: the paper waits for a direction again
+                        from . import venue
+                        venue.revision_failed(self.db, self.s, p["paper_id"])
+            if failed:
+                self.db.event(pid, "error", "Taken out of the queue: no place came free in time")
+        return got == "run"
+
+    def _credential(self, pid: str, gh, repo: str | None, user: dict | None = None):
+        """This run's own GitHub login (the owner's token, for the study's repository), or None: RH_RUN_GITHUB=platform,
+        no repository, no token, or a host that cannot keep one run's login from another run. The caller closes it
+        when the run ends, however it ends."""
+        if (gitcred.mode(self.s) != "token" or not repo or not getattr(gh, "token", None)
+                or not getattr(self.backend, "uses_credential", False)):       # (a backend whose agent runs no git has no use for one)
+            return None
+        why = ""
+        if (user or {}).get("auth") == "dev":   # the access-code session acts with this machine's own `gh` login: not a person's token
+            why = "it was started from the owner's access-code session, which has no GitHub sign-in of its own"
+        elif not signal_guard(allow=[self.s.workspaces_dir]):     # no per-run guard here: every run could read every run's login
+            why = "this host cannot keep it from other runs"
+        elif self._seats_outside_the_guard():
+            # (which seat is in docs/GITHUB.md: the activity log names no model)
+            why = "the review panel has a seat that does not run behind the platform's guard and could read it"
+        if why:
+            self.db.event(pid, "log", f"No GitHub login for this run: {why}. The platform mirrors the study as usual", "repo")
+            return None
+        cred = gitcred.issue(self.s, pid, gh.token, repo)
+        if cred is not None:
+            try:
+                self.db.event(pid, "log", f"This run is signed in to GitHub as its owner, for {repo} only, until its agent has finished", "repo")
+            except BaseException:
+                cred.close()
+                raise
+        return cred
+
+    def _seats_outside_the_guard(self) -> list[str]:
+        """Review seats whose model CLI runs in its own sandbox instead of the platform's (`reviewers.codex_guard`): that
+        sandbox does not refuse the data folder, so such a reviewer could read the login of a run in flight."""
+        import os
+        seats = f"{os.environ.get('RH_REVIEW_PANEL') or self.s.review_panel},{os.environ.get('RH_REVIEW_CHAIR') or self.s.review_chair}"
+        return sorted({x.strip() for x in seats.split(",") if x.strip().lower().split(":")[0] == "openai"})
+
+    def queue_state(self, pid: str) -> dict | None:
+        """Where a waiting run stands, for its study page."""
+        pos = self.queue.position(pid)
+        return None if pos is None else {"position": pos, **self.queue.snapshot()}
+
     def start(self, pid: str) -> None:
-        """Hold the estimate and queue the run. Raises billing.InsufficientCredits."""
+        """Hold the estimate and queue the run. Raises billing.InsufficientCredits and queue.QueueFull."""
         with self.lock:                     # two start requests for one project: the second is a no-op
             p = self.db.project(pid)
             if p["status"] in ("queued", "running"):
                 return
+            self.queue.check_room()             # a full line refuses before anything is held
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
             self.notes[pid] = p["error"] or ""      # a rerun is told why the last attempt ended
             self.user_cancelled.discard(pid)
-            self.db.update_project(pid, status="queued", phase="repo", error=None)
-            self.cancels[pid] = threading.Event()
+            cancel = self._enqueue(pid, p["user_id"], phase="repo", error=None)
         self.db.event(pid, "phase", "Queued", "repo")
-        self._spawn(self._run, pid)
+        self._spawn(self._run, pid, cancel)
 
     def shutdown(self, timeout: float = 25) -> None:
         """The server is stopping: stop every agent with it (they would otherwise keep running with no
@@ -893,6 +989,7 @@ class Runner:
             ev.set()
         p = self.db.project(pid)
         if p and p["status"] == "queued":
+            self.queue.withdraw(pid)            # out of the line at once: the runs behind it move up
             self.db.update_project(pid, status="cancelled")
             self.ledger.settle(p["user_id"], pid, 0)
             if p["paper_id"]:                   # a queued revision: the paper waits for a direction again
@@ -903,17 +1000,25 @@ class Runner:
         """After a restart: re-queue runs that were in flight (the harness state is resumable)."""
         n = 0
         from . import venue
-        for p in self.db.all("SELECT id, attempts, user_id, paper_id FROM projects WHERE status IN ('queued','running')"):
-            if (p["attempts"] or 0) >= 3:
-                self.db.update_project(p["id"], status="failed", error="The run was interrupted three times by a server restart.")
-                self.ledger.settle(p["user_id"], p["id"], 0)
-                if p["paper_id"]:
-                    venue.revision_failed(self.db, self.s, p["paper_id"])
-                continue
-            self.db.update_project(p["id"], status="queued")
-            self.db.event(p["id"], "log", "Server restarted; resuming the run")
-            self.cancels[p["id"]] = threading.Event()
-            self._spawn(self._revise if p["paper_id"] else self._run, p["id"])     # a study with a paper is being revised
+        # Runs that were going get their places back first, then the line in the order it was joined. Each group is
+        # entered whole before any place is handed out, so the places go by turn and not to whoever is read first.
+        rows = self.db.all("SELECT id, status, attempts, user_id, paper_id, queued_at FROM projects WHERE status IN ('queued','running') "
+                           "ORDER BY COALESCE(queued_at, 0), created, id")
+        starts = []
+        for was in ("running", "queued"):
+            with self.queue.refilling():
+                for p in (r for r in rows if r["status"] == was):
+                    if (p["attempts"] or 0) >= 3:
+                        self.db.update_project(p["id"], status="failed", error="The run was interrupted three times by a server restart.")
+                        self.ledger.settle(p["user_id"], p["id"], 0)
+                        if p["paper_id"]:
+                            venue.revision_failed(self.db, self.s, p["paper_id"])
+                        continue
+                    cancel = self._enqueue(p["id"], p["user_id"], p["queued_at"])
+                    self.db.event(p["id"], "log", "Server restarted; resuming the run")
+                    starts.append((self._revise if p["paper_id"] else self._run, p["id"], cancel))     # a study with a paper is being revised
+        for fn, pid, cancel in starts:
+            self._spawn(fn, pid, cancel)
             n += 1
         # review rounds that were running: the round starts again (it stores nothing until it has a decision)
         for paper in self.db.all("SELECT id FROM papers WHERE json_extract(decision, '$.pending') = 1"):
@@ -931,9 +1036,11 @@ class Runner:
                 self.db.update_project(pid, phase=station)
         return emit
 
-    def _run(self, pid: str) -> None:
-        cancel = self.cancels.setdefault(pid, threading.Event())
-        with self.slots:
+    def _run(self, pid: str, cancel: threading.Event | None = None) -> None:
+        cancel = cancel or self.cancels.setdefault(pid, threading.Event())     # this attempt's switch, and its name in the line
+        if not self._take_place(pid, cancel):
+            return
+        with _Place(self.queue, pid, cancel):
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
@@ -946,6 +1053,7 @@ class Runner:
             gh: GitHub | None = None
             clone_url = None
             interrupted = completed = False
+            credential = None                   # the run's own GitHub login, where the site hands one out
             agent_began = None                  # when the author agent started working (None: the run never got that far)
             final: dict = {}                    # the terminal project fields, written once in `finally`
             final_event: tuple | None = None
@@ -972,12 +1080,17 @@ class Runner:
                     if kind == "phase" and message.split(": ")[-1].startswith("done"):
                         self._push(pid, gh, ws, clone_url)
 
+                credential = self._credential(pid, gh, full, user)
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
-                                 emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume,
+                                 emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 agent_began = time.time()       # the author agent is at work from here: see billing.actual for when its fee is owed
-                result = self.backend.run(ctx)
+                try:
+                    result = self.backend.run(ctx)
+                finally:
+                    if credential is not None:  # the agent has finished: nothing that follows (checks, mirror) needs its login
+                        credential.close()
                 completed = True                # the agent delivered a study; from here on the agent fee is owed
 
                 # --- the platform's own verification
@@ -1006,6 +1119,8 @@ class Runner:
             except (AgentError, GitHubError) as e:
                 final, final_event = dict(status="failed", error=str(e)[:600]), ("error", str(e)[:1000], None)
             finally:
+                if credential is not None:      # before anything else: the run is over, so is its login
+                    credential.close()
                 # Settle and release first, then make the terminal status visible: the moment a person can
                 # press "run again", this thread no longer holds the project's credit hold or its cancel switch.
                 with self.lock:
@@ -1014,7 +1129,8 @@ class Runner:
                                               agent_seconds=time.time() - agent_began if agent_began else 0.0)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
-                    self.cancels.pop(pid, None)
+                    if self.cancels.get(pid) is cancel:
+                        del self.cancels[pid]
                     self.user_cancelled.discard(pid)
                     if final:
                         self.db.update_project(pid, **final)
@@ -1089,6 +1205,7 @@ class Runner:
             venue.check_direction(paper, text)
             if not p["workspace"] or not Path(p["workspace"]).exists():
                 raise venue.VenueError("The study's workspace is not on this server: the revision cannot run here.")
+            self.queue.check_room()
             self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
             try:
                 venue.record_direction(self.db, self.s, paper, user, text)
@@ -1096,20 +1213,21 @@ class Runner:
                 self.ledger.settle(p["user_id"], pid, 0)
                 raise
             self.user_cancelled.discard(pid)
-            self.db.update_project(pid, status="queued", phase="publish", error=None, attempts=0)
-            self.cancels[pid] = threading.Event()
+            cancel = self._enqueue(pid, p["user_id"], phase="publish", error=None, attempts=0)
         self.db.event(pid, "phase", "Direction received. The revision is queued: it carries out what your direction says, "
                                     "and nothing else", "publish")
-        self._spawn(self._revise, pid)
+        self._spawn(self._revise, pid, cancel)
 
-    def _revise(self, pid: str) -> None:
+    def _revise(self, pid: str, cancel: threading.Event | None = None) -> None:
         """The revision run: the author backend carries out the stored direction in the study's workspace,
         the platform checks the result, the next version is stored and the final review round starts."""
         from . import venue
         from .library import PublishError
-        cancel = self.cancels.setdefault(pid, threading.Event())
+        cancel = cancel or self.cancels.setdefault(pid, threading.Event())
         new_paper = None
-        with self.slots:
+        if not self._take_place(pid, cancel):
+            return
+        with _Place(self.queue, pid, cancel):
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
@@ -1123,6 +1241,7 @@ class Runner:
             gh: GitHub | None = None
             clone_url = f"https://github.com/{p['repo_full_name']}.git" if p["repo_full_name"] else None
             interrupted = completed = False
+            credential = None
             agent_began = None
             final: dict = {}
             final_event: tuple | None = None
@@ -1137,12 +1256,13 @@ class Runner:
                         self._push(pid, gh, ws, clone_url)
 
                 self.db.event(pid, "phase", "Revising: your direction is being carried out", "publish")
+                credential = self._credential(pid, gh, p["repo_full_name"], user)
                 agent_began = time.time()       # the author agent is at work from here (billing.actual)
                 try:
                     new_paper, checks, _ = venue.execute_revision(
                         self.db, self.s, self.backend, paper, ws, python=python, emit=emit_and_push, cancel=cancel,
                         timeout_s=self.s.job_timeout_s, resolver=self.resolver, resume=resume, project=p,
-                        transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
+                        transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", credential=credential,
                         env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 except venue.RevisionFailed as e:
                     completed = True            # the agent delivered a revision; it did not pass
@@ -1168,6 +1288,8 @@ class Runner:
                 final = dict(status="failed", error=f"The revision did not finish: {str(e)[:500]} Send another direction, or withdraw the paper.")
                 final_event = ("error", str(e)[:1000], None)
             finally:
+                if credential is not None:
+                    credential.close()
                 with self.lock:
                     if not interrupted:
                         used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
@@ -1176,7 +1298,8 @@ class Runner:
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                         if new_paper is None and paper:     # no new version: the paper waits for a direction again
                             venue.revision_failed(self.db, self.s, paper["id"])
-                    self.cancels.pop(pid, None)
+                    if self.cancels.get(pid) is cancel:
+                        del self.cancels[pid]
                     self.user_cancelled.discard(pid)
                     if final:                   # (after an error nobody expected, `_guard` marks the study failed)
                         self.db.update_project(pid, **final)
