@@ -2,7 +2,9 @@
 
   rhweb serve [--host 127.0.0.1] [--port 8787]       run the web platform
   rhweb code                                          print the owner's access code
-  rhweb grant <login> <credits> [--paid] [--note N]   add credits to an account (a negative number takes them back).
+  rhweb grant <login> <credits> [--paid] [--note N]   add credits to an account (a negative number takes them back). A login with
+                                                      no account yet gets one: the grant waits there for the first sign-in,
+                                                      and comes on top of the welcome credits.
                                                       Free credits pay for CPU studies; --paid credits also pay for GPU studies
   rhweb balance <login>                               an account's free and paid credits and its last ledger rows
   rhweb scaffold <workspace> --seed S --title T ...   create a study workspace (same layout the site creates)

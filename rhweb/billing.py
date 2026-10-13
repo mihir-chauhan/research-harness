@@ -112,6 +112,7 @@ class InsufficientCredits(Exception):
 
 
 FREE, PAID = "free", "paid"
+WELCOME = "welcome credits"     # the note of the welcome grant's ledger row: how it is told from the owner's grants
 PAID_KINDS = ("purchase", "purchase_test", "grant_paid")
 # the pool of a ledger row; rows written before the column existed have none and are read by their kind
 _POOL = "COALESCE(pool, CASE WHEN kind IN ('purchase','purchase_test','grant_paid') THEN 'paid' ELSE 'free' END)"
@@ -161,8 +162,10 @@ class Ledger:
         return self.record(user_id, credits, "purchase", ref, note)
 
     def grant_signup(self, user_id: int, credits: int) -> None:
-        if credits > 0 and not self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant'", (user_id,)):
-            self.add(user_id, credits, "grant", note="welcome credits")
+        """The welcome credits, once per account. A grant the owner made before the person's first sign-in
+        (`rhweb grant` for a login that has no account yet) does not stand in for them: it comes on top."""
+        if credits > 0 and not self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND note=?", (user_id, WELCOME)):
+            self.add(user_id, credits, "grant", note=WELCOME)
 
     def hold(self, user_id: int, project_id: str, credits: int, paid_only: bool = False) -> None:
         """Put the estimate on hold: free credits first, then paid ones. `paid_only` (a GPU study) takes it
@@ -410,8 +413,9 @@ class StripeCheckout:
         added = self.ledger.purchase(user_id, pack["credits"], ref=f"stripe:{sid}",
                                      note=f"{pack['id']} pack (${pack['usd']}) by card" + ("" if self.live else ", Stripe test mode"))
         pi = obj.get("payment_intent") if isinstance(obj.get("payment_intent"), str) else None
-        self._set(row["id"], session_id=sid, payment_intent=pi or row["payment_intent"],
-                  status="paid" if row["status"] in ("open", "failed", "expired") else row["status"])
+        self._set(row["id"], session_id=sid, payment_intent=pi or row["payment_intent"])
+        # only a payment nothing else has been said about becomes `paid`: a refund or dispute noted meanwhile keeps its word
+        self.ledger.db.run("UPDATE payments SET status='paid', updated=? WHERE id=? AND status IN ('open','failed','expired')", (now(), row["id"]))
         # a refund or a dispute that was reported before this payment was (Stripe retried the payment's event later)
         # is on the row already: what it should have taken back is taken back now
         late = self._reconcile(row["id"], "refund", "late", f"refund or dispute of the {pack['id']} pack reported before the payment")
@@ -494,6 +498,8 @@ class StripeCheckout:
         row = self._find(payment_intent=obj.get("payment_intent"))
         did = str(obj.get("id") or "")[:80]
         if not row or not did:
+            log.error("stripe: a dispute (%s) on a payment this site has no record of (%s): look at it in the dashboard",
+                      did, str(obj.get("payment_intent"))[:80])
             return None
         if row["status"] == "dispute_lost":
             return 0

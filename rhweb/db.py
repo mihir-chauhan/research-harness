@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS payments (              -- one row per card payment p
   pack TEXT NOT NULL, credits INTEGER NOT NULL, amount INTEGER NOT NULL,     -- amount in cents, before tax
   session_id TEXT UNIQUE, payment_intent TEXT,
   status TEXT NOT NULL,            -- open | paid | failed | expired | unfulfilled | refunded | disputed | dispute_lost
-  refunded INTEGER NOT NULL DEFAULT 0,             -- credits taken back by refunds so far
+  refunded INTEGER NOT NULL DEFAULT 0,             -- the share of the pack's credits that refunds have reached (it only grows)
   receipt_url TEXT, livemode INTEGER NOT NULL DEFAULT 0,
   created TEXT NOT NULL, updated TEXT NOT NULL
 );

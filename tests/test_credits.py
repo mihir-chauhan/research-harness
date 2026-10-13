@@ -250,6 +250,21 @@ def test_the_owner_grants_free_or_paid_credits_from_the_command_line(settings, m
         cli.main(["balance", "nobody"])
 
 
+def test_a_grant_made_before_the_first_sign_in_waits_for_it_and_comes_on_top_of_the_welcome_credits(settings, make_client, monkeypatch, capsys):
+    from rhweb import cli
+    monkeypatch.setenv("RH_DATA_DIR", str(settings.data_dir))
+    cli.main(["grant", "tester", "500", "--note", "manual grant by the owner"])       # no such account yet
+    assert "balance 500 (500 free, 0 paid)" in capsys.readouterr().out
+    c = make_client()                                       # the person signs in for the first time (as "tester")
+    sign_in(c)
+    u = c.app_ref.state.db.one("SELECT id FROM users WHERE login='tester'")
+    assert c.app_ref.state.ledger.balances(u["id"]) == {"free": 1000, "paid": 0, "total": 1000}
+    notes = [r["note"] for r in c.app_ref.state.db.all("SELECT note FROM ledger WHERE user_id=? ORDER BY id", (u["id"],))]
+    assert notes == ["manual grant by the owner", "welcome credits"]
+    sign_in(c)                                              # and the welcome credits come once
+    assert c.app_ref.state.ledger.balance(u["id"]) == 1000
+
+
 def test_the_credits_page_shows_both_balances(client):
     sign_in(client)
     uid = client.app_ref.state.db.one("SELECT id FROM users")["id"]

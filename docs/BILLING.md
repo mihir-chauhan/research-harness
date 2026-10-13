@@ -51,6 +51,9 @@ no data is rewritten on upgrade.
     rhweb grant <login> -500                      # take credits back
     rhweb balance <login>                         # both balances and the last ledger rows
 
+A grant for a login that has not signed in yet creates the account and waits there; the welcome credits still
+come at the first sign-in, on top of it.
+
 ## A GPU host (not connected; prices read 2026-10-12)
 
 The OVH SYS-4 server is CPU only, so GPU studies need a second, rented machine that exists only while a run
@@ -95,7 +98,8 @@ How it works (`billing.StripeCheckout`, routes in `rhweb/app.py`):
 3. **The webhook.** Stripe calls `POST /stripe/webhook`. The server checks the `Stripe-Signature` header with
    the webhook secret (HMAC-SHA256 over the raw body, at most 5 minutes old) and refuses anything else (400).
 4. **No double credit.** Every event id is acted on once (`stripe_events`), and every thing an event reports
-   is one ledger row with a unique `ref` (`stripe:<session>`, `stripe:refund:...`, `stripe:dispute:...`): a
+   is one ledger row with a unique `ref` (`stripe:<session>` for the purchase, `stripe:adj:<payment>:...` for
+   what refunds and disputes take back or return): a
    repeat, a retry or two deliveries at the same moment change nothing more.
 
 | Event | What the site does |
@@ -178,6 +182,11 @@ environment is an allow-list and drops every name with SECRET in it, so a study 
     on Radar's default rules and dispute emails. Back up `platform.db`: the ledger is the record of who paid.
 
 ### Not built
+
+- A refund that later fails at Stripe (rare; `charge.refund.updated`) leaves its credits taken back: give them
+  again by hand with `rhweb grant <login> <n> --paid`.
+- A dispute Stripe reports for a payment the site has no record of is logged (`stripe: a dispute ... no record`)
+  and nothing else: look at it in the dashboard.
 
 - Invoices with a buyer's company details (Stripe can make them; it charges for it).
 - A page for the owner listing payments: use the Stripe dashboard and `rhweb balance <login>`.
