@@ -9,9 +9,12 @@ work for more than a minute (see `actual`), whether the run then finishes, fails
 Two kinds of credits, kept apart in the ledger's `pool` column:
     free   the welcome allowance and the owner's grants. They pay for basic CPU studies only.
     paid   credits that were bought (or granted as paid by the owner). They pay for anything.
-A CPU study spends free credits first and paid credits after; a GPU study is held against paid
-credits alone, so the free allowance can never rent a GPU (`study_class`, `Ledger.hold`). GPU studies
-are also closed altogether until a GPU host is connected (rhweb/compute.py).
+A CPU study spends free credits first and paid credits after.
+
+Plans (`PLANS`): Basic is every account: the free allowance, and credit packs to buy for more CPU studies.
+Pro is "coming soon" and cannot be bought; it is what will allow GPU studies. Buying credits does NOT unlock
+GPU studies: a GPU study needs the Pro plan and a connected GPU host (rhweb/compute.py), and is then held
+against paid credits alone, so the free allowance can never rent a GPU (`study_class`, `Ledger.hold`).
 
 Buying credits: `StripeCheckout` (Stripe's hosted Checkout page and a signed webhook) when the Stripe keys
 are in the environment, in test mode unless live is switched on. Without keys `TestCheckout` adds credits
@@ -71,6 +74,21 @@ PACKS = [
 ]
 
 
+# What an account can be on. `buy` says whether anything can be bought for it today.
+PLANS = [
+    {"id": "basic", "name": "Basic", "buy": True, "status": "open",
+     "what": "CPU studies. Free welcome credits, and credit packs when you want to run more."},
+    {"id": "pro", "name": "Pro", "buy": False, "status": "coming soon",
+     "what": "GPU studies. Not available yet: it cannot be bought, and buying credits does not unlock it."},
+]
+
+
+def plan_of(db: DB, user_id: int) -> str:
+    """The account's plan: `basic` unless its row says `pro`. Nothing on the site sets `pro` yet."""
+    row = db.one("SELECT plan FROM users WHERE id=?", (user_id,))
+    return "pro" if row and row["plan"] == "pro" else "basic"
+
+
 def estimate(profile: str = "quick", hardware: str = "cpu", minutes: float = 30) -> dict:
     hardware = hardware_key(hardware)
     rate = COMPUTE_RATES[hardware]["credits_per_hour"]
@@ -107,11 +125,12 @@ class InsufficientCredits(Exception):
         """The sentence the person reads."""
         if self.paid_only:
             return (f"{what} is a GPU study, and GPU time is paid for with purchased credits: it needs {self.needed} "
-                    f"and you have {self.balance} purchased. Your free credits cover CPU studies only. Add credits to start it.")
+                    f"and you have {self.balance} purchased. Your free credits cover CPU studies only.")
         return f"{what} needs {self.needed} credits and you have {self.balance}. Add credits to start it."
 
 
 FREE, PAID = "free", "paid"
+OWNER_GRANT_NOTE = "manual grant by Mihir"      # the note of a grant the owner makes by hand or through the settings
 WELCOME = "welcome credits"     # the note of the welcome grant's ledger row: how it is told from the owner's grants
 PAID_KINDS = ("purchase", "purchase_test", "grant_paid")
 # the pool of a ledger row; rows written before the column existed have none and are read by their kind
@@ -166,7 +185,10 @@ class Ledger:
         cannot reach with `rhweb grant`: "login=credits" pairs, comma separated, "!paid" after the number for
         paid credits. Each pair is applied once, ever (its ledger row has a unique reference), at server start;
         a login with no account yet gets one, and the grant waits there for the first sign-in, on top of the
-        welcome credits. Returns the pairs applied by this call. A pair that cannot be read is skipped and logged."""
+        welcome credits. The row's note is OWNER_GRANT_NOTE, and a pair is skipped when the account already has
+        a grant of that amount whose note begins with it: a grant written by hand under the same note is the
+        same grant, not a second one. Returns the pairs applied by this call. A pair that cannot be read is
+        skipped and logged."""
         done = []
         for part in [x.strip() for x in str(spec or "").split(",") if x.strip()]:
             m = re.fullmatch(r"([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\s*=\s*(\d{1,6})(!paid)?", part)
@@ -180,8 +202,11 @@ class Ledger:
                 self.db.run("INSERT OR IGNORE INTO users(login, name, auth, created) VALUES (?,?,?,?)", (login, login, "github", now()))
                 u = self.db.one(find, (login, login))
             ref = f"owner-grant:{login.lower()}:{credits}" + (":paid" if paid else "")
+            if self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND delta=? AND kind IN ('grant','grant_paid') AND lower(note) LIKE ?",
+                           (u["id"], credits, OWNER_GRANT_NOTE.lower() + "%")):
+                continue                        # already granted by hand under this note
             if self.db.changed("INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)",
-                               (u["id"], now(), credits, "grant_paid" if paid else "grant", None, "manual grant by the owner (server settings)",
+                               (u["id"], now(), credits, "grant_paid" if paid else "grant", None, OWNER_GRANT_NOTE,
                                 PAID if paid else FREE, ref)) == 1:
                 log.warning("pending grant applied: %s +%d %s credits", login, credits, "paid" if paid else "free")
                 done.append((login, credits))

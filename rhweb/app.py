@@ -743,7 +743,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             out["balances"] = bal
             if p["status"] not in ("awaiting_approval", "failed", "cancelled"):
                 pass                                # nothing to start: a run in progress has its hold already
-            elif gpu and not compute.gpu_ready(s):
+            elif gpu and not compute.gpu_allowed(s, billing.plan_of(db, u["id"])):
                 out["start_blocked"] = {"reason": "gpu_closed", "message": str(compute.GpuUnavailable())}
             elif (bal["paid"] if gpu else bal["total"]) < (p["est_credits"] or 0):
                 out["start_blocked"] = {"reason": "credits", "message":
@@ -1063,7 +1063,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                     paid_return=request.query_params.get("paid") if mine or request.query_params.get("paid") == "0" else None,
                     can_buy=card or (not stripe.ready and (test_checkout_open() or u.get("session_auth") == "dev")), packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
                     history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30),
-                    balances=ledger.balances(u["id"]), gpu_open=compute.gpu_ready(s))
+                    balances=ledger.balances(u["id"]), plans=billing.PLANS, plan=billing.plan_of(db, u["id"]),
+                    gpu_open=compute.gpu_allowed(s, billing.plan_of(db, u["id"])))
 
     @app.post("/api/credits/checkout")
     async def api_checkout(request: Request):

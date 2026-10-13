@@ -119,6 +119,7 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("projects", "queued_at", "REAL"),    # when the run joined the line (epoch seconds); kept across restarts (rhweb/queue.py)
                  ("projects", "mirror_state", "TEXT"), # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
                  ("ledger", "pool", "TEXT")]           # free | paid: which kind of credit the row moves (rhweb/billing.py); older rows have none
+ADDED_COLUMNS.append(("users", "plan", "TEXT"))         # basic (or none) | pro: what the account may run (rhweb/billing.py: PLANS)
 ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))        # the payment a purchase row stands for ("stripe:<session id>"); unique, so one payment is counted once
 
 

@@ -45,7 +45,7 @@ listed is refused with HTTP 409 or ignored; nothing changes.
 | 8 | briefing | brief returned | - | awaiting_approval | brief stored; credit estimate computed |
 | 9 | briefing | model error | - | failed | error shown |
 | 10 | awaiting_approval | approve | balance >= estimate | queued | estimate held on the ledger |
-| 11 | awaiting_approval | approve | balance < estimate | awaiting_approval | 402 "add credits"; nothing held (a GPU study counts paid credits only, and is refused with 409 while no GPU host is connected) |
+| 11 | awaiting_approval | approve | balance < estimate | awaiting_approval | 402 "add credits"; nothing held (a GPU study is refused with 409: it needs the Pro plan, which is coming soon, and a GPU host) |
 | 12 | queued | worker slot free | not cancelled | running | GitHub repo created (private), workspace scaffolded, first commit pushed, agent started |
 | 13 | queued | stop | - | cancelled | hold released |
 | 14 | running | agent finished | platform checks pass | done | verification report committed and pushed; hold released, usage charged |

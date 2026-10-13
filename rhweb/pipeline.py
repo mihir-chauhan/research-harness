@@ -955,11 +955,12 @@ class Runner:
         return None if pos is None else {"position": pos, **self.queue.snapshot()}
 
     def _hold(self, p: dict) -> None:
-        """The credit gate of every run. A GPU study starts only where a GPU host is connected, and is held
-        against paid credits alone; a CPU study may use the free allowance. Raises compute.GpuUnavailable
-        and billing.InsufficientCredits, and then holds nothing."""
+        """The gate of every run. A CPU study may use the free allowance. A GPU study starts only for an account
+        on the Pro plan and where a GPU host is connected (neither exists yet: buying credits does not open it),
+        and is then held against paid credits alone. Raises compute.GpuUnavailable and
+        billing.InsufficientCredits, and then holds nothing."""
         gpu = billing.study_class((p["brief"] or {}).get("hardware")) == "gpu"
-        if gpu and not compute.gpu_ready(self.s):
+        if gpu and not compute.gpu_allowed(self.s, billing.plan_of(self.db, p["user_id"])):
             raise compute.GpuUnavailable()
         self.ledger.hold(p["user_id"], p["id"], int(p["est_credits"] or 0), paid_only=gpu)
 

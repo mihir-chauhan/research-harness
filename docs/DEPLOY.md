@@ -37,7 +37,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_SIGNUP_CREDITS` | free credits granted to a new account; they pay for CPU studies only | `500` |
 | `RH_STRIPE_SECRET_KEY`, `RH_STRIPE_WEBHOOK_SECRET`, `RH_STRIPE_LIVE`, `RH_STRIPE_TAX` | card payments through Stripe Checkout: off without the first two, test mode unless the third is `1`, sales tax by Stripe Tax when the fourth is `1` (docs/BILLING.md) | empty, empty, `0`, `0` |
 | `RH_PENDING_GRANTS` | the owner's grants for a host without a shell: `login=credits,...`, each applied once at start (docs/BILLING.md) | empty |
-| `RH_GPU_BACKEND` | the GPU host GPU studies run on. Empty, or a name with no dispatcher in `rhweb/compute.py`, keeps GPU studies closed (docs/BILLING.md) | empty |
+| `RH_GPU_BACKEND` | the GPU host GPU studies run on. Empty, or a name with no dispatcher in `rhweb/compute.py`, keeps GPU studies closed; they also need the Pro plan, which is not sold yet (docs/BILLING.md) | empty |
 | `RH_RATE_READ`, `RH_RATE_WRITE` | requests per minute one address may make: page and API reads, and form posts and other changes. `0` turns a limit off. Requests from this machine itself (the watchdog, study agents searching the library) are not counted | `300`, `40` |
 | `RH_MIN_PAGES` | shortest paper that can be submitted; there is no maximum | `4` |
 | `RH_REEXEC_RUNS` | how many logged runs the platform executes again and compares before a paper passes (0 turns it off) | `2` |

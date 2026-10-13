@@ -13,18 +13,24 @@ Users pay for the compute a study uses. Reading the library, the registry and th
   - Compute: machine time x the hourly rate of the hardware the run occupies (`COMPUTE_RATES`):
     CPU 20, T4 60, L4 100, A100 280, H100 450 credits per hour. These are cost-plus placeholders,
     to be replaced by the real provider prices plus a margin when GPU capacity is connected.
+- **Plans** (`PLANS`).
+  - **Basic**: every account. The free welcome credits, and credit packs to buy for more **CPU studies**.
+  - **Pro**: "coming soon". It cannot be bought and no account has it. It is what will allow **GPU studies**.
+  - **Buying credits does not unlock GPU studies.** A GPU study (class `gpu`: any brief whose `hardware` names a
+    GPU) starts only for an account on the Pro plan (`users.plan = 'pro'`, which nothing on the site sets yet)
+    **and** where a GPU host is connected (`RH_GPU_BACKEND` naming a dispatcher that exists in
+    `rhweb/compute.py: GPU_BACKENDS`; none does: the main server has no GPU). Today every GPU start is refused
+    (HTTP 409, "GPU studies are not open yet: they come with the Pro plan..."), whatever the balance.
 - **Two kinds of credits** (the ledger's `pool` column).
-  - *Free*: the welcome credits and the owner's ordinary grants. They pay for **CPU studies only** (class `cpu-basic`).
-  - *Paid*: credits that were bought, or granted as paid by the owner. They pay for anything.
-  - A CPU study spends free credits first, then paid ones. A **GPU study** (class `gpu`: any brief whose
-    `hardware` names a GPU) is held against paid credits alone, so no amount of free credits rents a GPU.
-- **GPU studies are closed until a GPU host is connected.** The main server has no GPU. A GPU study starts
-  only when `RH_GPU_BACKEND` names a dispatcher that exists in `rhweb/compute.py: GPU_BACKENDS`; none does yet,
-  so today every GPU start is refused (HTTP 409, "GPU studies are not open yet"), whatever the balance.
+  - *Free*: the welcome credits and the owner's ordinary grants.
+  - *Paid*: credits that were bought, or granted as paid by the owner.
+  - A CPU study spends free credits first, then paid ones. The split matters for refunds (a refund takes back
+    paid credits) and for later: when Pro and a GPU host exist, a GPU study is held against paid credits alone,
+    so the free allowance never rents a GPU.
 - **The gate is at run start** (`Pipeline._hold`, used by a first run, a restart and a revision), before the run
-  joins the queue: no GPU host -> 409; not enough credits of the right kind -> 402 with the numbers; in both cases
-  nothing is held, nothing is queued and the day's start count is given back. The study page shows the same
-  sentence before the button is pressed (`start_blocked` in `GET /api/projects/{id}`).
+  joins the queue: a GPU study without Pro and a GPU host -> 409; not enough credits -> 402 with the numbers; in
+  both cases nothing is held, nothing is queued and the day's start count is given back. The study page shows the
+  same sentence before the button is pressed (`start_blocked` in `GET /api/projects/{id}`).
 - **Hold, then settle.** Approving a brief puts the estimate on hold. When the run ends (finished,
   failed, stopped) the hold is released and the actual usage is charged, never more than the hold.
   A run that cannot start for lack of credits returns HTTP 402 and holds nothing.
@@ -47,7 +53,7 @@ no data is rewritten on upgrade.
 ## The owner's grant
 
     rhweb grant <login> 500                       # free credits: CPU studies
-    rhweb grant <login> 2000 --paid --note "..."  # paid credits: also GPU studies (e.g. paid another way, or a gift)
+    rhweb grant <login> 2000 --paid --note "..."  # paid credits (e.g. someone paid another way)
     rhweb grant <login> -500                      # take credits back
     rhweb balance <login>                         # both balances and the last ledger rows
 
@@ -56,8 +62,10 @@ come at the first sign-in, on top of it.
 
 On a host where there is no shell on the database (the site on Render), the same grant goes into the server's
 settings: `RH_PENDING_GRANTS="some-login=500"` (comma separated; `=2000!paid` for paid credits). Each pair is
-applied once, ever, when the server starts, as a ledger row with the note "manual grant by the owner (server
-settings)" and a unique reference, so a restart does not repeat it. The setting can stay or be removed afterwards.
+applied once, ever, when the server starts, as a ledger row with the note "manual grant by Mihir" and a unique
+reference, so a restart does not repeat it. A pair is also skipped when the account already has a grant of that
+amount whose note begins "manual grant by Mihir": a grant written by hand under that note is the same grant, not a
+second one. The setting can stay or be removed afterwards.
 
 ## A GPU host (not connected; prices read 2026-10-12)
 
@@ -74,7 +82,8 @@ showed them on 2026-10-12 (read through a page summariser: check again before co
 | Lambda | none under A10 1.29 | 1.99 (another Lambda page says 2.79) | 3.99 to 4.29 | by the minute |
 | Vast.ai | about 0.29 for an RTX 4090 (third-party figure, not verified) | not found | about 1.47 (third-party, not verified) | strangers' machines: the host can read what runs; not for users' studies |
 
-All of these cost nothing while no run is going. What connecting one takes:
+All of these cost nothing while no run is going. What opening GPU studies takes (the Pro plan first: its price,
+how it is bought, and a way to put an account on it; none of that exists), and then for the host:
 1. A dispatcher in `rhweb/compute.py: GPU_BACKENDS` that starts a container on the provider for one run, runs
    the study's experiments there, streams the log, fetches the results and always stops the machine (also on
    Stop, timeout and server restart). The agent itself stays on the main server.

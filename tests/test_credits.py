@@ -146,6 +146,11 @@ def make_gpu(client, pid, hardware="gpu-t4"):
     return est
 
 
+def make_pro(client):
+    """Put every account on the Pro plan (nothing on the site can do this yet: Pro is "coming soon")."""
+    client.app_ref.state.db.run("UPDATE users SET plan='pro'")
+
+
 @pytest.fixture
 def gpu_host(monkeypatch):
     """A GPU host is connected (the dispatcher itself is not what these tests are about)."""
@@ -186,6 +191,7 @@ def test_a_gpu_study_cannot_start_while_no_gpu_host_is_connected_whatever_the_ba
 
 def test_with_a_gpu_host_a_gpu_study_needs_paid_credits_and_is_charged_to_them(client, gpu_host):
     sign_in(client)
+    make_pro(client)
     client.app_ref.state.settings.gpu_backend = gpu_host
     pid = to_approval(client)
     est = make_gpu(client, pid)
@@ -209,9 +215,42 @@ def test_with_a_gpu_host_a_gpu_study_needs_paid_credits_and_is_charged_to_them(c
     assert ledger.balances(uid) == {"free": 5500, "paid": est - charged, "total": 5500 + est - charged}
 
 
+def test_buying_credits_does_not_unlock_gpu_studies(client, gpu_host):
+    sign_in(client)
+    client.app_ref.state.settings.gpu_backend = gpu_host     # even with a GPU host connected
+    pid = to_approval(client)
+    make_gpu(client, pid)
+    ledger, db = client.app_ref.state.ledger, client.app_ref.state.db
+    uid = db.project(pid)["user_id"]
+    assert client.post("/api/credits/checkout", json={"pack": "group"}).status_code == 200      # 24000 bought credits (test top-up)
+    ledger.grant(uid, 100000, paid=True)
+    assert billing.plan_of(db, uid) == "basic" and ledger.balances(uid)["paid"] == 124000
+    state = client.get(f"/api/projects/{pid}").json()
+    assert state["start_blocked"]["reason"] == "gpu_closed" and "Buying credits does not unlock" in state["start_blocked"]["message"]
+    r = client.post(f"/api/projects/{pid}/start", json={})
+    assert r.status_code == 409 and "Pro plan" in r.json()["error"] and "coming soon" in r.json()["error"]
+    assert db.project(pid)["status"] == "awaiting_approval" and rows(ledger, pid) == [] and ledger.balances(uid)["paid"] == 124000
+
+
+def test_the_pro_plan_is_shown_as_coming_soon_and_cannot_be_bought(shop, client):
+    assert [(p["id"], p["buy"]) for p in billing.PLANS] == [("basic", True), ("pro", False)]
+    assert not any("pro" in p["id"] for p in billing.PACKS)
+    for c in (shop(), client):
+        sign_in(c)
+        page = c.get("/credits").text
+        assert "<strong>Pro</strong>" in page and "Coming soon" in page and "buying credits does not unlock" in page
+        assert 'data-pack="pro"' not in page and page.count("disabled aria-disabled") == 1 and "Your plan" in page
+        for pack in ("pro", "Pro", "plan-pro"):
+            r = c.post("/api/credits/checkout", json={"pack": pack})
+            assert r.status_code == 400 and "url" not in r.json()
+    uid = shop().app_ref.state.db.one("SELECT id FROM users")["id"]
+    assert billing.plan_of(shop().app_ref.state.db, uid) == "basic"
+
+
 def test_a_refused_start_does_not_use_up_the_days_starts(make_client, gpu_host):
     client = make_client(daily_starts=1, gpu_backend=gpu_host)
     sign_in(client)
+    make_pro(client)
     pid = to_approval(client)
     make_gpu(client, pid)
     for _ in range(3):                                      # were each refusal counted, the second would be a 429
@@ -228,6 +267,9 @@ def test_the_revision_of_a_gpu_study_passes_the_same_gate(client):
     client.app_ref.state.settings.gpu_backend = "testgpu"
     compute.GPU_BACKENDS["testgpu"] = object()
     try:
+        with pytest.raises(compute.GpuUnavailable):         # a GPU host alone opens nothing: the account is on Basic
+            runner._hold(db.project(pid))
+        make_pro(client)
         with pytest.raises(billing.InsufficientCredits) as e:
             runner._hold(db.project(pid))
         assert e.value.paid_only
@@ -274,7 +316,7 @@ def test_grants_written_into_the_settings_are_applied_once_and_wait_for_the_firs
     assert ledger.balances(other) == {"free": 0, "paid": 2000, "total": 2000}
     assert db.one("SELECT COUNT(*) AS n FROM users")["n"] == 2 and caplog.text.count("not understood") == 4
     row = db.one("SELECT kind, note, ref FROM ledger WHERE user_id=?", (uid,))
-    assert row == {"kind": "grant", "note": "manual grant by the owner (server settings)", "ref": "owner-grant:tester:500"}
+    assert row == {"kind": "grant", "note": "manual grant by Mihir", "ref": "owner-grant:tester:500"}
     sign_in(c)                                              # the first sign-in: the welcome credits come on top
     assert ledger.balances(uid)["free"] == 1000
     again = make_client(pending_grants="TESTER=500,someone-else=2000!paid")      # a restart, the login in another case: nothing more
@@ -282,12 +324,24 @@ def test_grants_written_into_the_settings_are_applied_once_and_wait_for_the_firs
     assert make_client(pending_grants="tester=250").app_ref.state.ledger.balances(uid)["free"] == 1250       # another amount is another grant
 
 
+def test_a_startup_grant_does_not_repeat_a_grant_already_made_by_hand_under_the_same_note(make_client):
+    c = make_client()
+    db, ledger = c.app_ref.state.db, c.app_ref.state.ledger
+    db.run("INSERT INTO users(login, name, auth, created) VALUES ('avikam-chauhan', 'Avikam Chauhan', 'github', ?)", (now(),))
+    uid = db.one("SELECT id FROM users WHERE login='avikam-chauhan'")["id"]
+    db.run("INSERT INTO ledger(user_id, ts, delta, kind, project_id, note) VALUES (?,?,?,?,?,?)", (uid, now(), 500, "grant", None, "manual grant by Mihir"))
+    again = make_client(pending_grants="Avikam-Chauhan=500")                      # the same grant, named in the settings: not a second one
+    assert again.app_ref.state.ledger.balances(uid)["total"] == 500
+    assert db.one("SELECT COUNT(*) AS n FROM ledger WHERE user_id=?", (uid,))["n"] == 1
+    assert make_client(pending_grants="avikam-chauhan=300").app_ref.state.ledger.balances(uid)["total"] == 800     # another amount is another grant
+
+
 def test_the_credits_page_shows_both_balances(client):
     sign_in(client)
     uid = client.app_ref.state.db.one("SELECT id FROM users")["id"]
     client.app_ref.state.ledger.grant(uid, 250, paid=True)
     page = client.get("/credits").text
-    assert 'id="bal-free">500<' in page and 'id="bal-paid">250<' in page and "Free credits pay for CPU studies" in page
+    assert 'id="bal-free">500<' in page and 'id="bal-paid">250<' in page and "Credits pay for CPU studies" in page
     r = client.post("/api/credits/checkout", json={"pack": "starter"})
     assert r.status_code == 200 and r.json()["balances"] == {"free": 500, "paid": 1250, "total": 1750}     # bought credits are paid credits
 

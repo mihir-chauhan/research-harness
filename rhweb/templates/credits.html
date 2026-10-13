@@ -4,7 +4,16 @@
 <div class="page">
   <h1>Credits</h1>
   <p>You have <strong class="mono" id="bal">{{ balance }}</strong> credits: <span class="mono" id="bal-free">{{ balances.free }}</span> free and <span class="mono" id="bal-paid">{{ balances.paid }}</span> purchased. One credit is one US cent. You pay for the compute a study uses: a fee for the research run plus machine time at the rate of the hardware.</p>
-  <p>Free credits pay for CPU studies. A GPU study is paid for with purchased credits only{% if not gpu_open %}, and GPU studies are not open yet: this server runs CPU studies only{% endif %}.</p>
+  <h2>Plans</h2>
+  <ul class="packs">
+    {% for pl in plans %}
+    <li>
+      <p><strong>{{ pl.name }}</strong>{% if pl.id == plan %} <span class="stamp">Your plan</span>{% elif pl.status != 'open' %} <span class="stamp">{{ pl.status | capitalize }}</span>{% endif %}: {{ pl.what }}</p>
+      {% if not pl.buy %}<button class="btn ghost small" type="button" disabled aria-disabled="true">{{ pl.status | capitalize }}</button>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <p>Credits pay for CPU studies: free credits first, then the ones you bought. {% if not gpu_open %}GPU studies are not open yet. They come with the Pro plan; buying credits does not unlock them.{% endif %}</p>
   {% if paid_return == '1' and payment and payment.status == 'paid' %}<p class="alert" role="status">Payment received. {{ payment.credits }} credits were added to your purchased credits.{% if payment.receipt_url %} <a href="{{ payment.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</p>
   {% elif paid_return == '1' and payment and payment.status == 'failed' %}<p class="alert" role="status">The payment did not go through. Nothing was added, and nothing is owed.</p>
   {% elif paid_return == '1' and payment and payment.status == 'unfulfilled' %}<p class="alert" role="status">Your payment was received, but the credits could not be added automatically. They will be added by hand; you do not need to pay again.</p>
@@ -34,7 +43,7 @@
   <p>A quick study (CPU, about 30 minutes of experiments) is estimated at <span class="mono">{{ quick.total }}</span> credits (${{ '%.2f' % quick.usd }}): {{ quick.research_fee }} for the research run and {{ quick.compute }} for compute. The estimate is held when the run starts; when it ends you are charged for what was used and the rest is returned.</p>
   <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table>
     <thead><tr><th>Hardware</th><th>Credits per hour</th><th>USD per hour</th><th>Paid with</th></tr></thead>
-    <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td><td>{% if k == 'cpu' %}free or purchased credits{% else %}purchased credits{% if not gpu_open %} (not open yet){% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td><td>{% if k == 'cpu' %}free or purchased credits{% else %}Pro plan{% if not gpu_open %} (coming soon){% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   <p class="note">Research fee per run: quick study {{ fee.quick }} credits, full study {{ fee.full }} credits. GPU rates are placeholders until a GPU host is connected.</p>
 
