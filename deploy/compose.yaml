@@ -1,0 +1,51 @@
+# The same container as on Render, on a server of your own (a rented box, a VM): the site, the queue's
+# database and the runs, with no separate executor. docs/AGENTS_CLOUD.md is this shape; docs/EXECUTOR.md is the split one.
+#
+#   cp deploy/box.env.example box.env      # fill in; never commit it
+#   docker compose -f deploy/compose.yaml --env-file box.env up -d --build
+#
+# The way in is the Cloudflare tunnel (TUNNEL_TOKEN), as on Render: no port is published.
+services:
+  queue:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: stemma
+      POSTGRES_PASSWORD: ${QUEUE_DB_PASSWORD:?set QUEUE_DB_PASSWORD}
+      POSTGRES_DB: stemma
+    volumes:
+      - stemma-queue:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stemma -d stemma"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  stemma:
+    build:
+      context: ..
+      dockerfile: Dockerfile.agents
+    restart: unless-stopped
+    depends_on:
+      queue:
+        condition: service_healthy
+    env_file:
+      - ${STEMMA_ENV_FILE:-../box.env}
+    environment:
+      RH_QUEUE_URL: postgresql://stemma:${QUEUE_DB_PASSWORD}@queue:5432/stemma
+      RH_QUEUE_SITE: ${RH_QUEUE_SITE:-production}
+    volumes:
+      - stemma-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-m", "5", "http://127.0.0.1:8787/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    # A study may not take the machine: the container as a whole gets this much; each run inside it has its own caps.
+    mem_limit: ${STEMMA_MEM_LIMIT:-28g}
+    stop_grace_period: 45s
+
+volumes:
+  stemma-data:
+  stemma-queue:

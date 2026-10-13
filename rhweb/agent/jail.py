@@ -118,6 +118,27 @@ def homes_dir() -> Path:
     return Path(os.environ.get("RH_JAIL_HOMES") or "/run/stemma-jail")
 
 
+def claude_token_file() -> Path:
+    """The Claude login the platform keeps: the long-lived token `claude setup-token` prints, in a file only the
+    server's user can read (`rhweb agents claude-login` writes it). It reaches the model CLI's own process as
+    CLAUDE_CODE_OAUTH_TOKEN and nothing else (rhweb/agent/backends.py, `_claude_env`)."""
+    return Path(os.environ.get("RH_CLAUDE_TOKEN_FILE") or data_dir() / "agent-auth" / "claude" / "oauth_token")
+
+
+def stored_claude_token() -> str:
+    """That token, or "" when there is none or the file is not one the server made for itself (a link, another
+    user's file, readable by others)."""
+    f = claude_token_file()
+    try:
+        st = os.lstat(f)
+        import stat as _stat
+        if not _stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077 or st.st_size > 4096:
+            return ""
+        return f.read_text().strip()
+    except OSError:
+        return ""
+
+
 def codex_auth_file() -> Path:
     """The Codex login the platform keeps (root-only). A jail that runs `codex` gets a copy in its own home."""
     return Path(os.environ.get("RH_CODEX_AUTH") or data_dir() / "agent-auth" / "codex" / "auth.json")

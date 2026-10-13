@@ -28,7 +28,7 @@ from .agent import jail
 from .agent.backends import RunContext
 from .agent.reviewers import build_panel
 from .db import DB, now
-from .pipeline import commit_all, integrity_waiver, require_pages, results_summary, verify_workspace
+from .pipeline import commit_all, integrity_waiver, platform_checks, results_summary
 
 DIRECTION_MIN, DIRECTION_MAX = 20, 4000
 ROUND_KINDS = ("review", "meta_review", "decision")        # what a round writes (and what running it again replaces)
@@ -366,9 +366,10 @@ def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python
                      brief=(project or {}).get("brief") or {}, workspace=ws, python=python, brand=settings.brand, emit=emit,
                      cancel=cancel or threading.Event(), timeout_s=timeout_s or settings.job_timeout_s, env=env or {}, resume=resume,
                      transcript=transcript, revision=ctx_rev, credential=credential)
+    ctx.waiver = waiver                             # an executor makes the checks where it runs the revision (rhweb/remote_backend.py)
     result = backend.revise(ctx)
     emit("phase", "Checking the revised paper: build, run registry, citations", "paper")
-    checks = require_pages(verify_workspace(ws, resolver, waiver), settings.min_pages)
+    checks = platform_checks(backend, ws, resolver, settings.min_pages, waiver)
     checks["agent_summary"] = blind.scrub_prose(str((result or {}).get("summary", ""))[:1000])
     checks["results"] = results_summary(ws)
     letter = ws / "reviews" / f"response_round{n}.md"

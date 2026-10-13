@@ -28,7 +28,7 @@ from rh import knowledge
 
 from .. import blind
 from .. import review as rv
-from . import jail, limits
+from . import jail, limits, usage
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 Emit = Callable[[str, str, str | None], None]   # (kind, message, phase)
@@ -62,6 +62,9 @@ class RunContext:
     revision: dict = field(default_factory=dict)
     # the run's own GitHub login, when the site hands one out (rhweb/agent/gitcred.py); None: the agent has none
     credential: object | None = None
+    usage: dict = field(default_factory=dict)       # what the run's processes took (set by the backend when it ends)
+    scaffold: dict = field(default_factory=dict)    # for a backend that makes the study's folder itself: what the scaffold needs
+    waiver: dict | None = None                      # a revision: the owner's waiver for named run records, for the checks
 
 
 def revision_direction(ctx: RunContext) -> str:
@@ -343,6 +346,17 @@ def run_guard(allow=None, read=None) -> list[str]:
     return [SANDBOX_EXEC, "-p", sandbox_profile(allow, read)]
 
 
+_REFUSED: str | None = None      # why this server runs no model-written command itself (None: it does)
+_executor = threading.local()    # .working: this thread does an executor's job (rhweb/executor.py), which is exactly that work
+
+
+def refuse_local(reason: str | None) -> None:
+    """A site whose model work is done by an executor (RH_EXECUTOR=remote, rhweb/remote.py) runs none of it itself:
+    `guard_for` then refuses every command that is model-written or drives a model, whoever asks. None: as before."""
+    global _REFUSED
+    _REFUSED = reason
+
+
 def guard_for(own=None, *, read=None, codex_auth: bool = False) -> list[str]:
     """The guard for a command that works in the directories `own` and reads the directories `read`.
 
@@ -350,6 +364,8 @@ def guard_for(own=None, *, read=None, codex_auth: bool = False) -> list[str]:
     (None) the older profile, which leaves the workspaces as a whole open. The container: the jail hands `own` to the
     study's user, the user that already owns the first of them. `read` is not named there: what a user may read is a
     matter of who owns the files."""
+    if _REFUSED and not getattr(_executor, "working", False):
+        raise AgentError(f"{_REFUSED}: this server does not run model-written commands")
     guard = run_guard(own, read)
     if not guard and jail.required() and not jail.unguarded_ok():
         # the container with its jail off (RH_JAIL=0, or the self-check failed): the command would run as root
@@ -845,10 +861,11 @@ class ClaudeBackend:
             prompt += ("\n\nThis run is signed in to GitHub as the study's owner, for this study's repository only "
                        f"({cred.repo}): `git push {cred.url} HEAD:main` works here. Push only this study's own commits, and only there. "
                        "The platform also mirrors the workspace after every stage, and its copy is the one that counts.")
+        threads = str(max(1, int(getattr(self.settings, "run_threads", 2) or 2)))        # what a numeric library may use in one run
         cmd = self.run_command(prompt, [ctx.workspace],
                                read=[shim_dir, *_interpreter_home(ctx.python), *([cred.dir] if cred is not None else [])])
-        env = _claude_env(harness_env({**ctx.env, **(cred.env() if cred is not None else {}), "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
-                                       "OPENBLAS_NUM_THREADS": "2", "VECLIB_MAXIMUM_THREADS": "2",
+        env = _claude_env(harness_env({**ctx.env, **(cred.env() if cred is not None else {}), "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": threads, "MKL_NUM_THREADS": threads,
+                                       "OPENBLAS_NUM_THREADS": threads, "VECLIB_MAXIMUM_THREADS": threads,
                                        "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}), model=True)
         # The transcript holds every tool result and host path the agent saw. It stays out of the
         # workspace so it can never be committed, pushed or packed into the public source snapshot.
@@ -872,6 +889,7 @@ class ClaudeBackend:
                 cage.close()
             raise
         started, final_text, seen_phase = time.time(), "", {}
+        meter = usage.Meter(proc.pid, ctx.workspace)        # what the run's processes take, sampled (rhweb/agent/usage.py)
         try:
             pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
             if proc.stdin is not None:          # the container: the prompt is the process's input, not an argument others could list
@@ -892,15 +910,17 @@ class ClaudeBackend:
             raise
         finally:
             proc.wait()
+            sampled = meter.stop()
             stop_group(proc.pid)                # background jobs the agent left running must not write during the checks
-            if cage:
-                used = cage.close()             # and whatever left the process group is killed with the control group
+            used = cage.close() if cage else {}     # and whatever left the process group is killed with the control group
+            used = {**sampled, **used}          # the kernel's own count, where there is one, over the samples
+            ctx.usage = used
+            if used:
                 try:
-                    if used:
-                        ctx.emit("log", "Resources this run used: " + ", ".join(
-                            x for x in (f"{used['cpu_seconds'] / 60:.1f} CPU-minutes" if "cpu_seconds" in used else "",
-                                        f"peak memory {used['peak_memory_mb']} MB" if "peak_memory_mb" in used else "",
-                                        f"the memory limit stopped {used['oom_kills']} process(es)" if used.get("oom_kills") else "") if x))
+                    ctx.emit("log", "Resources this run used: " + ", ".join(
+                        x for x in (f"{used['cpu_seconds'] / 60:.1f} CPU-minutes" if "cpu_seconds" in used else "",
+                                    f"peak memory {used['peak_memory_mb']} MB" if "peak_memory_mb" in used else "",
+                                    f"the memory limit stopped {used['oom_kills']} process(es)" if used.get("oom_kills") else "") if x))
                 except Exception:               # a note in the log; never the reason a run's clean-up stops half way
                     logging.getLogger("rhweb.agent").exception("could not record the run's resource use")
             try:                                # only this run's own record: a newer server may have written its agent's
@@ -1046,6 +1066,10 @@ def _claude_env(extra: dict | None = None, *, model: bool = False) -> dict:
             if src.get("ANTHROPIC_API_KEY"):   # Claude Code's; the Codex seat adds its own (reviewers.reviewer_env)
                 env["ANTHROPIC_API_KEY"] = src["ANTHROPIC_API_KEY"]
             env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+        elif not env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+            kept = jail.stored_claude_token()      # the owner signed in on this machine (`rhweb agents claude-login`): the login is on its disk
+            if kept:
+                env["CLAUDE_CODE_OAUTH_TOKEN"] = kept
         if jail.enabled() and os.environ.get("RH_CLAUDE_ENV_SCRUB") == "1":
             # the commands the model starts do not inherit the login. Opt-in: on Linux it also switches on Claude
             # Code's own sandbox, which needs namespaces a managed container may not hand out (docs/AGENTS_CLOUD.md)

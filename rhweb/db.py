@@ -104,6 +104,7 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
                  ("papers", "score", "REAL"),          # the latest mean overall score of the panel
                  ("projects", "queued_at", "REAL"),    # when the run joined the line (epoch seconds); kept across restarts (rhweb/queue.py)
+                 ("projects", "started_at", "REAL"),   # when its latest attempt got a place (epoch seconds)
                  ("access_requests", "status", "TEXT"),        # NULL or pending | sending | invited | redeemed (rhweb/invites.py)
                  ("access_requests", "approve_hash", "TEXT"),  # SHA-256 of the token in the owner's approval link
                  ("access_requests", "code_hash", "TEXT"),     # SHA-256 of the invitation code that was mailed

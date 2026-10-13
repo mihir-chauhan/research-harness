@@ -4,7 +4,8 @@ On the Mac the guard is `sandbox-exec` and the logins are the user's own. In the
 (docs/AGENTS_CLOUD.md) the guard is a Unix user per study (rhweb/agent/jail.py), proven against the kernel
 when the server starts, and the logins are what the owner put there:
 
-  Claude   subscription: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`); api: ANTHROPIC_API_KEY
+  Claude   subscription: <data>/agent-auth/claude/oauth_token (from `rhweb agents claude-login`), or
+           CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`); api: ANTHROPIC_API_KEY
   Codex    subscription: <data>/agent-auth/codex/auth.json (from `rhweb agents codex-login`); api: CODEX_API_KEY
 
 `rhweb agents` prints all of it. Nothing here ever prints a token.
@@ -71,10 +72,13 @@ def claude_login(settings) -> dict:
         out["detail"] = "ANTHROPIC_API_KEY is set" if out["signed_in"] else "ANTHROPIC_API_KEY is not set"
     elif os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
         out["signed_in"], out["detail"] = True, "CLAUDE_CODE_OAUTH_TOKEN is set (not tried against the service here)"
+    elif jail.stored_claude_token():
+        out["signed_in"], out["detail"] = True, f"login kept at {jail.claude_token_file()} (not tried against the service here)"
     else:
         rc, text = _run([binary, "auth", "status"], backends._claude_env(model=True))
         out["signed_in"] = rc == 0 and '"loggedIn": false' not in text and "not logged in" not in text.lower()
-        out["detail"] = "the CLI's own login" if out["signed_in"] else "not signed in: set CLAUDE_CODE_OAUTH_TOKEN (run `claude setup-token` anywhere)"
+        out["detail"] = ("the CLI's own login" if out["signed_in"]
+                         else "not signed in: run `rhweb agents claude-login` here, or set CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token` anywhere)")
     return out
 
 
@@ -95,6 +99,41 @@ def codex_login() -> dict:
         out["signed_in"] = rc == 0
         out["detail"] = text.splitlines()[0][:120] if text else ""
     return out
+
+
+def claude_token_login(read=None) -> int:
+    """Sign Claude in from a shell with no browser. `claude setup-token` prints an address; the owner opens it on any
+    device, signs in and pastes the code back; the CLI then prints a token that lasts a year. The owner pastes that
+    token here (it is not echoed) and it is kept in the platform's own folder, readable by the server's user only.
+    Nothing is printed or logged of it, and it never goes into the environment of anything but the model CLI."""
+    import getpass
+    binary = shutil.which(os.environ.get("RH_CLAUDE_BIN") or "claude")
+    if not binary:
+        print("`claude` is not on PATH")
+        return 1
+    f = jail.claude_token_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(f.parent, 0o700)
+    os.chmod(f.parent.parent, 0o700)
+    if read is None:
+        print("Step 1: sign in. The next command prints an address; open it, sign in, paste the code it gives you back here.\n")
+        rc = subprocess.call([binary, "setup-token"], env={k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")})
+        if rc != 0:
+            print("\n`claude setup-token` did not finish. Nothing was stored.")
+            return rc
+        print("\nStep 2: paste the token it printed (it starts with sk-ant-oat). It is not shown as you paste.")
+        read = lambda: getpass.getpass("token: ")       # noqa: E731
+    token = "".join(str(read() or "").split())
+    if not token.startswith("sk-ant-") or len(token) < 40 or len(token) > 1000:
+        print("That does not look like a token from `claude setup-token`. Nothing was stored.")
+        return 1
+    tmp = f.with_name(f.name + ".new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w") as out:
+        out.write(token + "\n")
+    os.replace(tmp, f)
+    print(f"Claude is signed in. The login is kept at {f} and is used from the next model call on; no restart is needed.")
+    return 0
 
 
 def codex_device_login() -> int:

@@ -52,7 +52,7 @@ COPY rh ./rh
 COPY rhweb ./rhweb
 COPY templates ./templates
 RUN uv sync --frozen --no-dev --extra web
-COPY deploy/start.sh deploy/hostcheck.sh deploy/texwarm.tex deploy/rehome.py /app/deploy/
+COPY deploy/start.sh deploy/executor.sh deploy/hostcheck.sh deploy/texwarm.tex deploy/rehome.py /app/deploy/
 
 # RH_CODEX_SANDBOX=jail: codex's own sandbox needs namespaces a managed container does not hand out; the
 # reviewer's Unix user is the boundary instead. DISABLE_AUTOUPDATER: the image is the version.

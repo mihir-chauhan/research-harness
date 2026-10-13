@@ -31,6 +31,17 @@ class Settings:
     max_runs_per_user: int = 0             # of those, how many may be one account's (0: no limit of its own)
     max_queue: int = 200                   # runs that may wait in line; a start beyond it is refused (0: no limit)
     queue_timeout_s: int = 86400           # a run that has waited this long for a place fails, uncharged (0: waits forever)
+    queue_order: str = "fifo"              # fifo: first come, first served | fair: accounts take turns (docs/QUEUE.md)
+    queue_url: str = ""                    # a Postgres address keeps the line there (rhweb/pgqueue.py); empty: this server's memory and database
+    queue_site: str = "default"            # which deployment the rows of that database belong to
+    auto_start: bool = False               # a study joins the line when its answers arrive: the brief is written when its turn comes, nobody presses Start
+    max_intake: int = 3                    # question, brief and chat calls to the model at once; the rest wait their turn
+    run_threads: int = 2                   # threads a numeric library may use inside one run
+    # ---- model work on another machine (rhweb/remote.py, rhweb/executor.py); docs/EXECUTOR.md
+    executor: str = "local"                # local: this server runs the model CLIs | remote: an executor takes that work, this server runs none
+    executor_token: str = ""               # the executor's secret, when this server may hold it
+    executor_token_sha256: str = ""        # or only its SHA-256, which is all the site needs
+    remote_max_mb: int = 2048              # the largest study folder that travels between site and executor
     # ---- kernel limits for one run's process tree (rhweb/agent/limits.py); docs/DEPLOY.md
     run_limits: str = "auto"               # auto: applied where RH_CGROUP_ROOT allows | require: no limits, no run | off
     cgroup_root: str = ""                  # a cgroup v2 directory handed to the server; empty: no kernel limits
@@ -152,6 +163,15 @@ def load_settings(env: dict | None = None) -> Settings:
     run_limits = (e.get("RH_RUN_LIMITS") or "auto").strip().lower()
     if run_limits not in ("auto", "require", "off"):       # a mistyped "require" must not quietly mean "auto"
         raise ValueError(f"RH_RUN_LIMITS must be auto, require or off (it is {run_limits!r})")
+    queue_order = (e.get("RH_QUEUE_ORDER") or "fifo").strip().lower()
+    if queue_order not in ("fifo", "fair"):
+        raise ValueError(f"RH_QUEUE_ORDER must be fifo or fair (it is {queue_order!r})")
+    executor = (e.get("RH_EXECUTOR") or "local").strip().lower()
+    if executor not in ("local", "remote"):
+        raise ValueError(f"RH_EXECUTOR must be local or remote (it is {executor!r})")
+    queue_url = (e.get("RH_QUEUE_URL") or "").strip()
+    if queue_url and queue_order == "fair":
+        raise ValueError("RH_QUEUE_ORDER=fair is kept in memory only: unset RH_QUEUE_URL, or use fifo")
     run_github = (e.get("RH_RUN_GITHUB") or "platform").strip().lower()
     if run_github not in ("platform", "token"):
         raise ValueError(f"RH_RUN_GITHUB must be platform or token (it is {run_github!r})")
@@ -168,6 +188,16 @@ def load_settings(env: dict | None = None) -> Settings:
         max_runs_per_user=max(0, int(e.get("RH_MAX_RUNS_PER_USER", "0"))),
         max_queue=max(0, int(e.get("RH_MAX_QUEUE", "200"))),
         queue_timeout_s=max(0, int(e.get("RH_QUEUE_TIMEOUT", "86400"))),
+        queue_order=queue_order,
+        queue_url=queue_url,
+        queue_site=(e.get("RH_QUEUE_SITE") or "default").strip()[:60] or "default",
+        auto_start=e.get("RH_AUTO_START", "0") in ("1", "true", "yes"),
+        max_intake=max(1, int(e.get("RH_MAX_INTAKE", "3"))),
+        run_threads=max(1, int(e.get("RH_RUN_THREADS", "2"))),
+        executor=executor,
+        executor_token=(e.get("RH_EXECUTOR_TOKEN") or "").strip(),
+        executor_token_sha256=(e.get("RH_EXECUTOR_TOKEN_SHA256") or "").strip().lower(),
+        remote_max_mb=max(1, int(e.get("RH_REMOTE_MAX_MB", "2048"))),
         run_limits=run_limits,
         run_github=run_github,
         cgroup_root=(e.get("RH_CGROUP_ROOT") or "").strip(),

@@ -64,8 +64,9 @@ def main(argv=None) -> None:
     s = sp.add_parser("invite", help="send an address an invitation code; without mail configured, print the code to pass on")
     s.add_argument("email")
     sp.add_parser("panel", help="the configured review panel and which seats this host can use")
+    sp.add_parser("executor", help="take model work from a site elsewhere and do it here (RH_SITE_URL, RH_EXECUTOR_TOKEN; docs/EXECUTOR.md)")
     s = sp.add_parser("agents", help="where model-written code runs on this host and whether Claude and Codex are signed in")
-    s.add_argument("action", nargs="?", choices=["status", "check", "codex-login"], default="status")
+    s.add_argument("action", nargs="?", choices=["status", "check", "codex-login", "claude-login"], default="status")
     s = sp.add_parser("mirror", help="check the study repositories against the platform's copy and overwrite outside changes")
     s.add_argument("project_id", nargs="?")
     a = ap.parse_args(argv)
@@ -104,11 +105,24 @@ def main(argv=None) -> None:
     if a.cmd == "code":
         print(settings.dev_code)
         return
+    if a.cmd == "executor":
+        import logging
+        from . import agents, executor
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+        from .agent import backends, limits
+        from . import security
+        security.lock_down(settings.data_dir)
+        backends.protect(security.protected_paths(settings.data_dir))
+        agents.check_host(settings)             # the container: prove the per-study users hold, or studies are refused
+        logging.getLogger("rhweb.executor").info("%s", limits.describe(settings))
+        raise SystemExit(executor.main(settings))
     if a.cmd == "agents":
         from . import agents
         from .agent import jail
         if a.action == "codex-login":
             raise SystemExit(agents.codex_device_login())
+        if a.action == "claude-login":
+            raise SystemExit(agents.claude_token_login())
         st = agents.status(settings)
         print(f"guard     {st['guard']}" + ("" if st["guard"] != "none" else "   -> model-written commands are refused on this host"))
         if st["jail_check"] is not None or (a.action == "check" and jail.enabled()):

@@ -804,6 +804,24 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
     return out
 
 
+def make_queue(settings):
+    """The line of waiting runs: in Postgres when the site is given a database for it, otherwise in memory."""
+    per_user, waiting = getattr(settings, "max_runs_per_user", 0), getattr(settings, "max_queue", 0)
+    if getattr(settings, "queue_url", ""):
+        from .pgqueue import PgQueue
+        return PgQueue(settings.queue_url, settings.max_concurrent_jobs, per_user, waiting, site=getattr(settings, "queue_site", "default"))
+    return RunQueue(settings.max_concurrent_jobs, per_user, waiting, order=getattr(settings, "queue_order", "fifo"))
+
+
+def platform_checks(backend, ws: Path, resolver, min_pages: int, waiver: dict | None = None) -> dict:
+    """The platform's checks of a study with the length rule applied. They build the paper and execute runs again,
+    so a site that hands model work to an executor has them made there (`backend.checks`, rhweb/remote_backend.py)."""
+    remote_checks = getattr(backend, "checks", None)
+    if callable(remote_checks):
+        return remote_checks(ws, waiver)
+    return require_pages(verify_workspace(ws, resolver, waiver), min_pages)
+
+
 class _Place:
     """A run's place on the machine: given back however the run ends."""
 
@@ -824,8 +842,8 @@ class Runner:
     def __init__(self, settings, db: DB, backend, github_for, resolver=None):
         self.s, self.db, self.backend, self.github_for, self.resolver = settings, db, backend, github_for, resolver
         self.ledger = billing.Ledger(db)
-        # studies and revisions wait here for one of the machine's places: fair between accounts, in order within one
-        self.queue = RunQueue(settings.max_concurrent_jobs, getattr(settings, "max_runs_per_user", 0), getattr(settings, "max_queue", 0))
+        # studies and revisions wait here for one of the machine's places: first come, first served (docs/QUEUE.md)
+        self.queue = make_queue(settings)
         self.slots = self.queue                 # acquire()/release() take a place out of use
         self.cancels: dict[str, threading.Event] = {}
         self.threads: list[threading.Thread] = []
@@ -836,6 +854,11 @@ class Runner:
         # review rounds are model calls, not study compute: their own, small number of slots
         self.review_slots = threading.BoundedSemaphore(max(1, int(getattr(settings, "max_reviews", 2))))
         self.make_panel = None                  # () -> (panel, chair); None = the configured panel (tests put their own here)
+        # the questions, a brief written before the line, and the study assistant: short model calls, a few at a time
+        self.intake = threading.BoundedSemaphore(max(1, int(getattr(settings, "max_intake", 3))))
+        self.mailer = None                      # rhweb/mail.py's, when the site has one: a mail when a study ends
+        if hasattr(backend, "detach"):          # an executor's job outlives a restart of this site, not a person's Stop
+            backend.detach = lambda project_id: self.stopping and project_id not in self.user_cancelled
 
     # ------------------------------------------------------------ helpers
     def _spawn(self, fn, pid: str, *args) -> None:
@@ -876,20 +899,43 @@ class Runner:
         return pid
 
     def _clarify(self, pid: str) -> None:
-        p = self.db.project(pid)
-        try:
-            q = self.backend.clarify(p["seed"])
-        except AgentError as e:
-            self.db.update_project(pid, status="failed", error=f"Could not prepare questions: {e}")
-            self.db.event(pid, "error", str(e), "clarify")
+        problem = None
+        with self.intake:                       # a few of these calls at once; the rest wait here
+            p = self.db.project(pid)
+            if not p or p["status"] != "clarifying" or self.stopping:
+                return
+            try:
+                q = self.backend.clarify(p["seed"])
+            except AgentError as e:
+                q, problem = None, e
+        if problem is not None:
+            self.db.update_project(pid, status="failed", error=f"Could not prepare questions: {problem}")
+            self.db.event(pid, "error", str(problem), "clarify")
             return
         self.db.update_project(pid, questions=q, status="awaiting_answers", field=q.get("field"), subfield=q.get("subfield"))
         self.db.event(pid, "phase", "Questions ready", "clarify")
 
     def submit_answers(self, pid: str, answers: dict) -> None:
-        self.db.update_project(pid, answers=answers, status="briefing", phase="brief")
-        self.db.event(pid, "phase", "Writing the research brief", "brief")
-        self._spawn(self._brief, pid)
+        """The answers are in. With `auto_start` the study joins the line here, before this returns: from then on it
+        does not need its owner's browser (the brief is written when its turn comes). Raises billing.InsufficientCredits
+        and queue.QueueFull, with nothing stored. Without `auto_start` the brief is written now and waits for approval."""
+        if not getattr(self.s, "auto_start", False):
+            self.db.update_project(pid, answers=answers, status="briefing", phase="brief")
+            self.db.event(pid, "phase", "Writing the research brief", "brief")
+            self._spawn(self._brief, pid)
+            return
+        with self.lock:
+            p = self.db.project(pid)
+            if p["status"] in ("queued", "running"):
+                return
+            self.queue.check_room()
+            need, have = billing.estimate("quick", "cpu", 30)["total"], self.ledger.balance(p["user_id"])
+            if have < need:                     # the real estimate comes with the brief; an account that cannot pay the smallest one is told now
+                raise billing.InsufficientCredits(have, need)
+            self.user_cancelled.discard(pid)
+            cancel = self._enqueue(pid, p["user_id"], answers=answers, phase="brief", error=None)
+        self.db.event(pid, "phase", "Answers received. The study is in line and starts by itself; you can close this page", "brief")
+        self._spawn(self._run, pid, cancel)
 
     def revise_brief(self, pid: str, note: str) -> None:
         """The owner asked for a change before approving: the note joins their earlier notes and the brief is written again."""
@@ -901,13 +947,16 @@ class Runner:
         self._spawn(self._brief, pid)
 
     def _brief(self, pid: str) -> None:
-        p = self.db.project(pid)
-        try:
-            b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
-        except AgentError as e:
-            self.db.update_project(pid, status="failed", error=f"Could not write the brief: {e}")
-            self.db.event(pid, "error", str(e), "brief")
-            return
+        with self.intake:
+            p = self.db.project(pid)
+            if not p or p["status"] != "briefing" or self.stopping:
+                return
+            try:
+                b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
+            except AgentError as e:
+                self.db.update_project(pid, status="failed", error=f"Could not write the brief: {e}")
+                self.db.event(pid, "error", str(e), "brief")
+                return
         est = billing.estimate("quick", b.get("hardware", "cpu"), b.get("est_minutes", 30))
         self.db.update_project(pid, brief=b, status="awaiting_approval", title=b["title"], slug=b["slug"],
                                field=b.get("field") or p.get("field"), subfield=b.get("subfield") or p.get("subfield"),
@@ -990,10 +1039,91 @@ class Runner:
         seats = f"{os.environ.get('RH_REVIEW_PANEL') or self.s.review_panel},{os.environ.get('RH_REVIEW_CHAIR') or self.s.review_chair}"
         return sorted({x.strip() for x in seats.split(",") if x.strip().lower().split(":")[0] == "openai"})
 
+    def _admit(self, pid: str, p: dict, cancel: threading.Event) -> bool:
+        """A study that joined the line with its answers has its place: write its brief and hold its estimate. This is
+        the one place such a study is charged for, as `start` is for a study started by hand. False: it does not run
+        (it failed here, was stopped, or the server is stopping), and nothing stays held unless it will continue."""
+        self.db.update_project(pid, status="running", phase="brief")
+        self.db.event(pid, "phase", "A place came free. Writing the research brief", "brief")
+        problem = ""
+        try:
+            b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
+        except Cancelled:
+            b = None
+        except AgentError as e:
+            b, problem = None, f"Could not write the brief: {str(e)[:500]}"
+        if b is not None:
+            est = billing.estimate("quick", b.get("hardware", "cpu"), b.get("est_minutes", 30))
+            self.db.update_project(pid, brief=b, title=b["title"], slug=b["slug"], field=b.get("field") or p.get("field"),
+                                   subfield=b.get("subfield") or p.get("subfield"), est_credits=est["total"])
+            self.db.event(pid, "phase", "Brief ready", "brief")
+            try:
+                self.ledger.hold(p["user_id"], pid, int(est["total"]))
+            except billing.InsufficientCredits as e:
+                problem = (f"This study needs {e.needed} credits and the account has {e.balance}. Add credits, then start it "
+                           "from this page.")
+        if b is not None and not problem and not cancel.is_set():
+            return True
+        with self.lock:
+            if not problem and self.stopping and pid not in self.user_cancelled:
+                self.db.update_project(pid, status="queued")           # it continues after the restart; a hold it has is kept
+                self.db.event(pid, "log", "Server stopping; the study keeps its place in line")
+            else:
+                self.ledger.settle(p["user_id"], pid, 0)
+                if problem:
+                    self.db.update_project(pid, status="failed", error=problem)
+                else:
+                    self.db.update_project(pid, status="cancelled", error="Cancelled.")
+                self.db.event(pid, "error" if problem else "log", problem or "Run cancelled", "brief")
+            if self.cancels.get(pid) is cancel:
+                del self.cancels[pid]
+            self.user_cancelled.discard(pid)
+        if problem:
+            self._notify(pid)
+        return False
+
+    def _notify(self, pid: str) -> None:
+        """A mail to the study's owner about how it ended, where the site sends mail. Never the reason anything fails."""
+        try:
+            from . import notify
+            notify.study_ended(self.db, self.s, self.mailer, pid)
+        except Exception:
+            traceback.print_exc()
+
+    def _recent_runs(self) -> dict:
+        """What the last finished studies took: minutes, and (where it was measured) memory and CPU."""
+        rows = self.db.all("SELECT checks FROM projects WHERE status='done' AND checks IS NOT NULL ORDER BY updated DESC LIMIT 20")
+        use = [u for u in ((r["checks"] or {}).get("usage") if isinstance(r["checks"], dict) else None for r in rows) if isinstance(u, dict)]
+        out: dict = {}
+        secs = [u["seconds"] for u in use if isinstance(u.get("seconds"), (int, float))]
+        if secs:
+            out["avg_run_minutes"] = round(sum(secs) / len(secs) / 60, 1)
+        mem = [u["peak_memory_mb"] for u in use if isinstance(u.get("peak_memory_mb"), (int, float))]
+        if mem:
+            out["avg_peak_memory_mb"], out["max_peak_memory_mb"] = round(sum(mem) / len(mem)), round(max(mem))
+        cpu = [u["cpu_seconds"] for u in use if isinstance(u.get("cpu_seconds"), (int, float))]
+        if cpu:
+            out["avg_cpu_minutes"] = round(sum(cpu) / len(cpu) / 60, 1)
+        return out
+
+    def queue_stats(self) -> dict:
+        """The public numbers of the line (`GET /api/queue`)."""
+        url = bool(getattr(self.s, "queue_url", ""))
+        out = {**self.queue.snapshot(), "order": "fifo" if url else getattr(self.s, "queue_order", "fifo"),
+               "store": "postgres" if url else "memory"}
+        out.update(self._recent_runs())
+        return out
+
     def queue_state(self, pid: str) -> dict | None:
         """Where a waiting run stands, for its study page."""
         pos = self.queue.position(pid)
-        return None if pos is None else {"position": pos, **self.queue.snapshot()}
+        if pos is None:
+            return None
+        out = {"position": pos, "ahead": pos - 1, **self.queue.snapshot()}
+        avg = self._recent_runs().get("avg_run_minutes")
+        if avg:                                 # every `capacity` runs that end move the line up by that many
+            out["eta_minutes"] = round(avg * (pos / max(1, out["capacity"])), 1)
+        return out
 
     def start(self, pid: str) -> None:
         """Hold the estimate and queue the run. Raises billing.InsufficientCredits and queue.QueueFull."""
@@ -1066,8 +1196,11 @@ class Runner:
         for paper in self.db.all("SELECT id FROM papers WHERE json_extract(decision, '$.pending') = 1"):
             self._spawn_review(paper["id"])
             n += 1
-        for p in self.db.all("SELECT id FROM projects WHERE status IN ('clarifying','briefing')"):
-            self.db.update_project(p["id"], status="failed", error="Interrupted by a server restart. Start again from the home page.")
+        # the questions and the brief are made from what is stored: they are simply made again
+        for p in self.db.all("SELECT id, status FROM projects WHERE status IN ('clarifying','briefing') ORDER BY created, id"):
+            self.db.event(p["id"], "log", "Server restarted; picking this up again")
+            self._spawn(self._clarify if p["status"] == "clarifying" else self._brief, p["id"])
+            n += 1
         return n
 
     def _emit(self, pid: str):
@@ -1086,10 +1219,16 @@ class Runner:
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
+            self.db.update_project(pid, started_at=time.time())        # when this attempt got its place
+            if not p["brief"]:                  # it joined the line with its answers (auto_start): the brief is written now
+                if not self._admit(pid, p, cancel):
+                    return
+                p = self.db.project(pid)
             user = self.db.one("SELECT * FROM users WHERE id=?", (p["user_id"],))
             started = time.time()
             resume = (p["attempts"] or 0) > 0 and bool(p["workspace"]) and Path(p["workspace"]).exists()
             self.db.update_project(pid, status="running", phase="repo", attempts=(p["attempts"] or 0) + 1)
+            remote_ws = bool(getattr(self.backend, "makes_workspace", False))      # the folder is made where the agent runs
             emit, python = self._emit(pid), default_python(self.s)
             ws = Path(p["workspace"]) if p["workspace"] else self.s.workspaces_dir / user["login"] / f"{p['slug']}-{pid[:6]}"
             gh: GitHub | None = None
@@ -1111,22 +1250,26 @@ class Runner:
                     self.db.event(pid, "log", "No GitHub credential for this account: working in a local repository only", "repo")
                 clone_url = f"https://github.com/{full}.git" if full else None
                 self.db.update_project(pid, workspace=str(ws), repo_url=repo_url, repo_full_name=full)
-                scaffold_workspace(ws, python=python, brand=self.s.brand, seed=p["seed"], brief=p["brief"], answers=p["answers"],
-                                   questions=p["questions"], user=user, venue=p["venue"], repo_url=repo_url)
-                if commit_all(ws, "scaffold: project, brief and paper template"):
-                    self._push(pid, gh, ws, clone_url)
+                if not remote_ws:
+                    scaffold_workspace(ws, python=python, brand=self.s.brand, seed=p["seed"], brief=p["brief"], answers=p["answers"],
+                                       questions=p["questions"], user=user, venue=p["venue"], repo_url=repo_url)
+                    if commit_all(ws, "scaffold: project, brief and paper template"):
+                        self._push(pid, gh, ws, clone_url)
 
                 # --- research run
                 def emit_and_push(kind: str, message: str, phase: str | None = None) -> None:
                     emit(kind, message, phase)
-                    if kind == "phase" and message.split(": ")[-1].startswith("done"):
-                        self._push(pid, gh, ws, clone_url)
+                    if not remote_ws and kind == "phase" and message.split(": ")[-1].startswith("done"):
+                        self._push(pid, gh, ws, clone_url)      # (with an executor the folder, and its history, arrive when the run ends)
 
                 credential = self._credential(pid, gh, full, user)
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
                                  emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
+                if remote_ws:
+                    ctx.scaffold = {"answers": p["answers"], "questions": p["questions"], "venue": p["venue"], "repo_url": repo_url,
+                                    "user": {"login": user["login"], "name": user.get("name")}}
                 agent_began = time.time()       # the author agent is at work from here: see billing.actual for when its fee is owed
                 try:
                     result = self.backend.run(ctx)
@@ -1138,9 +1281,13 @@ class Runner:
                 # --- the platform's own verification
                 self.db.update_project(pid, phase="paper")
                 self.db.event(pid, "phase", "Checking the paper: build, run registry, citations", "paper")
-                checks = require_pages(verify_workspace(ws, self.resolver), self.s.min_pages)
+                checks = platform_checks(self.backend, ws, self.resolver, self.s.min_pages)
                 checks["agent_summary"] = blind.scrub_prose(str(result.get("summary", ""))[:1000])
                 checks["results"] = results_summary(ws)
+                # what the run took, where it was measured: the number of places follows these (docs/QUEUE.md)
+                checks["usage"] = {**{k: v for k, v in (getattr(ctx, "usage", None) or {}).items()
+                                      if k in ("cpu_seconds", "peak_memory_mb", "oom_kills") and isinstance(v, (int, float))},
+                                   "seconds": round(time.time() - agent_began)}
                 from . import security
                 with jail.as_owner(ws):
                     security.write_inside(ws, ws / "results" / "platform_check.json", json.dumps(checks, indent=2) + "\n")
@@ -1179,6 +1326,8 @@ class Runner:
                         self.db.update_project(pid, **final)
                 if final_event:
                     self.db.event(pid, *final_event)
+                if not interrupted:
+                    self._notify(pid)
 
     # ------------------------------------------------------------ the venue: review rounds and the revision
     def start_review(self, paper_id: str) -> None:
@@ -1274,6 +1423,7 @@ class Runner:
             p = self.db.project(pid)
             if p["status"] != "queued" or cancel.is_set():
                 return
+            self.db.update_project(pid, started_at=time.time())        # when this attempt got its place
             paper = venue.get(self.db, p["paper_id"] or "")
             user = self.db.one("SELECT * FROM users WHERE id=?", (p["user_id"],))
             started = time.time()
@@ -1348,6 +1498,8 @@ class Runner:
                         self.db.update_project(pid, **final)
                 if final_event:
                     self.db.event(pid, *final_event)
+                if not interrupted and final.get("status") == "failed":       # (a revision that passed goes on to its review round)
+                    self._notify(pid)
         if new_paper is not None:
             try:
                 self.start_review(new_paper["id"])
