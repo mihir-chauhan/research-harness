@@ -1,0 +1,30 @@
+# The site and the agents in one container on a server of your own, with no separate executor: the shape of
+# docs/AGENTS_CLOUD.md outside Render. (docs/EXECUTOR.md is the split shape; deploy/box/ sets that up.)
+#
+#   cp deploy/box.env.example box.env      # fill in; never commit it
+#   docker compose -f deploy/compose.yaml up -d --build
+#
+# The way in is the Cloudflare tunnel (TUNNEL_TOKEN), as on Render: no port is published. The line of waiting
+# studies is kept on the data volume (docs/QUEUE.md).
+services:
+  stemma:
+    build:
+      context: ..
+      dockerfile: Dockerfile.agents
+    restart: unless-stopped
+    env_file:
+      - ${STEMMA_ENV_FILE:-../box.env}
+    volumes:
+      - stemma-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-m", "5", "http://127.0.0.1:8787/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    # A study may not take the machine: the container as a whole gets this much; each run inside it has its own caps.
+    mem_limit: ${STEMMA_MEM_LIMIT:-28g}
+    stop_grace_period: 45s
+
+volumes:
+  stemma-data:

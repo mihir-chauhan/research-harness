@@ -182,3 +182,27 @@ def test_search_order_and_pages_match_a_full_scan(client):
                     rows, total = library.list_papers(db, settings, q=q, field=field, status=status, limit=limit, offset=offset)
                     assert total == len(want) and [r["id"] for r in rows] == want[offset:offset + limit], (q, field, status, limit, offset)
     assert library.count_papers(db, settings, "all") == 37
+
+
+def test_the_blueprint_lets_in_the_owner_and_one_beta_tester_and_nobody_else(make_client):
+    """The deployed allow-list (render.yaml) names the owner and one beta tester. The tester may start studies,
+    a stranger still may not, and the 500 credits the owner gave the tester by hand are not given again."""
+    from pathlib import Path
+
+    import yaml
+
+    from rhweb.config import load_settings
+    env = {v["key"]: v["value"] for v in yaml.safe_load((Path(__file__).resolve().parents[1] / "render.yaml").read_text())["services"][0]["envVars"] if "value" in v}
+    allowed = load_settings(env).allowed_users
+    assert allowed == {"mihir-chauhan", "avikam-chauhan"}
+
+    c = make_client(login="avikam-chauhan", allowed_users=allowed, signup_credits=500)
+    db, ledger, can_run = c.app_ref.state.db, c.app_ref.state.ledger, c.app_ref.state.can_run
+    db.run("INSERT INTO users(login, name, auth, created) VALUES ('avikam-chauhan', 'avikam-chauhan', 'github', 0)")
+    uid = db.one("SELECT id FROM users WHERE login='avikam-chauhan'")["id"]
+    ledger.add(uid, 500, "grant", note="manual grant by Mihir")
+    assert can_run({"login": "Avikam-Chauhan", "session_auth": "github"})
+    assert not can_run({"login": "stranger", "session_auth": "github"})
+    sign_in(c)                                            # signing in runs the welcome grant; it finds the manual one
+    assert ledger.balance(uid) == 500
+    assert db.one("SELECT COUNT(*) AS n FROM ledger WHERE user_id=?", (uid,))["n"] == 1

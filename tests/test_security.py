@@ -336,10 +336,11 @@ def test_no_key_or_secret_of_the_server_reaches_an_agent(monkeypatch):
     monkeypatch.setenv("RH_PYTHON", "/usr/bin/python3")
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "the-cli-login")                    # how the model CLI itself signs in: it stays
     monkeypatch.setenv("S2_API_KEY", "literature-search")
-    env = backends._claude_env({"RH_PROJECT": "/tmp/x"})
+    env = backends._claude_env({"RH_PROJECT": "/tmp/x"}, model=True)                 # the model CLI's own process
     assert "leak-me" not in env.values()
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "the-cli-login" and env["S2_API_KEY"] == "literature-search"
-    assert "leak-me" not in backends._claude_env(backends.harness_env()).values()     # what the paper build and `rh` calls get
+    other = backends._claude_env(backends.harness_env())                              # what the paper build and `rh` calls get
+    assert "leak-me" not in other.values() and "the-cli-login" not in other.values() and other["S2_API_KEY"] == "literature-search"
     assert env["RH_PYTHON"] == "/usr/bin/python3" and env["RH_PROJECT"] == "/tmp/x" and env.get("PATH")
 
 

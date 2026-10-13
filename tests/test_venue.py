@@ -983,8 +983,9 @@ def test_a_revision_hands_the_owners_waiver_to_the_author_and_to_the_platforms_c
         seen.setdefault("waivers", []).append(waiver)
         return {"passed": False, "reasons": ["stop here"]}
 
-    monkeypatch.setattr(venue, "verify_workspace", platform_check)
-    monkeypatch.setattr(venue, "require_pages", lambda checks, n: checks)
+    from rhweb import pipeline                  # the platform's checks are made through pipeline.platform_checks
+    monkeypatch.setattr(pipeline, "verify_workspace", platform_check)
+    monkeypatch.setattr(pipeline, "require_pages", lambda checks, n: checks)
     monkeypatch.setattr(venue, "results_summary", lambda ws: {})
     monkeypatch.setattr(venue, "commit_all", lambda ws, msg: None)
     monkeypatch.setenv(rh_checks.WAIVED_ENV, "forged000")                          # the server's environment is not a waiver
