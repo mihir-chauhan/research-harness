@@ -24,6 +24,9 @@ visitor -> Cloudflare (DNS, TLS, cache, rate rule) -> named tunnel -> container:
 `TUNNEL_TOKEN` (secret, from `cloudflared tunnel token stemma`), `RH_PUBLIC_URL`, `RH_COOKIE_SECURE=1`,
 `RH_AGENT=claude` with `RH_ALLOWED_USERS` (studies stay by invitation; there is no model on this host),
 `RH_DEV_LOGIN=0` (no owner access code on a public host), `RH_SIGNUP_CREDITS=0`, `RH_RATE_READ=1500`.
+Invitation mails need `RH_MAIL_FROM`, `RH_MAIL_NOTIFY` and `RH_RESEND_API_KEY` (docs/DEPLOY.md, "Invitations"); the
+last two are typed in the dashboard. Without them requests for an invitation are stored and nothing is sent.
+
 GitHub sign-in needs `RH_GITHUB_CLIENT_ID` (docs/DEPLOY.md); without it nobody can sign in, and
 reading and invitation requests still work.
 
