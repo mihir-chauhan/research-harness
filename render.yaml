@@ -37,8 +37,8 @@ services:
         value: "1"
       - key: RH_AGENT         # the model backend's rules (studies by invitation) without a model on this host
         value: claude
-      - key: RH_ALLOWED_USERS
-        value: mihir-chauhan
+      - key: RH_ALLOWED_USERS  # the owner, and one beta tester let in by name (Oct 13 2026); nobody else
+        value: mihir-chauhan,avikam-chauhan
       - key: RH_DEV_LOGIN     # no owner access code on a public host
         value: "0"
       - key: RH_SIGNUP_CREDITS
