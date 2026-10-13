@@ -29,8 +29,10 @@ def rows(ledger, pid):
 # ------------------------------------------------------------------ classes and prices
 def test_a_brief_that_names_a_gpu_is_never_priced_or_classed_as_cpu():
     assert billing.study_class("cpu") == "cpu-basic" and billing.study_class(None) == "cpu-basic"
-    assert billing.study_class("CPU (8 cores)") == "cpu-basic" and billing.study_class("laptop") == "cpu-basic"
-    for word in ("gpu", "GPU-T4", "gpu-h100", "one A100", "single GPU (cuda)", "cuda"):
+    for word in ("CPU (8 cores)", "laptop", "cpu 2024 box", "8 vCPU", "AMD EPYC 4344P"):
+        assert billing.study_class(word) == "cpu-basic", word
+    for word in ("gpu", "GPU-T4", "gpu-h100", "one A100", "single GPU (cuda)", "cuda", "CPU + 1 GPU", "cpu/gpu", "2 GPUs",
+                 "RTX 4090", "rtx4090", "nvidia card", "V100", "A10G", "Tesla"):
         assert billing.study_class(word) == "gpu", word
     assert billing.hardware_key("gpu") == billing.DEFAULT_GPU and billing.hardware_key("gpu-a100") == "gpu-a100"
     cpu, gpu = billing.estimate("quick", "cpu", 60), billing.estimate("quick", "a gpu please", 60)
@@ -82,6 +84,14 @@ def test_a_gpu_hold_takes_paid_credits_only_and_free_credits_cannot_cover_it(led
     assert ledger.balances(1) == {"free": 5000, "paid": 0, "total": 5000}
 
 
+def test_a_gpu_hold_of_nothing_is_refused(ledger):
+    ledger.grant(1, 500)
+    with pytest.raises(billing.InsufficientCredits):
+        ledger.hold(1, "g0", 0, paid_only=True)
+    ledger.hold(1, "c0", 0)                                 # a CPU hold of nothing is what it always was
+    assert rows(ledger, "g0") == []
+
+
 def test_a_hold_is_refused_whole_when_the_balance_is_short(ledger):
     ledger.grant(1, 100)
     with pytest.raises(billing.InsufficientCredits) as e:
@@ -125,11 +135,6 @@ def test_a_ledger_from_before_the_pools_opens_and_reads_right(tmp_path):
     assert ledger.settle(1, "b", 50) == 50 and ledger.balances(1)["total"] == 750      # the hold made before the upgrade settles
     ledger.hold(1, "c", 100, paid_only=True)
     assert rows(ledger, "c") == [("hold", "paid", -100)]
-
-
-def test_the_card_processor_is_a_stub_that_gives_nothing(ledger):
-    r = billing.StripeCheckout(ledger).buy(1, "starter")
-    assert not r.ok and "not connected" in r.message and ledger.balance(1) == 0
 
 
 # ------------------------------------------------------------------ the gate at run start
@@ -264,3 +269,172 @@ def test_the_no_card_top_up_closes_once_a_gpu_host_is_connected(site, github_use
     assert r.status_code == 403 and "not open yet" in r.json()["error"]
     uid = c.app_ref.state.db.one("SELECT id FROM users WHERE login='ada'")["id"]
     assert c.app_ref.state.ledger.balances(uid)["paid"] == 1000
+
+
+# ------------------------------------------------------------------ buying credits by card (Stripe Checkout)
+import hashlib  # noqa: E402
+import hmac  # noqa: E402
+import json  # noqa: E402
+import time  # noqa: E402
+
+WHSEC, SK = "whsec_test_secret", "sk_test_abc123"
+
+
+def signed(payload: bytes, secret=WHSEC, at=None):
+    t = int(time.time() if at is None else at)
+    return f"t={t},v1={hmac.new(secret.encode(), str(t).encode() + b'.' + payload, hashlib.sha256).hexdigest()}"
+
+
+def paid_event(user_id, pack="starter", session="cs_test_1", amount=1000, **over):
+    obj = {"id": session, "object": "checkout.session", "mode": "payment", "payment_status": "paid", "amount_total": amount,
+           "currency": "usd", "metadata": {"user_id": str(user_id), "pack": pack}}
+    return {"id": "evt_1", "type": "checkout.session.completed", "livemode": False, "data": {"object": {**obj, **over}}}
+
+
+class FakeStripe:
+    """Stands in for api.stripe.com: records what was asked, answers with a Checkout page address."""
+
+    def __init__(self):
+        self.calls, self.status = [], 200
+
+    def __call__(self, url, form, key):
+        self.calls.append((url, form, key))
+        return self.status, {"id": "cs_test_1", "url": "https://checkout.stripe.com/c/pay/cs_test_1"}
+
+
+@pytest.fixture
+def shop(make_client):
+    """A site with Stripe test keys, signed in as the owner; `.stripe` is the fake processor."""
+    def make(**over):
+        c = make_client(**{"stripe_secret_key": SK, "stripe_webhook_secret": WHSEC, **over})
+        fake = FakeStripe()
+        for cell in c.app_ref.routes:                       # the app's own StripeCheckout object, reached through its webhook route
+            if getattr(cell, "path", "") == "/stripe/webhook":
+                stripe = next(v.cell_contents for v in cell.endpoint.__closure__ if isinstance(v.cell_contents, billing.StripeCheckout))
+        stripe._post = fake
+        c.stripe, c.fake = stripe, fake
+        sign_in(c)
+        return c
+    return make
+
+
+def hook(c, event, **kw):
+    body = json.dumps(event).encode()
+    return c.post("/stripe/webhook", content=body, headers={"content-type": "application/json", "stripe-signature": signed(body, **kw)})
+
+
+def test_card_payments_are_off_without_both_keys_and_a_live_key_needs_the_live_switch(ledger):
+    S = billing.StripeCheckout
+    assert not S(ledger).ready and not S(ledger, SK).ready and not S(ledger, "", WHSEC).ready
+    assert S(ledger, SK, WHSEC).ready and not S(ledger, SK, WHSEC).live
+    assert not S(ledger, "sk_live_x", WHSEC).ready and S(ledger, "sk_live_x", WHSEC, allow_live=True).ready
+    assert not S(ledger, "something_else", WHSEC).ready                # a key that is not plainly a test key is treated as live
+    with pytest.raises(billing.PaymentError):
+        S(ledger).start(1, "starter", "https://stemma.pub")
+
+
+def test_buying_a_pack_sends_the_person_to_stripes_page_and_gives_no_credits_yet(shop):
+    c = shop()
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    r = c.post("/api/credits/checkout", json={"pack": "lab"})
+    assert r.status_code == 200 and r.json() == {"ok": True, "url": "https://checkout.stripe.com/c/pay/cs_test_1"}
+    url, form, key = c.fake.calls[0]
+    assert url == "https://api.stripe.com/v1/checkout/sessions" and key == SK
+    assert form["mode"] == "payment" and form["line_items[0][price_data][unit_amount]"] == "5000" and form["line_items[0][price_data][currency]"] == "usd"
+    assert form["metadata[user_id]"] == str(uid) and form["metadata[pack]"] == "lab" and form["success_url"].endswith("/credits?paid=1")
+    assert not any("card" in k for k in form)                            # no card field exists on this side at all
+    assert c.app_ref.state.ledger.balances(uid)["paid"] == 0             # the browser coming back is not a payment
+    assert c.post("/api/credits/checkout", json={"pack": "nope"}).status_code == 400
+    page = c.get("/credits").text
+    assert "Stripe is in test mode" in page and "Card details never reach this site" in page and "Buy for $10" in page
+    assert "confirmed" in c.get("/credits?paid=1").text and c.app_ref.state.ledger.balances(uid)["paid"] == 0
+
+
+def test_a_processor_that_fails_charges_nothing_and_shows_no_key(shop):
+    c = shop()
+    c.fake.status = 401
+    r = c.post("/api/credits/checkout", json={"pack": "starter"})
+    assert r.status_code == 502 and "Nothing was charged" in r.json()["error"] and SK not in r.text
+    c.stripe._post = lambda *a: (_ for _ in ()).throw(RuntimeError(f"boom {SK}"))
+    r = c.post("/api/credits/checkout", json={"pack": "starter"})
+    assert r.status_code == 502 and SK not in r.text
+    c.stripe._post = lambda *a: (200, {"url": "https://evil.example/pay"})        # only Stripe's own page is an answer
+    assert c.post("/api/credits/checkout", json={"pack": "starter"}).status_code == 502
+
+
+def test_a_signed_paid_event_adds_the_packs_credits_once(shop):
+    c = shop()
+    ledger = c.app_ref.state.ledger
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    r = hook(c, paid_event(uid))
+    assert r.status_code == 200 and r.json() == {"ok": True, "credits": 1000}
+    assert ledger.balances(uid) == {"free": 500, "paid": 1000, "total": 1500}
+    for _ in range(3):                                      # Stripe sends an event again when it is unsure: counted once
+        assert hook(c, paid_event(uid)).json() == {"ok": True, "credits": 0}
+    assert hook(c, {**paid_event(uid), "id": "evt_2", "type": "checkout.session.async_payment_succeeded"}).json()["credits"] == 0
+    assert ledger.balances(uid)["paid"] == 1000
+    row = ledger.db.one("SELECT kind, pool, ref, note FROM ledger WHERE ref IS NOT NULL")
+    assert row["kind"] == "purchase" and row["pool"] == "paid" and row["ref"] == "stripe:cs_test_1" and "test mode" in row["note"]
+    assert hook(c, paid_event(uid, pack="lab", session="cs_test_2", amount=5000)).json()["credits"] == 5500       # another payment counts
+
+
+def test_a_webhook_that_is_unsigned_altered_old_or_signed_with_another_secret_is_refused(shop):
+    c = shop()
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    body = json.dumps(paid_event(uid)).encode()
+    post = lambda b, sig: c.post("/stripe/webhook", content=b, headers={"content-type": "application/json", **({"stripe-signature": sig} if sig else {})})  # noqa: E731
+    assert post(body, None).status_code == 400
+    assert post(body, "t=1,v1=00").status_code == 400
+    assert post(body, signed(body, secret="whsec_other")).status_code == 400
+    assert post(body.replace(b"starter", b"group "), signed(body)).status_code == 400            # the body was changed after signing
+    assert post(body, signed(body, at=time.time() - 3600)).status_code == 400                    # a recorded event played again later
+    assert post(b"[1]", signed(b"[1]")).status_code == 400
+    assert c.app_ref.state.ledger.balances(uid)["paid"] == 0
+    assert post(body, signed(body)).status_code == 200 and c.app_ref.state.ledger.balances(uid)["paid"] == 1000
+
+
+def test_a_signed_event_that_is_not_a_paid_pack_at_its_price_adds_nothing(shop):
+    c = shop()
+    ledger = c.app_ref.state.ledger
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    ev = paid_event(uid)
+    others = [paid_event(uid, payment_status="unpaid"), paid_event(uid, amount=1), paid_event(uid, pack="group"),      # $10 paid, $200 pack named
+              paid_event(uid, currency="inr"), paid_event(uid, mode="subscription"), paid_event(9999), paid_event(uid, pack="nope"),
+              paid_event(uid, session="pi_123"), {**ev, "type": "charge.succeeded"}, {**ev, "livemode": True},
+              {"id": "evt_x", "type": "checkout.session.completed"}, paid_event(uid, metadata={"pack": "starter"}),
+              paid_event(uid, metadata={"user_id": "1 OR 1=1", "pack": "starter"})]
+    for i, e in enumerate(others):
+        r = hook(c, e)
+        assert r.status_code == 200 and r.json()["credits"] == 0, i
+    assert ledger.balances(uid)["paid"] == 0
+
+
+def test_without_keys_there_is_no_webhook_and_the_test_top_up_is_what_it_was(client):
+    sign_in(client)
+    body = json.dumps(paid_event(1)).encode()
+    assert client.post("/stripe/webhook", content=body, headers={"content-type": "application/json", "stripe-signature": signed(body)}).status_code == 404
+    r = client.post("/api/credits/checkout", json={"pack": "starter"})
+    assert r.status_code == 200 and r.json()["test_mode"] and "url" not in r.json()
+
+
+def test_with_stripe_on_an_account_that_cannot_run_studies_is_not_sold_credits(site, github_users):
+    c = site(stripe_secret_key=SK, stripe_webhook_secret=WHSEC, test_checkout=True, allowed_users={"ada"})
+    github_users(c, "bob")                                   # signed in, not invited
+    assert c.post("/api/credits/checkout", json={"pack": "starter"}).status_code == 403
+    assert "Buy for" not in c.get("/credits").text
+
+
+def test_with_stripe_on_the_no_card_top_up_is_closed_for_the_owner_too(shop):
+    owner = shop(test_checkout=True)                         # the owner's session goes to the card page: no free paid credits
+    r = owner.post("/api/credits/checkout", json={"pack": "starter"})
+    assert "url" in r.json() and "credits" not in r.json()
+    uid = owner.app_ref.state.db.one("SELECT id FROM users")["id"]
+    assert owner.app_ref.state.ledger.balances(uid)["paid"] == 0
+
+
+def test_the_stripe_keys_never_reach_an_agents_environment(monkeypatch):
+    from rhweb.agent.backends import _claude_env, harness_env
+    monkeypatch.setenv("RH_STRIPE_SECRET_KEY", SK)
+    monkeypatch.setenv("RH_STRIPE_WEBHOOK_SECRET", WHSEC)
+    env = _claude_env(harness_env({}))
+    assert SK not in env.values() and WHSEC not in env.values()

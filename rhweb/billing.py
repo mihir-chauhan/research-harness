@@ -13,16 +13,18 @@ A CPU study spends free credits first and paid credits after; a GPU study is hel
 credits alone, so the free allowance can never rent a GPU (`study_class`, `Ledger.hold`). GPU studies
 are also closed altogether until a GPU host is connected (rhweb/compute.py).
 
-Nothing here talks to a real payment processor. `TestCheckout` adds credits instantly and marks
-the ledger row `purchase_test`. To go live, implement `Checkout` against a processor (create a
-checkout session, credit the ledger from the signed webhook) and leave everything else unchanged:
-see `StripeCheckout` below, a marked TODO that waits for the owner's approval.
+Buying credits: `StripeCheckout` (Stripe's hosted Checkout page and a signed webhook) when the Stripe keys
+are in the environment, in test mode unless live is switched on. Without keys `TestCheckout` adds credits
+instantly, charges no one, and marks the ledger row `purchase_test`.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import re
+import time
 from dataclasses import dataclass
-from typing import Protocol
 
 from .db import DB, now
 
@@ -37,7 +39,7 @@ COMPUTE_RATES = {
     "gpu-h100": {"label": "GPU H100 80 GB", "credits_per_hour": 450},
 }
 DEFAULT_GPU = "gpu-t4"      # a brief that says "gpu" without a tier is priced as the entry tier
-_GPU_WORD = re.compile(r"\b(gpu|cuda|t4|l4|a100|h100)\b")
+_GPU_WORD = re.compile(r"\b(gpus?|cuda|nvidia|tesla|[rg]tx\s?\d{0,4}|t4|l4|v100|a10g?|a100|h100)\b")
 
 
 def hardware_key(hardware) -> str:
@@ -46,9 +48,7 @@ def hardware_key(hardware) -> str:
     h = str(hardware or "cpu").strip().lower()
     if h in COMPUTE_RATES:
         return h
-    if h.startswith("cpu"):
-        return "cpu"
-    return DEFAULT_GPU if _GPU_WORD.search(h) else "cpu"
+    return DEFAULT_GPU if _GPU_WORD.search(h) else "cpu"       # "cpu + 1 gpu" is a GPU study
 
 
 def study_class(hardware) -> str:
@@ -146,6 +146,12 @@ class Ledger:
         `paid` puts them in the paid pool, which also opens GPU studies, e.g. for someone who paid another way."""
         self.add(user_id, credits, "grant_paid" if paid else "grant", note=note or "granted by the owner")
 
+    def purchase(self, user_id: int, credits: int, ref: str, note: str = "") -> bool:
+        """Paid credits for a payment the processor confirmed. `ref` names the payment and is unique in the
+        ledger: the same payment reported twice adds credits once. True when this call added them."""
+        return self.db.changed("INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)",
+                               (user_id, now(), int(credits), "purchase", None, note, PAID, ref)) == 1
+
     def grant_signup(self, user_id: int, credits: int) -> None:
         if credits > 0 and not self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant'", (user_id,)):
             self.add(user_id, credits, "grant", note="welcome credits")
@@ -154,6 +160,8 @@ class Ledger:
         """Put the estimate on hold: free credits first, then paid ones. `paid_only` (a GPU study) takes it
         from paid credits alone. Raises InsufficientCredits and holds nothing when there is not enough."""
         credits = max(0, int(credits))
+        if paid_only and not credits:       # a GPU run with no price would be a GPU run on no paid credits
+            raise InsufficientCredits(0, 1, True)
         with self.db.conn() as c:           # one transaction: two holds at once cannot both spend the same balance
             c.execute("BEGIN IMMEDIATE")
             try:
@@ -215,28 +223,105 @@ class CheckoutResult:
     test_mode: bool = True
 
 
-class Checkout(Protocol):
-    """What the site needs from a payment processor. Credits bought go to the paid pool (kind `purchase`)."""
+class PaymentError(Exception):
+    """The processor could not be reached or refused; or a webhook that is not what it claims to be."""
 
-    def buy(self, user_id: int, pack_id: str) -> CheckoutResult: ...
+
+STRIPE_SESSIONS = "https://api.stripe.com/v1/checkout/sessions"
+STRIPE_TOLERANCE_S = 300        # a signed event older than this is refused (a recorded one played again)
+_PAID_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded")
 
 
 class StripeCheckout:
-    """TODO(owner approval needed): card payments. NOT implemented and not wired to anything.
+    """Credit packs bought on Stripe's hosted Checkout page (docs/BILLING.md has the owner's set-up steps).
 
-    Nothing may be built or switched on here until Mihir has said yes: it takes a Stripe account in his
-    name, bank details, a refund policy and the prices in PACKS confirmed. When that is decided:
-      1. buy(): create a Stripe Checkout Session for the pack and return its URL (no credits yet).
-      2. A webhook route verifies Stripe's signature and, on `checkout.session.completed`, writes one
-         ledger row: kind `purchase`, pool paid, note = the session id (unique: a replayed event adds nothing).
-      3. Refunds are negative `purchase` rows. The ledger stays append-only.
-    Until then the site uses TestCheckout, which charges no one."""
+    The card is typed on Stripe's page: no card data reaches this server. `start` asks Stripe for a Checkout
+    Session and returns its address; it gives no credits. Credits are written only by `fulfil`, from an event
+    whose signature `verify` has checked with the webhook secret, once per session (the ledger's unique `ref`),
+    and only when the amount Stripe says was paid is the pack's price. Keys come from the environment
+    (RH_STRIPE_SECRET_KEY, RH_STRIPE_WEBHOOK_SECRET). A live key does nothing unless RH_STRIPE_LIVE=1: test
+    mode is the default. Nothing here stores a key or a card."""
 
-    def __init__(self, ledger: "Ledger"):
-        self.ledger = ledger
+    def __init__(self, ledger: "Ledger", secret_key: str = "", webhook_secret: str = "", allow_live: bool = False, post=None):
+        self.ledger, self.secret_key, self.webhook_secret, self.allow_live = ledger, secret_key or "", webhook_secret or "", allow_live
+        self._post = post
 
-    def buy(self, user_id: int, pack_id: str) -> CheckoutResult:
-        return CheckoutResult(False, message="Card payments are not connected yet.", test_mode=False)
+    @property
+    def live(self) -> bool:
+        return not self.secret_key.startswith(("sk_test_", "rk_test_"))
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.secret_key and self.webhook_secret) and (self.allow_live or not self.live)
+
+    def start(self, user_id: int, pack_id: str, base_url: str) -> str:
+        """The address of a Checkout page for this pack. Raises PaymentError; nothing is credited here."""
+        pack = next((p for p in PACKS if p["id"] == pack_id), None)
+        if not pack:
+            raise PaymentError("Unknown credit pack.")
+        if not self.ready:
+            raise PaymentError("Card payments are not connected yet.")
+        form = {"mode": "payment", "client_reference_id": str(user_id),
+                "success_url": f"{base_url}/credits?paid=1", "cancel_url": f"{base_url}/credits?paid=0",
+                "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "usd",
+                "line_items[0][price_data][unit_amount]": str(pack["usd"] * 100),
+                "line_items[0][price_data][product_data][name]": f"{pack['credits']} compute credits ({pack['id']} pack)",
+                "metadata[user_id]": str(user_id), "metadata[pack]": pack["id"]}
+        try:
+            if self._post is not None:
+                status, body = self._post(STRIPE_SESSIONS, form, self.secret_key)
+            else:
+                import requests
+                r = requests.post(STRIPE_SESSIONS, data=form, auth=(self.secret_key, ""), timeout=20)
+                status, body = r.status_code, r.json()
+        except Exception as e:                  # never the key, never the processor's own text, in what a person reads
+            raise PaymentError(f"The payment page could not be reached ({type(e).__name__}).") from None
+        url = str((body or {}).get("url") or "") if status == 200 else ""
+        if not url.startswith("https://checkout.stripe.com/"):
+            raise PaymentError("The payment page could not be opened.")
+        return url
+
+    def verify(self, payload: bytes, header: str, at: float | None = None) -> dict:
+        """The event in a webhook request, once its `Stripe-Signature` header has been checked against the
+        webhook secret (HMAC-SHA256 over "<timestamp>.<body>") and its timestamp is recent. Raises PaymentError."""
+        if not self.webhook_secret:
+            raise PaymentError("no webhook secret")
+        parts = [p.split("=", 1) for p in str(header or "").split(",") if "=" in p]
+        stamp = next((v for k, v in parts if k.strip() == "t"), "")
+        given = [v.strip() for k, v in parts if k.strip() == "v1"]
+        if not stamp.isdigit() or not given:
+            raise PaymentError("no signature")
+        want = hmac.new(self.webhook_secret.encode(), stamp.encode() + b"." + payload, hashlib.sha256).hexdigest()
+        if not any(hmac.compare_digest(want, g) for g in given):
+            raise PaymentError("bad signature")
+        if abs((time.time() if at is None else at) - int(stamp)) > STRIPE_TOLERANCE_S:
+            raise PaymentError("stale event")
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            raise PaymentError("not JSON") from None
+        if not isinstance(event, dict):
+            raise PaymentError("not an event")
+        return event
+
+    def fulfil(self, event: dict) -> int:
+        """Credits added for a verified event: the pack's, once per Checkout Session, or 0 when the event is not
+        a paid purchase of one of our packs at its price (another event type, an unpaid session, a mode or an
+        amount that does not match, an unknown account) or was already counted."""
+        obj = (event.get("data") or {}).get("object") or {}
+        meta = obj.get("metadata") or {}
+        pack = next((p for p in PACKS if p["id"] == meta.get("pack")), None)
+        if (event.get("type") not in _PAID_EVENTS or obj.get("payment_status") != "paid" or obj.get("mode") != "payment"
+                or bool(event.get("livemode")) != self.live or not pack
+                or obj.get("amount_total") != pack["usd"] * 100 or str(obj.get("currency")).lower() != "usd"
+                or not str(meta.get("user_id") or "").isdigit() or not str(obj.get("id") or "").startswith("cs_")):
+            return 0
+        user_id = int(meta["user_id"])
+        if not self.ledger.db.one("SELECT 1 AS x FROM users WHERE id=?", (user_id,)):
+            return 0
+        added = self.ledger.purchase(user_id, pack["credits"], ref=f"stripe:{obj['id']}",
+                                     note=f"{pack['id']} pack (${pack['usd']}) by card" + ("" if self.live else ", Stripe test mode"))
+        return pack["credits"] if added else 0
 
 
 class TestCheckout:

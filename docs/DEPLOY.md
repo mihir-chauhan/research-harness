@@ -35,6 +35,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_RUN_GITHUB` | `platform`: the agent has no GitHub login and the platform mirrors the study. `token`: each run gets its owner's GitHub token for its own repository, in a folder only that run reads, wiped when it ends (docs/GITHUB.md: read what it costs first) | `platform` |
 | `RH_RUN_CPUS`, `RH_RUN_MEMORY_MB`, `RH_RUN_PIDS` | one run's cap on cores, memory (hard) and processes. `0` lifts one | `2`, `3072`, `512` |
 | `RH_SIGNUP_CREDITS` | free credits granted to a new account; they pay for CPU studies only | `500` |
+| `RH_STRIPE_SECRET_KEY`, `RH_STRIPE_WEBHOOK_SECRET`, `RH_STRIPE_LIVE` | card payments through Stripe Checkout: off without the first two, test mode unless the third is `1` (docs/BILLING.md) | empty, empty, `0` |
 | `RH_GPU_BACKEND` | the GPU host GPU studies run on. Empty, or a name with no dispatcher in `rhweb/compute.py`, keeps GPU studies closed (docs/BILLING.md) | empty |
 | `RH_RATE_READ`, `RH_RATE_WRITE` | requests per minute one address may make: page and API reads, and form posts and other changes. `0` turns a limit off. Requests from this machine itself (the watchdog, study agents searching the library) are not counted | `300`, `40` |
 | `RH_MIN_PAGES` | shortest paper that can be submitted; there is no maximum | `4` |
@@ -138,7 +139,7 @@ which is below `RH_MIN_REVIEWS`: the paper stays "Awaiting review" and the study
 - Run each study in a container or VM with no access to the host (and a network egress policy),
   one per run, with CPU, memory and time limits. `ClaudeBackend.run` is the only place to change.
 - Put real GPU capacity behind `COMPUTE_RATES` (a queue per hardware type).
-- Replace `TestCheckout` with a payment processor (see BILLING.md).
+- Card payments: set the Stripe keys and the webhook (BILLING.md has the steps). Without them the site sells nothing.
 - Move SQLite to Postgres and the library directory to object storage if there is more than one server.
 
 

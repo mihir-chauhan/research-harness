@@ -102,6 +102,7 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("projects", "queued_at", "REAL"),    # when the run joined the line (epoch seconds); kept across restarts (rhweb/queue.py)
                  ("projects", "mirror_state", "TEXT"), # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
                  ("ledger", "pool", "TEXT")]           # free | paid: which kind of credit the row moves (rhweb/billing.py); older rows have none
+ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))        # the payment a purchase row stands for ("stripe:<session id>"); unique, so one payment is counted once
 
 
 def now() -> str:
@@ -125,6 +126,7 @@ class DB:
                 except sqlite3.OperationalError as e:      # two processes opening the database at once: the other one added it
                     if "duplicate column" not in str(e).lower():
                         raise
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ledger_ref ON ledger(ref) WHERE ref IS NOT NULL")
         # Papers published before the venue had reviews carry status 'published'. They are submissions that no panel
         # has read yet: the same rows, now 'submitted' in round 1 with no reviews (shown as "Awaiting review").
         c.execute("UPDATE papers SET status='submitted' WHERE status='published'")

@@ -135,6 +135,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     runner = Runner(s, db, backend, gh_for, resolver)
     ledger = billing.Ledger(db)
     checkout = billing.TestCheckout(ledger)
+    stripe = billing.StripeCheckout(ledger, s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_live)
+    if s.stripe_secret_key and not stripe.ready:
+        log.warning("Stripe is not switched on: %s", "a live key needs RH_STRIPE_LIVE=1" if s.stripe_webhook_secret else "RH_STRIPE_WEBHOOK_SECRET is missing")
     publish_lock = threading.Lock()
     sessions = security.Sessions(db)                     # signed-in browsers: signing out ends them on the server
     quotas = security.Quotas(db, {"study": s.daily_studies, "chat": s.daily_chats, "revision": s.daily_revisions,
@@ -737,7 +740,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             # why a start would be refused for lack of credits or of a GPU host, in the words the start itself would use
             bal, gpu = ledger.balances(u["id"]), est["study_class"] == "gpu"
             out["balances"] = bal
-            if gpu and not compute.gpu_ready(s):
+            if p["status"] not in ("awaiting_approval", "failed", "cancelled"):
+                pass                                # nothing to start: a run in progress has its hold already
+            elif gpu and not compute.gpu_ready(s):
                 out["start_blocked"] = {"reason": "gpu_closed", "message": str(compute.GpuUnavailable())}
             elif (bal["paid"] if gpu else bal["total"]) < (p["est_credits"] or 0):
                 out["start_blocked"] = {"reason": "credits", "message":
@@ -1045,12 +1050,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def test_checkout_open() -> bool:
         """The no-card top-up gives paid credits, and paid credits rent GPUs: once a GPU host is connected it is
         closed to everyone but the owner's session, whatever RH_TEST_CHECKOUT says."""
-        return s.test_checkout and not compute.gpu_ready(s)
+        return s.test_checkout and not compute.gpu_ready(s) and not stripe.ready
 
     @app.get("/credits", response_class=HTMLResponse)
     def credits_page(request: Request):
         u = require_user(request)
-        return page(request, "credits.html", can_buy=test_checkout_open() or u.get("session_auth") == "dev", packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
+        card = stripe.ready and can_run(u)          # credits buy compute: an account that cannot run anything is not sold any
+        return page(request, "credits.html", card=card, card_test=card and not stripe.live, paid_return=request.query_params.get("paid"),
+                    can_buy=card or (not stripe.ready and (test_checkout_open() or u.get("session_auth") == "dev")), packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
                     history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30),
                     balances=ledger.balances(u["id"]), gpu_open=compute.gpu_ready(s))
 
@@ -1058,6 +1065,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     async def api_checkout(request: Request):
         body = await json_body(request)
         u = require_user(request)
+        if stripe.ready:                            # the card is typed on Stripe's page; credits come by the webhook below, not from here
+            if not can_run(u):
+                raise HTTPException(403, "Compute is invite-only during the preview.")
+            try:
+                url = await run_in_threadpool(stripe.start, u["id"], str(body.get("pack", "")), base_url(request))
+            except billing.PaymentError as e:
+                raise HTTPException(400 if "Unknown" in str(e) else 502, f"{e} Nothing was charged.")
+            return {"ok": True, "url": url}
         # no card is asked for here, so this is not a way for anyone to hand themselves compute: the owner's
         # session always may; everyone else only where it is switched on, and then a few times a day
         if u.get("session_auth") != "dev":
@@ -1071,6 +1086,22 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(400, r.message)
         return {"ok": True, "credits": r.credits, "balance": ledger.balance(u["id"]), "balances": ledger.balances(u["id"]),
                 "message": r.message, "test_mode": r.test_mode}
+
+    @app.post("/stripe/webhook")
+    async def stripe_webhook(request: Request):
+        """Stripe tells the site a payment went through. No session and no origin check: the signature is what
+        says who is speaking. Anything unsigned, altered or old is refused; a payment already counted adds nothing."""
+        if not stripe.ready:
+            raise HTTPException(404, "Not found.")
+        try:
+            event = stripe.verify(await request.body(), request.headers.get("stripe-signature", ""))
+        except billing.PaymentError as e:
+            security.audit("stripe_webhook_refused", request, why=str(e))
+            raise HTTPException(400, "Signature check failed.")
+        added = await run_in_threadpool(stripe.fulfil, event)
+        if added:
+            security.audit("stripe_purchase", request, credits=added, stripe_event=str(event.get("id", ""))[:64])
+        return {"ok": True, "credits": added}
 
     # ------------------------------------------------------------------ library (human pages)
     @app.get("/library", response_class=HTMLResponse)

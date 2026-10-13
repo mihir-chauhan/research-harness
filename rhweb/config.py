@@ -45,6 +45,9 @@ class Settings:
     dev_login: bool = True                 # access-code sign-in that acts as this machine's `gh` account
     public_url: str = ""                   # canonical base URL; empty = derive from each request
     signup_credits: int = 500              # the free allowance of a new account: pays for CPU studies only (rhweb/billing.py)
+    stripe_secret_key: str = ""            # Stripe API key (sk_test_... or sk_live_...); with the webhook secret it switches card payments on
+    stripe_webhook_secret: str = ""        # the signing secret of the webhook endpoint (whsec_...)
+    stripe_live: bool = False              # a live key takes real money: it is ignored unless this is set (RH_STRIPE_LIVE=1)
     gpu_backend: str = ""                  # the GPU host GPU studies run on; empty = GPU studies are closed (rhweb/compute.py)
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
     min_pages: int = 4                     # a paper shorter than this is not publishable; there is no maximum
@@ -173,6 +176,9 @@ def load_settings(env: dict | None = None) -> Settings:
         public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),
         signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
         gpu_backend=(e.get("RH_GPU_BACKEND") or "").strip().lower(),
+        stripe_secret_key=(e.get("RH_STRIPE_SECRET_KEY") or "").strip(),
+        stripe_webhook_secret=(e.get("RH_STRIPE_WEBHOOK_SECRET") or "").strip(),
+        stripe_live=e.get("RH_STRIPE_LIVE", "0") in ("1", "true", "yes"),
         show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
         # an https address means https cookies and HSTS, whatever RH_COOKIE_SECURE says: forgetting the switch must not weaken the site
         cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes") or (e.get("RH_PUBLIC_URL") or "").strip().lower().startswith("https://"),
