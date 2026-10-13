@@ -3,8 +3,10 @@
 The same interface as `rhweb.queue.RunQueue`, so the runner does not know which one it has. What changes
 is where the line lives: every run that joins is a row of `rh_jobs`, written before the request that
 queued it is answered. The order is first come, first served: by the time the run joined, then by row id.
-A place is handed out inside one transaction that holds an advisory lock, so two servers on one database
-can never give out more places than `capacity` or pass over the head of the line.
+A place is handed out inside one transaction that holds an advisory lock, so the places in use are counted
+in one place and the head of the line is never passed over. One server per `site` is what this is written
+for: a second server on the same `site` would not find its runs among the first one's and would close them
+as orphans (see below). Two deployments share a database by using two `site` names.
 
 What survives what:
 - The browser closing: nothing here depends on it. The row is the job.
@@ -15,7 +17,9 @@ What survives what:
   written when it is back. No place is handed out meanwhile.
 
 A row whose run this server does not know (its study was deleted, or it was written by a server that no
-longer exists) is closed as `orphaned` after `ORPHAN_GRACE_S`, so it cannot hold up the line."""
+longer exists) is closed as `orphaned`, so it can neither hold up the line nor hold a place for ever: a
+waiting row after `ORPHAN_GRACE_S`, a row marked as going once its server's last sign of life is older
+than `STALE_S` (a live server renews it every `HEARTBEAT_S`)."""
 from __future__ import annotations
 
 import logging
@@ -50,6 +54,7 @@ CREATE INDEX IF NOT EXISTS rh_jobs_project ON rh_jobs(site, project_id);
 ACTIVE = ("queued", "running")
 ORPHAN_GRACE_S = 60.0
 HEARTBEAT_S = 15.0
+STALE_S = 180.0                 # a going row whose server has said nothing for this long holds no place
 SAME_ATTEMPT_S = 0.002          # two times that close are the same `queued_at` after a trip through both databases
 
 
@@ -333,6 +338,12 @@ class PgQueue:
             for (jid,) in db.execute("SELECT id FROM rh_jobs WHERE site=%s AND state='running' AND worker=%s", (self.site, self.worker)).fetchall():
                 if jid not in mine:
                     db.execute("UPDATE rh_jobs SET state='done', outcome='finished', finished_at=%s WHERE id=%s", (now, jid))
+            # a row left as going by a server that is gone and whose study nobody entered again (it was failed, or
+            # deleted): it would count against the places for ever
+            if now - self._born > ORPHAN_GRACE_S:
+                db.execute("UPDATE rh_jobs SET state='cancelled', outcome='orphaned', finished_at=%s WHERE site=%s AND state='running' "
+                           "AND COALESCE(heartbeat, started_at, queued_at) < %s AND NOT (id = ANY(%s))",
+                           (now, self.site, now - STALE_S, [j for j in mine if j is not None]))
         for jid, pid in granted:
             e = self.waiting.get(pid)
             if e is None or e.job_id != jid:    # it left between the two steps: the place goes back

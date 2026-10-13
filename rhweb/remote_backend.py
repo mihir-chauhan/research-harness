@@ -27,6 +27,7 @@ class RemoteBackend:
         self.model = getattr(settings, "claude_model", "") if name == "claude" else "mock"
         self.detach = lambda project_id: False      # the runner says when it is the site that is stopping, not the person
         self._checks: dict[str, dict] = {}
+        self._began: dict[str, float] = {}      # study -> when an executor took its current run or revision
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------ helpers
@@ -44,12 +45,21 @@ class RemoteBackend:
 
     def _heavy(self, kind: str, ctx: RunContext, args: dict, tree: Path | None) -> dict:
         ws = Path(ctx.workspace)
+        with self._lock:
+            self._began.pop(ctx.project_id, None)
+
+        def claimed(when: float | None) -> None:
+            with self._lock:
+                if when:
+                    self._began[ctx.project_id] = when
+                else:                           # back in line: nothing is owed for a taking that did not last
+                    self._began.pop(ctx.project_id, None)
         try:
             out = self.rem.call(kind, {"project_id": ctx.project_id, "seed": ctx.seed, "brief": ctx.brief, "brand": ctx.brand,
                                        "timeout_s": ctx.timeout_s, "env": dict(ctx.env or {}), "resume": bool(ctx.resume),
                                        "note": ctx.note, "workspace": self._rel(ws), "min_pages": int(self.s.min_pages), **args},
                                 key=f"{kind}:{ctx.project_id}", tree=tree, back=ws, emit=ctx.emit, cancel=ctx.cancel,
-                                detach=lambda: bool(self.detach(ctx.project_id)),
+                                detach=lambda: bool(self.detach(ctx.project_id)), on_claim=claimed,
                                 timeout_s=ctx.timeout_s + 1800)         # the agent's own limit, then the checks and the way back
         except (remote.RemoteCancelled, remote.Detached) as e:
             raise Cancelled(str(e)) from e
@@ -61,6 +71,11 @@ class RemoteBackend:
         if isinstance(out.get("usage"), dict):          # what the run took, measured where it ran
             ctx.usage = out["usage"]
         return out.get("result") if isinstance(out.get("result"), dict) else {}
+
+    def work_began(self, project_id: str) -> float | None:
+        """When an executor took the study's last run or revision; None when none ever did (nothing is owed for it)."""
+        with self._lock:
+            return self._began.pop(project_id, None)
 
     # ------------------------------------------------------------ the backend interface
     def clarify(self, seed: str) -> dict:

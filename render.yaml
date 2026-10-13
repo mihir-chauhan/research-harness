@@ -9,6 +9,8 @@
 # and Render starts a new one. (Render's own health checks exist for web services only; a disk can belong to one
 # service and a worker takes no inbound traffic, which is why the site is one worker behind a tunnel.)
 # render.agents.yaml is the other shape: site and agents in one larger service, no executor.
+# This file describes the service; it is not synced to it. Apply the queue and executor settings in the dashboard
+# at the moment the executor is connected: with RH_EXECUTOR=remote and no executor, every study waits.
 services:
   - type: worker
     name: stemma-web
@@ -16,7 +18,7 @@ services:
     plan: standard            # 1 CPU, 2 GB. The server with the library loaded uses about 450 MB under load.
     region: ohio
     branch: main
-    autoDeploy: true          # every merge to main is built and deployed
+    autoDeploy: false         # deployed by hand: the settings below switch the site to an executor, which must exist first
     dockerfilePath: ./Dockerfile
     disk:
       name: stemma-data

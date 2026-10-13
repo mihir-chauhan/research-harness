@@ -97,6 +97,7 @@ a run has finished. It is an estimate: runs end in an order nobody knows.
 | The browser closes | Nothing. |
 | The server restarts for a deploy | It stops the agents, leaves their runs `queued`, and on start puts every `queued` / `running` study back: the ones that were going first, then the line in order. The harness state in the study's folder is resumable, so a run continues from its last finished stage. |
 | The server is killed (out of memory, the host) | The same, found on the next start. |
+| It is killed while a new study's folder is being made | The folder is marked as being made until its first commit; a marked folder is removed and made again. A folder without the mark is never removed. |
 | A run was interrupted three times | It fails with that message, uncharged, so a run that kills the server cannot do it forever. |
 | The agent fails or times out | The study is `failed` with the reason; the person can run it again (a new place at the end of the line). |
 | A study goes over its memory | That study is stopped and fails; the others and the site keep going. |

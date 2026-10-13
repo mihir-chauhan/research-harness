@@ -113,8 +113,9 @@ def claude_token_login(read=None) -> int:
         return 1
     f = jail.claude_token_file()
     f.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(f.parent, 0o700)
-    os.chmod(f.parent.parent, 0o700)
+    if not os.environ.get("RH_CLAUDE_TOKEN_FILE"):     # the platform's own folders under the data directory; a place the
+        os.chmod(f.parent, 0o700)                       # operator named is the operator's to protect (never chmod what we did not make)
+        os.chmod(f.parent.parent, 0o700)
     if read is None:
         print("Step 1: sign in. The next command prints an address; open it, sign in, paste the code it gives you back here.\n")
         rc = subprocess.call([binary, "setup-token"], env={k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")})

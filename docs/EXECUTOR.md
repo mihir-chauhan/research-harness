@@ -47,11 +47,16 @@ every address answers 404, as if it did not exist.
 
 | | |
 |---|---|
-| `POST claim` `{executor, kinds, wait}` | the oldest waiting job of those kinds (`{id, kind, args, has_folder, attempt}`), or 204 after `wait` seconds |
-| `GET jobs/<id>/folder` | the job's folder (`.tar.gz`) |
-| `POST jobs/<id>/beat` `{executor, events}` | "still on it", with progress lines; answers `{cancel}`. 410: the job is no longer yours, stop |
-| `PUT jobs/<id>/folder` | the folder on its way back |
-| `POST jobs/<id>/done` `{executor, ok, result, error}` | the end |
+| `POST claim` `{executor, kinds, wait}` | the oldest waiting job of those kinds (`{id, kind, args, has_folder, attempt, lease}`), or 204 after `wait` seconds |
+| `GET jobs/<id>/folder?lease=` | the job's folder (`.tar.gz`) |
+| `POST jobs/<id>/beat` `{executor, lease, events}` | "still on it", with progress lines; answers `{cancel}`. 410: the job is no longer yours, stop |
+| `PUT jobs/<id>/folder?lease=` | the folder on its way back |
+| `POST jobs/<id>/release` `{executor, lease}` | the job goes back in line untouched (the machine is stopping) |
+| `POST jobs/<id>/done` `{executor, lease, ok, result, error}` | the end |
+
+Every taking of a job has a lease of its own. A worker whose lease is no longer the job's (the site heard nothing
+from it for 90 s and gave the job out again, to another machine or to the same one) gets 410 on everything and
+stops; the executor never has two workers in one study's folder.
 
 ## Trust
 
@@ -67,7 +72,10 @@ every address answers 404, as if it did not exist.
   unpack and the job. The study's history comes as a git bundle and is fetched into a repository the site
   made itself; the site never runs git in a repository whose configuration or hooks came from outside.
   Results are JSON and go through the same normalising code as a local backend's.
-- **Size.** `RH_REMOTE_MAX_MB` (2048) bounds a folder in either direction.
+- **Size.** `RH_REMOTE_MAX_MB` (2048) bounds a folder in either direction: the upload as it arrives, and what it
+  unpacks to (counted member by member before anything is written past the limit).
+- **The site's copy survives a bad hand-over.** A history that cannot be read, a full disk or git not answering
+  leaves the study's folder and its repository on the site exactly as they were.
 
 ## When things go wrong
 
@@ -75,9 +83,15 @@ every address answers 404, as if it did not exist.
 |---|---|
 | No executor is connected | Jobs wait. The study's log says it is waiting for a machine; `GET /api/queue` shows `"machine": "away"`. Nothing fails for that reason alone. |
 | The executor dies in the middle | It stops sending heartbeats. After 90 s the job is `queued` again and the next executor (or the same one, back up) takes it; a study continues in the folder the executor still has, from its last finished stage. Three losses and the job fails, uncharged. |
-| The site restarts | The executor keeps working. The site's runner, back up, asks for the same work by its key (`run:<study>`) and gets the job that is already going or already done. |
+| The site restarts | The executor keeps working: when the site starts it counts every lease from that moment, so its own absence is not taken for the executors' silence. The site's runner, back up, asks for the same work by its key (`run:<study>`) and gets the job that is already going or already done. Short jobs (questions, brief, chat) are asked for again. |
 | A person presses Stop | The flag reaches the executor with its next heartbeat (10 s at most), the agent is stopped, the job ends `cancelled`. |
+| The executor is stopped for an update | Jobs it had just been handed are given back at once; the ones in flight are stopped and taken again after the lease, and continue in their folders. |
+| Questions or a brief wait and no executor comes | After 15 minutes the person is told no machine took it, and can try again. A study in line simply waits. |
 | The site cannot be reached | The executor retries the heartbeat, the folder and the result with growing pauses; the lease on the site runs out meanwhile if it lasts longer than 90 s, and the job is redone. |
+
+**What a person pays for.** The clock of a run starts when an executor takes it, not when it gets its place in the
+line: waiting for a machine costs nothing, and a run no machine ever took is charged nothing. If an executor is
+lost mid-run, the count starts again with the taking that lasts.
 
 ## Limits on the executor
 

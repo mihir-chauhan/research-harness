@@ -1,39 +1,19 @@
-# The same container as on Render, on a server of your own (a rented box, a VM): the site, the queue's
-# database and the runs, with no separate executor. docs/AGENTS_CLOUD.md is this shape; docs/EXECUTOR.md is the split one.
+# The site and the agents in one container on a server of your own, with no separate executor: the shape of
+# docs/AGENTS_CLOUD.md outside Render. (docs/EXECUTOR.md is the split shape; deploy/box/ sets that up.)
 #
 #   cp deploy/box.env.example box.env      # fill in; never commit it
-#   docker compose -f deploy/compose.yaml --env-file box.env up -d --build
+#   docker compose -f deploy/compose.yaml up -d --build
 #
-# The way in is the Cloudflare tunnel (TUNNEL_TOKEN), as on Render: no port is published.
+# The way in is the Cloudflare tunnel (TUNNEL_TOKEN), as on Render: no port is published. The line of waiting
+# studies is kept on the data volume (docs/QUEUE.md).
 services:
-  queue:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: stemma
-      POSTGRES_PASSWORD: ${QUEUE_DB_PASSWORD:?set QUEUE_DB_PASSWORD}
-      POSTGRES_DB: stemma
-    volumes:
-      - stemma-queue:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U stemma -d stemma"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-
   stemma:
     build:
       context: ..
       dockerfile: Dockerfile.agents
     restart: unless-stopped
-    depends_on:
-      queue:
-        condition: service_healthy
     env_file:
       - ${STEMMA_ENV_FILE:-../box.env}
-    environment:
-      RH_QUEUE_URL: postgresql://stemma:${QUEUE_DB_PASSWORD}@queue:5432/stemma
-      RH_QUEUE_SITE: ${RH_QUEUE_SITE:-production}
     volumes:
       - stemma-data:/data
     healthcheck:
@@ -48,4 +28,3 @@ services:
 
 volumes:
   stemma-data:
-  stemma-queue:

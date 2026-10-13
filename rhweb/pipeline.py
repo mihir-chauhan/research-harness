@@ -13,6 +13,7 @@ import math
 import os
 import re
 import shutil
+from contextlib import contextmanager, nullcontext
 import subprocess
 import sys
 import threading
@@ -211,17 +212,35 @@ def head_sha(ws: Path) -> str | None:
     return r.stdout.strip() or None
 
 
+def _scaffold_mark(ws: Path) -> Path:
+    return Path(ws).parent / f".{Path(ws).name}.scaffolding"
+
+
+@contextmanager
+def fresh_scaffold(ws: Path):
+    """Around the making of a NEW study folder, up to and including its first commit. A note beside the folder says
+    it is being made; it is taken away when the making is over. A kill in between leaves the note, and the next
+    attempt knows the folder is half made (`discard_half_made`). An error leaves it too: the next attempt starts clean."""
+    mark = _scaffold_mark(ws)
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(f"{time.time():.0f}\n")
+    yield
+    mark.unlink(missing_ok=True)
+
+
 def discard_half_made(ws: Path) -> bool:
-    """A study folder whose scaffold never finished (the server was killed while it was being made) holds nothing
-    of the study yet: no commit exists in it. It is removed, so that the scaffold is made again whole instead of a
-    run continuing in half a folder. True when one was removed."""
-    ws = Path(ws)
-    if not ws.is_dir() or ws.is_symlink():
+    """Remove a study folder whose making was cut short, so that it is made again whole instead of a run continuing
+    in half a folder. Only on that evidence (the note `fresh_scaffold` leaves): a folder without the note is never
+    touched, whatever state it is in. True when one was removed."""
+    ws, mark = Path(ws), _scaffold_mark(ws)
+    if not mark.is_file() or mark.is_symlink():
         return False
-    if (ws / ".git").exists() and git(["rev-parse", "--verify", "-q", "HEAD^{commit}"], ws, check=False).returncode == 0:
-        return False
-    shutil.rmtree(ws, ignore_errors=True)
-    return not ws.exists()
+    if ws.is_dir() and not ws.is_symlink():
+        shutil.rmtree(ws, ignore_errors=True)
+    if ws.exists() or ws.is_symlink():
+        return False                            # it could not be removed: the note stays, nothing runs in it as if it were whole
+    mark.unlink(missing_ok=True)
+    return True
 
 
 def pdf_pages(pdf: Path) -> int | None:
@@ -1058,6 +1077,7 @@ class Runner:
         (it failed here, was stopped, or the server is stopping), and nothing stays held unless it will continue."""
         self.db.update_project(pid, status="running", phase="brief")
         self.db.event(pid, "phase", "A place came free. Writing the research brief", "brief")
+        self.ledger.settle(p["user_id"], pid, 0)        # a hold an earlier, cut-short attempt at this step left: there is one hold, made below
         problem = ""
         try:
             b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
@@ -1067,14 +1087,16 @@ class Runner:
             b, problem = None, f"Could not write the brief: {str(e)[:500]}"
         if b is not None:
             est = billing.estimate("quick", b.get("hardware", "cpu"), b.get("est_minutes", 30))
-            self.db.update_project(pid, brief=b, title=b["title"], slug=b["slug"], field=b.get("field") or p.get("field"),
-                                   subfield=b.get("subfield") or p.get("subfield"), est_credits=est["total"])
-            self.db.event(pid, "phase", "Brief ready", "brief")
+            # the hold first, the brief second: a study that has a brief has its hold (a kill between the two leaves a
+            # hold and no brief, and this step is simply done again)
             try:
                 self.ledger.hold(p["user_id"], pid, int(est["total"]))
             except billing.InsufficientCredits as e:
                 problem = (f"This study needs {e.needed} credits and the account has {e.balance}. Add credits, then start it "
                            "from this page.")
+            self.db.update_project(pid, brief=b, title=b["title"], slug=b["slug"], field=b.get("field") or p.get("field"),
+                                   subfield=b.get("subfield") or p.get("subfield"), est_credits=est["total"])
+            self.db.event(pid, "phase", "Brief ready", "brief")
         if b is not None and not problem and not cancel.is_set():
             return True
         with self.lock:
@@ -1094,6 +1116,19 @@ class Runner:
         if problem:
             self._notify(pid)
         return False
+
+    def _used(self, pid: str, p: dict, started: float, agent_began: float | None, completed: bool) -> int:
+        """Credits a run that has ended used. On this machine the clock runs from the start. With an executor it runs
+        from when a machine took the work: waiting for one is not the person's cost, and work no machine ever took
+        costs nothing."""
+        took = getattr(self.backend, "work_began", None)
+        if callable(took):
+            began = took(pid)
+            if not began:
+                return 0
+            started = agent_began = max(float(began), started)
+        return billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
+                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
 
     def _notify(self, pid: str) -> None:
         """A mail to the study's owner about how it ended, where the site sends mail. Never the reason anything fails."""
@@ -1267,9 +1302,11 @@ class Runner:
                 if not remote_ws:
                     if discard_half_made(ws):       # killed in the middle of making the folder: made again, and nothing to resume
                         resume = False
-                    scaffold_workspace(ws, python=python, brand=self.s.brand, seed=p["seed"], brief=p["brief"], answers=p["answers"],
-                                       questions=p["questions"], user=user, venue=p["venue"], repo_url=repo_url)
-                    if commit_all(ws, "scaffold: project, brief and paper template"):
+                    with (fresh_scaffold(ws) if not ws.exists() else nullcontext()):
+                        scaffold_workspace(ws, python=python, brand=self.s.brand, seed=p["seed"], brief=p["brief"], answers=p["answers"],
+                                           questions=p["questions"], user=user, venue=p["venue"], repo_url=repo_url)
+                        committed = commit_all(ws, "scaffold: project, brief and paper template")
+                    if committed:
                         self._push(pid, gh, ws, clone_url)
 
                 # --- research run
@@ -1331,8 +1368,7 @@ class Runner:
                 # press "run again", this thread no longer holds the project's credit hold or its cancel switch.
                 with self.lock:
                     if not interrupted:     # an interrupted run keeps its hold and is charged when it finishes
-                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
-                                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
+                        used = self._used(pid, p, started, agent_began, completed)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                     if self.cancels.get(pid) is cancel:
@@ -1502,8 +1538,7 @@ class Runner:
                     credential.close()
                 with self.lock:
                     if not interrupted:
-                        used = billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
-                                              agent_seconds=time.time() - agent_began if agent_began else 0.0)
+                        used = self._used(pid, p, started, agent_began, completed)
                         charged = self.ledger.settle(p["user_id"], pid, used)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                         if new_paper is None and paper:     # no new version: the paper waits for a direction again

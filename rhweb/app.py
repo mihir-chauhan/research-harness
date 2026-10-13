@@ -699,9 +699,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             await asyncio.sleep(0.5)
 
     @app.get("/internal/executor/jobs/{jid}/folder", include_in_schema=False)
-    def executor_folder(request: Request, jid: str, executor: str = ""):
+    def executor_folder(request: Request, jid: str, lease: str = ""):
         executor_call(request, jid)
-        if not rem.owns(jid, executor) or not rem.in_file(jid).is_file():
+        if not rem.owns(jid, lease) or not rem.in_file(jid).is_file():
             raise HTTPException(410, "Not your job.")
         return FileResponse(rem.in_file(jid), media_type="application/gzip", headers={"Cache-Control": "no-store"})
 
@@ -710,15 +710,15 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         executor_call(request, jid)
         body = await executor_body(request)
         events = body.get("events") if isinstance(body.get("events"), list) else []
-        out = await run_in_threadpool(rem.beat, jid, str(body["executor"]), events)
+        out = await run_in_threadpool(rem.beat, jid, str(body.get("lease") or ""), events)
         if out is None:
             raise HTTPException(410, "Not your job.")
         return out
 
     @app.put("/internal/executor/jobs/{jid}/folder", include_in_schema=False)
-    async def executor_send_folder(request: Request, jid: str, executor: str = ""):
+    async def executor_send_folder(request: Request, jid: str, lease: str = ""):
         executor_call(request, jid)
-        if not rem.owns(jid, executor):
+        if not rem.owns(jid, lease):
             raise HTTPException(410, "Not your job.")
         dest, limit, seen = rem.out_file(jid), s.remote_max_mb * 2**20, 0
         part = dest.with_name(dest.name + ".part")
@@ -729,19 +729,27 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                     if seen > limit:
                         raise HTTPException(413, "That folder is too large.")
                     f.write(chunk)
-            if not rem.owns(jid, executor):     # the lease ran out while it was on its way
+            if not rem.owns(jid, lease):        # the lease ran out while it was on its way
                 raise HTTPException(410, "Not your job.")
             os.replace(part, dest)
         finally:
             part.unlink(missing_ok=True)
         return {"ok": True, "bytes": seen}
 
+    @app.post("/internal/executor/jobs/{jid}/release", include_in_schema=False)
+    async def executor_release(request: Request, jid: str):
+        executor_call(request, jid)
+        body = await executor_body(request)
+        if not await run_in_threadpool(rem.release, jid, str(body.get("lease") or "")):
+            raise HTTPException(410, "Not your job.")
+        return {"ok": True}
+
     @app.post("/internal/executor/jobs/{jid}/done", include_in_schema=False)
     async def executor_done(request: Request, jid: str):
         executor_call(request, jid)
         body = await executor_body(request)
         result = body.get("result") if isinstance(body.get("result"), dict) else {}
-        if not await run_in_threadpool(rem.finish, jid, str(body["executor"]), bool(body.get("ok")), result, str(body.get("error") or "")):
+        if not await run_in_threadpool(rem.finish, jid, str(body.get("lease") or ""), bool(body.get("ok")), result, str(body.get("error") or "")):
             raise HTTPException(410, "Not your job.")
         return {"ok": True}
 

@@ -73,8 +73,8 @@ def pair(make_client, tmp_path, resolver):
         s = load_settings({"RH_DATA_DIR": str(tmp_path / name), "RH_AGENT": "mock", "RH_MIN_PAGES": "4", "RH_MAX_JOBS": "2", **env})
         ex = Executor(s, Site("http://testserver", token, name, session=Wire(c)), resolver=resolver)
         ex.claim_wait = 0.2
-        t = threading.Thread(target=ex.run_forever, daemon=True)
-        t.start()
+        ex.thread = threading.Thread(target=ex.run_forever, daemon=True)
+        ex.thread.start()
         made.append(ex)
         return ex
     yield site, box
@@ -92,6 +92,7 @@ def test_the_executors_addresses_do_not_exist_without_the_token(make_client, pai
              ("get", f"/internal/executor/jobs/{jid}/folder", {}),
              ("post", f"/internal/executor/jobs/{jid}/beat", {"json": {"executor": "x"}}),
              ("put", f"/internal/executor/jobs/{jid}/folder", {"content": b"x"}),
+             ("post", f"/internal/executor/jobs/{jid}/release", {"json": {"executor": "x"}}),
              ("post", f"/internal/executor/jobs/{jid}/done", {"json": {"executor": "x", "ok": True}})]
     for method, path, kw in calls:
         assert getattr(c, method)(path, **kw).status_code == 404, path                              # no token
@@ -202,3 +203,39 @@ def test_a_stop_reaches_the_executor_and_a_lost_executor_gives_the_job_back(pair
     assert wait_for(c, b, {"failed"}, timeout=60)["error"].startswith("second machine got it")
     assert seen == [(b, False)] and db.one("SELECT attempts, executor FROM remote_jobs WHERE key=?", (f"run:{b}",)) == {"attempts": 2, "executor": "box2"}
     go.set()
+
+
+def test_waiting_for_a_machine_costs_nothing(pair, monkeypatch):
+    """A study that holds a place while no executor is there, and is stopped, is charged nothing: the clock starts
+    when a machine takes the work."""
+    site, box = pair
+    c = site(max_concurrent_jobs=1)             # the person presses Start (no auto start), so the brief exists before the machine goes away
+    sign_in(c)
+    db, runner = c.app_ref.state.db, c.app_ref.state.runner
+    ex = box(c)
+    pid = c.post("/api/projects", json={"seed": SEED}).json()["id"]
+    st = wait_for(c, pid, {"awaiting_answers"})
+    assert c.post(f"/api/projects/{pid}/answers", json={"answers": {q["id"]: q["options"][0] for q in st["questions"]["questions"]}}).status_code == 200
+    wait_for(c, pid, {"awaiting_approval"})
+    ex.stop(timeout=10)                         # the machine is away
+    ex.thread.join(10)
+    assert not ex.thread.is_alive()
+    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert until(lambda: db.one("SELECT state FROM remote_jobs WHERE kind='run'") == {"state": "queued"}, 60)
+    time.sleep(1.2)
+    assert db.project(pid)["status"] == "running" and c.get("/api/queue").json()["machine"] in ("away", "ready")
+    assert c.post(f"/api/projects/{pid}/cancel", json={}).status_code == 200
+    assert wait_for(c, pid, {"cancelled"}, timeout=60)["status"] == "cancelled"
+    assert runner.wait_idle(30)
+    kinds = [(r["kind"], r["delta"]) for r in db.all("SELECT kind, delta FROM ledger WHERE project_id=? ORDER BY id", (pid,))]
+    est = db.project(pid)["est_credits"]
+    assert kinds == [("hold", -est), ("release", est)] and db.project(pid)["charged_credits"] == 0      # held, given back, nothing charged
+    # and the rule itself: no machine ever took it -> 0; one did -> the usual count from that moment
+    class Took:
+        def __init__(self, when): self.when = when
+        def work_began(self, project_id): return self.when
+    p = db.project(pid)
+    monkeypatch.setattr(runner, "backend", Took(None))
+    assert runner._used(pid, p, time.time() - 600, time.time() - 600, False) == 0
+    monkeypatch.setattr(runner, "backend", Took(time.time() - 120))
+    assert runner._used(pid, p, time.time() - 600, time.time() - 600, True) > 0

@@ -167,26 +167,38 @@ def test_a_restart_makes_the_questions_again_and_keeps_the_line_in_order(make_cl
     slow.set()                                  # (the dead server's thread, let go)
 
 
-def test_a_folder_whose_scaffold_was_cut_short_is_made_again(tmp_path):
+def test_a_folder_whose_scaffold_was_cut_short_is_made_again_and_no_other_folder_is_ever_removed(tmp_path):
     import subprocess
 
-    from rhweb.pipeline import discard_half_made
-    half = tmp_path / "half"
-    (half / "paper").mkdir(parents=True)
-    (half / "state.json").write_text("{}")                # the server was killed between two steps of the scaffold
-    assert discard_half_made(half) is True and not half.exists()
-    inited = tmp_path / "inited"
-    inited.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=inited, check=True)       # a repository, but nothing committed yet
-    assert discard_half_made(inited) is True and not inited.exists()
-    whole = tmp_path / "whole"
-    whole.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=whole, check=True)
-    (whole / "a.txt").write_text("x")
-    subprocess.run(["git", "add", "-A"], cwd=whole, check=True)
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "scaffold"], cwd=whole, check=True)
-    assert discard_half_made(whole) is False and (whole / "a.txt").exists()       # a study with a commit is never touched
-    assert discard_half_made(tmp_path / "nothing") is False
-    link = tmp_path / "link"
-    link.symlink_to(whole)
-    assert discard_half_made(link) is False and whole.exists()
+    from rhweb.pipeline import _scaffold_mark, discard_half_made, fresh_scaffold
+    half = tmp_path / "u" / "half"
+    try:
+        with fresh_scaffold(half):
+            (half / "paper").mkdir(parents=True)
+            (half / "state.json").write_text("{}")
+            raise KeyboardInterrupt                   # the server is killed between two steps of the scaffold
+    except KeyboardInterrupt:
+        pass
+    assert _scaffold_mark(half).is_file()
+    assert discard_half_made(half) is True and not half.exists() and not _scaffold_mark(half).exists()
+    # a scaffold that finished leaves no note, and the folder stays
+    whole = tmp_path / "u" / "whole"
+    with fresh_scaffold(whole):
+        whole.mkdir(parents=True)
+        (whole / "a.txt").write_text("x")
+    assert not _scaffold_mark(whole).exists() and discard_half_made(whole) is False and (whole / "a.txt").exists()
+    # without the note nothing is removed, whatever the folder looks like: no repository, an empty one, a broken one
+    plain = tmp_path / "u" / "plain"
+    (plain / "paper").mkdir(parents=True)
+    empty_repo = tmp_path / "u" / "empty"
+    empty_repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=empty_repo, check=True)
+    broken = tmp_path / "u" / "broken"
+    (broken / ".git").mkdir(parents=True)
+    (broken / ".git" / "HEAD").write_text("not a ref")
+    for d in (plain, empty_repo, broken):
+        assert discard_half_made(d) is False and d.is_dir()
+    assert discard_half_made(tmp_path / "u" / "nothing") is False
+    # a note that is a link, or a folder that is one, removes nothing
+    _scaffold_mark(plain).symlink_to(tmp_path / "u" / "whole" / "a.txt")
+    assert discard_half_made(plain) is False and plain.is_dir()

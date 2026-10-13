@@ -97,6 +97,7 @@ def _tar(path, members):
     [("tree/link", "sym", "../../outside")],
     [("tree/dev", "dev", None)],
     [("tree/.git/config", "file", b"[core]\nfsmonitor = touch /tmp/pwned\n")],
+    [("tree/.GIT/config", "file", b"[core]\nfsmonitor = touch /tmp/pwned\n")],
     [("tree/sub/.git/hooks/pre-commit", "file", b"#!/bin/sh\n")],
     [("repo.bundle/x", "file", b"x")],
 ])
@@ -113,6 +114,50 @@ def test_a_bundle_that_is_not_one_fails_and_leaves_the_workspace_alone(tmp_path)
     with pytest.raises(remote.RemoteError):
         remote.install(remote.unpack(src, tmp_path / "into"), ws)
     assert (ws / "paper" / "main.tex").read_text() == "hello"
+    # and the site's repository is where it was, whole: its history, its HEAD, a clean tree
+    assert (ws / ".git" / "HEAD").exists() and git(ws, "log", "--format=%s").split() == ["one"] and git(ws, "status", "--porcelain") == ""
+    assert not list(ws.parent.glob(".ws.old-*"))
+
+
+def test_a_folder_that_unpacks_to_more_than_the_limit_is_refused(tmp_path):
+    src = _tar(tmp_path / "bomb.tar.gz", [("tree/zeros.bin", "file", b"\0" * (3 * 2**20))])      # three megabytes of zeros: a few kilobytes of archive
+    assert src.stat().st_size < 20_000
+    with pytest.raises(remote.RemoteError, match="more than 2 MB"):
+        remote.unpack(src, tmp_path / "into", max_mb=2)
+    assert not (tmp_path / "into").exists()
+    assert (remote.unpack(src, tmp_path / "into", max_mb=4) / "tree" / "zeros.bin").stat().st_size == 3 * 2**20
+
+
+def test_a_job_taken_again_by_the_same_machine_leaves_the_first_worker_without_it(rem):
+    rem.db.run("INSERT INTO remote_jobs(id, key, kind, state, args, created) VALUES ('j1','k','run','queued','{}',?)", (time.time(),))
+    first = rem.claim("box")
+    rem.requeue_lost(time.time() + remote.LEASE_S + 5)          # the site heard nothing for too long (it was restarting, say)
+    second = rem.claim("box")                                   # the same machine, the same name, asks again and gets it
+    assert second["id"] == first["id"] and second["lease"] != first["lease"] and second["attempt"] == 2
+    assert rem.beat("j1", first["lease"]) is None and not rem.owns("j1", first["lease"])        # the first worker is told to stop
+    assert not rem.finish("j1", first["lease"], False, None, "stopped")                           # and cannot end the job under the second
+    assert rem.beat("j1", second["lease"]) == {"cancel": False} and rem.finish("j1", second["lease"], True, {"ok": 1})
+
+
+def test_a_restart_of_the_site_is_not_the_executors_silence(tmp_path):
+    db = DB(tmp_path / "platform.db")
+    s = SimpleNamespace(data_dir=tmp_path, remote_max_mb=64)
+    old = remote.Remote(db, s)
+    for jid, kind in (("j1", "run"), ("j2", "clarify"), ("j3", "run")):
+        db.run("INSERT INTO remote_jobs(id, key, kind, state, args, created) VALUES (?,?,?,?,?,?)", (jid, jid, kind, "queued", "{}", time.time()))
+    taken = old.claim("box", kinds=["run"])
+    db.run("UPDATE remote_jobs SET heartbeat=? WHERE id=?", (time.time() - remote.LEASE_S - 60, taken["id"]))     # the site was down for a while
+    new = remote.Remote(db, s)                   # it starts again
+    assert new.requeue_lost(time.time()) == 0 and new.beat(taken["id"], taken["lease"]) == {"cancel": False}        # the worker goes on
+    # the short job the old process was waiting on has no caller any more; the study's own job waits on
+    assert {r["id"]: r["state"] for r in db.all("SELECT id, state FROM remote_jobs")} == {"j1": "claimed", "j2": "cancelled", "j3": "queued"}
+
+
+def test_short_work_nobody_took_is_given_up_with_a_reason(rem, monkeypatch):
+    monkeypatch.setattr(remote, "LIGHT_WAIT_S", 0.3)
+    with pytest.raises(remote.RemoteError, match="no machine took this"):
+        rem.call("clarify", {"seed": "x"}, key="clarify:1")
+    assert rem.db.one("SELECT state, taken FROM remote_jobs") == {"state": "failed", "taken": 1}
 
 
 def executor(rem, name, handler, stop):
@@ -137,9 +182,9 @@ def test_a_call_waits_for_the_executor_passes_progress_on_and_takes_the_folder_b
         box = tmp_path / "box"
         remote.install(remote.unpack(rem.in_file(job["id"]), tmp_path / "bx"), box)
         (box / "paper" / "main.tex").write_text("done remotely")
-        assert rem.beat(job["id"], "box1", [{"kind": "phase", "message": "experiments: done", "phase": "experiments"}]) == {"cancel": False}
+        assert rem.beat(job["id"], job["lease"], [{"kind": "phase", "message": "experiments: done", "phase": "experiments"}]) == {"cancel": False}
         remote.pack(rem.out_file(job["id"]), box)
-        assert rem.finish(job["id"], "box1", True, {"summary": "ok"})
+        assert rem.finish(job["id"], job["lease"], True, {"summary": "ok"})
 
     executor(rem, "box1", handle, stop)
     try:
@@ -154,7 +199,7 @@ def test_a_call_waits_for_the_executor_passes_progress_on_and_takes_the_folder_b
 
 def test_a_failure_and_a_stop_reach_the_caller(rem):
     stop = threading.Event()
-    executor(rem, "box1", lambda job: rem.finish(job["id"], "box1", False, None, "the model said no"), stop)
+    executor(rem, "box1", lambda job: rem.finish(job["id"], job["lease"], False, None, "the model said no"), stop)
     try:
         with pytest.raises(remote.RemoteError, match="the model said no"):
             rem.call("clarify", {}, key="clarify:p1")
@@ -170,9 +215,9 @@ def test_a_failure_and_a_stop_reach_the_caller(rem):
     stop2, cancel2 = threading.Event(), threading.Event()
 
     def slow(job):
-        while rem.beat(job["id"], "box1") == {"cancel": False}:
+        while rem.beat(job["id"], job["lease"]) == {"cancel": False}:
             time.sleep(0.02)
-        rem.finish(job["id"], "box1", False, None, "stopped")
+        rem.finish(job["id"], job["lease"], False, None, "stopped")
 
     executor(rem, "box1", slow, stop2)
     threading.Timer(0.3, cancel2.set).start()
@@ -196,11 +241,11 @@ def test_the_site_stopping_leaves_the_job_running_and_the_next_call_finds_it(rem
     job = job_seen[0]
     assert rem.db.one("SELECT state, cancel FROM remote_jobs WHERE id=?", (job["id"],)) == {"state": "claimed", "cancel": 0}
     # the site is back; the executor finishes; the same key gets that result and no second job is made
-    assert rem.finish(job["id"], "box1", True, {"v": 7})
+    assert rem.finish(job["id"], job["lease"], True, {"v": 7})
     assert rem.call("run", {"a": 1}, key="run:p1") == {"v": 7}
     assert rem.db.one("SELECT COUNT(*) AS n FROM remote_jobs")["n"] == 1
     # run again later: new work
-    threading.Timer(0.1, lambda: (lambda j: rem.finish(j["id"], "box1", True, {"v": 8}))(rem.claim("box1"))).start()
+    threading.Timer(0.1, lambda: (lambda j: rem.finish(j["id"], j["lease"], True, {"v": 8}))(rem.claim("box1"))).start()
     assert rem.call("run", {"a": 1}, key="run:p1") == {"v": 8}
     assert rem.db.one("SELECT COUNT(*) AS n FROM remote_jobs")["n"] == 2
 
@@ -211,9 +256,10 @@ def test_an_executor_that_goes_quiet_loses_the_job_three_times_at_most(rem):
         job = rem.claim(f"box{attempt}")
         assert job["attempt"] == attempt
         assert rem.requeue_lost(time.time() + remote.LEASE_S - 5) == 0          # still within its lease
-        assert rem.beat("j1", "someone-else") is None                           # not theirs
+        assert rem.beat("j1", "not-the-lease") is None and rem.beat("j1", "") is None       # not theirs
+        assert rem.beat("j1", job["lease"]) == {"cancel": False}
         rem.requeue_lost(time.time() + remote.LEASE_S + 5)
-        assert rem.beat("j1", f"box{attempt}") is None and not rem.finish("j1", f"box{attempt}", True, {})      # too late: no longer its job
+        assert rem.beat("j1", job["lease"]) is None and not rem.finish("j1", job["lease"], True, {})      # too late: no longer its job
     assert rem.db.one("SELECT state, error FROM remote_jobs")["state"] == "failed"
     assert rem.claim("box4") is None
 
@@ -235,7 +281,7 @@ def test_a_failed_run_still_hands_its_folder_back(rem, tmp_path):
         box = make_ws(tmp_path / "box")
         (box / "paper" / "main.tex").write_text("half done")
         remote.pack(rem.out_file(job["id"]), box)
-        rem.finish(job["id"], "box1", False, None, "the run exceeded its time limit")
+        rem.finish(job["id"], job["lease"], False, None, "the run exceeded its time limit")
 
     executor(rem, "box1", handle, stop)
     try:
@@ -249,7 +295,7 @@ def test_a_failed_run_still_hands_its_folder_back(rem, tmp_path):
 
     def bad(job):
         _tar(rem.out_file(job["id"]), [("tree/.git/config", "file", b"x")])
-        rem.finish(job["id"], "box1", False, None, "broke")
+        rem.finish(job["id"], job["lease"], False, None, "broke")
 
     executor(rem, "box1", bad, stop2)
     try:
@@ -258,3 +304,22 @@ def test_a_failed_run_still_hands_its_folder_back(rem, tmp_path):
     finally:
         stop2.set()
     assert (ws / "paper" / "main.tex").read_text() == "half done"
+
+
+def test_a_job_given_back_is_in_line_again_at_once_and_owes_nothing(rem):
+    seen, got = [], []
+    t = threading.Thread(target=lambda: got.append(rem.call("run", {}, key="run:p1", on_claim=seen.append)), daemon=True)
+    t.start()
+    job = None
+    while job is None:
+        job = rem.claim("box")
+        time.sleep(0.02)
+    time.sleep(0.6)
+    assert rem.release(job["id"], "not-the-lease") is False and rem.release(job["id"], job["lease"]) is True
+    assert rem.db.one("SELECT state, attempts, claimed FROM remote_jobs") == {"state": "queued", "attempts": 0, "claimed": None}
+    time.sleep(1.2)
+    assert len(seen) == 2 and seen[0] and seen[1] is None          # taken, then back in line: the caller is told both
+    again = rem.claim("box2")
+    assert again["id"] == job["id"] and again["attempt"] == 1 and rem.finish(again["id"], again["lease"], True, {"v": 1})
+    t.join(10)
+    assert got == [{"v": 1}] and len(seen) == 3 and seen[2]

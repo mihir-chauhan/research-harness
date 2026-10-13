@@ -63,8 +63,8 @@ class Site:
         r.raise_for_status()
         return r.json()
 
-    def folder(self, job_id: str, dest: Path) -> Path:
-        with self.http.get(f"{self.base}/jobs/{job_id}/folder", params={"executor": self.name}, headers=self.headers, stream=True,
+    def folder(self, job_id: str, lease: str, dest: Path) -> Path:
+        with self.http.get(f"{self.base}/jobs/{job_id}/folder", params={"lease": lease}, headers=self.headers, stream=True,
                            timeout=120, allow_redirects=False) as r:
             r.raise_for_status()
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -73,24 +73,31 @@ class Site:
                     f.write(chunk)
         return dest
 
-    def beat(self, job_id: str, events: list) -> bool:
+    def beat(self, job_id: str, lease: str, events: list) -> bool:
         """True: go on. False: stop (the caller asked). Raises Lost when the job is no longer ours."""
-        r = self._post(f"/jobs/{job_id}/beat", {"events": events})
+        r = self._post(f"/jobs/{job_id}/beat", {"lease": lease, "events": events})
         if r.status_code in (404, 409, 410):
             raise Lost(job_id)
         r.raise_for_status()
         return not r.json().get("cancel")
 
-    def send_folder(self, job_id: str, src: Path) -> None:
+    def send_folder(self, job_id: str, lease: str, src: Path) -> None:
         with src.open("rb") as f:
-            r = self.http.put(f"{self.base}/jobs/{job_id}/folder", params={"executor": self.name}, data=f,
+            r = self.http.put(f"{self.base}/jobs/{job_id}/folder", params={"lease": lease}, data=f,
                               headers={**self.headers, "Content-Type": "application/gzip"}, timeout=900, allow_redirects=False)
         if r.status_code in (404, 409, 410):
             raise Lost(job_id)
         r.raise_for_status()
 
-    def done(self, job_id: str, ok: bool, result: dict | None = None, error: str = "") -> None:
-        r = self._post(f"/jobs/{job_id}/done", {"ok": ok, "result": result or {}, "error": error[:2000]}, timeout=60)
+    def release(self, job_id: str, lease: str) -> None:
+        """Give a job back untouched (this machine is stopping). Best effort: its lease runs out otherwise."""
+        try:
+            self._post(f"/jobs/{job_id}/release", {"lease": lease}, timeout=15)
+        except requests.RequestException:
+            pass
+
+    def done(self, job_id: str, lease: str, ok: bool, result: dict | None = None, error: str = "") -> None:
+        r = self._post(f"/jobs/{job_id}/done", {"lease": lease, "ok": ok, "result": result or {}, "error": error[:2000]}, timeout=60)
         if r.status_code in (404, 409, 410):
             raise Lost(job_id)
         r.raise_for_status()
@@ -101,8 +108,10 @@ class Job:
 
     def __init__(self, site: Site, job: dict):
         self.site, self.id, self.kind, self.args = site, job["id"], job["kind"], job.get("args") or {}
+        self.lease = str(job.get("lease") or "")        # this taking of the job: the site refuses a worker whose lease is not the current one
         self.has_folder, self.attempt = bool(job.get("has_folder")), int(job.get("attempt") or 1)
         self.cancel, self.lost, self.over = threading.Event(), False, threading.Event()
+        self.asked = False                      # the site asked for the stop (a person's Stop, a time limit), not this machine
         self._events: list[dict] = []
         self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._beat, daemon=True, name=f"beat-{self.id[:8]}")
@@ -116,7 +125,8 @@ class Job:
         with self._lock:
             events, self._events = self._events[:40], self._events[40:]
         try:
-            if not self.site.beat(self.id, events):
+            if not self.site.beat(self.id, self.lease, events):
+                self.asked = True
                 self.cancel.set()
         except Lost:
             self.lost = True
@@ -154,6 +164,7 @@ class Executor:
         self.claim_wait = 20.0                  # how long one question to the site stays open when nothing waits
         self.threads: list[threading.Thread] = []
         self.jobs: dict[str, Job] = {}
+        self.max_mb = int(getattr(settings, "remote_max_mb", 2048))
         self.work_dir = Path(settings.data_dir) / "exec"
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -188,6 +199,9 @@ class Executor:
                 continue
             if job is None:
                 continue
+            if self.stopping.is_set():          # asked for before the stop, answered after it: back in line, untouched
+                self.site.release(job["id"], str(job.get("lease") or ""))
+                break
             lane = self._lane(job["kind"])
             with self.lock:
                 self.busy[lane] += 1
@@ -219,17 +233,36 @@ class Executor:
         from .agent import backends
         backends._executor.working = True       # (a site and an executor in one process, as in the tests: this thread is the executor)
         job = Job(self.site, raw)
-        stage = self.work_dir / job.id
+        stage = self.work_dir / f"{job.id}-{job.attempt}"
+        with self.lock:
+            earlier = self.jobs.get(job.id)
+        if earlier is not None:
+            # The site gave this job out again (its lease ran out) and it came back to this same machine while the first
+            # worker is still on it. That one has lost the job: it is stopped, and this one starts when it is gone.
+            earlier.lost = True
+            earlier.cancel.set()
+            end, gone = time.time() + 180, False
+            while time.time() < end and not gone:
+                with self.lock:
+                    gone = self.jobs.get(job.id) is not earlier
+                time.sleep(0.2)
+            if not gone:                        # it will not let go: never two workers in one study's folder. The site gives the job out again.
+                log.error("job %s: an earlier worker is still on it after 3 minutes; not starting a second one", job.id[:8])
+                job.close()
+                if counted:
+                    with self.lock:
+                        self.busy[lane] -= 1
+                return
         with self.lock:
             self.jobs[job.id] = job
         try:
             try:
                 result, back = getattr(self, f"_do_{job.kind}")(job, stage)
             except Cancelled:
-                if job.lost or self.stopping.is_set():
-                    raise Lost(job.id)
-                self._finish(job, False, error="stopped")
-                return
+                if job.asked and not job.lost:   # the site asked: it is told the work has stopped, whatever this machine is doing
+                    self._finish(job, False, error="stopped")
+                    return
+                raise Lost(job.id)              # this machine is stopping, or the job was taken again: the site's lease deals with it
             except (AgentError, remote.RemoteError) as e:
                 self._send_what_is_there(job, stage)
                 self._finish(job, False, error=str(e))
@@ -238,7 +271,7 @@ class Executor:
                 raise Lost(job.id)
             if back is not None:
                 packed = remote.pack(stage / "out.tar.gz", back, max_mb=int(getattr(self.s, "remote_max_mb", 2048)))
-                self._retry(lambda: self.site.send_folder(job.id, packed))
+                self._retry(lambda: self.site.send_folder(job.id, job.lease, packed))
             self._finish(job, True, result)
             if back is not None and job.kind in HEAVY:
                 shutil.rmtree(back, ignore_errors=True)         # handed over: the site's copy is the study now
@@ -254,7 +287,8 @@ class Executor:
             job.close()
             shutil.rmtree(stage, ignore_errors=True)
             with self.lock:
-                self.jobs.pop(job.id, None)
+                if self.jobs.get(job.id) is job:
+                    del self.jobs[job.id]
             if counted:
                 with self.lock:
                     self.busy[lane] -= 1
@@ -269,7 +303,7 @@ class Executor:
             ws = self.s.workspaces_dir / rel
             if SAFE_REL.fullmatch(rel) and ws.is_dir():
                 packed = remote.pack(stage / "out.tar.gz", ws, max_mb=int(getattr(self.s, "remote_max_mb", 2048)))
-                self._retry(lambda: self.site.send_folder(job.id, packed), tries=2)
+                self._retry(lambda: self.site.send_folder(job.id, job.lease, packed), tries=2)
         except Exception as e:
             log.warning("job %s: the failed run's folder could not be sent (%s)", job.id[:8], type(e).__name__)
 
@@ -291,7 +325,7 @@ class Executor:
             with job._lock:
                 if not job._events or job.lost:
                     break
-        self._retry(lambda: self.site.done(job.id, ok, result, error))
+        self._retry(lambda: self.site.done(job.id, job.lease, ok, result, error))
 
     def _workspace(self, job: Job, stage: Path) -> tuple[Path, bool]:
         """The study's folder on this machine: where the last attempt left it, or what the site sent. (folder, resumed)."""
@@ -302,10 +336,10 @@ class Executor:
         if ws.is_dir() and (job.attempt > 1 or not job.has_folder):
             return ws, True                     # what an earlier attempt left here: the harness state in it is resumable
         if job.has_folder:
-            got = self.site.folder(job.id, stage / "in.tar.gz")
+            got = self.site.folder(job.id, job.lease, stage / "in.tar.gz")
             if ws.exists():
                 shutil.rmtree(ws)
-            remote.install(remote.unpack(got, stage / "in"), ws)
+            remote.install(remote.unpack(got, stage / "in", self.max_mb), ws)
         return ws, False
 
     # ------------------------------------------------------------ the kinds of work
@@ -320,7 +354,7 @@ class Executor:
         a, ws = job.args, None
         if job.has_folder:
             ws = stage / "ws"
-            remote.install(remote.unpack(self.site.folder(job.id, stage / "in.tar.gz"), stage / "in"), ws)
+            remote.install(remote.unpack(self.site.folder(job.id, job.lease, stage / "in.tar.gz"), stage / "in", self.max_mb), ws)
         return {"reply": self.backend.chat(ws, a.get("info") or {}, a.get("history") or [], str(a.get("message") or ""))}, None
 
     def _context(self, job: Job, ws: Path, resumed: bool) -> RunContext:
@@ -341,17 +375,18 @@ class Executor:
         return require_pages(verify_workspace(ws, self.resolver, job.args.get("waiver") or None), pages)
 
     def _do_run(self, job: Job, stage: Path):
-        from .pipeline import commit_all, discard_half_made, scaffold_workspace
+        from .pipeline import commit_all, discard_half_made, fresh_scaffold, scaffold_workspace
         a = job.args
         ws, resumed = self._workspace(job, stage)
         if discard_half_made(ws):               # this machine died while it was making the folder: made again whole
             resumed = False
         if not ws.is_dir():                     # a new study: its folder is made here, where the experiment interpreter is
             sc = a.get("scaffold") or {}
-            scaffold_workspace(ws, python=default_python(self.s), brand=str(a.get("brand") or self.s.brand), seed=str(a.get("seed") or ""),
-                               brief=a.get("brief") or {}, answers=sc.get("answers"), questions=sc.get("questions"),
-                               user=sc.get("user") or {}, venue=sc.get("venue") or "ieee-icra", repo_url=sc.get("repo_url"))
-            commit_all(ws, "scaffold: project, brief and paper template")
+            with fresh_scaffold(ws):
+                scaffold_workspace(ws, python=default_python(self.s), brand=str(a.get("brand") or self.s.brand), seed=str(a.get("seed") or ""),
+                                   brief=a.get("brief") or {}, answers=sc.get("answers"), questions=sc.get("questions"),
+                                   user=sc.get("user") or {}, venue=sc.get("venue") or "ieee-icra", repo_url=sc.get("repo_url"))
+                commit_all(ws, "scaffold: project, brief and paper template")
         ctx = self._context(job, ws, resumed)
         result = self.backend.run(ctx)
         job.emit("phase", "Checking the paper: build, run registry, citations", "paper")
@@ -368,12 +403,12 @@ class Executor:
 
     def _do_verify(self, job: Job, stage: Path):
         ws = stage / "ws"
-        remote.install(remote.unpack(self.site.folder(job.id, stage / "in.tar.gz"), stage / "in"), ws)
+        remote.install(remote.unpack(self.site.folder(job.id, job.lease, stage / "in.tar.gz"), stage / "in", self.max_mb), ws)
         return {"checks": self._checks(job, ws)}, ws
 
     def _materials(self, job: Job, stage: Path):
         from .review import Materials
-        got = remote.unpack(self.site.folder(job.id, stage / "in.tar.gz"), stage / "in")
+        got = remote.unpack(self.site.folder(job.id, job.lease, stage / "in.tar.gz"), stage / "in", self.max_mb)
         root, m = got / "tree", job.args.get("materials") or {}
         if not root.is_dir():
             raise AgentError("the submission did not arrive")

@@ -24,13 +24,15 @@ PermitRootLogin prohibit-password
 X11Forwarding no
 MaxAuthTries 3
 CONF
-sshd -t && systemctl reload ssh 2>/dev/null || systemctl reload sshd
+if sshd -t; then systemctl reload ssh 2>/dev/null || systemctl reload sshd
+else echo "sshd refuses the new settings: taken back, nothing else was changed"; rm -f /etc/ssh/sshd_config.d/10-stemma.conf; exit 1; fi
+SSH_PORT=$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2; exit}'); SSH_PORT="${SSH_PORT:-22}"
 
 # ---- firewall: nothing in but SSH; everything out (the executor only ever calls out)
 ufw --force reset >/dev/null
 ufw default deny incoming
 ufw default allow outgoing
-ufw limit 22/tcp
+ufw limit "$SSH_PORT/tcp"      # the port sshd really listens on, so this cannot lock its owner out
 ufw --force enable
 
 # ---- security updates by themselves, with a reboot at 09:30 UTC when one needs it (the site re-queues what was running)
