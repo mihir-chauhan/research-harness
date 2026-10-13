@@ -226,6 +226,7 @@ class Remote:
             c.executescript(SCHEMA)
         self.lock = threading.Lock()
         self.last_seen = 0.0                    # when an executor last called in (this process)
+        self._looked = 0.0                      # when lost jobs were last looked for
         self.max_mb = int(getattr(settings, "remote_max_mb", 2048))
 
     # ---- paths
@@ -336,6 +337,7 @@ class Remote:
 
     def _take(self, jid: str) -> None:
         self.db.run("UPDATE remote_jobs SET taken=1 WHERE id=?", (jid,))
+        self.db.run("DELETE FROM remote_events WHERE job_id=?", (jid,))        # passed on already; the study's own log has them
         for f in (self.in_file(jid), self.out_file(jid)):
             f.unlink(missing_ok=True)
 
@@ -346,7 +348,12 @@ class Remote:
 
     # ---- housekeeping
     def requeue_lost(self, now: float | None = None) -> int:
-        """Jobs whose executor went quiet: back in line, or failed after `MAX_ATTEMPTS`."""
+        """Jobs whose executor went quiet: back in line, or failed after `MAX_ATTEMPTS`. Every waiting caller and every
+        claim asks; the table is looked at once in a while (a given `now` always looks: tests, and a caller that knows)."""
+        if now is None:
+            if time.time() - self._looked < min(5.0, LEASE_S / 6):
+                return 0
+            self._looked = time.time()
         now = time.time() if now is None else now
         n = self.db.changed("UPDATE remote_jobs SET state='failed', finished=?, error='the executor was lost while working on this, "
                             "three times' WHERE state='claimed' AND heartbeat < ? AND attempts >= ?", (now, now - LEASE_S, MAX_ATTEMPTS))

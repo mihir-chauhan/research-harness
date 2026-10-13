@@ -180,7 +180,9 @@ class Executor:
                 job = self.site.claim(kinds, self.claim_wait)
                 wait = 1.0
             except requests.RequestException as e:
-                log.warning("the site did not answer (%s); trying again in %.0f s", type(e).__name__, wait)
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                log.warning("the site did not give work (%s%s); trying again in %.0f s", type(e).__name__,
+                            f", status {status}: a 404 means the token is not the site's" if status else "", wait)
                 self.stopping.wait(wait)
                 wait = min(60.0, wait * 2)
                 continue
