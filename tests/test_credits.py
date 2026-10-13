@@ -764,9 +764,10 @@ def test_two_disputes_on_one_charge_and_a_dispute_opened_again_withdraw_the_pack
     over = {"id": "dp_other"}
     assert hook(c, dispute_event("evt_d2", "charge.dispute.created", **over)).json()["credits"] == 0
     assert paid_of(c, uid) == 0
-    assert hook(c, dispute_event("evt_d3", "charge.dispute.closed", status="won")).json()["credits"] == 1000
-    assert hook(c, {**dispute_event("evt_d4", "charge.dispute.created"), "created": 1_800_000_000}).json()["credits"] == -1000    # the same dispute, opened again later
-    assert hook(c, dispute_event("evt_d5", "charge.dispute.closed", status="won")).json()["credits"] == 1000
+    assert hook(c, dispute_event("evt_d3", "charge.dispute.closed", status="won")).json()["credits"] == 0        # the other one is still open
+    assert hook(c, dispute_event("evt_d3b", "charge.dispute.closed", status="won", **over)).json()["credits"] == 1000
+    assert hook(c, {**dispute_event("evt_d4", "charge.dispute.created"), "created": int(time.time()) + 60}).json()["credits"] == -1000    # the same dispute, opened again later
+    assert hook(c, {**dispute_event("evt_d5", "charge.dispute.closed", status="won"), "created": int(time.time()) + 120}).json()["credits"] == 1000
     assert paid_of(c, uid) == 1000
     total = c.app_ref.state.db.one("SELECT SUM(delta) AS s FROM ledger WHERE ref LIKE 'stripe:%'")["s"]
     assert total == 1000
@@ -928,3 +929,50 @@ def test_kept_events_that_never_match_are_dropped_after_a_while_and_an_oversized
     assert [r["payment_intent"] for r in db.all("SELECT payment_intent FROM stripe_parked")] == ["pi_405"]
     r = c.stripe.handle(dispute_event("evt_x3", "charge.dispute.created", n=406, evidence="x" * 70_000))
     assert r["handled"] == "ignored" and "too large to keep" in caplog.text
+
+
+def test_a_disputes_opening_and_winning_handled_in_the_same_instant_never_leave_the_pack_withdrawn(shop):
+    c = shop()
+    for n in range(1, 13):                                   # the race is rare per try: several payments, both orders of start
+        pay, uid = buy(c, n=n)
+        before = paid_of(c, uid)
+        opened = {**dispute_event(f"evt_o{n}", "charge.dispute.created", n=n), "created": 1_700_000_000}
+        won = {**dispute_event(f"evt_w{n}", "charge.dispute.closed", n=n, status="won"), "created": 1_700_000_500}
+        ts = [threading.Thread(target=c.stripe.handle, args=(e,)) for e in ((opened, won) if n % 2 else (won, opened))]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        assert paid_of(c, uid) == before, n
+        assert c.stripe.payment_of(uid, pay)["status"] == "paid", n
+    total = c.app_ref.state.db.one("SELECT SUM(delta) AS s FROM ledger WHERE ref LIKE 'stripe:%'")["s"]
+    assert total == 12 * 1000
+
+
+def test_what_a_dispute_does_follows_from_the_times_stripe_gives_whatever_order_they_come_in(shop):
+    import itertools
+    c = shop()
+    T = 1_700_000_000
+    facts = [("created", {}, T), ("closed", {"status": "won"}, T + 100), ("created", {}, T + 200), ("closed", {"status": "won"}, T + 300)]
+    for n, order in enumerate(itertools.permutations(range(4)), start=1):       # open, won, opened again, won again: 24 orders
+        pay, uid = buy(c, n=n)
+        before = paid_of(c, uid)
+        for i in order:
+            what, over, at = facts[i]
+            hook(c, {**dispute_event(f"evt_{n}_{i}", f"charge.dispute.{what}", n=n, **over), "created": at})
+        assert paid_of(c, uid) == before and c.stripe.payment_of(uid, pay)["status"] == "paid", order
+    pay, uid = buy(c, n=99)                                  # and one that ends open: opened, won, opened again
+    before = paid_of(c, uid)
+    for i in (2, 1, 0):
+        what, over, at = facts[i]
+        hook(c, {**dispute_event(f"evt_99_{i}", f"charge.dispute.{what}", n=99, **over), "created": at})
+    assert paid_of(c, uid) == before - 1000 and c.stripe.payment_of(uid, pay)["status"] == "disputed"
+
+
+def test_a_grant_in_the_settings_is_matched_to_a_hand_grant_of_the_same_kind_only(make_client, caplog):
+    c = make_client()
+    db = c.app_ref.state.db
+    db.run("INSERT INTO users(login, name, auth, created) VALUES ('alice', 'Alice', 'github', ?)", (now(),))
+    uid = db.one("SELECT id FROM users WHERE login='alice'")["id"]
+    db.run("INSERT INTO ledger(user_id, ts, delta, kind, project_id, note) VALUES (?,?,?,?,?,?)", (uid, now(), 500, "grant", None, "Manual grant by Mihir (by hand)"))
+    led = make_client(pending_grants="alice=500,alice=500!paid").app_ref.state.ledger
+    assert led.balances(uid) == {"free": 500, "paid": 500, "total": 1000}      # the free one was there already; the paid one is another grant
+    assert "pending grant skipped" in caplog.text

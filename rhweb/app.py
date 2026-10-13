@@ -1049,8 +1049,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     # ------------------------------------------------------------------ credits
     def test_checkout_open() -> bool:
-        """The no-card top-up gives paid credits, and paid credits rent GPUs: once a GPU host is connected it is
-        closed to everyone but the owner's session, whatever RH_TEST_CHECKOUT says."""
+        """The no-card top-up gives paid credits for nothing: it is closed to everyone but the owner's session once
+        a GPU host is connected or card payments are on, whatever RH_TEST_CHECKOUT says."""
         return s.test_checkout and not compute.gpu_ready(s) and not stripe.ready
 
     @app.get("/credits", response_class=HTMLResponse)

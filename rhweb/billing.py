@@ -70,7 +70,7 @@ AGENT_FEE = {"quick": 150, "full": 2500}
 PACKS = [
     {"id": "starter", "usd": 10, "credits": 1000, "note": "about 5 quick studies"},
     {"id": "lab", "usd": 50, "credits": 5500, "note": "10% bonus"},
-    {"id": "group", "usd": 200, "credits": 24000, "note": "20% bonus, for GPU runs"},
+    {"id": "group", "usd": 200, "credits": 24000, "note": "20% bonus"},
 ]
 
 
@@ -191,7 +191,7 @@ class Ledger:
         skipped and logged."""
         done = []
         for part in [x.strip() for x in str(spec or "").split(",") if x.strip()]:
-            m = re.fullmatch(r"([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\s*=\s*(\d{1,6})(!paid)?", part)
+            m = re.fullmatch(r"([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\s*=\s*([0-9]{1,6})(!paid)?", part)
             if not m or not int(m.group(2)):
                 log.warning("pending grant not understood, skipped: %r", part[:80])
                 continue
@@ -202,9 +202,10 @@ class Ledger:
                 self.db.run("INSERT OR IGNORE INTO users(login, name, auth, created) VALUES (?,?,?,?)", (login, login, "github", now()))
                 u = self.db.one(find, (login, login))
             ref = f"owner-grant:{login.lower()}:{credits}" + (":paid" if paid else "")
-            if self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND delta=? AND kind IN ('grant','grant_paid') AND lower(note) LIKE ?",
-                           (u["id"], credits, OWNER_GRANT_NOTE.lower() + "%")):
-                continue                        # already granted by hand under this note
+            if self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND delta=? AND kind=? AND lower(note) LIKE ?",
+                           (u["id"], credits, "grant_paid" if paid else "grant", OWNER_GRANT_NOTE.lower() + "%")):
+                log.warning("pending grant skipped, already made under the note %r: %s +%d", OWNER_GRANT_NOTE, login, credits)
+                continue
             if self.db.changed("INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)",
                                (u["id"], now(), credits, "grant_paid" if paid else "grant", None, OWNER_GRANT_NOTE,
                                 PAID if paid else FREE, ref)) == 1:
@@ -428,7 +429,8 @@ class StripeCheckout:
                 "charge.succeeded": self._charge, "charge.refunded": self._refunded,
                 "charge.dispute.created": self._disputed, "charge.dispute.closed": self._dispute_closed}.get(kind)
         if step:
-            obj["_at"] = event.get("created") if isinstance(event.get("created"), int) else 0      # when Stripe made the event
+            # when Stripe made the event (its own clock; ours if it does not say), kept on the object for a later replay
+            obj["_at"] = event["created"] if isinstance(event.get("created"), int) and not isinstance(event.get("created"), bool) else int(time.time())
         credits = step(obj, kind) if step else None
         if credits is _UNFULFILLED:
             credits, kind = 0, "paid_not_fulfilled"
@@ -532,27 +534,44 @@ class StripeCheckout:
                   receipt_url=url if re.fullmatch(r"https://([a-z0-9-]+\.)*stripe\.com/[^\s<>\"'`\\]{1,1000}", url) else row["receipt_url"])
         return self._unpark(pi) if pi and pi != known else 0
 
-    def _reconcile(self, pay: str, kind: str, key: str, note: str, refunded: int | None = None, status=None) -> int:
+    def _reconcile(self, pay: str, kind: str, key: str, note: str, refunded: int | None = None, dispute: tuple | None = None) -> int:
         """Bring the credits of one payment in line with what Stripe has said about its money, in one transaction.
 
-        The row keeps two facts: `refunded` (the share of the pack's credits that refunds have reached, which only
-        grows) and `status` (`disputed` while a dispute is open, `dispute_lost` once the money is gone). From them:
-        the credits that should be taken back are all of the pack's while a dispute is open or lost, else the
+        Events only add facts, and everything else follows from the facts, inside the transaction:
+          - `refunded` on the payment's row: the share of the pack's credits that refunds have reached (it only grows);
+          - a row per dispute (`stripe_disputes`): when Stripe last said it was opened, when it last said it was
+            closed, and whether it was lost. `dispute` is (dispute id, "open" | "closed" | "lost", event time).
+        A dispute is open when its opening is newer than its closing (or it has no closing); lost stays lost.
+        The credits that should be taken back are all of the pack's while any dispute is open or lost, else the
         refunded share. What HAS been taken back is read from the ledger (this payment's adjustment rows), never
-        from a counter, so a retry, a repeat, a crash between two writes, a refund after a dispute or a dispute
-        after a refund all end at the same balance: never more taken than the pack gave, never less than is owed.
-        Nothing moves until the pack's credits have been granted (`_paid` calls this again when they are).
+        from a counter. The difference is written as one row. So a retry, a repeat, a crash between two writes,
+        any order of refunds and disputes, an opening and a closing handled in the same instant: all end at the
+        same balance, never more taken than the pack gave, never less than is owed. Nothing moves until the
+        pack's credits have been granted (`_paid` calls this again when they are).
         Returns the change in credits (negative: taken back)."""
         insert = "INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)"
         with self.ledger.db.conn() as c:
             c.execute("BEGIN IMMEDIATE")
             try:
                 row = c.execute("SELECT * FROM payments WHERE id=?", (pay,)).fetchone()
+                if dispute:
+                    did, what, at = dispute
+                    c.execute("INSERT OR IGNORE INTO stripe_disputes(id, pay) VALUES (?,?)", (did, pay))
+                    col = "opened_at" if what == "open" else "closed_at"
+                    c.execute(f"UPDATE stripe_disputes SET {col}=MAX(COALESCE({col}, 0), ?), lost=MAX(lost, ?) WHERE id=?", (int(at), int(what == "lost"), did))
+                d = c.execute("SELECT COALESCE(MAX(lost), 0) AS lost, COALESCE(MAX(opened_at IS NOT NULL AND (closed_at IS NULL OR opened_at > closed_at)), 0) AS open "
+                              "FROM stripe_disputes WHERE pay=?", (pay,)).fetchone()
+                granted = c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind='purchase'", (f"stripe:{row['session_id']}",)).fetchone()
                 level = min(row["credits"], max(int(row["refunded"] or 0), int(refunded or 0)))
-                state = status(row, level) if callable(status) else (status or row["status"])
+                state = row["status"]
+                if state in ("disputed", "dispute_lost"):   # what it would be with no dispute; the disputes are looked at next
+                    state = "paid" if granted else "open"
+                if level >= row["credits"] and state in ("paid", "open"):
+                    state = "refunded"
+                state = "dispute_lost" if d["lost"] else "disputed" if d["open"] else state
                 c.execute("UPDATE payments SET refunded=?, status=?, updated=? WHERE id=?", (level, state, now(), pay))
                 change = 0
-                if c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind='purchase'", (f"stripe:{row['session_id']}",)).fetchone():
+                if granted:
                     taken = -int(c.execute("SELECT COALESCE(SUM(delta), 0) AS s FROM ledger WHERE ref LIKE ?", (f"stripe:adj:{pay}:%",)).fetchone()["s"])
                     owed = row["credits"] if state in ("disputed", "dispute_lost") else level
                     change = taken - owed
@@ -580,24 +599,20 @@ class StripeCheckout:
         if not isinstance(paid, int) or not isinstance(back, int) or paid <= 0 or back <= 0:
             return 0
         target = row["credits"] if obj.get("refunded") or back >= paid else (row["credits"] * back) // paid
-        return self._reconcile(row["id"], "refund", f"refund:{target}", f"refund of the {row['pack']} pack by card", refunded=target,
-                               status=lambda r, level: "refunded" if level >= r["credits"] and r["status"] in ("paid", "open") else r["status"])
+        return self._reconcile(row["id"], "refund", f"refund:{target}", f"refund of the {row['pack']} pack by card", refunded=target)
 
     def _disputed(self, obj: dict, kind: str) -> int | None:
         """The cardholder's bank questions or disputes the charge: all of that payment's credits not yet taken back
-        are withdrawn while it is open."""
+        are withdrawn while it is open. (News of an opening that is older than a closing already known, which is
+        Stripe delivering them the wrong way round, opens nothing: `_reconcile` compares their times.)"""
         row = self._find(payment_intent=obj.get("payment_intent"))
         did = str(obj.get("id") or "")[:80]
         if not did:
             return None
         if not row:
             return self._park(obj, kind)
-        # a dispute already lost stays lost; and the news of an opening that is older than a closing we already have
-        # (Stripe delivered them the wrong way round) opens nothing
-        closed = self.ledger.db.one("SELECT type FROM stripe_events WHERE id=?", (f"closed:{did}",))
-        if row["status"] == "dispute_lost" or (closed and int(obj.get("_at") or 0) <= int(closed["type"] or 0)):
-            return 0
-        return self._reconcile(row["id"], "dispute", f"dispute:{did}", f"card dispute on the {row['pack']} pack: credits withdrawn", status="disputed")
+        return self._reconcile(row["id"], "dispute", f"dispute:{did}", f"card dispute on the {row['pack']} pack: credits withdrawn",
+                               dispute=(did, "open", int(obj.get("_at") or 0)))
 
     def _dispute_closed(self, obj: dict, kind: str) -> int | None:
         """A dispute ended. Lost: the money is gone and the credits stay withdrawn. Any other ending (won, or an
@@ -608,15 +623,10 @@ class StripeCheckout:
             return None
         if not row:
             return self._park(obj, kind)
-        if obj.get("status") == "lost":
-            return self._reconcile(row["id"], "dispute", f"dispute:{did}:lost", f"card dispute on the {row['pack']} pack lost", status="dispute_lost")
-        self.ledger.db.run("INSERT INTO stripe_events(id, type, ts) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                           "type=CAST(MAX(CAST(type AS INTEGER), CAST(excluded.type AS INTEGER)) AS TEXT)",       # the latest closing counts
-                           (f"closed:{did}", str(int(obj.get("_at") or 0)), now()))
-        if row["status"] != "disputed":             # nothing of ours is open on it (a dispute already lost stays lost)
-            return 0
-        return self._reconcile(row["id"], "dispute", f"dispute:{did}:closed", f"card dispute on the {row['pack']} pack closed in the site's favour: credits returned",
-                               status=lambda r, level: "refunded" if level >= r["credits"] else "paid")
+        lost = obj.get("status") == "lost"
+        return self._reconcile(row["id"], "dispute", f"dispute:{did}:{'lost' if lost else 'closed'}",
+                               f"card dispute on the {row['pack']} pack " + ("lost" if lost else "closed in the site's favour: credits returned"),
+                               dispute=(did, "lost" if lost else "closed", int(obj.get("_at") or 0)))
 
 
 class TestCheckout:

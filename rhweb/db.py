@@ -67,6 +67,10 @@ CREATE TABLE IF NOT EXISTS stripe_parked (         -- a refund or dispute for a 
   id INTEGER PRIMARY KEY AUTOINCREMENT, payment_intent TEXT NOT NULL, kind TEXT NOT NULL, obj TEXT NOT NULL, ts TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS stripe_parked_intent ON stripe_parked(payment_intent);
+CREATE TABLE IF NOT EXISTS stripe_disputes (       -- what Stripe has said about each dispute of a payment (event times, its clock)
+  id TEXT PRIMARY KEY, pay TEXT NOT NULL, opened_at INTEGER, closed_at INTEGER, lost INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS stripe_disputes_pay ON stripe_disputes(pay);
 CREATE TABLE IF NOT EXISTS papers (
   id TEXT PRIMARY KEY,             -- lib-YYMM-NNNNN
   project_id TEXT, user_id INTEGER,

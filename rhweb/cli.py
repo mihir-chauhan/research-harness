@@ -5,7 +5,7 @@
   rhweb grant <login> <credits> [--paid] [--note N]   add credits to an account (a negative number takes them back). A login with
                                                       no account yet gets one: the grant waits there for the first sign-in,
                                                       and comes on top of the welcome credits.
-                                                      Free credits pay for CPU studies; --paid credits also pay for GPU studies
+                                                      --paid puts them with the bought credits. No credits open GPU studies
   rhweb balance <login>                               an account's free and paid credits and its last ledger rows
   rhweb scaffold <workspace> --seed S --title T ...   create a study workspace (same layout the site creates)
   rhweb submit <workspace> --login L [...]            verify a finished harness project and submit it to the venue
@@ -41,7 +41,7 @@ def main(argv=None) -> None:
     s = sp.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8787)
     sp.add_parser("code")
     s = sp.add_parser("grant"); s.add_argument("login"); s.add_argument("credits", type=int)
-    s.add_argument("--paid", action="store_true", help="grant them as paid credits (they also pay for GPU studies)")
+    s.add_argument("--paid", action="store_true", help="grant them as paid credits (as if bought)")
     s.add_argument("--note", default="")
     s = sp.add_parser("balance"); s.add_argument("login")
     for name in ("submit", "import-paper"):         # `import-paper` is the older name of `submit`
