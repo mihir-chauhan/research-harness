@@ -240,6 +240,11 @@ class PaymentError(Exception):
 
 STRIPE_SESSIONS = "https://api.stripe.com/v1/checkout/sessions"
 STRIPE_TOLERANCE_S = 300        # a signed event older than this is refused (a recorded one played again)
+def _meta(obj: dict) -> dict:
+    """An event object's metadata, whatever shape it came in."""
+    return obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
+
+
 _UNFULFILLED = object()         # what the paid step answers for money it could not match to a pack
 # the events the webhook endpoint must be subscribed to (docs/BILLING.md)
 STRIPE_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
@@ -370,6 +375,8 @@ class StripeCheckout:
                 "checkout.session.async_payment_failed": self._not_paid, "checkout.session.expired": self._not_paid,
                 "charge.succeeded": self._charge, "charge.refunded": self._refunded,
                 "charge.dispute.created": self._disputed, "charge.dispute.closed": self._dispute_closed}.get(kind)
+        if step:
+            obj["_at"] = event.get("created") if isinstance(event.get("created"), int) else 0      # when Stripe made the event
         credits = step(obj, kind) if step else None
         if credits is _UNFULFILLED:
             credits, kind = 0, "paid_not_fulfilled"
@@ -383,7 +390,7 @@ class StripeCheckout:
     def _paid(self, obj: dict, kind: str) -> int | None:
         """A Checkout Session was paid: the pack's credits, once per session, and only when the session is a paid
         one-off purchase of one of our packs at the pack's price, for the account that opened it."""
-        meta = obj.get("metadata") or {}
+        meta = _meta(obj)
         pack = next((p for p in PACKS if p["id"] == meta.get("pack")), None)
         sid = str(obj.get("id") or "")
         price = obj.get("amount_subtotal", obj.get("amount_total"))           # before tax: tax, when collected, comes on top
@@ -418,28 +425,54 @@ class StripeCheckout:
         self.ledger.db.run("UPDATE payments SET status='paid', updated=? WHERE id=? AND status IN ('open','failed','expired')", (now(), row["id"]))
         # a refund or a dispute that was reported before this payment was (Stripe retried the payment's event later)
         # is on the row already: what it should have taken back is taken back now
-        late = self._reconcile(row["id"], "refund", "late", f"refund or dispute of the {pack['id']} pack reported before the payment")
+        late = self._unpark(pi)
+        late += self._reconcile(row["id"], "refund", "late", f"refund or dispute of the {pack['id']} pack reported before the payment")
         return (pack["credits"] if added else 0) + late
 
     def _not_paid(self, obj: dict, kind: str) -> int | None:
         """The payment failed or the page was left: no credits were given, so none are taken; the row says how it ended."""
-        row = self._find(pay=(obj.get("metadata") or {}).get("payment"), session_id=obj.get("id"))
+        row = self._find(pay=_meta(obj).get("payment"), session_id=obj.get("id"))
         if not row:
             return None
         if row["status"] == "open":
             self._set(row["id"], status="failed" if kind.endswith("failed") else "expired")
         return 0
 
+    # ---- a refund or a dispute that names a payment we cannot find yet (its own events have not been handled: Stripe
+    # is retrying them) is kept by the payment's intent id and acted on the moment that payment is known here
+    def _park(self, obj: dict, kind: str) -> bool:
+        pi = obj.get("payment_intent")
+        if not isinstance(pi, str) or not pi.startswith("pi_"):
+            return False
+        body = json.dumps(obj)
+        if len(body) <= 60_000:
+            self.ledger.db.run("INSERT INTO stripe_parked(payment_intent, kind, obj, ts) VALUES (?,?,?,?)", (pi[:255], kind, body, now()))
+        log.warning("stripe: %s for a payment not known here yet (%s): kept until the payment is", kind, pi[:80])
+        return True
+
+    def _unpark(self, pi: str | None) -> int:
+        """Act on what was kept for this payment, in the order it came. Returns the change in credits."""
+        if not pi:
+            return 0
+        db, change = self.ledger.db, 0
+        for r in db.all("SELECT id, kind, obj FROM stripe_parked WHERE payment_intent=? ORDER BY id", (pi,)):
+            if db.changed("DELETE FROM stripe_parked WHERE id=?", (r["id"],)) != 1:        # another delivery took it
+                continue
+            step = {"charge.refunded": self._refunded, "charge.dispute.created": self._disputed, "charge.dispute.closed": self._dispute_closed}[r["kind"]]
+            change += step(json.loads(r["obj"]), r["kind"]) or 0
+        return change
+
     def _charge(self, obj: dict, kind: str) -> int | None:
         """The card was charged: keep Stripe's receipt page for the person (Stripe also emails it when that is on)."""
-        row = self._find(pay=(obj.get("metadata") or {}).get("payment"), payment_intent=obj.get("payment_intent"))
+        row = self._find(pay=_meta(obj).get("payment"), payment_intent=obj.get("payment_intent"))
         if not row:
             return None
         url = str(obj.get("receipt_url") or "")
         pi = obj.get("payment_intent") if isinstance(obj.get("payment_intent"), str) else None
+        known = row["payment_intent"]
         self._set(row["id"], payment_intent=pi or row["payment_intent"],
                   receipt_url=url if re.fullmatch(r"https://([a-z0-9-]+\.)*stripe\.com/[^\s<>\"'`\\]{1,1000}", url) else row["receipt_url"])
-        return 0
+        return self._unpark(pi) if pi and pi != known else 0
 
     def _reconcile(self, pay: str, kind: str, key: str, note: str, refunded: int | None = None, status=None) -> int:
         """Bring the credits of one payment in line with what Stripe has said about its money, in one transaction.
@@ -482,9 +515,9 @@ class StripeCheckout:
     def _refunded(self, obj: dict, kind: str) -> int | None:
         """Money went back to the card: the same share of the pack's credits is taken back (all of them for a full
         refund). Spent credits are taken back too: the balance may go below zero until it is topped up."""
-        row = self._find(pay=(obj.get("metadata") or {}).get("payment"), payment_intent=obj.get("payment_intent"))
+        row = self._find(pay=_meta(obj).get("payment"), payment_intent=obj.get("payment_intent"))
         if not row:
-            return None
+            return 0 if self._park(obj, kind) else None
         paid, back = obj.get("amount"), obj.get("amount_refunded")
         if not isinstance(paid, int) or not isinstance(back, int) or paid <= 0 or back <= 0:
             return 0
@@ -497,11 +530,14 @@ class StripeCheckout:
         are withdrawn while it is open."""
         row = self._find(payment_intent=obj.get("payment_intent"))
         did = str(obj.get("id") or "")[:80]
-        if not row or not did:
-            log.error("stripe: a dispute (%s) on a payment this site has no record of (%s): look at it in the dashboard",
-                      did, str(obj.get("payment_intent"))[:80])
+        if not did:
             return None
-        if row["status"] == "dispute_lost":
+        if not row:
+            return 0 if self._park(obj, kind) else None
+        # a dispute already lost stays lost; and the news of an opening that is older than a closing we already have
+        # (Stripe delivered them the wrong way round) opens nothing
+        closed = self.ledger.db.one("SELECT type FROM stripe_events WHERE id=?", (f"closed:{did}",))
+        if row["status"] == "dispute_lost" or (closed and int(obj.get("_at") or 0) <= int(closed["type"] or 0)):
             return 0
         return self._reconcile(row["id"], "dispute", f"dispute:{did}", f"card dispute on the {row['pack']} pack: credits withdrawn", status="disputed")
 
@@ -510,10 +546,13 @@ class StripeCheckout:
         inquiry closed): the charge stands, so the credits come back, less what refunds have returned to the card."""
         row = self._find(payment_intent=obj.get("payment_intent"))
         did = str(obj.get("id") or "")[:80]
-        if not row or not did:
+        if not did:
             return None
+        if not row:
+            return 0 if self._park(obj, kind) else None
         if obj.get("status") == "lost":
             return self._reconcile(row["id"], "dispute", f"dispute:{did}:lost", f"card dispute on the {row['pack']} pack lost", status="dispute_lost")
+        self.ledger.db.run("INSERT OR IGNORE INTO stripe_events(id, type, ts) VALUES (?,?,?)", (f"closed:{did}", str(int(obj.get("_at") or 0)), now()))
         if row["status"] != "disputed":             # nothing of ours is open on it (a dispute already lost stays lost)
             return 0
         return self._reconcile(row["id"], "dispute", f"dispute:{did}:closed", f"card dispute on the {row['pack']} pack closed in the site's favour: credits returned",

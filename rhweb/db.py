@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS payments (              -- one row per card payment p
 CREATE INDEX IF NOT EXISTS payments_user ON payments(user_id, created);
 CREATE INDEX IF NOT EXISTS payments_intent ON payments(payment_intent);
 CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT, ts TEXT NOT NULL);   -- webhook events already acted on
+CREATE TABLE IF NOT EXISTS stripe_parked (         -- a refund or dispute for a payment not known here yet, kept until it is
+  id INTEGER PRIMARY KEY AUTOINCREMENT, payment_intent TEXT NOT NULL, kind TEXT NOT NULL, obj TEXT NOT NULL, ts TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stripe_parked_intent ON stripe_parked(payment_intent);
 CREATE TABLE IF NOT EXISTS papers (
   id TEXT PRIMARY KEY,             -- lib-YYMM-NNNNN
   project_id TEXT, user_id INTEGER,

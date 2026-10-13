@@ -1055,9 +1055,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/credits", response_class=HTMLResponse)
     def credits_page(request: Request):
         u = require_user(request)
+        mine = stripe.payment_of(u["id"], request.query_params.get("payment", ""))
         card = stripe.ready and can_run(u)          # credits buy compute: an account that cannot run anything is not sold any
-        return page(request, "credits.html", card=card, card_test=card and not stripe.live, paid_return=request.query_params.get("paid"),
-                    payment=stripe.payment_of(u["id"], request.query_params.get("payment", "")), payments=stripe.payments(u["id"]),
+        return page(request, "credits.html", card=card, card_test=card and not stripe.live, payment=mine, payments=stripe.payments(u["id"]),
+                    # back from the payment page: said only for a payment of this account's (or the plain "not completed")
+                    paid_return=request.query_params.get("paid") if mine or request.query_params.get("paid") == "0" else None,
                     can_buy=card or (not stripe.ready and (test_checkout_open() or u.get("session_auth") == "dev")), packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
                     history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30),
                     balances=ledger.balances(u["id"]), gpu_open=compute.gpu_ready(s))

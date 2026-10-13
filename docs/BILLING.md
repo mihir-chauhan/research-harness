@@ -185,8 +185,8 @@ environment is an allow-list and drops every name with SECRET in it, so a study 
 
 - A refund that later fails at Stripe (rare; `charge.refund.updated`) leaves its credits taken back: give them
   again by hand with `rhweb grant <login> <n> --paid`.
-- A dispute Stripe reports for a payment the site has no record of is logged (`stripe: a dispute ... no record`)
-  and nothing else: look at it in the dashboard.
+- A refund or dispute for a payment the site does not know (yet) is kept (`stripe_parked`) and acted on when that
+  payment's own event arrives; the log says so. One that never matches a payment stays there, harmless.
 
 - Invoices with a buyer's company details (Stripe can make them; it charges for it).
 - A page for the owner listing payments: use the Stripe dashboard and `rhweb balance <login>`.
