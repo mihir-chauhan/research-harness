@@ -31,7 +31,8 @@ from pathlib import Path
 
 from .. import review as rv
 from ..review import Materials, ReviewError
-from .backends import AgentError, _claude_env, guarded, signal_guard, stop_group, stop_tree
+from .backends import AgentError, _claude_env, _prompt_args, guarded, prompt_on_stdin, signal_guard, stop_group, stop_tree
+from . import jail
 
 DEFAULT_PANEL = "anthropic:opus,openai:codex"       # one seat per model family
 DEFAULT_CHAIR = "anthropic:opus"
@@ -99,22 +100,31 @@ def stop_running() -> int:
     return len(pids)
 
 
-def reviewer_env(extra: dict | None = None) -> dict:
+def reviewer_env(extra: dict | None = None, seat_key: str | None = None) -> dict:
     """Environment of a reviewer process: as for the author agent (subscription login, no repository
     tokens, no platform secrets), and without any provider API key: a reviewer runs shell commands."""
-    env = _claude_env(extra)
-    for k in [k for k in env if k.endswith("_API_KEY")]:
+    env = _claude_env(extra, model=True)
+    paid = {seat_key} if seat_key and backends_model_auth() == "api" else set()     # RH_MODEL_AUTH=api: the seat's own key stays, no other
+    for k in [k for k in env if k.endswith("_API_KEY") and k not in paid]:
         env.pop(k, None)
+    for k in paid:
+        if os.environ.get(k):
+            env[k] = os.environ[k]
     return env
 
 
+def backends_model_auth() -> str:
+    from .backends import model_auth
+    return model_auth()
+
+
 def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = None, what: str = "the reviewer",
-            env: dict | None = None) -> tuple[int, str, str, float]:
+            env: dict | None = None, seat_key: str | None = None) -> tuple[int, str, str, float]:
     """Run a reviewer process in its own session, with a time limit. On the limit the whole process
     tree is stopped; whatever it left running is stopped when it ends. -> (exit code, stdout, stderr, seconds)."""
     started = time.time()
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(env), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(env, seat_key), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as e:
         raise ReviewError(f"{what} could not be started: {e}") from e
@@ -132,6 +142,20 @@ def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = No
             _running.discard(proc.pid)
         stop_group(proc.pid)            # background jobs the reviewer left behind
     return proc.returncode, out or "", err or "", time.time() - started
+
+
+def _read_plain_file(path: Path, limit: int = 4_000_000) -> str:
+    """A reply file a reviewer process wrote, read as a plain file and never through a link: in the container the
+    directory is the reviewer's own, and a link there could point at anything the platform can read."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return ""
+    with os.fdopen(fd, "rb") as f:
+        import stat
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            return ""
+        return f.read(limit).decode("utf-8", "replace")
 
 
 def _on_path(binary: str, env: dict | None = None) -> bool:
@@ -242,20 +266,22 @@ class ClaudeReviewer(_Base):
     def available(self, env: dict | None = None) -> bool:
         return _on_path(self.bin, env)
 
-    def command(self, prompt: str, allow=None, read=None) -> list[str]:
-        """The reviewer process, always behind the signal guard (see `guarded`). `read`: the review copy; `allow`: this
-        reviewer's scratch folder. With them the sandbox refuses every other study's workspace, copy and scratch folder."""
-        return guarded([self.bin, "-p", prompt, "--model", self.model, "--output-format", "json", "--safe-mode",
+    def command(self, prompt: str, own=None, *, read=None) -> list[str]:
+        """The reviewer process, always behind the guard (see `guarded`). `own`: the directory of its reproduction
+        check, the one place it may write (in the container it becomes its user's); `read`: the review copy. With
+        them the macOS sandbox refuses every other study's workspace, copy and scratch folder."""
+        return guarded([self.bin, *_prompt_args(prompt), "--model", self.model, "--output-format", "json", "--safe-mode",
                         "--permission-prompts", "none", "--allowedTools", self.TOOLS, "--disallowedTools", self.DENIED,
-                        "--no-session-persistence"], allow=allow, read=read)
+                        "--no-session-persistence"], own, read=read)
 
     def _ask(self, prompt: str, cwd: Path, rerun: Path | None = None) -> tuple[str, str | None, float]:
         try:
-            cmd = self.command(prompt, allow=[rerun] if rerun else [], read=[cwd])
+            cmd = self.command(prompt, [rerun] if rerun else [], read=[cwd])
         except AgentError as e:
             raise ReviewError(str(e)) from e
         # this seat's reply is the process's own output, so nothing a rerun leaves behind can stand in for it
-        rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what="the reviewer")
+        rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what="the reviewer",
+                                        stdin=prompt if prompt_on_stdin() else None, seat_key="ANTHROPIC_API_KEY")
         if rc != 0:
             raise ReviewError(f"claude exited {rc}: {(err or out)[-300:]}")
         try:
@@ -287,7 +313,7 @@ def _claude_model(reply: dict) -> str | None:
 
 
 # =============================================================================== openai
-def codex_guard(cmd: list[str]) -> list[str]:
+def codex_guard(cmd: list[str], own=()) -> list[str]:
     """`codex exec --sandbox read-only` runs every command the model writes inside codex's own kernel
     sandbox: no writes anywhere, and signals only to its own processes (tried on this machine,
     2026-10-02: `kill <pid of an outside process>` fails with "operation not permitted"; `touch` in the
@@ -299,6 +325,8 @@ def codex_guard(cmd: list[str]) -> list[str]:
     signal guard those commands all fail (`sandbox_apply: Operation not permitted`). Where the platform
     has a signal guard, codex's sandbox is therefore the guard; elsewhere the host's policy applies
     (`guarded`: refused unless the operator opted in)."""
+    if jail.is_prefix(signal_guard()):      # the container: codex and what it starts run as a user of their own, with a copy of the login
+        return guarded(cmd, own, codex_auth=True)
     return cmd if signal_guard() else guarded(cmd)
 
 
@@ -330,7 +358,12 @@ class CodexReviewer(_Base):
         of the submission and its temporary files). Only with it is the sandbox workspace-write, and then that directory
         is the one place added to it: the machine's temporary directories are taken out of the sandbox's writable set,
         because the platform keeps its own files there (this reviewer's reply, the other reviewers' copies)."""
-        sandbox = ["--sandbox", "read-only"] if rerun is None else [
+        if jail.enabled() and os.environ.get("RH_CODEX_SANDBOX", "").strip().lower() == "jail":
+            # a host whose kernel refuses codex its own sandbox: the reviewer's user (the jail) is then the whole boundary
+            sandbox_off = True
+        else:
+            sandbox_off = False
+        sandbox = ["--sandbox", "danger-full-access"] if sandbox_off else ["--sandbox", "read-only"] if rerun is None else [
             "--sandbox", "workspace-write", "--add-dir", str(rerun),
             "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
             "-c", "sandbox_workspace_write.network_access=false"]
@@ -342,7 +375,7 @@ class CodexReviewer(_Base):
         if self.model_arg:
             cmd += ["-m", self.model_arg]
         try:
-            return codex_guard(cmd + ["-"])     # the prompt is read from stdin
+            return codex_guard(cmd + ["-"], [p for p in (last_message.parent, rerun) if p])     # the prompt is read from stdin
         except AgentError as e:
             raise ReviewError(str(e)) from e
 
@@ -355,8 +388,9 @@ class CodexReviewer(_Base):
                 schema_file.write_text(json.dumps(schema))
             # with a rerun directory, temporary files of whatever the model runs go there, not where `last` lives
             rc, out, err, seconds = run_cli(self.command(cwd, last, schema_file, rerun), cwd=cwd, timeout_s=self.timeout_s,
-                                            stdin=prompt, what="the reviewer", env={"TMPDIR": str(rerun / "tmp")} if rerun else None)
-            text = last.read_text(errors="replace") if last.exists() else ""
+                                            stdin=prompt, what="the reviewer", env={"TMPDIR": str(rerun / "tmp")} if rerun else None,
+                                            seat_key="CODEX_API_KEY")
+            text = _read_plain_file(last)
         if rc != 0:
             raise ReviewError(f"codex exited {rc}: {(err or out).strip()[-300:]}")
         m = re.search(r"^model:\s*(\S+)", err, re.MULTILINE)       # the header codex prints: the model it actually used

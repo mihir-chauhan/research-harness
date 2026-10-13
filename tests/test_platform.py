@@ -272,6 +272,10 @@ def test_restart_resumes_or_fails_interrupted_work(client):
             Stub.ran.append((ctx.project_id, ctx.resume))
             raise AgentError("stub backend stops here")
 
+        def brief(self, seed, answers, questions=None):
+            from rhweb.agent.backends import MockBackend
+            return MockBackend().brief(seed, answers, questions)
+
     pids = [start_project(client) for _ in range(3)]
     for pid in pids:
         to_approval(client, pid)
@@ -284,13 +288,13 @@ def test_restart_resumes_or_fails_interrupted_work(client):
     db.update_project(intake, status="briefing")
     before = ledger.balance(uid)
     runner.backend = Stub()
-    assert runner.resume_interrupted() == 1
+    assert runner.resume_interrupted() == 2        # the run that was going, and the brief that was being written
     assert runner.wait_idle(60)
     r, e, i = (client.get(f"/api/projects/{p}").json() for p in pids)
     assert Stub.ran and Stub.ran[0][0] == resumable
     assert r["status"] == "failed" and "stub backend" in r["error"]
     assert e["status"] == "failed" and "interrupted three times" in e["error"]
-    assert i["status"] == "failed" and "Start again" in i["error"]
+    assert i["status"] == "awaiting_approval" and i["brief"] and not i["error"]      # the brief is written again from what is stored
     # both holds were released; only the resumed run was charged for the seconds it used
     assert ledger.balance(uid) == before + 200 - r["charged_credits"] and e["charged_credits"] == 0
 

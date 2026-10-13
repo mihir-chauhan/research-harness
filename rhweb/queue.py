@@ -1,10 +1,16 @@
 """Who runs next. Studies and revisions wait here for one of the machine's places (`RH_MAX_JOBS`).
 
-A place goes to the account with the fewest runs going, among those to the account that was given a
-place longest ago, and then to the run that has waited longest: accounts take turns, so one person who
-queues ten studies does not hold up everyone who queued one after them. The
-order is kept in memory and rebuilt from the database after a restart (each queued row carries the
-time it joined, `projects.queued_at`), so a run keeps its place across a restart.
+Two orders (`RH_QUEUE_ORDER`, docs/QUEUE.md):
+
+- `fifo`, the default: first come, first served. The run that joined the line first gets the next place,
+  whoever it belongs to.
+- `fair`: a place goes to the account with the fewest runs going, among those to the account that was
+  given a place longest ago, and then to the run that has waited longest: accounts take turns, so one
+  person who queues ten studies does not hold up everyone who queued one after them.
+
+The order is kept in memory and rebuilt from the database after a restart (each queued row carries the
+time it joined, `projects.queued_at`), so a run keeps its place across a restart. `rhweb/pgqueue.py` is
+the same line kept in Postgres.
 
 The same rule gives every waiting run its position, which the study page shows.
 
@@ -40,8 +46,9 @@ class RunQueue:
     """`capacity` runs at once, at most `per_user` of them one account's (0: no limit of its own),
     at most `max_waiting` in line (0: no limit)."""
 
-    def __init__(self, capacity: int, per_user: int = 0, max_waiting: int = 0):
+    def __init__(self, capacity: int, per_user: int = 0, max_waiting: int = 0, order: str = "fifo"):
         self.capacity, self.per_user, self.max_waiting = max(1, int(capacity)), max(0, int(per_user)), max(0, int(max_waiting))
+        self.fifo = order != "fair"
         self.lock = threading.Lock()
         self.waiting: dict[str, _Entry] = {}
         self.running: dict[str, _Entry] = {}
@@ -58,13 +65,14 @@ class RunQueue:
             n[e.user_id] = n.get(e.user_id, 0) + 1
         return n
 
-    @staticmethod
-    def _key(e: _Entry, going: dict[int, int], served: dict[int, int]):
+    def _key(self, e: _Entry, going: dict[int, int], served: dict[int, int]):
+        if self.fifo:
+            return (e.queued_at, e.seq)
         return (going.get(e.user_id, 0), served.get(e.user_id, 0), e.queued_at, e.seq)
 
     def _order(self) -> list[_Entry]:
-        """The line as it stands, if places came free one at a time: accounts take turns. (An estimate: runs
-        end in an order nobody knows, and a cap per account can hold a run back longer than its number says.)"""
+        """The line as it stands, if places came free one at a time. (With `fair`, or a cap per account, an
+        estimate: runs end in an order nobody knows, and the cap can hold a run back longer than its number says.)"""
         going, served, turns = self._going(), dict(self.served), self._turns
         left, out = sorted(self.waiting.values(), key=lambda x: (x.queued_at, x.seq)), []
         while left:
@@ -160,6 +168,12 @@ class RunQueue:
     def snapshot(self) -> dict:
         with self.lock:
             return {"running": len(self.running), "waiting": len(self.waiting), "capacity": self.capacity}
+
+    def stats(self) -> dict:
+        return self.snapshot()
+
+    def close(self) -> None:
+        pass
 
     # ------------------------------------------------------------ taking a place out of use
     def acquire(self) -> None:

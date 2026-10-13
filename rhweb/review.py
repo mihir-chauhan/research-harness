@@ -639,8 +639,8 @@ def _detex(s: str) -> str:
 
 def _git(ws: Path, *args: str) -> subprocess.CompletedProcess:
     # the study repository's own config is agent-writable: it must not choose a program for the platform to run
-    from . import github                    # the one hardened way the platform calls git on a study (bytes out: archives)
-    return github.git_bytes(list(args), ws)
+    from .github import study_git           # the one hardened way the platform calls git on a study (bytes out: archives);
+    return study_git(list(args), ws)        # in the container: as the study's user (rhweb/github.py)
 
 
 def _tracked(ws: Path) -> list[str] | None:

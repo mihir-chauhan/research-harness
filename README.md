@@ -45,6 +45,8 @@ and a final round decides.
 | Venue templates | `rh/venues.py`, `templates/paper/` | `ieee-icra` (default), `preprint`; ICLR / ICML / NeurIPS / CoRL are slots |
 | GitHub and git as a mirror | [docs/GITHUB.md](docs/GITHUB.md), `rhweb/mirror.py` | the platform's copy is the source; an outside change to a repository is rejected and overwritten |
 | Deployment and GitHub OAuth setup | [docs/DEPLOY.md](docs/DEPLOY.md), `scripts/serve.sh` | settings, tunnel, who may start compute |
+| The run queue | `rhweb/queue.py`, `rhweb/pgqueue.py`, [docs/QUEUE.md](docs/QUEUE.md) | first come, first served; a study joins the line when its answers arrive and needs nobody's browser; survives restarts; `loadtest/queue_load.py` |
+| Model work on another machine | `rhweb/remote.py`, `rhweb/executor.py`, [docs/EXECUTOR.md](docs/EXECUTOR.md), `deploy/box/` | the site keeps accounts, queue and library; an executor with the model logins calls it for work and needs no open port |
 
 Honesty rules the platform enforces rather than trusts: a study only reaches "done" when the PDF
 builds, the method and at least one baseline have three or more seeds in the run registry, and

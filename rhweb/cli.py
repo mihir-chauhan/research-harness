@@ -21,6 +21,7 @@
   rhweb papers                                        list papers: id, status, round, score
   rhweb panel                                         the review panel's seats and which are available on this host
   rhweb requests                                      people who asked for an invitation on the site (newest first)
+  rhweb invite <email>                                send that address an invitation code (docs/DEPLOY.md, "Invitations")
   rhweb mirror [project_id]                           check every study repository against the platform's copy; a change made
                                                       there from outside is rejected and overwritten (docs/GITHUB.md)
 
@@ -67,7 +68,12 @@ def main(argv=None) -> None:
     sp.add_parser("papers")
     sp.add_parser("blind", help="rewrite stored records and published files so that nothing names a model, a vendor, a tool or this machine")
     sp.add_parser("requests", help="people who asked for an invitation: when, email, the idea they typed")
+    s = sp.add_parser("invite", help="send an address an invitation code; without mail configured, print the code to pass on")
+    s.add_argument("email")
     sp.add_parser("panel", help="the configured review panel and which seats this host can use")
+    sp.add_parser("executor", help="take model work from a site elsewhere and do it here (RH_SITE_URL, RH_EXECUTOR_TOKEN; docs/EXECUTOR.md)")
+    s = sp.add_parser("agents", help="where model-written code runs on this host and whether Claude and Codex are signed in")
+    s.add_argument("action", nargs="?", choices=["status", "check", "codex-login", "claude-login"], default="status")
     s = sp.add_parser("mirror", help="check the study repositories against the platform's copy and overwrite outside changes")
     s.add_argument("project_id", nargs="?")
     a = ap.parse_args(argv)
@@ -106,6 +112,37 @@ def main(argv=None) -> None:
     if a.cmd == "code":
         print(settings.dev_code)
         return
+    if a.cmd == "executor":
+        import logging
+        from . import agents, executor
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+        from .agent import backends, limits
+        from . import security
+        security.lock_down(settings.data_dir)
+        backends.protect(security.protected_paths(settings.data_dir))
+        agents.check_host(settings)             # the container: prove the per-study users hold, or studies are refused
+        logging.getLogger("rhweb.executor").info("%s", limits.describe(settings))
+        raise SystemExit(executor.main(settings))
+    if a.cmd == "agents":
+        from . import agents
+        from .agent import jail
+        if a.action == "codex-login":
+            raise SystemExit(agents.codex_device_login())
+        if a.action == "claude-login":
+            raise SystemExit(agents.claude_token_login())
+        st = agents.status(settings)
+        print(f"guard     {st['guard']}" + ("" if st["guard"] != "none" else "   -> model-written commands are refused on this host"))
+        if st["jail_check"] is not None or (a.action == "check" and jail.enabled()):
+            res = st["jail_check"] or jail.selfcheck()
+            for name, ok in res["checks"].items():
+                print(f"  {'ok  ' if ok else 'FAIL'}  {name}")
+            for n in res["notes"]:
+                print(f"  note  {n}")
+        for who in ("claude", "codex"):
+            row = st[who]
+            print(f"{who:<9} {'signed in' if row['signed_in'] else 'NOT SIGNED IN'} ({row['mode']})  {row['detail']}")
+        bad = st["guard"].startswith("none") or (st["jail_check"] is not None and not st["jail_check"]["ok"])
+        raise SystemExit(1 if a.action == "check" and (bad or not st["claude"]["signed_in"]) else 0)
     if a.cmd == "panel":
         from .agent.reviewers import build_panel, panel_plan
         from .review import review_settings
@@ -187,8 +224,8 @@ def main(argv=None) -> None:
         ws = Path(a.workspace).resolve()
         extra = {"note": a.note} if a.note else {}
         if a.audited:
-            import subprocess
-            tracked = subprocess.run(["git", "cat-file", "-e", "HEAD:./reviews/audit.json"], cwd=ws, capture_output=True).returncode == 0
+            from .github import study_git
+            tracked = study_git(["cat-file", "-e", "HEAD:./reviews/audit.json"], ws).returncode == 0
             if not (ws / "reviews" / "audit.json").is_file() or not tracked:
                 print("NOT PUBLISHED: --audited needs reviews/audit.json in the workspace, committed to its repository", file=sys.stderr)
                 sys.exit(1)
@@ -210,12 +247,30 @@ def main(argv=None) -> None:
                            user={"login": a.login, "name": a.name or a.login}, venue=a.venue, repo_url=a.repo_url, origin=a.origin)
         commit_all(ws, "scaffold: project, brief and paper template")
         print(json.dumps({"workspace": str(ws), "rh": str(ensure_rh_shim(settings.data_dir / "bin", default_python(settings)))}))
+    elif a.cmd == "invite":
+        import time
+        from . import invites
+        from .mail import ADDRESS, Mailer
+        email = a.email.strip().lower()
+        if not ADDRESS.fullmatch(email):
+            sys.exit("that is not an email address")
+        row = db.one("SELECT status FROM access_requests WHERE email=?", (email,))
+        if row and row["status"] == "redeemed":
+            sys.exit("that invitation was already used")
+        if not row:                                 # invited without having asked on the site
+            db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", (email, "", time.time()))
+        mailer, code = Mailer(settings), invites.new_code()
+        if mailer.enabled and not mailer.send(email, *invites.invitation(settings.brand, code, settings.public_url), invitation=True):
+            sys.exit("the mail was not sent (see the log); no code was issued")
+        invites.issue(db, email, code)
+        print(f"invitation sent to {email}" if mailer.enabled else
+              f"mail is not configured: pass this code on yourself (works once, {invites.INVITE_DAYS} days): {code}")
     elif a.cmd == "requests":
         import time
-        rows = db.all("SELECT email, idea, login, ts FROM access_requests ORDER BY ts DESC")
+        rows = db.all("SELECT email, idea, login, ts, status FROM access_requests ORDER BY ts DESC")
         for r in rows:
             # what a stranger typed goes to the owner's terminal: printable characters only (`clean`)
-            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['ts']))}  {clean(r['email']):<36} {clean(r['idea'])[:160]}")
+            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['ts']))}  {r['status'] or 'pending':<9} {clean(r['email']):<36} {clean(r['idea'])[:160]}")
         print(f"{len(rows)} request{'' if len(rows) == 1 else 's'}")
     elif a.cmd == "papers":
         for p in db.all("SELECT id, field, title, status, round, score, decision FROM papers ORDER BY id"):

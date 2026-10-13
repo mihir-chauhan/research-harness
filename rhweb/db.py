@@ -111,6 +111,10 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
   idea TEXT, login TEXT,
   ip TEXT, ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS invited_users (         -- accounts that used an invitation code (rhweb/invites.py)
+  login TEXT PRIMARY KEY,                          -- GitHub login, lower case
+  ts REAL NOT NULL
+);
 """
 JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
              "decision", "author", "body", "mirror_state"}
@@ -121,6 +125,11 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
                  ("papers", "score", "REAL"),          # the latest mean overall score of the panel
                  ("projects", "queued_at", "REAL"),    # when the run joined the line (epoch seconds); kept across restarts (rhweb/queue.py)
+                 ("projects", "started_at", "REAL"),   # when it first got a place, this time in line (epoch seconds); a restart keeps it
+                 ("access_requests", "status", "TEXT"),        # NULL or pending | sending | invited | redeemed (rhweb/invites.py)
+                 ("access_requests", "approve_hash", "TEXT"),  # SHA-256 of the token in the owner's approval link
+                 ("access_requests", "code_hash", "TEXT"),     # SHA-256 of the invitation code that was mailed
+                 ("access_requests", "invited_ts", "REAL"),    # when the code was sent
                  ("projects", "mirror_state", "TEXT"), # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
                  ("ledger", "pool", "TEXT")]           # free | paid: which kind of credit the row moves (rhweb/billing.py); older rows have none
 ADDED_COLUMNS.append(("users", "plan", "TEXT"))         # basic (or none) | pro: what the account may run (rhweb/billing.py: PLANS)
