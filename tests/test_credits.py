@@ -825,3 +825,52 @@ def test_an_event_with_metadata_of_the_wrong_shape_is_not_an_error(shop):
     for i, kind in enumerate(("charge.refunded", "charge.succeeded", "checkout.session.completed", "checkout.session.expired")):
         r = hook(c, charge_event(f"evt_m{i}", kind, pay, metadata="zz", amount_refunded=100))
         assert r.status_code == 200, kind
+
+
+def test_a_kept_event_is_not_lost_when_acting_on_it_breaks_off(shop, monkeypatch):
+    c = shop()
+    db, uid = c.app_ref.state.db, c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    c.post("/api/credits/checkout", json={"pack": "starter"})
+    pay = c.fake.calls[-1][1]["metadata[payment]"]
+    hook(c, charge_event("evt_r1", "charge.refunded", "", amount_refunded=400, metadata={}))      # kept: the row has no intent id yet
+    hook(c, dispute_event("evt_d1", "charge.dispute.created"))                                   # and a dispute after it
+    assert db.one("SELECT COUNT(*) AS n FROM stripe_parked")["n"] == 2
+    real = c.stripe._reconcile
+    monkeypatch.setattr(c.stripe, "_reconcile", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("database is locked")))
+    ev = paid_event(uid, payment_intent="pi_1")
+    ev["data"]["object"]["metadata"]["payment"] = pay
+    with pytest.raises(RuntimeError):
+        c.stripe.handle({**ev, "id": "evt_p1"})             # the server answers 500: Stripe sends the event again
+    assert db.one("SELECT COUNT(*) AS n FROM stripe_parked")["n"] == 2 and not db.one("SELECT 1 AS x FROM stripe_events WHERE id='evt_p1'")
+    monkeypatch.setattr(c.stripe, "_reconcile", real)
+    assert c.stripe.handle({**ev, "id": "evt_p1"})["credits"] == -1000           # the retry: granted before, now the kept events are applied
+    assert paid_of(c, uid) == 0 and db.one("SELECT COUNT(*) AS n FROM stripe_parked")["n"] == 0
+    row = c.stripe.payment_of(uid, pay)
+    assert row["status"] == "disputed" and row["refunded"] == 400
+    assert hook(c, dispute_event("evt_d2", "charge.dispute.closed", status="won")).json()["credits"] == 600      # back, less the refunded 400
+
+
+def test_an_event_kept_in_the_moment_its_payment_becomes_known_is_still_applied(shop, monkeypatch):
+    c = shop()
+    pay, uid = buy(c)                                        # the payment is known (intent pi_1)
+    real, seen = c.stripe._find, []
+
+    def find_late(**kw):                                     # the dispute's first look finds nothing: the paid event lands just after
+        if "payment_intent" in kw and not seen:
+            seen.append(1)
+            return None
+        return real(**kw)
+    monkeypatch.setattr(c.stripe, "_find", find_late)
+    assert hook(c, dispute_event("evt_d1", "charge.dispute.created")).json()["credits"] == -1000
+    assert paid_of(c, uid) == 0 and c.app_ref.state.db.one("SELECT COUNT(*) AS n FROM stripe_parked")["n"] == 0
+
+
+def test_kept_events_that_never_match_are_dropped_after_a_while_and_an_oversized_one_is_refused_loudly(shop, caplog):
+    c = shop()
+    db = c.app_ref.state.db
+    hook(c, dispute_event("evt_x1", "charge.dispute.created", n=404))
+    db.run("UPDATE stripe_parked SET ts='2026-01-01T00:00:00Z'")
+    hook(c, dispute_event("evt_x2", "charge.dispute.created", n=405))
+    assert [r["payment_intent"] for r in db.all("SELECT payment_intent FROM stripe_parked")] == ["pi_405"]
+    r = c.stripe.handle(dispute_event("evt_x3", "charge.dispute.created", n=406, evidence="x" * 70_000))
+    assert r["handled"] == "ignored" and "too large to keep" in caplog.text
