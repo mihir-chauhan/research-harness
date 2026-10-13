@@ -24,6 +24,11 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_BRAND`, `RH_TAGLINE` | product name and tagline shown in the UI and written into papers | `Stemma`, `Research has changed.` |
 | `RH_GITHUB_CLIENT_ID`, `RH_GITHUB_CLIENT_SECRET` | GitHub OAuth app (see below) | unset: access-code sign-in only |
 | `RH_GIT_MIRROR` | a plain git remote per study, mirrored like the GitHub repository: path or URL with `{login}`, `{slug}`, `{id}` (docs/GITHUB.md) | unset |
+| `RH_MAIL_FROM` | sender of the invitation mails, e.g. `Stemma <invites@stemma.pub>`. Without it, or without one of the two ways out below, nothing is mailed ("Invitations" below) | unset |
+| `RH_MAIL_NOTIFY` | the owner's address: one note per new request for an invitation, with the link that approves it | unset |
+| `RH_RESEND_API_KEY` | way out 1: a Resend API key (the sender's domain must be verified there). A secret: `platform.env` or the host's secret store, never git | unset |
+| `RH_SMTP_HOST`, `RH_SMTP_PORT`, `RH_SMTP_USER`, `RH_SMTP_PASSWORD` | way out 2, used when there is no Resend key: an SMTP account (587 with STARTTLS, or 465). The password is a secret | unset, `587` |
+| `RH_MAIL_DAILY` | in 24 hours at most this many acknowledgements, this many notes to the owner and this many invitations, each counted apart so that requests from strangers cannot use up the invitations (`0`: no limit). One address is acknowledged at most 4 times a day. The counts are in memory: a restart starts them again | `90` |
 | `RH_DEV_LOGIN` | `0` disables the owner's access-code sign-in | `1` |
 | `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |
 | `RH_HOST_CHECK` | with `RH_PUBLIC_URL` set, a proxied request for any other host name gets 421 (only `/healthz` answers). `0` switches that off, for a proxy that rewrites the Host header | `1` |
@@ -52,10 +57,37 @@ directory and is not in git. `rhweb code` prints the owner's access code.
 
 - `/how` explains the site, the review rule (with the configured thresholds) and how to read the library.
 - With a model backend or an allow-list, running a study is invite-only. A visitor who types an idea is taken to
-  `/access` and can leave an email address; `rhweb requests` lists them. Nothing is emailed by the platform.
+  `/access` and can leave an email address; `rhweb requests` lists them. With mail configured the request is
+  acknowledged, and an approved one gets a code to enter on `/invite` ("Invitations" below). Without it nothing is emailed.
 - Every response carries a content security policy (scripts only from this site, inline scripts by nonce), frame and
   sniffing guards, and HSTS when `RH_COOKIE_SECURE=1`. Request bodies over 100 kB are refused. `/api/docs` lists only
   the public read API.
+
+## Invitations
+
+1. A visitor leaves an address on `/access`. The row is stored (`access_requests`); a first request is acknowledged by
+   mail and `RH_MAIL_NOTIFY` gets a note: the address, the idea, and a link to `/access/approve?t=...` (only when
+   `RH_PUBLIC_URL` is set; a link is never built from a request's host name). Asking again mails nobody, so a
+   request whose note did not go out (mail down, the day's count used up, or a row from before mail was set up)
+   has no link: `rhweb requests` shows it and `rhweb invite <email>` invites it.
+2. Opening the link shows the request and a button. The button mails the visitor a code (`xxxx-xxxx-xxxx`, once,
+   30 days). `rhweb invite <email>` does the same from the server, and prints the code when mail is not configured.
+3. The visitor logs in with GitHub and enters the code on `/invite`. Their login goes into `invited_users` and can
+   start studies from then on (GitHub is asked once more right after, so that the token that creates the study's
+   repository is kept: it is dropped for accounts that cannot start studies), next to `RH_ALLOWED_USERS`. Taking an invitation back: delete the row.
+
+The approval link is the permission to invite: whoever has the owner's mail can send one invitation with it, to the
+address that asked, and nothing else. For that reason the note has no Reply-To of the visitor's and says not to
+forward it: a reply that quotes it would hand the link to the person asking. The link works for 30 days after the
+request (after the last time that address asked), and it is in the server's
+access log once it has been opened (the log is readable by the server's user only). In the database, tokens and
+codes are SHA-256 only. If a mail fails, the request
+page still answers, an approval changes nothing and can be repeated, and the log has `event=mail_failed` with the
+kind of error (never a key or a server's reply).
+
+stemma.pub: `invites@stemma.pub` is a Cloudflare Email Routing address that forwards to the owner's mailbox, so
+replies to an invitation reach a person. Sending needs the provider's DNS records (DKIM, and SPF on its return-path
+subdomain) on the zone before `RH_MAIL_FROM` is set.
 
 ## Staying up on a Mac
 
@@ -108,7 +140,7 @@ which is below `RH_MIN_REVIEWS`: the paper stays "Awaiting review" and the study
 
 - Anyone can read the library, the registry and the API, including every review and decision.
 - The owner of a study, and nobody else, writes the direction for its revision or withdraws it.
-- Signed-in users on the allow-list can start studies. A study executes model-written code on the
+- Signed-in users on the allow-list, and accounts that used an invitation code, can start studies. A study executes model-written code on the
   host, so on a single machine the allow-list must stay limited to people who are trusted with a
   shell on it.
 - The agent's environment carries no GitHub token and no platform secrets, and the platform does

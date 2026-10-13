@@ -90,6 +90,10 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
   idea TEXT, login TEXT,
   ip TEXT, ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS invited_users (         -- accounts that used an invitation code (rhweb/invites.py)
+  login TEXT PRIMARY KEY,                          -- GitHub login, lower case
+  ts REAL NOT NULL
+);
 """
 JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
              "decision", "author", "body", "mirror_state"}
@@ -99,6 +103,10 @@ BLIND_VERSION = 2       # PRAGMA user_version once blind.migrate has run
 ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the paper is in (1, then 2 after a revision)
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
                  ("papers", "score", "REAL"),          # the latest mean overall score of the panel
+                 ("access_requests", "status", "TEXT"),        # NULL or pending | sending | invited | redeemed (rhweb/invites.py)
+                 ("access_requests", "approve_hash", "TEXT"),  # SHA-256 of the token in the owner's approval link
+                 ("access_requests", "code_hash", "TEXT"),     # SHA-256 of the invitation code that was mailed
+                 ("access_requests", "invited_ts", "REAL"),    # when the code was sent
                  ("projects", "mirror_state", "TEXT")] # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
 
 
