@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS qr_codes (              -- the codes that were made (
   place TEXT NOT NULL DEFAULT '',                  -- where it hangs, in the owner's words: a building, a board
   notes TEXT NOT NULL DEFAULT '',
   lat REAL, lon REAL,                              -- where it was put up, when the owner's phone said so
-  placed_ts REAL                                   -- when the place was last written down
+  placed_ts REAL,                                  -- when the place was last written down
+  style TEXT NOT NULL DEFAULT ''                   -- which poster it is printed on: the headline, when a run has several
 );
 CREATE TABLE IF NOT EXISTS activity (              -- one row per account per day it used the site
   day TEXT NOT NULL, user_id INTEGER NOT NULL,
@@ -57,6 +58,7 @@ CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 QV_COOKIE, QV_TOKEN = "qv", re.compile(r"[A-Za-z0-9_-]{16,40}")     # a random number per scanning phone; nothing else is in it
 BOTS = re.compile(r"bot|crawl|spider|preview|slurp|facebookexternalhit|whatsapp|telegram|slack|discord|embed|curl|wget|python-requests|"
                   r"headless|monitor|scan|fetch|http-client|okhttp|go-http", re.I)
+STYLE_MAX, STYLES_MOST = 80, 20                    # a poster style's name, and how many a print run cycles through
 MAX_ROWS = 500_000                                 # a flood stops being recorded here; the redirect still happens
 
 
@@ -69,6 +71,8 @@ class Tracker:
         self.lock, self.seen = threading.Lock(), {}
         with db.conn() as c:
             c.executescript(SCHEMA)
+            if "style" not in {r["name"] for r in c.execute("PRAGMA table_info(qr_codes)")}:      # a list made before posters differed
+                c.execute("ALTER TABLE qr_codes ADD COLUMN style TEXT NOT NULL DEFAULT ''")
 
     def visitor(self, ip: str) -> str:
         """The same address gives the same sixteen characters; the address cannot be read back from them
@@ -179,7 +183,19 @@ def numbered(start: int, count: int, width: int = 3) -> list[str]:
     return [f"{n:0{width}d}" for n in range(max(0, start), max(0, start) + max(0, min(count, 2000)))]
 
 
-def place_code(db: DB, code: str, place: str, notes: str, lat: float | None, lon: float | None, campaign: str | None = None, t: float | None = None) -> bool:
+def set_styles(db: DB, codes: list[str], styles: list[str]) -> int:
+    """Write down which poster each code is printed on: the styles are dealt out in order and start again when
+    they run out, as a print run that cycles through its posters page by page does. Returns how many codes
+    on the list were written; a code that is not on the list is left out."""
+    styles = [s[:STYLE_MAX] for s in styles]
+    if not styles:
+        return 0
+    with db.conn() as c:
+        return sum(c.execute("UPDATE qr_codes SET style=? WHERE code=?", (styles[i % len(styles)], code)).rowcount for i, code in enumerate(codes))
+
+
+def place_code(db: DB, code: str, place: str, notes: str, lat: float | None, lon: float | None, campaign: str | None = None, t: float | None = None,
+               style: str | None = None) -> bool:
     """Write down where a code hangs (or, with everything empty, that it hangs nowhere)."""
     placed = bool(place or notes or lat is not None)
     with db.conn() as c:
@@ -187,6 +203,8 @@ def place_code(db: DB, code: str, place: str, notes: str, lat: float | None, lon
                          (place[:120], notes[:500], lat, lon, (time.time() if t is None else t) if placed else None, code)).rowcount == 1
         if done and campaign is not None:
             c.execute("UPDATE qr_codes SET campaign=? WHERE code=?", (campaign[:80], code))
+        if done and style is not None:
+            c.execute("UPDATE qr_codes SET style=? WHERE code=?", (style[:STYLE_MAX], code))
     return done
 
 

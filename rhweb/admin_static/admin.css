@@ -37,7 +37,7 @@ h3 { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.06em; colo
 .btn.small { padding: 0.48rem 0.8rem; font-size: 0.82rem; }
 .btn.off { opacity: 0.3; pointer-events: none; }
 .btn.wide { display: flex; width: 100%; padding: 0.85rem; font-size: 1rem; }
-input, select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--edge); border-radius: 9px; padding: 0.5rem 0.6rem; min-width: 0; }
+input, select, textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--edge); border-radius: 9px; padding: 0.5rem 0.6rem; min-width: 0; }
 label { font-size: 0.8rem; font-weight: 700; color: var(--graphite); display: flex; flex-direction: column; gap: 0.25rem; }
 label.check { flex-direction: row; align-items: center; gap: 0.45rem; font-weight: 400; color: var(--ink); font-size: 0.88rem; }
 .card { background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; padding: 1rem 1.1rem 1.1rem; box-shadow: var(--lift); margin-top: 1rem; }
@@ -170,7 +170,7 @@ td.acts form { display: flex; gap: 0.35rem; justify-content: flex-end; }
 
 /* the printed codes */
 .stack { display: flex; flex-direction: column; gap: 0.7rem; max-width: 30rem; }
-.stack input { width: 100%; font-size: 1rem; }             /* 16px: a phone does not zoom into the field */
+.stack input, .stack textarea { width: 100%; font-size: 1rem; }             /* 16px: a phone does not zoom into the field */
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
 .crumb { margin: 1rem 0 0; font-size: 0.88rem; }
 .codehead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 1rem; }
