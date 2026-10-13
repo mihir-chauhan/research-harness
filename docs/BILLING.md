@@ -31,6 +31,9 @@ Users pay for the compute a study uses. Reading the library, the registry and th
   joins the queue: a GPU study without Pro and a GPU host -> 409; not enough credits -> 402 with the numbers; in
   both cases nothing is held, nothing is queued and the day's start count is given back. The study page shows the
   same sentence before the button is pressed (`start_blocked` in `GET /api/projects/{id}`).
+  With `RH_AUTO_START=1` a study joins the line with its answers, before it has a brief: the same gate is passed
+  when its turn comes and the brief is written (`Runner._admit`). A study refused there ends as failed with the
+  same sentence, with nothing held and nothing charged.
 - **Hold, then settle.** Approving a brief puts the estimate on hold. When the run ends (finished,
   failed, stopped) the hold is released and the actual usage is charged, never more than the hold.
   A run that cannot start for lack of credits returns HTTP 402 and holds nothing.

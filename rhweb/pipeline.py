@@ -1089,13 +1089,18 @@ class Runner:
         except AgentError as e:
             b, problem = None, f"Could not write the brief: {str(e)[:500]}"
         if b is not None:
-            est = billing.estimate("quick", b.get("hardware", "cpu"), b.get("est_minutes", 30))
+            b["hardware"] = billing.hardware_key(b.get("hardware"))     # one of our price rows, whatever word the brief used
+            est = billing.estimate("quick", b["hardware"], b.get("est_minutes", 30))
             # the hold first, the brief second: a study that has a brief has its hold (a kill between the two leaves a
-            # hold and no brief, and this step is simply done again)
+            # hold and no brief, and this step is simply done again). The hold is the gate of every run (`_hold`):
+            # a GPU brief written here is refused like one started by hand, and holds nothing.
             try:
-                self.ledger.hold(p["user_id"], pid, int(est["total"]))
+                self._hold({**p, "brief": b, "est_credits": est["total"]})
+            except compute.GpuUnavailable as e:
+                problem = str(e)
             except billing.InsufficientCredits as e:
-                problem = (f"This study needs {e.needed} credits and the account has {e.balance}. Add credits, then start it "
+                problem = (e.message("This study") if e.paid_only else
+                           f"This study needs {e.needed} credits and the account has {e.balance}. Add credits, then start it "
                            "from this page.")
             self.db.update_project(pid, brief=b, title=b["title"], slug=b["slug"], field=b.get("field") or p.get("field"),
                                    subfield=b.get("subfield") or p.get("subfield"), est_credits=est["total"])

@@ -147,6 +147,11 @@ def test_a_study_runs_on_the_executor_and_comes_back_whole(pair):
     assert any("experiments: done" in m or "paper: done" in m for m in msgs), msgs       # the executor's progress lines arrived
     assert any(m.startswith("Checking the paper") for m in msgs)
     assert c.get(f"/p/{pid}/paper.pdf").status_code == 200
+    # the work was done elsewhere and is charged here all the same: the estimate held at the gate, released, the usage charged
+    from rhweb import billing
+    led = [(r["kind"], r["pool"], r["delta"]) for r in db.all(f"SELECT kind, {billing._POOL} AS pool, delta FROM ledger WHERE project_id=? ORDER BY id", (pid,))]
+    assert led[0] == ("hold", "free", -p["est_credits"]) and led[-1][0] == "charge" and sum(x[2] for x in led) == -p["charged_credits"] < 0
+    assert p["charged_credits"] >= billing.AGENT_FEE["quick"] and p["brief"]["hardware"] == "cpu"
     # nothing of the study is left on the executor, and the site ran none of it
     assert not any((ex.s.workspaces_dir).glob("*/*"))
     kinds = [r["kind"] for r in db.all("SELECT kind FROM remote_jobs ORDER BY created")]

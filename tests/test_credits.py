@@ -277,6 +277,89 @@ def test_the_revision_of_a_gpu_study_passes_the_same_gate(client):
         del compute.GPU_BACKENDS["testgpu"]
 
 
+def gpu_briefs(monkeypatch, runner, hardware="one A100"):
+    """The agent writes a brief that asks for a GPU, in words of its own."""
+    real = runner.backend.brief
+    monkeypatch.setattr(runner.backend, "brief", lambda *a, **k: {**real(*a, **k), "hardware": hardware})
+
+
+def test_a_gpu_brief_of_a_study_that_starts_by_itself_passes_the_same_gate(site, github_users, monkeypatch, gpu_host):
+    """RH_AUTO_START: the brief is written when the study's turn comes, and the estimate is held there
+    (`Runner._admit`). That hold is the gate too: no Pro plan, no GPU run, whatever was bought."""
+    from test_autostart import answer
+    c = site(auto_start=True, gpu_backend=gpu_host, signup_credits=5000, max_active_studies=0, daily_studies=0, daily_starts=0)
+    runner, db, ledger = c.app_ref.state.runner, c.app_ref.state.db, c.app_ref.state.ledger
+    gpu_briefs(monkeypatch, runner)
+    ran = []
+    monkeypatch.setattr(runner.backend, "run", lambda ctx: ran.append(ctx.project_id))
+    github_users(c, "gina")
+    uid = db.one("SELECT id FROM users WHERE login='gina'")["id"]
+    ledger.grant(uid, 100000, paid=True)                    # bought credits and a connected host: still Basic
+    pid, r = answer(c)
+    assert r.status_code == 200
+    state = wait_for(c, pid, {"failed", "done", "cancelled", "awaiting_approval"})
+    assert runner.wait_idle(60)
+    assert state["status"] == "failed" and "GPU studies are not open yet" in state["error"] and "Pro plan" in state["error"]
+    p = db.project(pid)
+    hw = billing.hardware_key("one A100")                  # the price row the agent's words mean: a GPU, never the CPU's
+    assert p["brief"]["hardware"] == hw != "cpu" and p["est_credits"] == billing.estimate("quick", hw, p["brief"].get("est_minutes", 30))["total"]
+    assert rows(ledger, pid) == [] and not ran and not p["charged_credits"]        # nothing held, nothing run, nothing charged
+    assert ledger.balances(uid) == {"free": 5000, "paid": 100000, "total": 105000}
+    assert state["start_blocked"]["reason"] == "gpu_closed"                        # and starting it by hand is the same refusal
+    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 409 and rows(ledger, pid) == []
+
+
+def test_with_pro_and_a_gpu_host_a_study_that_starts_by_itself_is_held_against_paid_credits_alone(site, github_users, monkeypatch, gpu_host):
+    from test_autostart import answer
+    c = site(auto_start=True, gpu_backend=gpu_host, signup_credits=5000, max_active_studies=0, daily_studies=0, daily_starts=0)
+    runner, db, ledger = c.app_ref.state.runner, c.app_ref.state.db, c.app_ref.state.ledger
+    gpu_briefs(monkeypatch, runner, "gpu-t4")
+    from rhweb.agent.backends import AgentError
+
+    def stop_here(ctx):
+        raise AgentError("the test ends the run here")
+    monkeypatch.setattr(runner.backend, "run", stop_here)
+    github_users(c, "hank")
+    make_pro(c)
+    uid = db.one("SELECT id FROM users WHERE login='hank'")["id"]
+    first, _ = answer(c)                                    # 5000 free credits rent no GPU
+    state = wait_for(c, first, {"failed", "done", "cancelled"})
+    assert runner.wait_idle(60)
+    assert state["status"] == "failed" and "purchased credits" in state["error"] and rows(ledger, first) == []
+    est = db.project(first)["est_credits"]
+    ledger.grant(uid, est, paid=True)
+    second, _ = answer(c)
+    state = wait_for(c, second, {"failed", "done", "cancelled"})
+    assert runner.wait_idle(60)
+    assert state["error"].startswith("the test ends the run here")
+    got = rows(ledger, second)
+    assert got[0] == ("hold", "paid", -est) and {r[1] for r in got} == {"paid"}    # every row of a GPU run moves paid credits
+    assert ledger.balances(uid)["free"] == 5000
+
+
+def test_a_cpu_study_that_starts_by_itself_spends_free_credits_first(site, github_users, monkeypatch):
+    from test_autostart import answer
+    c = site(auto_start=True, signup_credits=100, max_active_studies=0, daily_studies=0, daily_starts=0)
+    runner, db, ledger = c.app_ref.state.runner, c.app_ref.state.db, c.app_ref.state.ledger
+    monkeypatch.setattr(runner.backend, "brief", (lambda real: lambda *a, **k: {**real(*a, **k), "hardware": "a laptop"})(runner.backend.brief))
+    from rhweb.agent.backends import AgentError
+
+    def stop_here(ctx):
+        raise AgentError("the test ends the run here")
+    monkeypatch.setattr(runner.backend, "run", stop_here)
+    github_users(c, "ivy")
+    uid = db.one("SELECT id FROM users WHERE login='ivy'")["id"]
+    ledger.grant(uid, 1000, paid=True)
+    pid, _ = answer(c)
+    wait_for(c, pid, {"failed", "done", "cancelled"})
+    assert runner.wait_idle(60)
+    p = db.project(pid)
+    assert p["brief"]["hardware"] == "cpu"                  # a word that is not one of our price rows is stored as the row it means
+    got = rows(ledger, pid)
+    assert got[:2] == [("hold", "free", -100), ("hold", "paid", -(p["est_credits"] - 100))]
+    assert sum(r[2] for r in got) == -p["charged_credits"] and ledger.balances(uid)["total"] == 1100 - p["charged_credits"]
+
+
 # ------------------------------------------------------------------ the owner's grant
 def test_the_owner_grants_free_or_paid_credits_from_the_command_line(settings, monkeypatch, capsys):
     from rhweb import cli
