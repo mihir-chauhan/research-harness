@@ -6,15 +6,34 @@ Before a run starts the estimate is put on hold; when it ends the hold is releas
 usage is charged: compute for the time used, and the agent fee once the author agent has been at
 work for more than a minute (see `actual`), whether the run then finishes, fails or is stopped.
 
-Nothing here talks to a real payment processor. `TestCheckout` adds credits instantly and marks
-the ledger row `purchase_test`. To go live, implement `Checkout` against a processor (create a
-checkout session, credit the ledger from the signed webhook) and leave everything else unchanged.
+Two kinds of credits, kept apart in the ledger's `pool` column:
+    free   the welcome allowance and the owner's grants. They pay for basic CPU studies only.
+    paid   credits that were bought (or granted as paid by the owner). They pay for anything.
+A CPU study spends free credits first and paid credits after.
+
+Plans (`PLANS`): Basic is every account: the free allowance, and credit packs to buy for more CPU studies.
+Pro is "coming soon" and cannot be bought; it is what will allow GPU studies. Buying credits does NOT unlock
+GPU studies: a GPU study needs the Pro plan and a connected GPU host (rhweb/compute.py), and is then held
+against paid credits alone, so the free allowance can never rent a GPU (`study_class`, `Ledger.hold`).
+
+Buying credits: `StripeCheckout` (Stripe's hosted Checkout page and a signed webhook) when the Stripe keys
+are in the environment, in test mode unless live is switched on. Without keys `TestCheckout` adds credits
+instantly, charges no one, and marks the ledger row `purchase_test`.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import logging
+import re
+import time
+import uuid
 from dataclasses import dataclass
 
 from .db import DB, now
+
+log = logging.getLogger("rhweb.billing")
 
 CENTS_PER_CREDIT = 1
 
@@ -26,21 +45,57 @@ COMPUTE_RATES = {
     "gpu-a100": {"label": "GPU A100 80 GB", "credits_per_hour": 280},
     "gpu-h100": {"label": "GPU H100 80 GB", "credits_per_hour": 450},
 }
+DEFAULT_GPU = "gpu-t4"      # a brief that says "gpu" without a tier is priced as the entry tier
+_GPU_WORD = re.compile(r"(?<![a-z])(gpus?|cuda|nvidia|tesla|[rg]tx|t4|l4|l40s?|v100|a10g?|a100|h100|a[456]000)(?![a-z])|(?<!\d)[2345]0[6789]0(?!\d)")
+
+
+def hardware_key(hardware) -> str:
+    """The row of COMPUTE_RATES a brief's `hardware` means. A brief is written by the agent, so the word
+    is not trusted to be one of ours: anything that names a GPU is a GPU (never priced as CPU)."""
+    h = str(hardware or "cpu").strip().lower()
+    if h in COMPUTE_RATES:
+        return h
+    return DEFAULT_GPU if _GPU_WORD.search(h) else "cpu"       # "cpu + 1 gpu" is a GPU study
+
+
+def study_class(hardware) -> str:
+    """cpu-basic: a study on the platform's own CPU machine, which free credits cover.
+    gpu: a study that needs a rented GPU, which only paid credits cover."""
+    return "cpu-basic" if hardware_key(hardware) == "cpu" else "gpu"
+
+
 # credits for the agent's model usage per run, by study size
 AGENT_FEE = {"quick": 150, "full": 2500}
 
 PACKS = [
     {"id": "starter", "usd": 10, "credits": 1000, "note": "about 5 quick studies"},
     {"id": "lab", "usd": 50, "credits": 5500, "note": "10% bonus"},
-    {"id": "group", "usd": 200, "credits": 24000, "note": "20% bonus, for GPU runs"},
+    {"id": "group", "usd": 200, "credits": 24000, "note": "20% bonus"},
 ]
 
 
+# What an account can be on. `buy` says whether anything can be bought for it today.
+PLANS = [
+    {"id": "basic", "name": "Basic", "buy": True, "status": "open",
+     "what": "CPU studies. Free welcome credits, and credit packs when you want to run more."},
+    {"id": "pro", "name": "Pro", "buy": False, "status": "coming soon",
+     "what": "GPU studies. Not available yet: it cannot be bought, and buying credits does not unlock it."},
+]
+
+
+def plan_of(db: DB, user_id: int) -> str:
+    """The account's plan: `basic` unless its row says `pro`. Nothing on the site sets `pro` yet."""
+    row = db.one("SELECT plan FROM users WHERE id=?", (user_id,))
+    return "pro" if row and row["plan"] == "pro" else "basic"
+
+
 def estimate(profile: str = "quick", hardware: str = "cpu", minutes: float = 30) -> dict:
-    rate = COMPUTE_RATES.get(hardware, COMPUTE_RATES["cpu"])["credits_per_hour"]
+    hardware = hardware_key(hardware)
+    rate = COMPUTE_RATES[hardware]["credits_per_hour"]
     compute = max(1, round(rate * minutes / 60))
     fee = AGENT_FEE.get(profile, AGENT_FEE["quick"])
-    return {"profile": profile, "hardware": hardware, "minutes": minutes, "research_fee": fee, "compute": compute,
+    return {"profile": profile, "hardware": hardware, "hardware_label": COMPUTE_RATES[hardware]["label"],
+            "study_class": study_class(hardware), "minutes": minutes, "research_fee": fee, "compute": compute,
             "total": fee + compute, "usd": round((fee + compute) * CENTS_PER_CREDIT / 100, 2)}
 
 
@@ -54,57 +109,172 @@ def actual(profile: str, hardware: str, seconds: float, completed: bool = True, 
     fee stands for model usage, and that is spent whether or not the run reaches its end: stopping a run
     just before it finishes is not a way to have the work for the price of the machine time. A run
     cancelled while queued, during repository set-up or in the agent's first minute pays no fee."""
-    rate = COMPUTE_RATES.get(hardware, COMPUTE_RATES["cpu"])["credits_per_hour"]
+    rate = COMPUTE_RATES[hardware_key(hardware)]["credits_per_hour"]
     fee_due = completed or float(agent_seconds or 0) > FEE_GRACE_S
     return (AGENT_FEE.get(profile, AGENT_FEE["quick"]) if fee_due else 0) + max(1, round(rate * seconds / 3600))
 
 
 class InsufficientCredits(Exception):
-    def __init__(self, balance: int, needed: int):
-        super().__init__(f"balance {balance} < needed {needed}")
-        self.balance, self.needed = balance, needed
+    """`balance` is what could have paid for the run: paid credits alone when `paid_only` (a GPU study)."""
+
+    def __init__(self, balance: int, needed: int, paid_only: bool = False):
+        super().__init__(f"balance {balance} < needed {needed}" + (" (paid credits only)" if paid_only else ""))
+        self.balance, self.needed, self.paid_only = balance, needed, paid_only
+
+    def message(self, what: str = "This run") -> str:
+        """The sentence the person reads."""
+        if self.paid_only:
+            return (f"{what} is a GPU study, and GPU time is paid for with purchased credits: it needs {self.needed} "
+                    f"and you have {self.balance} purchased. Your free credits cover CPU studies only.")
+        return f"{what} needs {self.needed} credits and you have {self.balance}. Add credits to start it."
+
+
+FREE, PAID = "free", "paid"
+OWNER_GRANT_NOTE = "manual grant by Mihir"      # the note of a grant the owner makes by hand or through the settings
+WELCOME = "welcome credits"     # the note of the welcome grant's ledger row: how it is told from the owner's grants
+PAID_KINDS = ("purchase", "purchase_test", "grant_paid")
+# the pool of a ledger row; rows written before the column existed have none and are read by their kind
+_POOL = "COALESCE(pool, CASE WHEN kind IN ('purchase','purchase_test','grant_paid') THEN 'paid' ELSE 'free' END)"
+_INSERT = "INSERT INTO ledger(user_id, ts, delta, kind, project_id, note, pool) VALUES (?,?,?,?,?,?,?)"
 
 
 class Ledger:
     def __init__(self, db: DB):
         self.db = db
 
-    def balance(self, user_id: int) -> int:
-        row = self.db.one("SELECT COALESCE(SUM(delta), 0) AS b FROM ledger WHERE user_id=?", (user_id,))
-        return int(row["b"])
+    @staticmethod
+    def _balances(c, user_id: int) -> dict:
+        raw = {r["p"]: int(r["b"]) for r in c.execute(f"SELECT {_POOL} AS p, COALESCE(SUM(delta), 0) AS b FROM ledger WHERE user_id=? GROUP BY p", (user_id,))}
+        total = raw.get(FREE, 0) + raw.get(PAID, 0)
+        # spending recorded before the pools existed sits in the free pool and may have used bought credits:
+        # what is left of the paid pool is then never more than what is left in all
+        paid = max(0, min(raw.get(PAID, 0), total))
+        return {"free": total - paid, "paid": paid, "total": total}
 
-    def add(self, user_id: int, delta: int, kind: str, project_id: str | None = None, note: str = "") -> None:
-        self.db.run("INSERT INTO ledger(user_id, ts, delta, kind, project_id, note) VALUES (?,?,?,?,?,?)",
-                    (user_id, now(), int(delta), kind, project_id, note))
+    def balances(self, user_id: int) -> dict:
+        """{"free", "paid", "total"}: what is left of each kind of credit, holds taken off."""
+        with self.db.conn() as c:
+            return self._balances(c, user_id)
+
+    def balance(self, user_id: int) -> int:
+        return self.balances(user_id)["total"]
+
+    def add(self, user_id: int, delta: int, kind: str, project_id: str | None = None, note: str = "", pool: str | None = None) -> None:
+        pool = pool or (PAID if kind in PAID_KINDS else FREE)
+        if pool not in (FREE, PAID):
+            raise ValueError(f"unknown credit pool: {pool}")
+        self.db.run(_INSERT, (user_id, now(), int(delta), kind, project_id, note, pool))
+
+    def grant(self, user_id: int, credits: int, paid: bool = False, note: str = "") -> None:
+        """The owner gives (or, with a negative number, takes back) credits. Free credits pay for CPU studies;
+        `paid` puts them in the paid pool, which also opens GPU studies, e.g. for someone who paid another way."""
+        self.add(user_id, credits, "grant_paid" if paid else "grant", note=note or "granted by the owner")
+
+    def record(self, user_id: int, delta: int, kind: str, ref: str, note: str = "") -> bool:
+        """A paid-pool row for something the payment processor reported (a purchase, a refund, a dispute).
+        `ref` names that one thing and is unique in the ledger: reported twice, it is counted once.
+        True when this call wrote the row."""
+        return self.db.changed("INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)",
+                               (user_id, now(), int(delta), kind, None, note, PAID, ref)) == 1
+
+    def purchase(self, user_id: int, credits: int, ref: str, note: str = "") -> bool:
+        return self.record(user_id, credits, "purchase", ref, note)
+
+    def apply_pending_grants(self, spec: str) -> list[tuple[str, int]]:
+        """Grants the owner wrote into the server's settings (RH_PENDING_GRANTS), for a host whose database he
+        cannot reach with `rhweb grant`: "login=credits" pairs, comma separated, "!paid" after the number for
+        paid credits. Each pair is applied once, ever (its ledger row has a unique reference), at server start;
+        a login with no account yet gets one, and the grant waits there for the first sign-in, on top of the
+        welcome credits. The row's note is OWNER_GRANT_NOTE, and a pair is skipped when the account already has
+        a grant of that amount whose note begins with it: a grant written by hand under the same note is the
+        same grant, not a second one. Returns the pairs applied by this call. A pair that cannot be read is
+        skipped and logged."""
+        done = []
+        for part in [x.strip() for x in str(spec or "").split(",") if x.strip()]:
+            m = re.fullmatch(r"([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\s*=\s*([0-9]{1,6})(!paid)?", part)
+            if not m or not int(m.group(2)):
+                log.warning("pending grant not understood, skipped: %r", part[:80])
+                continue
+            login, credits, paid = m.group(1), int(m.group(2)), bool(m.group(3))
+            find = "SELECT id FROM users WHERE login=? COLLATE NOCASE ORDER BY (login=?) DESC, id LIMIT 1"
+            u = self.db.one(find, (login, login))
+            if not u:
+                self.db.run("INSERT OR IGNORE INTO users(login, name, auth, created) VALUES (?,?,?,?)", (login, login, "github", now()))
+                u = self.db.one(find, (login, login))
+            ref = f"owner-grant:{login.lower()}:{credits}" + (":paid" if paid else "")
+            if self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND delta=? AND kind=? AND lower(note) LIKE ?",
+                           (u["id"], credits, "grant_paid" if paid else "grant", OWNER_GRANT_NOTE.lower() + "%")):
+                log.warning("pending grant skipped, already made under the note %r: %s +%d", OWNER_GRANT_NOTE, login, credits)
+                continue
+            if self.db.changed("INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)",
+                               (u["id"], now(), credits, "grant_paid" if paid else "grant", None, OWNER_GRANT_NOTE,
+                                PAID if paid else FREE, ref)) == 1:
+                log.warning("pending grant applied: %s +%d %s credits", login, credits, "paid" if paid else "free")
+                done.append((login, credits))
+        return done
 
     def grant_signup(self, user_id: int, credits: int) -> None:
-        if credits > 0 and not self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant'", (user_id,)):
-            self.add(user_id, credits, "grant", note="welcome credits")
+        """The welcome credits, once per account. A grant the owner made before the person's first sign-in
+        (`rhweb grant` for a login that has no account yet, or a pair in RH_PENDING_GRANTS) does not stand in for
+        them: it comes on top. One thing does stand in for them: free credits the owner wrote into the ledger by
+        hand under OWNER_GRANT_NOTE (a row with no `ref`; the settings' grants have one) for an account that was
+        there already and could not run anything yet. Those were its credits, and letting it in later does not
+        give them a second time."""
+        if credits <= 0 or self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND note=?", (user_id, WELCOME)):
+            return
+        if self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND delta > 0 AND ref IS NULL AND lower(note) LIKE ?",
+                       (user_id, OWNER_GRANT_NOTE.lower() + "%")):
+            return
+        self.add(user_id, credits, "grant", note=WELCOME)
 
-    def hold(self, user_id: int, project_id: str, credits: int) -> None:
-        bal = self.balance(user_id)
-        if bal < credits:
-            raise InsufficientCredits(bal, credits)
-        self.add(user_id, -credits, "hold", project_id, "estimate held while the run is in progress")
+    def hold(self, user_id: int, project_id: str, credits: int, paid_only: bool = False) -> None:
+        """Put the estimate on hold: free credits first, then paid ones. `paid_only` (a GPU study) takes it
+        from paid credits alone. Raises InsufficientCredits and holds nothing when there is not enough."""
+        credits = max(0, int(credits))
+        if paid_only and not credits:       # a GPU run with no price would be a GPU run on no paid credits
+            raise InsufficientCredits(0, 1, True)
+        with self.db.conn() as c:           # one transaction: two holds at once cannot both spend the same balance
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                bal = self._balances(c, user_id)
+                available = bal["paid"] if paid_only else bal["total"]
+                if available < credits:
+                    raise InsufficientCredits(available, credits, paid_only)
+                from_free = 0 if paid_only else min(max(0, bal["free"]), credits)
+                note = "estimate held while the run is in progress"
+                if from_free or credits == from_free:
+                    c.execute(_INSERT, (user_id, now(), -from_free, "hold", project_id, note, FREE))
+                if credits - from_free:
+                    c.execute(_INSERT, (user_id, now(), -(credits - from_free), "hold", project_id, note, PAID))
+                c.execute("COMMIT")
+            except BaseException:
+                if c.in_transaction:
+                    c.execute("ROLLBACK")
+                raise
 
     def settle(self, user_id: int, project_id: str, used: int) -> int:
-        """Release this project's outstanding hold and charge what was used (never more than was held)."""
+        """Release this project's outstanding hold and charge what was used (never more than was held).
+        The charge comes out of the pools the hold was taken from, free credits first."""
         # one transaction: two settlements of one project at once (a Stop and the run's own end) cannot both
         # read the same outstanding hold and both release it
         with self.db.conn() as c:
             c.execute("BEGIN IMMEDIATE")
             try:
-                row = c.execute("SELECT COALESCE(SUM(delta), 0) AS h FROM ledger WHERE project_id=? AND kind IN ('hold','release')",
-                                (project_id,)).fetchone()
-                held = -int(row["h"])
-                if held <= 0:
+                rows = c.execute(f"SELECT {_POOL} AS p, COALESCE(SUM(delta), 0) AS h FROM ledger WHERE project_id=? "
+                                 "AND kind IN ('hold','release') GROUP BY p", (project_id,)).fetchall()
+                held = {r["p"]: max(0, -int(r["h"])) for r in rows}
+                total = sum(held.values())
+                if total <= 0:
                     c.execute("COMMIT")
                     return 0
-                charge = min(max(0, int(used)), held)
-                insert = "INSERT INTO ledger(user_id, ts, delta, kind, project_id, note) VALUES (?,?,?,?,?,?)"
-                c.execute(insert, (user_id, now(), held, "release", project_id, "hold released"))
-                if charge:
-                    c.execute(insert, (user_id, now(), -charge, "charge", project_id, "run usage"))
+                charge = min(max(0, int(used)), total)
+                from_free = min(charge, held.get(FREE, 0))
+                for pool in (FREE, PAID):
+                    if held.get(pool):
+                        c.execute(_INSERT, (user_id, now(), held[pool], "release", project_id, "hold released", pool))
+                for pool, part in ((FREE, from_free), (PAID, charge - from_free)):
+                    if part:
+                        c.execute(_INSERT, (user_id, now(), -part, "charge", project_id, "run usage", pool))
                 c.execute("COMMIT")
             except BaseException:
                 if c.in_transaction:
@@ -113,7 +283,7 @@ class Ledger:
         return charge
 
     def history(self, user_id: int, limit: int = 50) -> list[dict]:
-        return self.db.all("SELECT ts, delta, kind, project_id, note FROM ledger WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))
+        return self.db.all(f"SELECT ts, delta, kind, project_id, note, {_POOL} AS pool FROM ledger WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))
 
 
 @dataclass
@@ -124,8 +294,351 @@ class CheckoutResult:
     test_mode: bool = True
 
 
+class PaymentError(Exception):
+    """The processor could not be reached or refused; or a webhook that is not what it claims to be."""
+
+
+STRIPE_SESSIONS = "https://api.stripe.com/v1/checkout/sessions"
+STRIPE_TOLERANCE_S = 300        # a signed event older than this is refused (a recorded one played again)
+def _meta(obj: dict) -> dict:
+    """An event object's metadata, whatever shape it came in."""
+    return obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
+
+
+PARK_DAYS = 90                  # how long a refund or dispute for a payment that never becomes known is kept
+_UNFULFILLED = object()         # what the paid step answers for money it could not match to a pack
+# the events the webhook endpoint must be subscribed to (docs/BILLING.md)
+STRIPE_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
+                 "checkout.session.expired", "charge.succeeded", "charge.refunded", "charge.dispute.created", "charge.dispute.closed")
+
+
+class StripeCheckout:
+    """Credit packs bought on Stripe's hosted Checkout page (docs/BILLING.md has the owner's set-up steps).
+
+    The card is typed on Stripe's page: no card data reaches this server. `start` asks Stripe for a Checkout
+    Session and returns its address; it gives no credits. Credits are written only by `fulfil`, from an event
+    whose signature `verify` has checked with the webhook secret, once per session (the ledger's unique `ref`),
+    and only when the amount Stripe says was paid is the pack's price. Keys come from the environment
+    (RH_STRIPE_SECRET_KEY, RH_STRIPE_WEBHOOK_SECRET). A live key does nothing unless RH_STRIPE_LIVE=1: test
+    mode is the default. Nothing here stores a key or a card."""
+
+    def __init__(self, ledger: "Ledger", secret_key: str = "", webhook_secret: str = "", allow_live: bool = False, post=None, tax: bool = False):
+        self.ledger, self.secret_key, self.webhook_secret, self.allow_live = ledger, secret_key or "", webhook_secret or "", allow_live
+        self._post, self.tax = post, tax
+
+    @property
+    def live(self) -> bool:
+        return not self.secret_key.startswith(("sk_test_", "rk_test_"))
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.secret_key and self.webhook_secret) and (self.allow_live or not self.live)
+
+    def start(self, user_id: int, pack_id: str, base_url: str) -> str:
+        """The address of a Checkout page for this pack. Raises PaymentError; nothing is credited here."""
+        pack = next((p for p in PACKS if p["id"] == pack_id), None)
+        if not pack:
+            raise PaymentError("Unknown credit pack.")
+        if not self.ready:
+            raise PaymentError("Card payments are not connected yet.")
+        pay = uuid.uuid4().hex                  # our own name for this payment: on the session, and on the charge Stripe makes for it
+        form = {"mode": "payment", "client_reference_id": str(user_id),
+                "success_url": f"{base_url}/credits?paid=1&payment={pay}", "cancel_url": f"{base_url}/credits?paid=0",
+                "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "usd",
+                "line_items[0][price_data][unit_amount]": str(pack["usd"] * 100),
+                "line_items[0][price_data][product_data][name]": f"{pack['credits']} compute credits ({pack['id']} pack)",
+                "metadata[user_id]": str(user_id), "metadata[pack]": pack["id"], "metadata[payment]": pay,
+                "payment_intent_data[metadata][payment]": pay, "payment_intent_data[metadata][user_id]": str(user_id),
+                "payment_intent_data[description]": f"{pack['credits']} compute credits",
+                "adaptive_pricing[enabled]": "false"}       # the price stays in US dollars: the webhook checks the amount against the pack's
+        if self.tax:                            # Stripe Tax works out and collects sales tax on top of the pack's price
+            form["automatic_tax[enabled]"] = "true"
+        try:
+            if self._post is not None:
+                status, body = self._post(STRIPE_SESSIONS, form, self.secret_key)
+            else:
+                import requests
+                r = requests.post(STRIPE_SESSIONS, data=form, auth=(self.secret_key, ""), timeout=20,
+                                  headers={"Idempotency-Key": pay})
+                status, body = r.status_code, r.json()
+        except Exception as e:                  # never the key, never the processor's own text, in what a person reads
+            raise PaymentError(f"The payment page could not be reached ({type(e).__name__}).") from None
+        url = str((body or {}).get("url") or "") if status == 200 and isinstance(body, dict) else ""
+        if not url.startswith("https://checkout.stripe.com/"):
+            err = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+            log.error("stripe: no checkout page (status %s, %s %s %s)", status, str(err.get("type"))[:60], str(err.get("code"))[:60], str(err.get("param"))[:60])
+            raise PaymentError("The payment page could not be opened.")
+        self._payment(pay, user_id, pack, session_id=str(body.get("id") or "") or None)
+        return url
+
+    # ---- the payments table: one row per Checkout Session we opened (what was bought, by whom, how it ended)
+    def _payment(self, pay: str, user_id: int, pack: dict, session_id: str | None = None) -> None:
+        self.ledger.db.run("INSERT OR IGNORE INTO payments(id, user_id, pack, credits, amount, session_id, status, livemode, created, updated) "
+                           "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                           (pay, user_id, pack["id"], pack["credits"], pack["usd"] * 100, session_id, "open", int(self.live), now(), now()))
+
+    def _find(self, pay=None, session_id=None, payment_intent=None) -> dict | None:
+        db = self.ledger.db
+        for col, val in (("id", pay), ("session_id", session_id), ("payment_intent", payment_intent)):
+            if val and isinstance(val, str):
+                row = db.one(f"SELECT * FROM payments WHERE {col}=?", (val,))
+                if row:
+                    return row
+        return None
+
+    def _set(self, pay: str, **fields) -> None:
+        sets = ", ".join(f"{k}=?" for k in fields)
+        self.ledger.db.run(f"UPDATE payments SET {sets}, updated=? WHERE id=?", (*fields.values(), now(), pay))
+
+    def payments(self, user_id: int, limit: int = 20) -> list[dict]:
+        """An account's card payments that got as far as being paid, newest first, for its credits page."""
+        return self.ledger.db.all("SELECT id, pack, credits, amount, status, refunded, receipt_url, created FROM payments "
+                                  "WHERE user_id=? AND status NOT IN ('open','expired') ORDER BY created DESC LIMIT ?", (user_id, limit))
+
+    def payment_of(self, user_id: int, pay: str) -> dict | None:
+        row = self._find(pay=pay) if re.fullmatch(r"[0-9a-f]{32}", str(pay or "")) else None
+        return row if row and row["user_id"] == user_id else None
+
+    def verify(self, payload: bytes, header: str, at: float | None = None) -> dict:
+        """The event in a webhook request, once its `Stripe-Signature` header has been checked against the
+        webhook secret (HMAC-SHA256 over "<timestamp>.<body>") and its timestamp is recent. Raises PaymentError."""
+        if not self.webhook_secret:
+            raise PaymentError("no webhook secret")
+        parts = [p.split("=", 1) for p in str(header or "").split(",") if "=" in p]
+        stamp = next((v for k, v in parts if k.strip() == "t"), "")
+        given = [v.strip() for k, v in parts if k.strip() == "v1"]
+        if not stamp.isdigit() or not given:
+            raise PaymentError("no signature")
+        want = hmac.new(self.webhook_secret.encode(), stamp.encode() + b"." + payload, hashlib.sha256).hexdigest()
+        if not any(hmac.compare_digest(want.encode(), g.encode("utf-8", "replace")) for g in given):
+            raise PaymentError("bad signature")
+        if abs((time.time() if at is None else at) - int(stamp)) > STRIPE_TOLERANCE_S:
+            raise PaymentError("stale event")
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            raise PaymentError("not JSON") from None
+        if not isinstance(event, dict):
+            raise PaymentError("not an event")
+        return event
+
+    def handle(self, event: dict) -> dict:
+        """What a verified event changes: {"handled": what it was, "credits": the change in credits}.
+        Each event id is acted on once, and each thing it reports (a payment, a refund, a dispute) is one
+        ledger row with a unique reference, so a repeat, a retry or two deliveries at once change nothing more."""
+        db, eid, kind = self.ledger.db, str(event.get("id") or ""), str(event.get("type") or "")
+        obj = (event.get("data") or {}).get("object")
+        if not eid or not isinstance(obj, dict) or bool(event.get("livemode")) != self.live:
+            return {"handled": "ignored", "credits": 0}
+        if db.one("SELECT 1 AS x FROM stripe_events WHERE id=?", (eid,)):
+            return {"handled": "duplicate", "credits": 0}
+        step = {"checkout.session.completed": self._paid, "checkout.session.async_payment_succeeded": self._paid,
+                "checkout.session.async_payment_failed": self._not_paid, "checkout.session.expired": self._not_paid,
+                "charge.succeeded": self._charge, "charge.refunded": self._refunded,
+                "charge.dispute.created": self._disputed, "charge.dispute.closed": self._dispute_closed}.get(kind)
+        if step:
+            # when Stripe made the event (its own clock; ours if it does not say), kept on the object for a later replay
+            obj["_at"] = event["created"] if isinstance(event.get("created"), int) and not isinstance(event.get("created"), bool) else int(time.time())
+        credits = step(obj, kind) if step else None
+        if credits is _UNFULFILLED:
+            credits, kind = 0, "paid_not_fulfilled"
+        # remembered only once it has been acted on: an event whose handling broke off is taken up again when Stripe retries
+        db.run("INSERT OR IGNORE INTO stripe_events(id, type, ts) VALUES (?,?,?)", (eid[:255], kind[:80], now()))
+        return {"handled": kind if credits is not None else "ignored", "credits": credits or 0}
+
+    def fulfil(self, event: dict) -> int:
+        return self.handle(event)["credits"]
+
+    def _paid(self, obj: dict, kind: str) -> int | None:
+        """A Checkout Session was paid: the pack's credits, once per session, and only when the session is a paid
+        one-off purchase of one of our packs at the pack's price, for the account that opened it."""
+        meta = _meta(obj)
+        pack = next((p for p in PACKS if p["id"] == meta.get("pack")), None)
+        sid = str(obj.get("id") or "")
+        price = obj.get("amount_subtotal", obj.get("amount_total"))           # before tax: tax, when collected, comes on top
+        row = self._find(pay=meta.get("payment"), session_id=sid)
+        user_id = int(meta["user_id"]) if str(meta.get("user_id") or "").isdigit() else 0
+        ours = bool(row) or ("pack" in meta and "user_id" in meta)
+        wrong = (obj.get("mode") != "payment" or not pack or not sid.startswith("cs_") or price != pack["usd"] * 100
+                 or str(obj.get("currency")).lower() != "usd"
+                 or not self.ledger.db.one("SELECT 1 AS x FROM users WHERE id=?", (user_id,))
+                 or (row and (row["user_id"] != user_id or row["pack"] != pack["id"])))       # not the payment we opened under that name
+        if wrong:
+            if ours and obj.get("payment_status") == "paid":
+                # money was taken for something we cannot match to a pack (a price changed while the page was open, an
+                # account gone, another currency): no credits by guesswork, and a line the owner cannot miss
+                log.error("stripe: PAID BUT NOT FULFILLED session=%s pack=%s amount=%s currency=%s user=%s: settle by hand "
+                          "(rhweb grant --paid, or refund)", sid[:80], str(meta.get("pack"))[:40], price, str(obj.get("currency"))[:8], user_id)
+                if row:
+                    self._set(row["id"], status="unfulfilled")
+                return _UNFULFILLED
+            return None
+        if obj.get("payment_status") != "paid":         # a slow payment method: the credits come with async_payment_succeeded
+            return 0
+        if not row:                                     # the session was opened, our note of it was not written
+            pay = meta.get("payment") if re.fullmatch(r"[0-9a-f]{32}", str(meta.get("payment") or "")) else uuid.uuid4().hex
+            self._payment(pay, user_id, pack, session_id=sid)
+            row = self._find(pay=pay, session_id=sid)
+        added = self.ledger.purchase(user_id, pack["credits"], ref=f"stripe:{sid}",
+                                     note=f"{pack['id']} pack (${pack['usd']}) by card" + ("" if self.live else ", Stripe test mode"))
+        pi = obj.get("payment_intent") if isinstance(obj.get("payment_intent"), str) else None
+        self._set(row["id"], session_id=sid, payment_intent=pi or row["payment_intent"])
+        # only a payment nothing else has been said about becomes `paid`: a refund or dispute noted meanwhile keeps its word
+        self.ledger.db.run("UPDATE payments SET status='paid', updated=? WHERE id=? AND status IN ('open','failed','expired')", (now(), row["id"]))
+        # a refund or a dispute that was reported before this payment was (Stripe retried the payment's event later)
+        # is on the row already: what it should have taken back is taken back now
+        late = self._unpark(pi)
+        late += self._reconcile(row["id"], "refund", "late", f"refund or dispute of the {pack['id']} pack reported before the payment")
+        return (pack["credits"] if added else 0) + late
+
+    def _not_paid(self, obj: dict, kind: str) -> int | None:
+        """The payment failed or the page was left: no credits were given, so none are taken; the row says how it ended."""
+        row = self._find(pay=_meta(obj).get("payment"), session_id=obj.get("id"))
+        if not row:
+            return None
+        if row["status"] == "open":
+            self._set(row["id"], status="failed" if kind.endswith("failed") else "expired")
+        return 0
+
+    # ---- a refund or a dispute that names a payment we cannot find yet (its own events have not been handled: Stripe
+    # is retrying them) is kept by the payment's intent id and acted on the moment that payment is known here
+    def _park(self, obj: dict, kind: str) -> int | None:
+        """Keep the event for later. Returns None when it cannot be kept (it names no payment), else the change in
+        credits, which is 0 unless the payment became known in the very moment it was being kept."""
+        pi = obj.get("payment_intent")
+        if not isinstance(pi, str) or not pi.startswith("pi_"):
+            return None
+        db, body = self.ledger.db, json.dumps(obj)
+        if len(body) > 60_000:
+            log.error("stripe: %s for a payment not known here (%s) is too large to keep: look at it in the dashboard", kind, pi[:80])
+            return None
+        db.run("DELETE FROM stripe_parked WHERE ts < ?", (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - PARK_DAYS * 86400)),))
+        db.run("INSERT INTO stripe_parked(payment_intent, kind, obj, ts) VALUES (?,?,?,?)", (pi[:255], kind, body, now()))
+        log.warning("stripe: %s for a payment not known here yet (%s): kept until the payment is", kind, pi[:80])
+        # the payment's own event may have been handled between our look and this note: then nobody else will read it
+        return self._unpark(pi) if self._find(payment_intent=pi) else 0
+
+    def _unpark(self, pi: str | None) -> int:
+        """Act on what was kept for this payment, in the order it came. Returns the change in credits. An event is
+        taken off the list only after it has been acted on: acting twice changes nothing (`_reconcile`), losing it would."""
+        if not pi:
+            return 0
+        db, change = self.ledger.db, 0
+        for r in db.all("SELECT id, kind, obj FROM stripe_parked WHERE payment_intent=? ORDER BY id", (pi,)):
+            step = {"charge.refunded": self._refunded, "charge.dispute.created": self._disputed, "charge.dispute.closed": self._dispute_closed}[r["kind"]]
+            change += step(json.loads(r["obj"]), r["kind"]) or 0
+            db.run("DELETE FROM stripe_parked WHERE id=?", (r["id"],))
+        return change
+
+    def _charge(self, obj: dict, kind: str) -> int | None:
+        """The card was charged: keep Stripe's receipt page for the person (Stripe also emails it when that is on)."""
+        row = self._find(pay=_meta(obj).get("payment"), payment_intent=obj.get("payment_intent"))
+        if not row:
+            return None
+        url = str(obj.get("receipt_url") or "")
+        pi = obj.get("payment_intent") if isinstance(obj.get("payment_intent"), str) else None
+        known = row["payment_intent"]
+        self._set(row["id"], payment_intent=pi or row["payment_intent"],
+                  receipt_url=url if re.fullmatch(r"https://([a-z0-9-]+\.)*stripe\.com/[^\s<>\"'`\\]{1,1000}", url) else row["receipt_url"])
+        return self._unpark(pi) if pi and pi != known else 0
+
+    def _reconcile(self, pay: str, kind: str, key: str, note: str, refunded: int | None = None, dispute: tuple | None = None) -> int:
+        """Bring the credits of one payment in line with what Stripe has said about its money, in one transaction.
+
+        Events only add facts, and everything else follows from the facts, inside the transaction:
+          - `refunded` on the payment's row: the share of the pack's credits that refunds have reached (it only grows);
+          - a row per dispute (`stripe_disputes`): when Stripe last said it was opened, when it last said it was
+            closed, and whether it was lost. `dispute` is (dispute id, "open" | "closed" | "lost", event time).
+        A dispute is open when its opening is newer than its closing (or it has no closing); lost stays lost.
+        The credits that should be taken back are all of the pack's while any dispute is open or lost, else the
+        refunded share. What HAS been taken back is read from the ledger (this payment's adjustment rows), never
+        from a counter. The difference is written as one row. So a retry, a repeat, a crash between two writes,
+        any order of refunds and disputes, an opening and a closing handled in the same instant: all end at the
+        same balance, never more taken than the pack gave, never less than is owed. Nothing moves until the
+        pack's credits have been granted (`_paid` calls this again when they are).
+        Returns the change in credits (negative: taken back)."""
+        insert = "INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)"
+        with self.ledger.db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                row = c.execute("SELECT * FROM payments WHERE id=?", (pay,)).fetchone()
+                if dispute:
+                    did, what, at = dispute
+                    c.execute("INSERT OR IGNORE INTO stripe_disputes(id, pay) VALUES (?,?)", (did, pay))
+                    col = "opened_at" if what == "open" else "closed_at"
+                    c.execute(f"UPDATE stripe_disputes SET {col}=MAX(COALESCE({col}, 0), ?), lost=MAX(lost, ?) WHERE id=?", (int(at), int(what == "lost"), did))
+                d = c.execute("SELECT COALESCE(MAX(lost), 0) AS lost, COALESCE(MAX(opened_at IS NOT NULL AND (closed_at IS NULL OR opened_at > closed_at)), 0) AS open "
+                              "FROM stripe_disputes WHERE pay=?", (pay,)).fetchone()
+                granted = c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind='purchase'", (f"stripe:{row['session_id']}",)).fetchone()
+                level = min(row["credits"], max(int(row["refunded"] or 0), int(refunded or 0)))
+                state = row["status"]
+                if state in ("disputed", "dispute_lost"):   # what it would be with no dispute; the disputes are looked at next
+                    state = "paid" if granted else "open"
+                if level >= row["credits"] and state in ("paid", "open"):
+                    state = "refunded"
+                state = "dispute_lost" if d["lost"] else "disputed" if d["open"] else state
+                c.execute("UPDATE payments SET refunded=?, status=?, updated=? WHERE id=?", (level, state, now(), pay))
+                change = 0
+                if granted:
+                    taken = -int(c.execute("SELECT COALESCE(SUM(delta), 0) AS s FROM ledger WHERE ref LIKE ?", (f"stripe:adj:{pay}:%",)).fetchone()["s"])
+                    owed = row["credits"] if state in ("disputed", "dispute_lost") else level
+                    change = taken - owed
+                    if change:
+                        for n in range(1, 50):      # the reference names this step; a second step under the same name gets a number
+                            ref = f"stripe:adj:{pay}:{key}" + ("" if n == 1 else f":{n}")
+                            if c.execute(insert, (row["user_id"], now(), change, kind if change < 0 else "dispute_won", None, note, PAID, ref)).rowcount == 1:
+                                break
+                        else:
+                            raise PaymentError("no free ledger reference for this payment")
+                c.execute("COMMIT")
+            except BaseException:
+                if c.in_transaction:
+                    c.execute("ROLLBACK")
+                raise
+        return change
+
+    def _refunded(self, obj: dict, kind: str) -> int | None:
+        """Money went back to the card: the same share of the pack's credits is taken back (all of them for a full
+        refund). Spent credits are taken back too: the balance may go below zero until it is topped up."""
+        row = self._find(pay=_meta(obj).get("payment"), payment_intent=obj.get("payment_intent"))
+        if not row:
+            return self._park(obj, kind)
+        paid, back = obj.get("amount"), obj.get("amount_refunded")
+        if not isinstance(paid, int) or not isinstance(back, int) or paid <= 0 or back <= 0:
+            return 0
+        target = row["credits"] if obj.get("refunded") or back >= paid else (row["credits"] * back) // paid
+        return self._reconcile(row["id"], "refund", f"refund:{target}", f"refund of the {row['pack']} pack by card", refunded=target)
+
+    def _disputed(self, obj: dict, kind: str) -> int | None:
+        """The cardholder's bank questions or disputes the charge: all of that payment's credits not yet taken back
+        are withdrawn while it is open. (News of an opening that is older than a closing already known, which is
+        Stripe delivering them the wrong way round, opens nothing: `_reconcile` compares their times.)"""
+        row = self._find(payment_intent=obj.get("payment_intent"))
+        did = str(obj.get("id") or "")[:80]
+        if not did:
+            return None
+        if not row:
+            return self._park(obj, kind)
+        return self._reconcile(row["id"], "dispute", f"dispute:{did}", f"card dispute on the {row['pack']} pack: credits withdrawn",
+                               dispute=(did, "open", int(obj.get("_at") or 0)))
+
+    def _dispute_closed(self, obj: dict, kind: str) -> int | None:
+        """A dispute ended. Lost: the money is gone and the credits stay withdrawn. Any other ending (won, or an
+        inquiry closed): the charge stands, so the credits come back, less what refunds have returned to the card."""
+        row = self._find(payment_intent=obj.get("payment_intent"))
+        did = str(obj.get("id") or "")[:80]
+        if not did:
+            return None
+        if not row:
+            return self._park(obj, kind)
+        lost = obj.get("status") == "lost"
+        return self._reconcile(row["id"], "dispute", f"dispute:{did}:{'lost' if lost else 'closed'}",
+                               f"card dispute on the {row['pack']} pack " + ("lost" if lost else "closed in the site's favour: credits returned"),
+                               dispute=(did, "lost" if lost else "closed", int(obj.get("_at") or 0)))
+
+
 class TestCheckout:
-    """Stand-in for a payment processor. No card, no charge: it just credits the account."""
+    """Stand-in for a payment processor. No card, no charge: it just credits the account (paid pool)."""
     __test__ = False  # not a pytest class
 
     def __init__(self, ledger: Ledger):

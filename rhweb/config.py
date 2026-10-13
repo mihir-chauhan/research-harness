@@ -55,7 +55,13 @@ class Settings:
     allowed_users: set[str] = field(default_factory=set)   # GitHub logins allowed to start compute
     dev_login: bool = True                 # access-code sign-in that acts as this machine's `gh` account
     public_url: str = ""                   # canonical base URL; empty = derive from each request
-    signup_credits: int = 500
+    signup_credits: int = 500              # the free allowance of a new account: pays for CPU studies only (rhweb/billing.py)
+    stripe_secret_key: str = ""            # Stripe API key (sk_test_... or sk_live_...); with the webhook secret it switches card payments on
+    stripe_webhook_secret: str = ""        # the signing secret of the webhook endpoint (whsec_...)
+    stripe_tax: bool = False               # let Stripe Tax add sales tax at checkout (RH_STRIPE_TAX=1; needs Stripe Tax set up in the dashboard)
+    stripe_live: bool = False              # a live key takes real money: it is ignored unless this is set (RH_STRIPE_LIVE=1)
+    pending_grants: str = ""               # "login=credits,..." the owner's grants applied once at start (RH_PENDING_GRANTS; docs/BILLING.md)
+    gpu_backend: str = ""                  # the GPU host GPU studies run on; empty = GPU studies are closed (rhweb/compute.py)
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
     min_pages: int = 4                     # a paper shorter than this is not publishable; there is no maximum
     # ---- the venue's review (rhweb/review.py); docs/REVIEW.md
@@ -84,6 +90,7 @@ class Settings:
     daily_studies: int = 3                 # new studies one account may start in 24 hours (0: no limit)
     daily_chats: int = 60                  # questions to the study assistant per account in 24 hours
     daily_revisions: int = 6               # revisions and review rounds an account may start in 24 hours
+    daily_card_checkouts: int = 20         # card payment pages one account may open in 24 hours
     daily_checkouts: int = 2               # test-mode credit top-ups per account in 24 hours
     daily_starts: int = 6                  # runs one account may start in 24 hours: first runs and restarts of failed or stopped ones
     max_active_studies: int = 2            # studies one account may have in progress at once
@@ -217,6 +224,12 @@ def load_settings(env: dict | None = None) -> Settings:
         dev_login=e.get("RH_DEV_LOGIN", "1") not in ("0", "false", "no"),
         public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),
         signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
+        gpu_backend=(e.get("RH_GPU_BACKEND") or "").strip().lower(),
+        pending_grants=(e.get("RH_PENDING_GRANTS") or "").strip(),
+        stripe_secret_key=(e.get("RH_STRIPE_SECRET_KEY") or "").strip(),
+        stripe_webhook_secret=(e.get("RH_STRIPE_WEBHOOK_SECRET") or "").strip(),
+        stripe_live=e.get("RH_STRIPE_LIVE", "0") in ("1", "true", "yes"),
+        stripe_tax=e.get("RH_STRIPE_TAX", "0") in ("1", "true", "yes"),
         show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
         # an https address means https cookies and HSTS, whatever RH_COOKIE_SECURE says: forgetting the switch must not weaken the site
         cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes") or (e.get("RH_PUBLIC_URL") or "").strip().lower().startswith("https://"),
@@ -244,6 +257,7 @@ def load_settings(env: dict | None = None) -> Settings:
         daily_chats=max(0, int(e.get("RH_DAILY_CHATS", "60"))),
         daily_revisions=max(0, int(e.get("RH_DAILY_REVISIONS", "6"))),
         daily_checkouts=max(0, int(e.get("RH_DAILY_CHECKOUTS", "2"))),
+        daily_card_checkouts=max(0, int(e.get("RH_DAILY_CARD_CHECKOUTS", "20"))),
         daily_starts=max(0, int(e.get("RH_DAILY_STARTS", "6"))),
         max_active_studies=max(0, int(e.get("RH_MAX_ACTIVE_STUDIES", "2"))),
         quota_exempt=_split(e.get("RH_QUOTA_EXEMPT")),

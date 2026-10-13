@@ -28,7 +28,7 @@ from rh import gitops, registry
 from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
-from . import billing, blind
+from . import billing, blind, compute
 from .agent import gitcred, jail
 from .agent.backends import (AgentError, Cancelled, RunContext, _claude_env, default_python, guard_for, harness_env, jail_for, rh,
                              signal_guard, stop_tree)
@@ -991,7 +991,8 @@ class Runner:
                 self.db.update_project(pid, status="failed", error=f"Could not write the brief: {e}")
                 self.db.event(pid, "error", str(e), "brief")
                 return
-        est = billing.estimate("quick", b.get("hardware", "cpu"), b.get("est_minutes", 30))
+        b["hardware"] = billing.hardware_key(b.get("hardware"))     # one of our price rows, whatever word the brief used
+        est = billing.estimate("quick", b["hardware"], b.get("est_minutes", 30))
         self.db.update_project(pid, brief=b, status="awaiting_approval", title=b["title"], slug=b["slug"],
                                field=b.get("field") or p.get("field"), subfield=b.get("subfield") or p.get("subfield"),
                                est_credits=est["total"])
@@ -1088,13 +1089,18 @@ class Runner:
         except AgentError as e:
             b, problem = None, f"Could not write the brief: {str(e)[:500]}"
         if b is not None:
-            est = billing.estimate("quick", b.get("hardware", "cpu"), b.get("est_minutes", 30))
+            b["hardware"] = billing.hardware_key(b.get("hardware"))     # one of our price rows, whatever word the brief used
+            est = billing.estimate("quick", b["hardware"], b.get("est_minutes", 30))
             # the hold first, the brief second: a study that has a brief has its hold (a kill between the two leaves a
-            # hold and no brief, and this step is simply done again)
+            # hold and no brief, and this step is simply done again). The hold is the gate of every run (`_hold`):
+            # a GPU brief written here is refused like one started by hand, and holds nothing.
             try:
-                self.ledger.hold(p["user_id"], pid, int(est["total"]))
+                self._hold({**p, "brief": b, "est_credits": est["total"]})
+            except compute.GpuUnavailable as e:
+                problem = str(e)
             except billing.InsufficientCredits as e:
-                problem = (f"This study needs {e.needed} credits and the account has {e.balance}. Add credits, then start it "
+                problem = (e.message("This study") if e.paid_only else
+                           f"This study needs {e.needed} credits and the account has {e.balance}. Add credits, then start it "
                            "from this page.")
             self.db.update_project(pid, brief=b, title=b["title"], slug=b["slug"], field=b.get("field") or p.get("field"),
                                    subfield=b.get("subfield") or p.get("subfield"), est_credits=est["total"])
@@ -1175,14 +1181,25 @@ class Runner:
             out["eta_minutes"] = round(avg * (pos / max(1, out["capacity"])), 1)
         return out
 
+    def _hold(self, p: dict) -> None:
+        """The gate of every run. A CPU study may use the free allowance. A GPU study starts only for an account
+        on the Pro plan and where a GPU host is connected (neither exists yet: buying credits does not open it),
+        and is then held against paid credits alone. Raises compute.GpuUnavailable and
+        billing.InsufficientCredits, and then holds nothing."""
+        gpu = billing.study_class((p["brief"] or {}).get("hardware")) == "gpu"
+        if gpu and not compute.gpu_allowed(self.s, billing.plan_of(self.db, p["user_id"])):
+            raise compute.GpuUnavailable()
+        self.ledger.hold(p["user_id"], p["id"], int(p["est_credits"] or 0), paid_only=gpu)
+
     def start(self, pid: str) -> None:
-        """Hold the estimate and queue the run. Raises billing.InsufficientCredits and queue.QueueFull."""
+        """Hold the estimate and queue the run. Raises billing.InsufficientCredits, compute.GpuUnavailable
+        and queue.QueueFull."""
         with self.lock:                     # two start requests for one project: the second is a no-op
             p = self.db.project(pid)
             if p["status"] in ("queued", "running"):
                 return
             self.queue.check_room()             # a full line refuses before anything is held
-            self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
+            self._hold(p)
             self.notes[pid] = p["error"] or ""      # a rerun is told why the last attempt ended
             self.user_cancelled.discard(pid)
             cancel = self._enqueue(pid, p["user_id"], phase="repo", error=None, started_at=None)
@@ -1438,7 +1455,7 @@ class Runner:
 
     def start_revision(self, pid: str, user: dict, text) -> None:
         """The owner sent a direction: store it (as the person wrote it), hold the estimate, queue the
-        revision. Raises venue.VenueError (state, empty or oversized text) and billing.InsufficientCredits;
+        revision. Raises venue.VenueError (state, empty or oversized text), billing.InsufficientCredits and compute.GpuUnavailable;
         in both cases nothing is stored and nothing starts."""
         from . import venue
         with self.lock:
@@ -1452,7 +1469,7 @@ class Runner:
             if not p["workspace"] or not Path(p["workspace"]).exists():
                 raise venue.VenueError("The study's workspace is not on this server: the revision cannot run here.")
             self.queue.check_room()
-            self.ledger.hold(p["user_id"], pid, int(p["est_credits"] or 0))
+            self._hold(p)
             try:
                 venue.record_direction(self.db, self.s, paper, user, text)
             except venue.VenueError:
