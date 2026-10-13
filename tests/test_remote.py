@@ -323,3 +323,26 @@ def test_a_job_given_back_is_in_line_again_at_once_and_owes_nothing(rem):
     assert again["id"] == job["id"] and again["attempt"] == 1 and rem.finish(again["id"], again["lease"], True, {"v": 1})
     t.join(10)
     assert got == [{"v": 1}] and len(seen) == 3 and seen[2]
+
+
+def test_a_cut_off_archive_is_refused_like_any_other_and_a_failed_job_is_still_closed(rem, tmp_path):
+    whole = remote.pack(tmp_path / "ok.tar.gz", make_ws(tmp_path / "src"))
+    cut = tmp_path / "cut.tar.gz"
+    cut.write_bytes(whole.read_bytes()[: whole.stat().st_size // 2])
+    with pytest.raises(remote.RemoteError):
+        remote.unpack(cut, tmp_path / "into")
+    assert not (tmp_path / "into").exists()
+    ws, stop = make_ws(tmp_path / "site"), threading.Event()
+
+    def handle(job):
+        rem.out_file(job["id"]).write_bytes(cut.read_bytes())
+        rem.finish(job["id"], job["lease"], False, None, "the agent broke")
+
+    executor(rem, "box1", handle, stop)
+    try:
+        with pytest.raises(remote.RemoteError, match="the agent broke"):          # the executor's own reason, not ours
+            rem.call("run", {}, key="run:p7", back=ws)
+    finally:
+        stop.set()
+    job = rem.db.one("SELECT id, taken FROM remote_jobs")
+    assert job["taken"] == 1 and not rem.out_file(job["id"]).exists() and (ws / "paper" / "main.tex").read_text() == "hello"

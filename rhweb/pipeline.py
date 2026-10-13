@@ -947,19 +947,20 @@ class Runner:
         self.db.update_project(pid, questions=q, status="awaiting_answers", field=q.get("field"), subfield=q.get("subfield"))
         self.db.event(pid, "phase", "Questions ready", "clarify")
 
-    def submit_answers(self, pid: str, answers: dict) -> None:
+    def submit_answers(self, pid: str, answers: dict) -> bool:
         """The answers are in. With `auto_start` the study joins the line here, before this returns: from then on it
         does not need its owner's browser (the brief is written when its turn comes). Raises billing.InsufficientCredits
-        and queue.QueueFull, with nothing stored. Without `auto_start` the brief is written now and waits for approval."""
+        and queue.QueueFull, with nothing stored. Without `auto_start` the brief is written now and waits for approval.
+        False when this call changed nothing (the same answers arrived twice and the first already put the study in line)."""
         if not getattr(self.s, "auto_start", False):
             self.db.update_project(pid, answers=answers, status="briefing", phase="brief")
             self.db.event(pid, "phase", "Writing the research brief", "brief")
             self._spawn(self._brief, pid)
-            return
+            return True
         with self.lock:
             p = self.db.project(pid)
-            if p["status"] in ("queued", "running"):
-                return
+            if p["status"] != "awaiting_answers":
+                return False
             self.queue.check_room()
             need, have = billing.estimate("quick", "cpu", 30)["total"], self.ledger.balance(p["user_id"])
             if have < need:                     # the real estimate comes with the brief; an account that cannot pay the smallest one is told now
@@ -968,6 +969,7 @@ class Runner:
             cancel = self._enqueue(pid, p["user_id"], answers=answers, phase="brief", error=None, started_at=None)
         self.db.event(pid, "phase", "Answers received. The study is in line and starts by itself; you can close this page", "brief")
         self._spawn(self._run, pid, cancel)
+        return True
 
     def revise_brief(self, pid: str, note: str) -> None:
         """The owner asked for a change before approving: the note joins their earlier notes and the brief is written again."""

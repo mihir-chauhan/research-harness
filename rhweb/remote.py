@@ -184,7 +184,7 @@ def unpack(src: Path, into: Path, max_mb: int = 2048) -> Path:
                 if any(part.lower() == ".git" for part in parts):       # a repository's own folder never travels: git would obey its configuration
                     raise RemoteError("the folder holds a .git entry")
                 tar.extract(ti, into, filter="data")
-    except (tarfile.TarError, OSError) as e:
+    except (tarfile.TarError, OSError, EOFError, ValueError) as e:      # (a cut-off or damaged archive ends in EOFError)
         shutil.rmtree(into, ignore_errors=True)
         raise RemoteError(f"the folder that came back could not be unpacked: {type(e).__name__}: {str(e)[:200]}") from e
     except BaseException:
@@ -317,8 +317,10 @@ class Remote:
             if job["state"] == "done":
                 break
             if job["state"] == "failed":
-                self._back(jid, back, required=False)       # what a failed run left is still the study: its log and partial work
-                self._take(jid)
+                try:
+                    self._back(jid, back, required=False)   # what a failed run left is still the study: its log and partial work
+                finally:
+                    self._take(jid)
                 raise RemoteError(job["error"] or "the executor could not do it")
             if job["state"] == "cancelled":
                 self._take(jid)
@@ -376,10 +378,10 @@ class Remote:
         stage = self.dir / f"{jid}.unpacked"
         try:
             install(unpack(out, stage, self.max_mb), Path(back))
-        except RemoteError:
+        except Exception as e:
             if required:
-                raise
-            log.warning("job %s: the folder of the failed run could not be taken", jid)
+                raise e if isinstance(e, RemoteError) else RemoteError(f"the folder that came back could not be taken: {type(e).__name__}") from e
+            log.warning("job %s: the folder of the failed run could not be taken (%s)", jid, type(e).__name__)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
 

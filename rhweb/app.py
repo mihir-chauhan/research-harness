@@ -1032,13 +1032,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(429, str(e))
         spend(request, u, "start")
         try:
-            runner.submit_answers(pid, answers)
+            if not runner.submit_answers(pid, answers):
+                quotas.give_back(u, "start")        # a second copy of the same request: the first one put the study in line
+                raise HTTPException(409, "This project is not waiting for answers.")
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "start")
             raise HTTPException(402, f"A study needs at least {e.needed} credits and you have {e.balance}. Add credits, then answer again.")
         except QueueFull as e:
             quotas.give_back(u, "start")
             raise HTTPException(503, str(e))
+        except HTTPException:
+            raise
         except Exception:
             quotas.give_back(u, "start")
             raise
