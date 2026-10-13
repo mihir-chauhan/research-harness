@@ -141,7 +141,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     publish_lock = threading.Lock()
     sessions = security.Sessions(db)                     # signed-in browsers: signing out ends them on the server
     quotas = security.Quotas(db, {"study": s.daily_studies, "chat": s.daily_chats, "revision": s.daily_revisions,
-                                  "checkout": s.daily_checkouts, "start": s.daily_starts}, max_active=s.max_active_studies,
+                                  "checkout": s.daily_checkouts, "card": s.daily_card_checkouts, "start": s.daily_starts}, max_active=s.max_active_studies,
                              exempt=s.quota_exempt)
     kept = security.Kept(s.cache_ttl)                    # costly signed-out answers, built once per cache_ttl seconds (BL-2)
     user_lock = threading.Lock()                         # one account per login: two first sign-ins at once make one row
@@ -1069,9 +1069,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if stripe.ready:                            # the card is typed on Stripe's page; credits come by the webhook below, not from here
             if not can_run(u):
                 raise HTTPException(403, "Compute is invite-only during the preview.")
+            spend(request, u, "card")
             try:
                 url = await run_in_threadpool(stripe.start, u["id"], str(body.get("pack", "")), base_url(request))
             except billing.PaymentError as e:
+                quotas.give_back(u, "card")         # no page was opened
                 raise HTTPException(400 if "Unknown" in str(e) else 502, f"{e} Nothing was charged.")
             return {"ok": True, "url": url}
         # no card is asked for here, so this is not a way for anyone to hand themselves compute: the owner's

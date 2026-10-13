@@ -104,15 +104,19 @@ How it works (`billing.StripeCheckout`, routes in `rhweb/app.py`):
 | `checkout.session.async_payment_failed`, `checkout.session.expired` | No credits were given, none are taken. The payment's row says `failed` or `expired` |
 | `charge.succeeded` | Keeps the address of Stripe's receipt page; the credits page links it |
 | `charge.refunded` | Takes back the same share of the pack's credits as the share of money refunded (all of them for a full refund), once. Credits already spent are taken back too: the balance goes below zero and nothing can start until it is topped up |
-| `charge.dispute.created` | Withdraws that payment's remaining credits while the dispute is open |
-| `charge.dispute.closed` | Won: the withdrawn credits are returned. Lost: they stay withdrawn |
+| `charge.dispute.created` | Withdraws that payment's remaining credits while the dispute (or the bank's inquiry) is open |
+| `charge.dispute.closed` | Lost: the credits stay withdrawn. Any other ending: they are returned, less what refunds have sent back to the card |
 
 A payment that was taken but cannot be matched (the pack's price changed while the page was open, another
 currency, an account that is gone) gets **no** credits by guesswork: the server log gets a line
 `stripe: PAID BUT NOT FULFILLED session=... `, the row says `unfulfilled`, and the owner settles it by hand
 (`rhweb grant <login> <n> --paid`, or a refund in the dashboard). Search the log for it after any price change.
 
-Only accounts that may start studies can buy. With Stripe on, the no-card test top-up is closed for everyone.
+What has been taken back for a payment is read from the ledger inside one transaction, so the order events
+arrive in does not matter (a refund after a dispute, a dispute after a part refund, a refund reported before the
+payment itself): the account never loses more than the pack gave and never keeps credits whose money went back.
+
+Only accounts that may start studies can buy (`RH_DAILY_CARD_CHECKOUTS`, 20 payment pages a day per account). With Stripe on, the no-card test top-up is closed for everyone.
 
 | Setting | What | Default |
 |---|---|---|
@@ -164,11 +168,13 @@ environment is an allow-list and drops every name with SECRET in it, so a study 
 7. **Live keys.** Dashboard with Test mode **off**: Developers > API keys, copy `sk_live_...`.
 8. **Live webhook.** Add the endpoint again in live mode: `https://stemma.pub/stripe/webhook`, the same 8
    events. Copy its own `whsec_...`.
-9. **Server.** `RH_STRIPE_SECRET_KEY=sk_live_...`, `RH_STRIPE_WEBHOOK_SECRET=<live whsec>`,
+9. **Test credits.** Credits bought with test cards are ordinary paid credits and stay after the switch. Take them
+   back first: `rhweb balance <login>`, then `rhweb grant <login> -<n> --paid --note "test purchase"`.
+10. **Server.** `RH_STRIPE_SECRET_KEY=sk_live_...`, `RH_STRIPE_WEBHOOK_SECRET=<live whsec>`,
    `RH_STRIPE_LIVE=1`, restart. `/credits` no longer says test mode.
-10. **One real purchase.** Buy the smallest pack with a real card, check the credits and the receipt email,
+11. **One real purchase.** Buy the smallest pack with a real card, check the credits and the receipt email,
     then refund it in the dashboard and check the credits are taken back.
-11. **Watch.** Stripe's webhook page should show only 200s (a 429 during a burst is retried by Stripe). Turn
+12. **Watch.** Stripe's webhook page should show only 200s (a 429 during a burst is retried by Stripe). Turn
     on Radar's default rules and dispute emails. Back up `platform.db`: the ledger is the record of who paid.
 
 ### Not built

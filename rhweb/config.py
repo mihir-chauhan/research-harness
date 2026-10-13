@@ -78,6 +78,7 @@ class Settings:
     daily_studies: int = 3                 # new studies one account may start in 24 hours (0: no limit)
     daily_chats: int = 60                  # questions to the study assistant per account in 24 hours
     daily_revisions: int = 6               # revisions and review rounds an account may start in 24 hours
+    daily_card_checkouts: int = 20         # card payment pages one account may open in 24 hours
     daily_checkouts: int = 2               # test-mode credit top-ups per account in 24 hours
     daily_starts: int = 6                  # runs one account may start in 24 hours: first runs and restarts of failed or stopped ones
     max_active_studies: int = 2            # studies one account may have in progress at once
@@ -208,6 +209,7 @@ def load_settings(env: dict | None = None) -> Settings:
         daily_chats=max(0, int(e.get("RH_DAILY_CHATS", "60"))),
         daily_revisions=max(0, int(e.get("RH_DAILY_REVISIONS", "6"))),
         daily_checkouts=max(0, int(e.get("RH_DAILY_CHECKOUTS", "2"))),
+        daily_card_checkouts=max(0, int(e.get("RH_DAILY_CARD_CHECKOUTS", "20"))),
         daily_starts=max(0, int(e.get("RH_DAILY_STARTS", "6"))),
         max_active_studies=max(0, int(e.get("RH_MAX_ACTIVE_STUDIES", "2"))),
         quota_exempt=_split(e.get("RH_QUOTA_EXEMPT")),

@@ -24,7 +24,6 @@ import hmac
 import json
 import logging
 import re
-import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -238,7 +237,7 @@ class PaymentError(Exception):
 
 STRIPE_SESSIONS = "https://api.stripe.com/v1/checkout/sessions"
 STRIPE_TOLERANCE_S = 300        # a signed event older than this is refused (a recorded one played again)
-_row_lock = threading.Lock()    # one server process: refunds and disputes of one payment are worked out one at a time
+_UNFULFILLED = object()         # what the paid step answers for money it could not match to a pack
 # the events the webhook endpoint must be subscribed to (docs/BILLING.md)
 STRIPE_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
                  "checkout.session.expired", "charge.succeeded", "charge.refunded", "charge.dispute.created", "charge.dispute.closed")
@@ -256,7 +255,7 @@ class StripeCheckout:
 
     def __init__(self, ledger: "Ledger", secret_key: str = "", webhook_secret: str = "", allow_live: bool = False, post=None, tax: bool = False):
         self.ledger, self.secret_key, self.webhook_secret, self.allow_live = ledger, secret_key or "", webhook_secret or "", allow_live
-        self._post, self.tax, self.unfulfilled = post, tax, 0
+        self._post, self.tax = post, tax
 
     @property
     def live(self) -> bool:
@@ -368,9 +367,8 @@ class StripeCheckout:
                 "checkout.session.async_payment_failed": self._not_paid, "checkout.session.expired": self._not_paid,
                 "charge.succeeded": self._charge, "charge.refunded": self._refunded,
                 "charge.dispute.created": self._disputed, "charge.dispute.closed": self._dispute_closed}.get(kind)
-        before = self.unfulfilled
         credits = step(obj, kind) if step else None
-        if self.unfulfilled != before:
+        if credits is _UNFULFILLED:
             credits, kind = 0, "paid_not_fulfilled"
         # remembered only once it has been acted on: an event whose handling broke off is taken up again when Stripe retries
         db.run("INSERT OR IGNORE INTO stripe_events(id, type, ts) VALUES (?,?,?)", (eid[:255], kind[:80], now()))
@@ -401,7 +399,7 @@ class StripeCheckout:
                           "(rhweb grant --paid, or refund)", sid[:80], str(meta.get("pack"))[:40], price, str(obj.get("currency"))[:8], user_id)
                 if row:
                     self._set(row["id"], status="unfulfilled")
-                self.unfulfilled += 1
+                return _UNFULFILLED
             return None
         if obj.get("payment_status") != "paid":         # a slow payment method: the credits come with async_payment_succeeded
             return 0
@@ -414,7 +412,10 @@ class StripeCheckout:
         pi = obj.get("payment_intent") if isinstance(obj.get("payment_intent"), str) else None
         self._set(row["id"], session_id=sid, payment_intent=pi or row["payment_intent"],
                   status="paid" if row["status"] in ("open", "failed", "expired") else row["status"])
-        return pack["credits"] if added else 0
+        # a refund or a dispute that was reported before this payment was (Stripe retried the payment's event later)
+        # is on the row already: what it should have taken back is taken back now
+        late = self._reconcile(row["id"], "refund", "late", f"refund or dispute of the {pack['id']} pack reported before the payment")
+        return (pack["credits"] if added else 0) + late
 
     def _not_paid(self, obj: dict, kind: str) -> int | None:
         """The payment failed or the page was left: no credits were given, so none are taken; the row says how it ended."""
@@ -433,60 +434,84 @@ class StripeCheckout:
         url = str(obj.get("receipt_url") or "")
         pi = obj.get("payment_intent") if isinstance(obj.get("payment_intent"), str) else None
         self._set(row["id"], payment_intent=pi or row["payment_intent"],
-                  receipt_url=url if re.fullmatch(r"https://[a-z0-9.-]*stripe\.com/[^\s<>\"'`\\]{1,1000}", url) else row["receipt_url"])
+                  receipt_url=url if re.fullmatch(r"https://([a-z0-9-]+\.)*stripe\.com/[^\s<>\"'`\\]{1,1000}", url) else row["receipt_url"])
         return 0
 
-    def _granted(self, row: dict) -> bool:
-        return bool(self.ledger.db.one("SELECT 1 AS x FROM ledger WHERE ref=? AND kind='purchase'", (f"stripe:{row['session_id']}",)))
+    def _reconcile(self, pay: str, kind: str, key: str, note: str, refunded: int | None = None, status=None) -> int:
+        """Bring the credits of one payment in line with what Stripe has said about its money, in one transaction.
+
+        The row keeps two facts: `refunded` (the share of the pack's credits that refunds have reached, which only
+        grows) and `status` (`disputed` while a dispute is open, `dispute_lost` once the money is gone). From them:
+        the credits that should be taken back are all of the pack's while a dispute is open or lost, else the
+        refunded share. What HAS been taken back is read from the ledger (this payment's adjustment rows), never
+        from a counter, so a retry, a repeat, a crash between two writes, a refund after a dispute or a dispute
+        after a refund all end at the same balance: never more taken than the pack gave, never less than is owed.
+        Nothing moves until the pack's credits have been granted (`_paid` calls this again when they are).
+        Returns the change in credits (negative: taken back)."""
+        insert = "INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)"
+        with self.ledger.db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                row = c.execute("SELECT * FROM payments WHERE id=?", (pay,)).fetchone()
+                level = min(row["credits"], max(int(row["refunded"] or 0), int(refunded or 0)))
+                state = status(row, level) if callable(status) else (status or row["status"])
+                c.execute("UPDATE payments SET refunded=?, status=?, updated=? WHERE id=?", (level, state, now(), pay))
+                change = 0
+                if c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind='purchase'", (f"stripe:{row['session_id']}",)).fetchone():
+                    taken = -int(c.execute("SELECT COALESCE(SUM(delta), 0) AS s FROM ledger WHERE ref LIKE ?", (f"stripe:adj:{pay}:%",)).fetchone()["s"])
+                    owed = row["credits"] if state in ("disputed", "dispute_lost") else level
+                    change = taken - owed
+                    if change:
+                        for n in range(1, 50):      # the reference names this step; a second step under the same name gets a number
+                            ref = f"stripe:adj:{pay}:{key}" + ("" if n == 1 else f":{n}")
+                            if c.execute(insert, (row["user_id"], now(), change, kind if change < 0 else "dispute_won", None, note, PAID, ref)).rowcount == 1:
+                                break
+                        else:
+                            raise PaymentError("no free ledger reference for this payment")
+                c.execute("COMMIT")
+            except BaseException:
+                if c.in_transaction:
+                    c.execute("ROLLBACK")
+                raise
+        return change
 
     def _refunded(self, obj: dict, kind: str) -> int | None:
         """Money went back to the card: the same share of the pack's credits is taken back (all of them for a full
         refund). Spent credits are taken back too: the balance may go below zero until it is topped up."""
         row = self._find(pay=(obj.get("metadata") or {}).get("payment"), payment_intent=obj.get("payment_intent"))
-        if not row or not self._granted(row):
+        if not row:
             return None
         paid, back = obj.get("amount"), obj.get("amount_refunded")
         if not isinstance(paid, int) or not isinstance(back, int) or paid <= 0 or back <= 0:
             return 0
         target = row["credits"] if obj.get("refunded") or back >= paid else (row["credits"] * back) // paid
-        with _row_lock:                         # the share already taken back is read and written as one step
-            row = self._find(pay=row["id"])
-            take = target - int(row["refunded"] or 0)
-            if take <= 0:
-                return 0
-            if self.ledger.record(row["user_id"], -take, "refund", f"stripe:refund:{row['id']}:{target}", f"refund of the {row['pack']} pack by card"):
-                self._set(row["id"], refunded=target, status="refunded" if target >= row["credits"] and row["status"] != "disputed" else row["status"])
-                return -take
-        return 0
+        return self._reconcile(row["id"], "refund", f"refund:{target}", f"refund of the {row['pack']} pack by card", refunded=target,
+                               status=lambda r, level: "refunded" if level >= r["credits"] and r["status"] in ("paid", "open") else r["status"])
 
     def _disputed(self, obj: dict, kind: str) -> int | None:
-        """The cardholder's bank disputes the charge: the credits of that payment not yet taken back are withdrawn
-        while it is open."""
+        """The cardholder's bank questions or disputes the charge: all of that payment's credits not yet taken back
+        are withdrawn while it is open."""
         row = self._find(payment_intent=obj.get("payment_intent"))
-        did = str(obj.get("id") or "")
-        if not row or not did or not self._granted(row):
-            return None
-        with _row_lock:
-            row = self._find(pay=row["id"])
-            take = row["credits"] - int(row["refunded"] or 0)
-            self._set(row["id"], status="disputed")
-            if take > 0 and self.ledger.record(row["user_id"], -take, "dispute", f"stripe:dispute:{did}", f"card dispute on the {row['pack']} pack: credits withdrawn"):
-                return -take
-        return 0
-
-    def _dispute_closed(self, obj: dict, kind: str) -> int | None:
-        """A dispute ended. Won: what it withdrew is given back. Lost (the money is gone): the credits stay withdrawn."""
-        row = self._find(payment_intent=obj.get("payment_intent"))
-        did = str(obj.get("id") or "")
+        did = str(obj.get("id") or "")[:80]
         if not row or not did:
             return None
-        if obj.get("status") != "won":
+        if row["status"] == "dispute_lost":
             return 0
-        taken = self.ledger.db.one("SELECT delta FROM ledger WHERE ref=?", (f"stripe:dispute:{did}",))
-        self._set(row["id"], status="refunded" if int(row["refunded"] or 0) >= row["credits"] else "paid")
-        if taken and self.ledger.record(row["user_id"], -int(taken["delta"]), "dispute_won", f"stripe:dispute-won:{did}", f"card dispute on the {row['pack']} pack decided for the site: credits returned"):
-            return -int(taken["delta"])
-        return 0
+        return self._reconcile(row["id"], "dispute", f"dispute:{did}", f"card dispute on the {row['pack']} pack: credits withdrawn", status="disputed")
+
+    def _dispute_closed(self, obj: dict, kind: str) -> int | None:
+        """A dispute ended. Lost: the money is gone and the credits stay withdrawn. Any other ending (won, or an
+        inquiry closed): the charge stands, so the credits come back, less what refunds have returned to the card."""
+        row = self._find(payment_intent=obj.get("payment_intent"))
+        did = str(obj.get("id") or "")[:80]
+        if not row or not did:
+            return None
+        if obj.get("status") == "lost":
+            return self._reconcile(row["id"], "dispute", f"dispute:{did}:lost", f"card dispute on the {row['pack']} pack lost", status="dispute_lost")
+        if row["status"] != "disputed":             # nothing of ours is open on it (a dispute already lost stays lost)
+            return 0
+        return self._reconcile(row["id"], "dispute", f"dispute:{did}:closed", f"card dispute on the {row['pack']} pack closed in the site's favour: credits returned",
+                               status=lambda r, level: "refunded" if level >= r["credits"] else "paid")
 
 
 class TestCheckout:

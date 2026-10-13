@@ -247,7 +247,7 @@ class Quotas:
     two requests at once cannot both take the last place."""
 
     WHAT = {"study": "new studies", "chat": "questions to the assistant", "revision": "revisions and review rounds",
-            "checkout": "test top-ups", "start": "run starts (first runs and restarts)"}
+            "checkout": "test top-ups", "card": "payment pages", "start": "run starts (first runs and restarts)"}
 
     def __init__(self, db: DB, limits: dict[str, int], max_active: int = 0, exempt=()):
         self.db, self.limits, self.max_active = db, limits, max_active

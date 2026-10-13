@@ -604,3 +604,141 @@ def test_the_stripe_keys_never_reach_an_agents_environment(monkeypatch):
     monkeypatch.setenv("RH_STRIPE_WEBHOOK_SECRET", WHSEC)
     env = _claude_env(harness_env({}))
     assert SK not in env.values() and WHSEC not in env.values()
+
+
+# ---- the order Stripe's events arrive in must not matter: never more taken back than the pack gave, never less than is owed
+def paid_of(c, uid):
+    return c.app_ref.state.ledger.balances(uid)["paid"]
+
+
+def test_a_refund_reported_before_the_payment_itself_still_takes_the_credits_back(shop):
+    c = shop()
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    c.post("/api/credits/checkout", json={"pack": "starter"})
+    pay = c.fake.calls[-1][1]["metadata[payment]"]
+    # the payment's own event got an error from us and waits for Stripe's retry; the refund's event arrives first
+    assert hook(c, charge_event("evt_r1", "charge.refunded", pay, amount_refunded=1000, refunded=True)).json()["credits"] == 0
+    ev = paid_event(uid, payment_intent="pi_1")
+    ev["data"]["object"]["metadata"]["payment"] = pay
+    assert hook(c, {**ev, "id": "evt_p1"}).json()["credits"] == 0           # granted and taken back in the same step
+    assert paid_of(c, uid) == 0 and c.stripe.payment_of(uid, pay)["status"] == "refunded"
+    kinds = [r["kind"] for r in c.app_ref.state.db.all("SELECT kind FROM ledger WHERE ref LIKE 'stripe:%' ORDER BY id")]
+    assert kinds == ["purchase", "refund"]
+
+
+def test_a_dispute_reported_before_the_payment_keeps_the_credits_withdrawn(shop):
+    c = shop()
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    c.post("/api/credits/checkout", json={"pack": "starter"})
+    pay = c.fake.calls[-1][1]["metadata[payment]"]
+    hook(c, charge_event("evt_c1", "charge.succeeded", pay))                # this is what tells us the payment's intent id
+    assert hook(c, dispute_event("evt_d1", "charge.dispute.created")).json()["credits"] == 0
+    ev = paid_event(uid, payment_intent="pi_1")
+    ev["data"]["object"]["metadata"]["payment"] = pay
+    hook(c, {**ev, "id": "evt_p1"})
+    assert paid_of(c, uid) == 0
+
+
+def test_a_dispute_settled_by_a_full_refund_takes_the_pack_back_once_not_twice(shop):
+    c = shop()
+    pay, uid = buy(c)
+    assert hook(c, dispute_event("evt_d1", "charge.dispute.created", status="warning_needs_response")).json()["credits"] == -1000
+    assert hook(c, charge_event("evt_r1", "charge.refunded", pay, amount_refunded=1000, refunded=True)).json()["credits"] == 0
+    assert hook(c, dispute_event("evt_d2", "charge.dispute.closed", status="warning_closed")).json()["credits"] == 0
+    assert paid_of(c, uid) == 0 and c.app_ref.state.ledger.balances(uid)["total"] == 500        # the free credits are untouched
+    assert c.stripe.payment_of(uid, pay)["status"] == "refunded"
+
+
+def test_a_dispute_then_a_part_refund_then_lost_or_won(shop):
+    c = shop()
+    pay, uid = buy(c)                                        # lost: everything stays withdrawn, nothing is taken twice
+    hook(c, dispute_event("evt_d1", "charge.dispute.created"))
+    assert hook(c, charge_event("evt_r1", "charge.refunded", pay, amount_refunded=250)).json()["credits"] == 0
+    assert hook(c, dispute_event("evt_d2", "charge.dispute.closed", status="lost")).json()["credits"] == 0
+    assert paid_of(c, uid) == 0 and c.stripe.payment_of(uid, pay)["status"] == "dispute_lost"
+    assert hook(c, charge_event("evt_r2", "charge.refunded", pay, amount_refunded=1000, refunded=True)).json()["credits"] == 0
+    assert hook(c, dispute_event("evt_d3", "charge.dispute.closed", status="won")).json()["credits"] == 0      # lost stays lost
+    assert paid_of(c, uid) == 0
+    pay2, _ = buy(c, n=2)                                    # won: the credits come back, less the quarter that was refunded
+    hook(c, dispute_event("evt_e1", "charge.dispute.created", n=2))
+    hook(c, charge_event("evt_s1", "charge.refunded", pay2, n=2, amount_refunded=250))
+    assert hook(c, dispute_event("evt_e2", "charge.dispute.closed", n=2, status="won")).json()["credits"] == 750
+    assert paid_of(c, uid) == 750 and c.stripe.payment_of(uid, pay2)["status"] == "paid"
+    assert hook(c, charge_event("evt_s2", "charge.refunded", pay2, n=2, amount_refunded=1000, refunded=True)).json()["credits"] == -750
+    assert paid_of(c, uid) == 0
+
+
+def test_two_disputes_on_one_charge_and_a_dispute_opened_again_withdraw_the_pack_once(shop):
+    c = shop()
+    pay, uid = buy(c)
+    hook(c, dispute_event("evt_d1", "charge.dispute.created"))
+    over = {"id": "dp_other"}
+    assert hook(c, dispute_event("evt_d2", "charge.dispute.created", **over)).json()["credits"] == 0
+    assert paid_of(c, uid) == 0
+    assert hook(c, dispute_event("evt_d3", "charge.dispute.closed", status="won")).json()["credits"] == 1000
+    assert hook(c, dispute_event("evt_d4", "charge.dispute.created")).json()["credits"] == -1000       # the same dispute id, opened again
+    assert hook(c, dispute_event("evt_d5", "charge.dispute.closed", status="won")).json()["credits"] == 1000
+    assert paid_of(c, uid) == 1000
+    total = c.app_ref.state.db.one("SELECT SUM(delta) AS s FROM ledger WHERE ref LIKE 'stripe:%'")["s"]
+    assert total == 1000
+
+
+def test_part_refunds_out_of_order_and_at_once_end_at_the_larger_one(shop):
+    c = shop()
+    pay, uid = buy(c)
+    out = []
+    events = [charge_event(f"evt_r{i}", "charge.refunded", pay, amount_refunded=a) for i, a in enumerate([500, 250, 500, 100, 250, 500])]
+    ts = [threading.Thread(target=lambda e=e: out.append(c.stripe.handle(e)["credits"])) for e in events]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sum(out) == -500 and paid_of(c, uid) == 500 and c.stripe.payment_of(uid, pay)["refunded"] == 500
+
+
+def test_the_payments_row_and_the_ledger_cannot_drift_apart(shop, monkeypatch):
+    c = shop()
+    pay, uid = buy(c)
+    hook(c, charge_event("evt_r1", "charge.refunded", pay, amount_refunded=250))
+    c.app_ref.state.db.run("UPDATE payments SET refunded=0 WHERE id=?", (pay,))        # as if the row's own count had been lost
+    assert hook(c, charge_event("evt_r2", "charge.refunded", pay, amount_refunded=500)).json()["credits"] == -250   # read from the ledger: 250 more, not 500
+    assert paid_of(c, uid) == 500
+
+
+def test_a_refused_payment_page_is_not_counted_and_an_account_cannot_open_them_without_end(site, github_users):
+    c = site(stripe_secret_key=SK, stripe_webhook_secret=WHSEC, allowed_users={"ada"}, daily_card_checkouts=2)
+    github_users(c, "ada")
+    for cell in c.app_ref.routes:
+        if getattr(cell, "path", "") == "/stripe/webhook":
+            stripe = next(v.cell_contents for v in cell.endpoint.__closure__ if isinstance(v.cell_contents, billing.StripeCheckout))
+    fake = stripe._post = FakeStripe()
+    fake.status = 500
+    for _ in range(4):                                      # Stripe is down: these do not use up the day's pages
+        assert c.post("/api/credits/checkout", json={"pack": "starter"}).status_code == 502
+    fake.status = 200
+    assert [c.post("/api/credits/checkout", json={"pack": "starter"}).status_code for _ in range(3)] == [200, 200, 429]
+
+
+def test_only_stripes_own_host_is_kept_as_a_receipt_link(shop):
+    c = shop()
+    pay, uid = buy(c)
+    for bad in ("https://evilstripe.com/r/1", "https://stripe.com.evil.example/r", "http://pay.stripe.com/r/1", "https://pay.stripe.com/r/<script>"):
+        hook(c, charge_event(f"evt_{abs(hash(bad))}", "charge.succeeded", pay, receipt_url=bad))
+        assert c.stripe.payment_of(uid, pay)["receipt_url"] is None, bad
+    hook(c, charge_event("evt_ok", "charge.succeeded", pay))
+    assert c.stripe.payment_of(uid, pay)["receipt_url"] == "https://pay.stripe.com/receipts/payment/abc1"
+
+
+def test_the_success_page_does_not_promise_credits_for_a_payment_that_will_not_get_them(shop):
+    c = shop()
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    c.post("/api/credits/checkout", json={"pack": "starter"})
+    pay = c.fake.calls[-1][1]["metadata[payment]"]
+    ev = paid_event(uid, amount=900)                         # paid, at a price that is not the pack's
+    ev["data"]["object"]["metadata"]["payment"] = pay
+    assert hook(c, {**ev, "id": "evt_u"}).json()["handled"] == "paid_not_fulfilled"
+    page = c.get(f"/credits?paid=1&payment={pay}").text
+    assert "added by hand" in page and "as soon as the payment is confirmed" not in page
+    pay2, _ = buy(c, n=2)
+    hook(c, dispute_event("evt_d", "charge.dispute.created", n=2))
+    hook(c, dispute_event("evt_l", "charge.dispute.closed", n=2, status="lost"))
+    page = c.get(f"/credits?paid=1&payment={pay2}").text
+    assert "marked dispute lost" in page and "as soon as the payment is confirmed" not in page
