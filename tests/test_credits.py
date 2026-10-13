@@ -265,6 +265,23 @@ def test_a_grant_made_before_the_first_sign_in_waits_for_it_and_comes_on_top_of_
     assert c.app_ref.state.ledger.balance(u["id"]) == 1000
 
 
+def test_grants_written_into_the_settings_are_applied_once_and_wait_for_the_first_sign_in(make_client, caplog):
+    c = make_client(pending_grants="tester=500, Someone-Else=2000!paid, bad entry, x=0, =5, a_b=5")
+    db, ledger = c.app_ref.state.db, c.app_ref.state.ledger
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]             # the account was made for the grant
+    assert ledger.balances(uid) == {"free": 500, "paid": 0, "total": 500}
+    other = db.one("SELECT id FROM users WHERE login='Someone-Else'")["id"]
+    assert ledger.balances(other) == {"free": 0, "paid": 2000, "total": 2000}
+    assert db.one("SELECT COUNT(*) AS n FROM users")["n"] == 2 and caplog.text.count("not understood") == 4
+    row = db.one("SELECT kind, note, ref FROM ledger WHERE user_id=?", (uid,))
+    assert row == {"kind": "grant", "note": "manual grant by the owner (server settings)", "ref": "owner-grant:tester:500"}
+    sign_in(c)                                              # the first sign-in: the welcome credits come on top
+    assert ledger.balances(uid)["free"] == 1000
+    again = make_client(pending_grants="TESTER=500,someone-else=2000!paid")      # a restart, the login in another case: nothing more
+    assert again.app_ref.state.ledger.balances(uid)["free"] == 1000 and again.app_ref.state.ledger.balances(other)["paid"] == 2000
+    assert make_client(pending_grants="tester=250").app_ref.state.ledger.balances(uid)["free"] == 1250       # another amount is another grant
+
+
 def test_the_credits_page_shows_both_balances(client):
     sign_in(client)
     uid = client.app_ref.state.db.one("SELECT id FROM users")["id"]

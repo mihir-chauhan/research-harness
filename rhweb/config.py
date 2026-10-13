@@ -49,6 +49,7 @@ class Settings:
     stripe_webhook_secret: str = ""        # the signing secret of the webhook endpoint (whsec_...)
     stripe_tax: bool = False               # let Stripe Tax add sales tax at checkout (RH_STRIPE_TAX=1; needs Stripe Tax set up in the dashboard)
     stripe_live: bool = False              # a live key takes real money: it is ignored unless this is set (RH_STRIPE_LIVE=1)
+    pending_grants: str = ""               # "login=credits,..." the owner's grants applied once at start (RH_PENDING_GRANTS; docs/BILLING.md)
     gpu_backend: str = ""                  # the GPU host GPU studies run on; empty = GPU studies are closed (rhweb/compute.py)
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
     min_pages: int = 4                     # a paper shorter than this is not publishable; there is no maximum
@@ -178,6 +179,7 @@ def load_settings(env: dict | None = None) -> Settings:
         public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),
         signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
         gpu_backend=(e.get("RH_GPU_BACKEND") or "").strip().lower(),
+        pending_grants=(e.get("RH_PENDING_GRANTS") or "").strip(),
         stripe_secret_key=(e.get("RH_STRIPE_SECRET_KEY") or "").strip(),
         stripe_webhook_secret=(e.get("RH_STRIPE_WEBHOOK_SECRET") or "").strip(),
         stripe_live=e.get("RH_STRIPE_LIVE", "0") in ("1", "true", "yes"),

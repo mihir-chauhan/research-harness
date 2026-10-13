@@ -54,6 +54,11 @@ no data is rewritten on upgrade.
 A grant for a login that has not signed in yet creates the account and waits there; the welcome credits still
 come at the first sign-in, on top of it.
 
+On a host where there is no shell on the database (the site on Render), the same grant goes into the server's
+settings: `RH_PENDING_GRANTS="some-login=500"` (comma separated; `=2000!paid` for paid credits). Each pair is
+applied once, ever, when the server starts, as a ledger row with the note "manual grant by the owner (server
+settings)" and a unique reference, so a restart does not repeat it. The setting can stay or be removed afterwards.
+
 ## A GPU host (not connected; prices read 2026-10-12)
 
 The OVH SYS-4 server is CPU only, so GPU studies need a second, rented machine that exists only while a run

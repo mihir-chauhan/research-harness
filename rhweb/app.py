@@ -134,6 +134,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     gh_for = github_for or default_github_for
     runner = Runner(s, db, backend, gh_for, resolver)
     ledger = billing.Ledger(db)
+    ledger.apply_pending_grants(s.pending_grants)       # the owner's grants from the settings: each once, ever
     checkout = billing.TestCheckout(ledger)
     stripe = billing.StripeCheckout(ledger, s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_live, tax=s.stripe_tax)
     if s.stripe_secret_key and not stripe.ready:

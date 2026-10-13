@@ -161,6 +161,32 @@ class Ledger:
     def purchase(self, user_id: int, credits: int, ref: str, note: str = "") -> bool:
         return self.record(user_id, credits, "purchase", ref, note)
 
+    def apply_pending_grants(self, spec: str) -> list[tuple[str, int]]:
+        """Grants the owner wrote into the server's settings (RH_PENDING_GRANTS), for a host whose database he
+        cannot reach with `rhweb grant`: "login=credits" pairs, comma separated, "!paid" after the number for
+        paid credits. Each pair is applied once, ever (its ledger row has a unique reference), at server start;
+        a login with no account yet gets one, and the grant waits there for the first sign-in, on top of the
+        welcome credits. Returns the pairs applied by this call. A pair that cannot be read is skipped and logged."""
+        done = []
+        for part in [x.strip() for x in str(spec or "").split(",") if x.strip()]:
+            m = re.fullmatch(r"([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\s*=\s*(\d{1,6})(!paid)?", part)
+            if not m or not int(m.group(2)):
+                log.warning("pending grant not understood, skipped: %r", part[:80])
+                continue
+            login, credits, paid = m.group(1), int(m.group(2)), bool(m.group(3))
+            find = "SELECT id FROM users WHERE login=? COLLATE NOCASE ORDER BY (login=?) DESC, id LIMIT 1"
+            u = self.db.one(find, (login, login))
+            if not u:
+                self.db.run("INSERT OR IGNORE INTO users(login, name, auth, created) VALUES (?,?,?,?)", (login, login, "github", now()))
+                u = self.db.one(find, (login, login))
+            ref = f"owner-grant:{login.lower()}:{credits}" + (":paid" if paid else "")
+            if self.db.changed("INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)",
+                               (u["id"], now(), credits, "grant_paid" if paid else "grant", None, "manual grant by the owner (server settings)",
+                                PAID if paid else FREE, ref)) == 1:
+                log.warning("pending grant applied: %s +%d %s credits", login, credits, "paid" if paid else "free")
+                done.append((login, credits))
+        return done
+
     def grant_signup(self, user_id: int, credits: int) -> None:
         """The welcome credits, once per account. A grant the owner made before the person's first sign-in
         (`rhweb grant` for a login that has no account yet) does not stand in for them: it comes on top."""
