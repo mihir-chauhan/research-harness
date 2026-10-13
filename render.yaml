@@ -32,3 +32,10 @@ services:
         value: "1500"
       - key: RH_MAX_JOBS
         value: "1"
+      # Invitation mails (docs/DEPLOY.md, "Invitations"). Without a key nothing is sent and requests are only stored.
+      - key: RH_MAIL_FROM
+        value: Stemma <invites@stemma.pub>
+      - key: RH_MAIL_NOTIFY   # the owner's own address; typed in the dashboard, never in git
+        sync: false
+      - key: RH_RESEND_API_KEY   # a sending-only key; typed in the dashboard, never in git
+        sync: false
