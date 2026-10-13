@@ -25,6 +25,7 @@ from fastapi.routing import APIRoute
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
@@ -32,7 +33,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import billing, blind, github, library, mirror, security, venue
+from . import billing, blind, github, invites, library, mail, mirror, security, venue
 from . import ontology
 from .agent import backends
 from .agent.backends import make_backend
@@ -186,7 +187,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
     code_lock_log = security.Budget(1, 60)               # and one a minute while the access code is locked for everyone
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
-    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access")
+    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/auth/", "/login", "/access", "/invite")
+    mailer = mail.Mailer(s)
+    invite_tries = security.Budget(8, 900)               # invitation codes one address, and one account, may try in 15 minutes
 
     # RH_HOST_CHECK=0 switches the one-public-name rule off (for a proxy that rewrites the Host header)
     # Published files written before the blind rule (or before its last change) are rewritten once, in the background.
@@ -329,11 +332,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         configured a model backend runs only for the owner (signed in with the access code)."""
         if not user:
             return False
+        if invites.is_invited(db, user["login"]):           # used an invitation code the owner sent (rhweb/invites.py)
+            return True
         if s.allowed_users:
             return user["login"].lower() in s.allowed_users
         return backend.name == "mock" or user.get("session_auth") == "dev"
 
     app.state.can_run = can_run
+    app.state.mailer = mailer
 
     def require_user(request: Request) -> dict:
         u = current_user(request)
@@ -394,7 +400,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(400, "That account name cannot be used here.")
         # a GitHub token is kept only for an account that can start studies (it is what creates and pushes the
         # study's repository); anyone else is recognised by name and their token is dropped at once
-        keep = token and (login.lower() in s.allowed_users if s.allowed_users else backend.name == "mock")
+        keep = token and (invites.is_invited(db, login) or (login.lower() in s.allowed_users if s.allowed_users else backend.name == "mock"))
         enc = fernet.encrypt(token.encode()).decode() if keep else None
         with user_lock:
             u = security.user_by_login(db, login)       # "Alice" and "alice" are one account, as they are at GitHub
@@ -497,29 +503,107 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         seed = (pending_seeds.get(request.session.get("pending_seed") or "") or ("",))[0]
         errors = {"email": "That does not look like an email address. Check it and try again.",
                   "busy": "Too many requests from your address. Try again in an hour."}
-        return page(request, "access.html", sent=bool(sent), error=errors.get(error, ""), seed=seed, github_enabled=s.github_enabled)
+        return page(request, "access.html", sent=bool(sent), error=errors.get(error, ""), seed=seed, github_enabled=s.github_enabled,
+                    mailed=mailer.enabled)
 
     @app.post("/access")
     async def access_request(request: Request):
-        """A visitor leaves an email address (and, if they like, the idea) to be invited. Nothing is sent:
-        the owner reads the list with `rhweb requests`."""
+        """A visitor leaves an email address (and, if they like, the idea) to be invited. The owner reads the
+        list with `rhweb requests`. With mail configured, a first request is also acknowledged and the owner gets
+        a note with the link that approves it; asking again sends nothing, so the form cannot be used to fill
+        somebody's inbox."""
         check_origin(request)
         form = await request.form()
         email, idea = str(form.get("email", "")).strip()[:254], str(form.get("idea", "")).strip()[:MAX_SEED]
         if str(form.get("website", "")).strip():            # a field people cannot see: only a script fills it in
             return RedirectResponse("/access?sent=1", status_code=303)
-        if not EMAIL.fullmatch(email):
+        if not EMAIL.fullmatch(email) or not mail.ADDRESS.fullmatch(email):     # an address the mailer would refuse is refused here
             return RedirectResponse("/access?error=email", status_code=303)
         ip, t = client_ip(request), time.time()
         if (db.one("SELECT COUNT(*) AS n FROM access_requests WHERE ip=? AND ts > ?", (ip, t - 3600))["n"] >= 5
                 or db.one("SELECT COUNT(*) AS n FROM access_requests")["n"] >= 20000):
             return RedirectResponse("/access?error=busy", status_code=303)
-        u = current_user(request)
+        u, email = current_user(request), email.lower()
+        first = db.one("SELECT 1 AS x FROM access_requests WHERE email=?", (email,)) is None
         db.run("INSERT INTO access_requests(email, idea, login, ip, ts) VALUES (?,?,?,?,?) "
                "ON CONFLICT(email) DO UPDATE SET idea=CASE WHEN excluded.idea='' THEN idea ELSE excluded.idea END, ts=excluded.ts, ip=excluded.ip",
-               (email.lower(), idea, u["login"] if u else None, ip, t))
+               (email, idea, u["login"] if u else None, ip, t))
         pending_seeds.pop(request.session.pop("pending_seed", None) or "", None)
-        return RedirectResponse("/access?sent=1", status_code=303)
+        # the mails go out after the answer: the page is as quick as before, and the same for every address
+        after = BackgroundTask(mail_request, email, idea) if first and mailer.enabled else None
+        return RedirectResponse("/access?sent=1", status_code=303, background=after)
+
+    def mail_request(email: str, idea: str) -> None:
+        mailer.send(email, *invites.acknowledgement(s.brand))
+        if mailer.owner:
+            link = f"{s.public_url}/access/approve?t={invites.new_token(db, email)}" if s.public_url else ""    # never a host name a request typed
+            # no Reply-To of the visitor's: a reply quotes the note, and the note holds the link that approves them
+            mailer.send(mailer.owner, *invites.notification(s.brand, email, idea, link))
+
+    def approval(request: Request, state: str, row: dict | None = None, token: str = "", status: int = 200) -> HTMLResponse:
+        r = page(request, "access_approve.html", status=status, state=state, token=token, email=(row or {}).get("email", ""),
+                 idea=(row or {}).get("idea") or "", can_sign_in=s.github_enabled, days=invites.INVITE_DAYS)
+        r.headers["Cache-Control"] = "no-store"
+        r.headers["Referrer-Policy"] = "no-referrer"
+        return r
+
+    @app.get("/access/approve", response_class=HTMLResponse)
+    def approve_page(request: Request, t: str = ""):
+        """The link in the owner's note. Opening it changes nothing (mail programs open links by themselves to
+        look at them): it shows the request and a button, and the button sends the invitation."""
+        row = invites.waiting(db, t)
+        return approval(request, "ask", row, t) if row else approval(request, "gone", status=404)
+
+    @app.post("/access/approve")
+    async def approve(request: Request):
+        check_origin(request)
+        token = str((await request.form()).get("t", ""))
+        row = invites.waiting(db, token)
+        if not row:
+            return approval(request, "gone", status=404)
+        if not mailer.enabled or not invites.claim(db, row["email"]):
+            return approval(request, "failed", row, token, status=503)
+        code = invites.new_code()
+        if not await run_in_threadpool(lambda: mailer.send(row["email"], *invites.invitation(s.brand, code, s.public_url), invitation=True)):
+            invites.release(db, row["email"])
+            return approval(request, "failed", row, token, status=503)
+        invites.issue(db, row["email"], code)
+        security.audit("invitation_sent", request, request_id=row["id"])
+        return approval(request, "sent", row)
+
+    @app.get("/invite", response_class=HTMLResponse)
+    def invite_page(request: Request, error: str = ""):
+        u = current_user(request)
+        if not u:
+            request.session["next"] = "/invite"             # back here after signing in
+        errors = {"code": "That code is not right, was already used, or has run out. Check it and try again.",
+                  "attempts": "Too many attempts. Wait 15 minutes."}
+        return page(request, "invite.html", error=errors.get(error, ""), github_enabled=s.github_enabled, already=can_run(u))
+
+    @app.post("/invite")
+    async def invite_redeem(request: Request):
+        check_origin(request)
+        u = require_user(request)
+        code = str((await request.form()).get("code", ""))[:100]
+        if not (invite_tries.allow(client_ip(request)) and invite_tries.allow(f"account {u['id']}")):
+            security.audit("invitation_code_locked", request, login=u["login"])
+            return RedirectResponse("/invite?error=attempts", status_code=303)
+        if not invites.redeem(db, code, u["login"]):
+            security.audit("invitation_code_wrong", request, login=u["login"])
+            return RedirectResponse("/invite?error=code", status_code=303)
+        security.audit("invitation_used", request, login=u["login"])
+        welcome(u)                                          # the welcome credits, now that the account can start studies
+        if u["session_auth"] == "github" and not u.get("token_enc"):
+            # The GitHub token of an account that could not start studies was dropped when it signed in. Now it is
+            # needed (it creates the study's repository), so the account signs in once more and it is kept.
+            request.session["next"] = "/invite"
+            if s.github_web_flow:
+                return RedirectResponse("/auth/github", status_code=303)
+            sessions.close(request.session.get("sid"))
+            request.session.clear()
+            request.session["next"] = "/invite"
+            return RedirectResponse("/login", status_code=303)
+        return RedirectResponse("/invite", status_code=303)
 
     @app.get("/healthz")
     async def healthz():                    # nothing is read or computed, and it is answered on the event loop itself:
@@ -1213,7 +1297,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/robots.txt", include_in_schema=False)
     def robots(request: Request):
         b = base_url(request)
-        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /access\n\n"
+        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /access\nDisallow: /invite\n\n"
                                  f"# AI crawlers and agents are welcome. Start at {b}/llms.txt\nSitemap: {b}/sitemap.xml\n")
 
     @app.get("/feed.json", include_in_schema=False)

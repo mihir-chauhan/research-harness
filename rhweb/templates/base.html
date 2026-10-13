@@ -73,6 +73,8 @@
       <a href="/fields"{% if path.startswith('/fields') %} aria-current="page"{% endif %}>Fields</a>
       <a href="/how"{% if path == '/how' %} aria-current="page"{% endif %}>How it works</a>
     </nav>
+    {# Not one of the nav's links: the way in sits by itself in the corner, and not on the page it leads to #}
+    {% if path != '/login' %}<a class="btn ghost small top-login" href="/login">Log in</a>{% endif %}
     {% endif %}
   </header>
   <main id="main">{% block main %}{% endblock %}</main>

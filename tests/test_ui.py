@@ -20,7 +20,10 @@ def sidebar(html: str) -> str:
 def test_logged_out_home_has_three_nav_links_and_no_sidebar(client):
     html = client.get("/").text
     top = html.split("</header>")[0].split("<header")[1]
-    assert re.findall(r'<a href="([^"]+)"', top) == ["/library", "/fields", "/how"] and "Log in" not in top    # the top bar: three links, nothing else
+    nav = top[top.index("<nav"):top.index("</nav>")]
+    assert re.findall(r'<a href="([^"]+)"', nav) == ["/library", "/fields", "/how"] and "Log in" not in nav    # the nav: three links, nothing else
+    after = top[top.index("</nav>"):]                                             # the way in is by itself, after the nav, in the corner
+    assert after.count("<a ") == 1 and '<a class="btn ghost small top-login" href="/login">Log in</a>' in after
     assert "<aside" not in html and "data-side-toggle" not in html and 'href="/logout"' not in html
     assert '<body class="home">' in html                                          # the one-viewport layout, without the sidebar offset
     # the prompt box is a plain form, so it works without JavaScript

@@ -7,7 +7,7 @@
   {% if sent %}
   <section class="card" role="status">
     <h2>You are on the list</h2>
-    <p>Thank you. Your request is saved, and we will write to you when there is a place for you. Nothing else is sent to your address.</p>
+    <p>Thank you. Your request is saved, and we will write to you when there is a place for you. {% if mailed %}A short confirmation is on its way to your address; nothing else is sent until then.{% else %}Nothing else is sent to your address.{% endif %}</p>
     <p>In the meantime the <a href="/library">library</a> is open: every paper, its code and its reviews.</p>
   </section>
   {% else %}
@@ -24,7 +24,7 @@
     <p class="note">Your address is used only to invite you. It is not shown on the site or shared.</p>
   </form>
   </section>
-  <p class="note">Already invited? <a href="/login">Log in</a>. New here? <a href="/how">See how {{ brand }} works</a>.</p>
+  <p class="note">Have an invitation code? <a href="/invite">Use it</a>. Already invited? <a href="/login">Log in</a>. New here? <a href="/how">See how {{ brand }} works</a>.</p>
   {% endif %}
 </div>
 {% endblock %}
