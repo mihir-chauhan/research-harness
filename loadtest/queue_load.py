@@ -157,6 +157,7 @@ def main() -> int:
     a = ap.parse_args()
 
     data = Path(tempfile.mkdtemp(prefix="stemma-load-"))
+    os.chmod(data, 0o755)                       # in the container each study is a Unix user of its own and must be able to reach its folder
     env = {**os.environ, "RH_DATA_DIR": str(data), "RH_AGENT": "mock", "RH_MAX_JOBS": str(a.jobs), "RH_AUTO_START": "1", "RH_QUEUE_ORDER": "fifo",
            "RH_RATE_READ": "0", "RH_RATE_WRITE": "0", "RH_DEV_LOGIN": "0", "RH_PORT": str(a.port), "RH_MAX_QUEUE": "200",
            "RH_DAILY_STUDIES": "0", "RH_DAILY_STARTS": "0", "RH_PUBLIC_URL": "", "RH_ALLOWED_USERS": "", "RH_MOCK_REVIEW": "accept",
@@ -172,6 +173,7 @@ def main() -> int:
         token = secrets.token_urlsafe(48)
         env.update(RH_EXECUTOR="remote", RH_EXECUTOR_TOKEN_SHA256=hashlib.sha256(token.encode()).hexdigest())
         box_data = Path(tempfile.mkdtemp(prefix="stemma-load-box-"))
+        os.chmod(box_data, 0o755)
         box_env = {k: v for k, v in env.items() if not k.startswith("RH_EXECUTOR") and k not in ("RH_QUEUE_URL", "RH_QUEUE_SITE")}
         box_env.update(RH_DATA_DIR=str(box_data), RH_SITE_URL=f"http://127.0.0.1:{a.port}", RH_EXECUTOR_TOKEN=token, RH_EXECUTOR_NAME="load-box")
         box = Executor(box_data, box_env)
