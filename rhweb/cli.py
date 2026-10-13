@@ -17,6 +17,7 @@
   rhweb papers                                        list papers: id, status, round, score
   rhweb panel                                         the review panel's seats and which are available on this host
   rhweb requests                                      people who asked for an invitation on the site (newest first)
+  rhweb invite <email>                                send that address an invitation code (docs/DEPLOY.md, "Invitations")
   rhweb mirror [project_id]                           check every study repository against the platform's copy; a change made
                                                       there from outside is rejected and overwritten (docs/GITHUB.md)
 
@@ -60,6 +61,8 @@ def main(argv=None) -> None:
     sp.add_parser("papers")
     sp.add_parser("blind", help="rewrite stored records and published files so that nothing names a model, a vendor, a tool or this machine")
     sp.add_parser("requests", help="people who asked for an invitation: when, email, the idea they typed")
+    s = sp.add_parser("invite", help="send an address an invitation code; without mail configured, print the code to pass on")
+    s.add_argument("email")
     sp.add_parser("panel", help="the configured review panel and which seats this host can use")
     s = sp.add_parser("agents", help="where model-written code runs on this host and whether Claude and Codex are signed in")
     s.add_argument("action", nargs="?", choices=["status", "check", "codex-login"], default="status")
@@ -212,12 +215,30 @@ def main(argv=None) -> None:
                            user={"login": a.login, "name": a.name or a.login}, venue=a.venue, repo_url=a.repo_url, origin=a.origin)
         commit_all(ws, "scaffold: project, brief and paper template")
         print(json.dumps({"workspace": str(ws), "rh": str(ensure_rh_shim(settings.data_dir / "bin", default_python(settings)))}))
+    elif a.cmd == "invite":
+        import time
+        from . import invites
+        from .mail import ADDRESS, Mailer
+        email = a.email.strip().lower()
+        if not ADDRESS.fullmatch(email):
+            sys.exit("that is not an email address")
+        row = db.one("SELECT status FROM access_requests WHERE email=?", (email,))
+        if row and row["status"] == "redeemed":
+            sys.exit("that invitation was already used")
+        if not row:                                 # invited without having asked on the site
+            db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", (email, "", time.time()))
+        mailer, code = Mailer(settings), invites.new_code()
+        if mailer.enabled and not mailer.send(email, *invites.invitation(settings.brand, code, settings.public_url), invitation=True):
+            sys.exit("the mail was not sent (see the log); no code was issued")
+        invites.issue(db, email, code)
+        print(f"invitation sent to {email}" if mailer.enabled else
+              f"mail is not configured: pass this code on yourself (works once, {invites.INVITE_DAYS} days): {code}")
     elif a.cmd == "requests":
         import time
-        rows = db.all("SELECT email, idea, login, ts FROM access_requests ORDER BY ts DESC")
+        rows = db.all("SELECT email, idea, login, ts, status FROM access_requests ORDER BY ts DESC")
         for r in rows:
             # what a stranger typed goes to the owner's terminal: printable characters only (`clean`)
-            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['ts']))}  {clean(r['email']):<36} {clean(r['idea'])[:160]}")
+            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['ts']))}  {r['status'] or 'pending':<9} {clean(r['email']):<36} {clean(r['idea'])[:160]}")
         print(f"{len(rows)} request{'' if len(rows) == 1 else 's'}")
     elif a.cmd == "papers":
         for p in db.all("SELECT id, field, title, status, round, score, decision FROM papers ORDER BY id"):
