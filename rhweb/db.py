@@ -107,6 +107,9 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("access_requests", "approve_hash", "TEXT"),  # SHA-256 of the token in the owner's approval link
                  ("access_requests", "code_hash", "TEXT"),     # SHA-256 of the invitation code that was mailed
                  ("access_requests", "invited_ts", "REAL"),    # when the code was sent
+                 ("access_requests", "redeemed_ts", "REAL"),   # when an account used it
+                 ("access_requests", "source", "TEXT"),        # the QR code or link the visitor arrived by (rhweb/track.py)
+                 ("users", "source", "TEXT"),                  # the same, for an account, at its first sign-in
                  ("projects", "mirror_state", "TEXT")] # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
 
 

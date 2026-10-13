@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Errors: {{ brand }} admin{% endblock %}
+{% block main %}
+<section class="tiles">
+  <div class="tile"><span class="k">Failed runs</span><span class="n">{{ d.n_failed }}</span></div>
+  <div class="tile"><span class="k">Stopped by their owner</span><span class="n">{{ d.failed|length - d.n_failed }}</span></div>
+  <div class="tile"><span class="k">Error lines</span><span class="n">{{ d.events|length }}</span></div>
+</section>
+{% if not rng.single %}{% set chart = {'title': 'Failed runs per day', 'data': d.chart} %}<section class="charts one">{% include "_chart.html" %}</section>{% endif %}
+<section class="card">
+  <h2>Failed and stopped studies</h2>
+  <div class="scroll"><table><thead><tr><th>When</th><th>Account</th><th>Study</th><th>State</th><th>Where</th><th>What went wrong</th></tr></thead>
+  <tbody>{% for f in d.failed %}<tr><td class="nw">{{ f.updated|when }}</td><td>{{ f.login }}</td><td class="long">{{ f.study }}</td><td><span class="tag {{ f.status }}">{{ f.status }}</span></td><td>{{ f.phase or '' }}</td><td class="long err">{{ (f.error or '')[:600] }}</td></tr>
+  {% else %}<tr><td colspan="6" class="note">Nothing failed in this range.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<section class="card">
+  <h2>Error lines from runs</h2>
+  <div class="scroll"><table><thead><tr><th>When</th><th>Account</th><th>Study</th><th>Step</th><th>Message</th></tr></thead>
+  <tbody>{% for e in d.events %}<tr><td class="nw">{{ e.ts|when }}</td><td>{{ e.login }}</td><td class="long">{{ e.study }}</td><td>{{ e.phase or '' }}</td><td class="long err">{{ e.message[:600] }}</td></tr>
+  {% else %}<tr><td colspan="5" class="note">No error lines in this range.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endblock %}

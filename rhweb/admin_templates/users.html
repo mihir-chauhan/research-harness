@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Users: {{ brand }} admin{% endblock %}
+{% block main %}
+<section class="tiles">
+  <div class="tile"><span class="k">Signups in range</span><span class="n">{{ d.in_range|selectattr('new')|list|length }}</span></div>
+  <div class="tile"><span class="k">Active in range</span><span class="n">{{ d.in_range|selectattr('days_active')|list|length }}</span></div>
+  <div class="tile"><span class="k">Accounts, all time</span><span class="n">{{ d.total }}</span></div>
+</section>
+{% if not rng.single %}<section class="charts">
+  {% set chart = {'title': 'Signups per day', 'data': d.chart_signups} %}{% include "_chart.html" %}
+  {% set chart = {'title': 'Active accounts per day', 'data': d.chart_active, 'note': 'counted since this dashboard went live'} %}{% include "_chart.html" %}
+</section>{% endif %}
+{% macro people(rows) %}
+<div class="scroll"><table>
+  <thead><tr><th>Account</th><th>Signed up</th><th>From</th><th>Can run</th><th class="r">Studies</th><th class="r">Papers</th><th class="r">Credits</th><th class="r">Spent</th><th>Last active</th></tr></thead>
+  <tbody>{% for r in rows %}
+  <tr><td><b>{{ r.login }}</b>{% if r.name and r.name != r.login %} <span class="note">{{ r.name }}</span>{% endif %}{% if r.new %} <span class="tag new">new</span>{% endif %}</td>
+    <td class="nw">{{ r.created|when }}</td><td>{{ r.source or '' }}</td><td>{{ 'invited' if r.invited else '' }}</td>
+    <td class="r"><a href="/research?r=all&amp;q={{ r.login|urlencode }}">{{ r.studies }}</a></td><td class="r">{{ r.papers }}</td><td class="r">{{ r.balance }}</td><td class="r">{{ r.spent }}</td><td class="nw">{{ r.last|when }}</td></tr>
+  {% else %}<tr><td colspan="9" class="note">Nobody in this range.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endmacro %}
+<section class="card">
+  <h2>{% if everyone %}Every account{% else %}Signed up or active in this range{% endif %}
+    <a class="btn ghost small" href="/users?{{ rng.query }}{% if not everyone %}&amp;show=all{% endif %}">{% if everyone %}Only this range{% else %}Show everyone{% endif %}</a>
+    <a class="btn ghost small" href="/users.csv?{{ rng.query }}">Export CSV</a></h2>
+  {{ people(d.everyone if everyone else d.in_range) }}
+</section>
+<section class="card">
+  <h2>Top users <span class="note">by studies started, all time</span></h2>
+  {{ people(d.top) }}
+</section>
+<section class="card">
+  <h2>Per day</h2>
+  <div class="scroll"><table class="num"><thead><tr><th>Day</th><th>Signups</th><th>Active accounts</th></tr></thead>
+    <tbody>{% for r in d.table %}<tr><td>{{ r.day }}</td><td>{{ r.signups }}</td><td>{{ r.active }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endblock %}

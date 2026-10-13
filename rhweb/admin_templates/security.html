@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Security: {{ brand }} admin{% endblock %}
+{% block main %}
+<section class="card">
+  <h2>Signed in now</h2>
+  <p class="note">A session ends after {{ idle }} minutes without use and after {{ most }} hours in any case. {{ waiting }} wrong sign-in tr{{ 'y' if waiting == 1 else 'ies' }} in the last 24 hours.</p>
+  <div class="scroll"><table><thead><tr><th>Since</th><th>Last used</th><th>Device</th><th>Browser</th></tr></thead>
+  <tbody>{% for x in sessions %}<tr><td class="nw">{{ x.created|when }}</td><td class="nw">{{ x.seen|when }}</td><td class="mono">{{ x.visitor[:6] }}{% if x.sid == me %} <span class="tag new">this one</span>{% endif %}</td><td class="ua">{{ x.ua }}</td></tr>{% endfor %}</tbody></table></div>
+  <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="everywhere" value="1"><button class="btn ghost small" type="submit">Sign out everywhere</button></form>
+</section>
+<section class="card">
+  <h2>Sign-ins and actions <span class="note">newest first; addresses are kept as a short keyed hash, places to the city</span></h2>
+  <div class="scroll"><table><thead><tr><th>When</th><th>What</th><th>Detail</th><th>Device</th><th>Place</th><th>Browser</th></tr></thead>
+  <tbody>{% for e in log %}<tr><td class="nw">{{ e.ts|when }}</td><td><span class="tag {{ e.event }}">{{ e.event.replace('_', ' ') }}</span></td><td>{{ e.detail or '' }}</td><td class="mono">{{ (e.visitor or '')[:6] }}</td><td>{{ e.place or '' }}</td><td class="ua">{{ e.ua or '' }}</td></tr>
+  {% else %}<tr><td colspan="6" class="note">Nothing yet.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endblock %}

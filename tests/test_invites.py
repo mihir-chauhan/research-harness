@@ -115,8 +115,8 @@ def test_approving_sends_a_code_that_one_account_uses_once(make_client, outbox, 
     done = c.post("/access/approve", data={"t": token})
     assert done.status_code == 200 and "Invitation sent" in done.text
     invitation = outbox.to("ada@example.org")[1]
-    code = re.search(r"code: ([a-z0-9-]{14})", invitation["text"]).group(1)
-    assert f"{SITE}/invite" in invitation["text"] and code not in done.text
+    code = re.search(r"code: ([A-Z]{3}-[A-Z]{3})\n", invitation["text"]).group(1).lower()
+    assert f"{SITE}/login" in invitation["text"] and code not in done.text.lower()
     row = db.one("SELECT * FROM access_requests")
     assert row["status"] == "invited" and row["code_hash"] == invites.digest(code) and code not in str(row) and row["approve_hash"] is None
     assert c.get(f"/access/approve?t={token}").status_code == 404           # the link is spent
@@ -299,7 +299,7 @@ def test_the_owner_invites_from_the_terminal(settings, outbox, monkeypatch, caps
     for k, v in MAIL.items():
         setattr(settings, k, v)
     cli(["invite", "linus@example.org"])
-    assert "invitation sent to linus@example.org" in capsys.readouterr().out and "Your invitation code" in outbox.to("linus@example.org")[0]["text"]
+    assert "invitation sent to linus@example.org" in capsys.readouterr().out and "Your access code" in outbox.to("linus@example.org")[0]["text"]
     outbox.status = 500
     with pytest.raises(SystemExit, match="not sent"):
         cli(["invite", "ken@example.org"])
