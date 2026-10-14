@@ -38,7 +38,8 @@ from the dashboard are listed under **Security**.
 
 - A printed code holds `https://<RH_QR_HOST or the site>/q/<code>`. Opening it records one row in `qr_scans`
   (time, code, a keyed hash that tells phones apart, the city Cloudflare worked out, device family, whether it
-  was a link preview or crawler) and sends the visitor to the start page. No address is stored. The scanning
+  was a link preview or crawler) and sends the visitor to the page that asks for an invitation (`/access`). A flyer's
+  number counts as the same code with or without its zeros (`/q/1` is `001`). No address is stored. The scanning
   phone keeps a random number in a cookie on `/q/` so that two phones behind one campus address count as two.
 - The visit remembers the code: an account made, an invitation asked for or an idea typed after it carries the
   code as its source. Those are the "accounts" and "requests" columns.

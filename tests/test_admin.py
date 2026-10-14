@@ -129,7 +129,8 @@ def test_with_an_authenticator_secret_the_six_digits_are_needed_too(make_client)
 
 def test_a_scan_is_recorded_on_the_redirect_and_phones_are_told_apart(owner):
     first = owner.get("/q/017", headers=PHONE, follow_redirects=False)
-    assert first.status_code == 302 and first.headers["location"] == "/" and first.headers["cache-control"] == "no-store"
+    assert first.status_code == 302 and first.headers["location"] == "/access" and first.headers["cache-control"] == "no-store"
+    assert owner.get("/access").status_code == 200                           # where a scan lands: the page that asks for an invitation
     assert "qv=" in first.headers["set-cookie"]
     owner.get("/q/017", headers=PHONE, follow_redirects=False)              # the same phone again: its cookie comes back
     owner.cookies.clear()
@@ -137,6 +138,8 @@ def test_a_scan_is_recorded_on_the_redirect_and_phones_are_told_apart(owner):
     owner.get("/q/017", headers={"user-agent": "Slackbot-LinkExpanding 1.0"}, follow_redirects=False)
     owner.get("/q/..%2f..%2fetc", follow_redirects=False)                   # not the shape of a code: sent on, not counted
     rows = db_of(owner).all("SELECT code, visitor, bot, device FROM qr_scans ORDER BY id")
+    owner.get("/q/17", headers=PHONE, follow_redirects=False)               # the number without its zeros is the same flyer
+    assert db_of(owner).one("SELECT code FROM qr_scans ORDER BY id DESC LIMIT 1")["code"] == "017"
     assert [r["code"] for r in rows] == ["017"] * 4 and [r["bot"] for r in rows] == [0, 0, 0, 1]
     assert rows[0]["visitor"] == rows[1]["visitor"] != rows[2]["visitor"] and rows[0]["device"] == "iPhone"
     assert "testclient" not in str(rows) and "127.0.0.1" not in str(rows)   # no address is stored
