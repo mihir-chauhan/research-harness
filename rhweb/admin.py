@@ -815,8 +815,11 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
     def view(request: Request, row: dict, tab: str, name: str, **ctx) -> HTMLResponse:
         rng = ctx.pop("rng", None) or rng_of(request)
         extra = urlencode([(k, v) for k, v in request.query_params.items() if k not in ("from", "to", "r", "show")])
+        ends = row["created"] + MAX_S                  # the sign-in's hard end; 30 idle minutes end it sooner
+        left = max(0, int((ends - time.time()) // 60))
         ctx.update(brand=s.brand, v=ver, tabs=TABS, extra="&" + extra if extra else "", tab=tab, rng=rng, csrf=row["csrf"], quick=Range.QUICK, tz=str(getattr(tz, "key", "UTC")),
-                   today=rng.today.isoformat(), can_next=rng.last < rng.today, session_left=int((MAX_S - (time.time() - row["created"])) // 60))
+                   today=rng.today.isoformat(), can_next=rng.last < rng.today, session_ends=when(ends, "%-I:%M %p"),
+                   session_left=f"{left // 60}h {left % 60:02d}m" if left >= 60 else f"{left} min", session_idle=IDLE_S // 60, session_most=MAX_S // 3600)
         return tpl.TemplateResponse(request, name, ctx)
 
     @app.get("/", response_class=HTMLResponse)
