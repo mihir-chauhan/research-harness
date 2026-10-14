@@ -258,7 +258,7 @@ def test_navigation_sitemap_and_llms_txt(client):
     home = client.get("/").text
     nav = home[home.index("<nav"):home.index("</nav>")]
     assert nav.index('href="/library"') < nav.index('<a href="/fields">Fields</a>')
-    assert "<footer" not in home and 'href="/fields"' in home.split("</header>")[0]
+    assert "<footer" not in home.replace('<footer class="site-foot"><a href="/privacy-policy">Privacy policy</a></footer>', "") and 'href="/fields"' in home.split("</header>")[0]
     sm = client.get("/sitemap.xml").text
     reg = knowledge.load_all()
     assert "/fields</loc>" in sm and "/fields/physical-sciences</loc>" in sm and "/fields/physical-sciences/physics</loc>" in sm

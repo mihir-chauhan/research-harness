@@ -908,7 +908,7 @@ def rule_text(st: ReviewSettings) -> str:
               f"code); the platform's own integrity check passed")
     if st.accept_rule == "overall":
         return (f"A paper is accepted when {score} and at least {st.min_reviews} reviews were returned. The criterion scores, the number "
-                f"checks and the reproduction checks do not decide by themselves: they are published with the decision, so let your "
+                f"checks, the reproduction checks and the platform's integrity check do not decide by themselves: they are published with the decision, so let your "
                 f"overall score carry what you found in them. {tail}")
     floors = (f"the panel mean of every criterion is at least {st.criterion_floor:g}, and of soundness at least {st.floor('soundness'):g}; "
               if st.accept_rule == "full" else "")
@@ -1126,6 +1126,9 @@ def build_meta_prompt(materials: Materials, reviews: list[dict], rule_preview: d
                        field=materials.field or "(not stated)", abstract=materials.abstract or "(no abstract)",
                        integrity=integrity_text(materials.integrity), rule=rule_text(st), rule_preview=preview,
                        chair_power=chair_text(st, to_chair=True),
+                       check_standing="the rule only notes that reviewer's failed check: it is published with the decision"
+                       if st.accept_rule == "overall" else "the rule still counts that reviewer's failed check: you cannot overturn it, "
+                       "and the authors can answer it in a revision",
                        round_context=round_context(int(rule_preview.get("round") or 1), final_round, previous),
                        reviews="\n\n".join(clip(render_review_md(r), 12000) for r in reviews),
                        recommendations='"accept" | "reject"' if final_round else '"accept" | "revise" | "reject"')

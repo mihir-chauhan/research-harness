@@ -37,12 +37,10 @@ The decision is made by a fixed rule, applied to the panel's scores. {{rule}}
    the fact and say who is right. Where they disagree on a judgement, say which argument is stronger
    and why.
 2. Check each number mismatch a reviewer reported. A confirmed mismatch stands; if a reported
-   mismatch is wrong, say so in the meta-review (the rule still counts that reviewer's failed check:
-   you cannot overturn it, and the authors can answer it in a revision).
+   mismatch is wrong, say so in the meta-review ({{check_standing}}).
 3. Read each reviewer's reproduction check: which runs it executed again and what did not reproduce.
    A result that a reviewer could not reproduce stands against the paper unless you can show from
-   the logs that the reviewer ran something else than the recorded command (the rule still counts
-   that reviewer's failed check). You do not run the code yourself.
+   the logs that the reviewer ran something else than the recorded command ({{check_standing}}). You do not run the code yourself.
 4. Write the meta-review: what the paper claims; where the panel agrees; where it disagrees and how
    you resolve each disagreement; the main reasons for your recommendation; and, if the paper is not
    accepted, the changes that matter most, in order. Be specific and plain. Do not summarise each
