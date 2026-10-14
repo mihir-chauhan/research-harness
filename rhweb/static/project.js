@@ -56,26 +56,26 @@
   };
 
   // `needed` and `balance` in credits; `pay` is the study's cost as a card payment, when cards are on (the server says).
-  // `before` runs before the browser leaves for the payment page: it keeps what the person has typed.
+  // `before` keeps what the person has typed: a card whose bank wants its own page may leave this one and come back.
+  // Both buttons open the "Add credits" window (static/credits.js) over the page; when the money has arrived the study
+  // goes on by itself (`carryOn`).
   function paywall(s, needed, balance, before) {
     const pay = s.pay;
     const usd = n => '$' + (n / 100).toFixed(2);
-    const payBtn = pay ? h('button', {class: 'btn ghost', type: 'button', onclick: async () => {
-      payBtn.disabled = true;
-      if (before) before();
-      const r = await post('/pay').catch(() => ({ok: false, body: {}}));
-      if (r.ok && r.body.url) { keep.set('paying', true); location.href = r.body.url; return; }   // the card is typed on the processor's page
-      problem(payBtn, r.body.error || 'The payment page could not be opened. Nothing was charged.');
-      payBtn.disabled = false;
-      if (r.status === 409) { signature = ''; tick(); }       // the balance changed meanwhile: draw the page again
-    }}, `Pay $${pay.usd} for this study`) : null;
+    const cards = !!(pay && window.stemmaCredits);
+    const opened = extra => () => window.stemmaCredits.open(Object.assign({
+      before: () => { if (before) before(); keep.set('paying', true); },
+      onPaid: () => { keep.drop('paying'); carryOn(); },
+    }, extra));
     return h('div', {class: 'paywall', role: 'status'},
       h('p', {class: 'pw-cost'}, 'This study costs ', h('span', {class: 'mono'}, String(needed)), ` credits (${usd(needed)}). You have `, h('span', {class: 'mono'}, String(balance)), '.'),
-      h('p', {class: 'note'}, pay
-        ? (pay.extra ? `Add credits to your balance, or pay for this study alone. Card payments start at $${pay.usd}: you pay that, and the ${pay.extra} credits the study does not use stay in your balance.`
-                     : 'Add credits to your balance, or pay for this study alone by card. It starts as soon as the payment arrives.')
+      h('p', {class: 'note'}, cards
+        ? (pay.extra ? `Add credits, or pay for this study alone. Card payments start at $${pay.usd}: the ${pay.extra} credits the study does not use stay in your balance.`
+                     : 'Add credits, or pay for this study alone. It starts as soon as the payment arrives.')
         : 'Add credits to start it.'),
-      h('div', {class: 'actions'}, h('a', {class: 'btn', href: '/credits#packs', onclick: () => { if (before) before(); }}, 'Add credits'), payBtn));
+      h('div', {class: 'actions'},
+        cards ? h('button', {class: 'btn', type: 'button', onclick: opened({})}, 'Add credits') : h('a', {class: 'btn', href: '/credits'}, 'Add credits'),
+        cards ? h('button', {class: 'btn ghost', type: 'button', onclick: opened({project: pid, cents: pay.credits, credits: pay.cost, extra: pay.extra})}, `Pay $${pay.usd} for this study`) : null));
   }
 
   // ------------------------------------------------------------------ tabs
@@ -574,10 +574,16 @@
     note.classList.add('ok');
     note.textContent = `Payment received. ${st.credits} credits were added.`;
     if (!mine) { signature = ''; tick(); return; }            // not the browser that left to pay: nothing starts by itself
-    // carry on with what the person was doing when they left to pay
-    let s;
-    try { s = await (await fetch(`/api/projects/${pid}`, {headers: {Accept: 'application/json'}})).json(); } catch (e) { return; }
-    let r = null;
+    await carryOn(note);
+  }
+
+  // the credits are there: carry on with what the person was doing when they went to pay (the answers that were typed
+  // are sent, or the run is started). A study still short of credits simply shows its cost again.
+  async function carryOn(note) {
+    if (!note) { note = h('p', {class: 'alert ok', role: 'status'}, 'Payment received.'); dyn.before(note); }
+    let s, r = null;
+    const q = await fetch(`/api/projects/${pid}`, {headers: {Accept: 'application/json'}}).catch(() => null);
+    try { s = await q.json(); } catch (e) { signature = ''; tick(); return; }
     if (s.status === 'awaiting_answers' && keep.get('answers')) {
       const kept = keep.get('answers'), answers = {};
       for (const qn of (s.questions || {}).questions || []) {
@@ -591,7 +597,7 @@
       r = await post('/start').catch(() => ({ok: false, body: {}}));
     }
     if (r && r.ok) note.textContent += ' Your study is starting.';
-    else if (r) note.textContent += ' ' + (r.body.error || 'Start the study from this page.');
+    else if (r && r.status !== 402) note.textContent += ' ' + (r.body.error || 'Start the study from this page.');
     else if (s.paper_id) { note.textContent += ' Send your direction to start the revision.'; show('reviews'); }
     signature = ''; tick();
   }

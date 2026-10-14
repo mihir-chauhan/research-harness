@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS stripe_disputes (       -- what Stripe has said about
   id TEXT PRIMARY KEY, pay TEXT NOT NULL, opened_at INTEGER, closed_at INTEGER, lost INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS stripe_disputes_pay ON stripe_disputes(pay);
+CREATE TABLE IF NOT EXISTS stripe_customers (      -- the Stripe customer that keeps an account's saved cards, one per mode (test, live)
+  user_id INTEGER NOT NULL, livemode INTEGER NOT NULL, customer TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY (user_id, livemode)
+);
 CREATE TABLE IF NOT EXISTS papers (
   id TEXT PRIMARY KEY,             -- lib-YYMM-NNNNN
   project_id TEXT, user_id INTEGER,

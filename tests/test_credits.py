@@ -238,8 +238,8 @@ def test_the_pro_plan_is_shown_as_coming_soon_and_cannot_be_bought(shop, client)
     for c in (shop(), client):
         sign_in(c)
         page = c.get("/credits").text
-        assert "<h3>Pro</h3>" in page and "Coming soon" in page and "buying credits does not unlock" in page
-        assert 'data-pack="pro"' not in page and page.count("disabled aria-disabled") == 1 and "Your plan" in page
+        assert "<strong>Pro</strong>" in page and "Coming soon" in page and "buying credits does not unlock" in page
+        assert 'data-pack="pro"' not in page and "Cannot be bought yet" not in page and "Your plan" in page
         for pack in ("pro", "Pro", "plan-pro"):
             r = c.post("/api/credits/checkout", json={"pack": pack})
             assert r.status_code == 400 and "url" not in r.json()
@@ -446,7 +446,7 @@ import hmac  # noqa: E402
 import json  # noqa: E402
 import time  # noqa: E402
 
-WHSEC, SK = "whsec_test_secret", "sk_test_abc123"
+WHSEC, SK, PK = "whsec_test_secret", "sk_test_abc123", "pk_test_abc123"
 
 
 def signed(payload: bytes, secret=WHSEC, at=None):
@@ -475,12 +475,13 @@ class FakeStripe:
 def shop(make_client):
     """A site with Stripe test keys, signed in as the owner; `.stripe` is the fake processor."""
     def make(**over):
-        c = make_client(**{"stripe_secret_key": SK, "stripe_webhook_secret": WHSEC, **over})
+        c = make_client(**{"stripe_secret_key": SK, "stripe_webhook_secret": WHSEC, "stripe_publishable_key": PK, **over})
         fake = FakeStripe()
         for cell in c.app_ref.routes:                       # the app's own StripeCheckout object, reached through its webhook route
             if getattr(cell, "path", "") == "/stripe/webhook":
                 stripe = next(v.cell_contents for v in cell.endpoint.__closure__ if isinstance(v.cell_contents, billing.StripeCheckout))
         stripe._post = fake
+        stripe._http = c.api = FakeStripeAPI()
         c.stripe, c.fake = stripe, fake
         sign_in(c)
         return c
@@ -517,7 +518,7 @@ def test_buying_a_pack_sends_the_person_to_stripes_page_and_gives_no_credits_yet
     assert c.app_ref.state.ledger.balances(uid)["paid"] == 0             # the browser coming back is not a payment
     assert c.post("/api/credits/checkout", json={"pack": "nope"}).status_code == 400
     page = c.get("/credits").text
-    assert "Stripe is in test mode" in page and "Card details never reach this site" in page and "Buy for $10" in page
+    assert "Stripe is in test mode" in page and "data-add-credits" in page
     c.get("/credits?paid=1")
     assert c.app_ref.state.ledger.balances(uid)["paid"] == 0
 
@@ -1061,25 +1062,139 @@ def test_a_grant_in_the_settings_is_matched_to_a_hand_grant_of_the_same_kind_onl
     assert "pending grant skipped" in caplog.text
 
 
-# ------------------------------------------------------------------ paying for one study by card, from the study's own page
-def study_event(uid, pay, credits, session="cs_test_s1", pid=None, **over):
-    ev = paid_event(uid, pack="study", session=session, amount=credits, payment_intent="pi_s1", **over)
-    ev["data"]["object"]["metadata"].update({"payment": pay, "credits": str(credits), **({"project": pid} if pid else {})})
-    return ev
+# ------------------------------------------------------------------ paying inside the page: the "Add credits" window, saved cards
+class FakeStripeAPI:
+    """Stands in for api.stripe.com's customers, payment methods and PaymentIntents."""
+
+    def __init__(self):
+        self.calls, self.cards, self.owner, self.intents, self.decline, self.n = [], [], {}, {}, False, 0
+
+    def __call__(self, method, url, form, key):
+        path = url.split("/v1/", 1)[1]
+        self.calls.append((method, path, dict(form)))
+        if method == "POST" and path == "customers":
+            return 200, {"id": "cus_1"}
+        if method == "GET" and path.startswith("customers/"):
+            return 200, {"data": [{"id": c, "card": {"brand": "visa", "last4": "4242", "exp_month": 12, "exp_year": 2034}} for c in self.cards]}
+        if method == "GET" and path.startswith("payment_methods/"):
+            pm = path.split("/")[1]
+            return (200, {"id": pm, "customer": self.owner.get(pm, "cus_1")}) if pm in self.owner or pm in self.cards else (404, {"error": {"type": "invalid_request_error"}})
+        if method == "POST" and path == "payment_intents":
+            if self.decline and form.get("confirm"):
+                return 402, {"error": {"type": "card_error", "message": "Your card was declined."}}
+            self.n += 1
+            pi = {"id": f"pi_t{self.n}", "client_secret": f"pi_t{self.n}_secret_x", "amount": int(form["amount"]), "currency": "usd",
+                  "status": "succeeded" if form.get("confirm") else "requires_payment_method",
+                  "metadata": {k[9:-1]: v for k, v in form.items() if k.startswith("metadata[")}}
+            pi["amount_received"] = pi["amount"] if pi["status"] == "succeeded" else 0
+            self.intents[pi["id"]] = pi
+            return 200, dict(pi)
+        if method == "GET" and path.startswith("payment_intents/"):
+            pi = self.intents.get(path.split("/")[1])
+            return (200, dict(pi)) if pi else (404, {"error": {"type": "invalid_request_error"}})
+        return 404, {"error": {"type": "invalid_request_error"}}
+
+    def succeed(self, pi, amount=None):
+        p = self.intents[pi]
+        p.update(status="succeeded", amount_received=p["amount"] if amount is None else amount)
+        return dict(p)
 
 
-def test_a_study_payment_is_the_studys_cost_and_never_under_the_card_minimum():
-    assert billing.study_payment(160) == {"id": "study", "credits": 160, "cents": 160, "usd": "1.60", "cost": 160, "extra": 0}
-    small = billing.study_payment(20)                       # under 50 cents: the minimum is paid, the rest stays in the balance
-    assert (small["cents"], small["credits"], small["extra"], small["usd"]) == (50, 50, 30, "0.50")
-    assert billing.study_payment(50)["extra"] == 0
-    for bad in (0, -5, None, billing.STUDY_MAX + 1):
-        assert billing.study_payment(bad) is None, bad
-    assert billing._item("study", "49") is None and billing._item("study", "x") is None and billing._item("study", str(billing.STUDY_MAX + 1)) is None
-    assert billing._item("study", "160")["cents"] == 160 and billing._item("starter")["cents"] == 1000
+def intent_event(eid, pi_obj, kind="payment_intent.succeeded"):
+    return {"id": eid, "type": kind, "livemode": False, "data": {"object": dict(pi_obj)}}
 
 
-def test_a_study_short_of_credits_offers_the_packs_and_its_own_cost_by_card(shop):
+def test_an_amount_of_credits_is_5_to_1000_dollars_one_credit_per_cent():
+    assert billing.credits_payment(500)["credits"] == 500 and billing.credits_payment(100_000)["usd"] == "1000.00"
+    for bad in (499, 0, -500, 100_001, None, "x"):
+        assert billing.credits_payment(bad) is None, bad
+    assert billing._item("credits", "499") is None and billing._item("credits", "5²") is None and billing._item("study", "1²") is None
+
+
+def test_buying_credits_in_the_page_with_a_new_card_credits_once_whichever_word_comes_first(shop):
+    c = shop()
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    ledger = c.app_ref.state.ledger
+    w = c.get("/api/credits/wallet").json()
+    assert w["open"] and w["publishable_key"] == PK and w["test_mode"] and w["cards"] == [] and w["presets"] == [500, 1000, 2500, 5000] and w["min_cents"] == 500
+    r = c.post("/api/credits/pay", json={"cents": 2500})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["status"] == "requires_payment_method" and out["client_secret"] == "pi_t1_secret_x" and out["credits"] == 2500
+    form = [f for m, p, f in c.api.calls if p == "payment_intents"][0]
+    assert form["amount"] == "2500" and form["customer"] == "cus_1" and form["setup_future_usage"] == "off_session" and form["metadata[pack]"] == "credits"
+    assert "payment_method" not in form and not any("card" in k or "number" in k or "cvc" in k for k in form)
+    pay = out["payment"]
+    assert c.get(f"/api/credits/payments/{pay}").json()["status"] == "open" and ledger.balances(uid)["paid"] == 0      # not paid yet: nothing
+    pi = c.api.succeed("pi_t1")
+    c.stripe._synced.clear()
+    st = c.get(f"/api/credits/payments/{pay}").json()                  # the page's question finds the money arrived
+    assert st["status"] == "paid" and st["credits"] == 2500 and ledger.balances(uid)["paid"] == 2500
+    assert hook(c, intent_event("evt_i1", pi)).json()["credits"] == 0      # the webhook says the same: counted once
+    ch = charge_event("evt_ic", "charge.succeeded", pay, n="t1", amount=2500, paid=True, status="succeeded", currency="usd")
+    assert hook(c, ch).json()["credits"] == 0 and ledger.balances(uid)["paid"] == 2500
+    assert "Credits" in c.get("/credits").text and "credit purchase ($25.00) by card" in c.get("/credits").text
+    # the money goes back: so do the credits
+    assert hook(c, charge_event("evt_ir", "charge.refunded", pay, n="t1", amount=2500, amount_refunded=2500, refunded=True)).json()["credits"] == -2500
+
+
+def test_the_webhook_alone_credits_an_in_page_payment_and_a_wrong_amount_is_never_credited(shop):
+    c = shop()
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    ledger = c.app_ref.state.ledger
+    pay = c.post("/api/credits/pay", json={"cents": 1000}).json()["payment"]
+    assert hook(c, intent_event("evt_w1", c.api.succeed("pi_t1"))).json() == {"ok": True, "handled": "payment_intent.succeeded", "credits": 1000}
+    assert c.get(f"/api/credits/payments/{pay}").json()["status"] == "paid" and ledger.balances(uid)["paid"] == 1000
+    pay2 = c.post("/api/credits/pay", json={"cents": 1000}).json()["payment"]
+    assert hook(c, intent_event("evt_w2", c.api.succeed("pi_t2", amount=999))).json()["credits"] == 0
+    assert c.stripe.payment_of(uid, pay2)["status"] == "unfulfilled" and ledger.balances(uid)["paid"] == 1000
+    # charge.succeeded (the event the live endpoint already listens to) credits a payment the intent event never reached
+    pay3 = c.post("/api/credits/pay", json={"cents": 500}).json()["payment"]
+    c.api.succeed("pi_t3")
+    assert hook(c, charge_event("evt_w3", "charge.succeeded", pay3, n="t3", amount=500, paid=True, status="succeeded", currency="usd")).json()["credits"] == 500
+    assert ledger.balances(uid)["paid"] == 1500
+    other = c.post("/api/credits/pay", json={"cents": 500}).json()["payment"]           # a charge naming our payment but another intent
+    assert hook(c, charge_event("evt_w4", "charge.succeeded", other, n="zz", amount=500, paid=True, status="succeeded", currency="usd")).json()["credits"] == 0
+
+
+def test_a_saved_card_pays_in_one_step_and_only_the_accounts_own_cards_can_be_used(shop):
+    c = shop()
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    ledger = c.app_ref.state.ledger
+    c.post("/api/credits/pay", json={"cents": 500})                     # the first purchase makes the customer
+    c.api.cards, c.api.owner = ["pm_card1", "pm_card1b"], {"pm_card1": "cus_1", "pm_card1b": "cus_1", "pm_theirs": "cus_2"}   # one card saved twice
+    w = c.get("/api/credits/wallet").json()
+    assert w["cards"] == [{"id": "pm_card1", "brand": "visa", "last4": "4242", "exp": "12/34"}]
+    r = c.post("/api/credits/pay", json={"cents": 1000, "payment_method": "pm_card1"}).json()
+    assert r["status"] == "succeeded" and ledger.balances(uid)["paid"] == 1000 and c.stripe.payment_of(uid, r["payment"])["status"] == "paid"
+    form = [f for m, p, f in c.api.calls if p == "payment_intents"][-1]
+    assert form["payment_method"] == "pm_card1" and form["confirm"] == "true" and form["return_url"].endswith("/credits")
+    n = len([1 for m, p, f in c.api.calls if p == "payment_intents"])
+    for bad in ("pm_theirs", "pm_nobody", "card_1", "pm_x y", 5):
+        rr = c.post("/api/credits/pay", json={"cents": 1000, "payment_method": bad})
+        assert rr.status_code in (400, 502) and "Nothing was charged" in rr.json()["error"], bad
+    assert len([1 for m, p, f in c.api.calls if p == "payment_intents"]) == n and ledger.balances(uid)["paid"] == 1000
+    c.api.decline = True
+    r = c.post("/api/credits/pay", json={"cents": 1000, "payment_method": "pm_card1"}).json()
+    assert r["status"] == "failed" and r["error"] == "Your card was declined." and ledger.balances(uid)["paid"] == 1000
+    assert c.stripe.payment_of(uid, r["payment"])["status"] == "failed"
+
+
+def test_what_can_be_bought_in_the_page_is_checked_on_the_server(shop, client):
+    c = shop()
+    for bad in ({"cents": 499}, {"cents": "1000"}, {"cents": 100_001}, {"cents": 12.5}, {"cents": True}, {}):
+        r = c.post("/api/credits/pay", json=bad)
+        assert r.status_code == 400 and "$5" in r.json()["error"], bad
+    assert not [p for m, p, f in c.api.calls if p == "payment_intents"]
+    nokey = shop(stripe_publishable_key="")
+    assert nokey.post("/api/credits/pay", json={"cents": 1000}).status_code == 403 and nokey.get("/api/credits/wallet").json()["open"] is False
+    livepk = shop(stripe_publishable_key="pk_live_x")                   # a key of the other mode: no card form
+    assert livepk.post("/api/credits/pay", json={"cents": 1000}).status_code == 403
+    sign_in(client)                                                     # no Stripe at all
+    assert client.post("/api/credits/pay", json={"cents": 1000}).status_code == 403
+
+
+def test_a_study_short_of_credits_is_paid_for_in_the_page_at_its_cost(shop):
     c = shop(signup_credits=100)
     uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
     ledger = c.app_ref.state.ledger
@@ -1088,68 +1203,62 @@ def test_a_study_short_of_credits_offers_the_packs_and_its_own_cost_by_card(shop
     need = s["est_credits"]
     assert s["start_blocked"]["reason"] == "credits" and s["start_blocked"]["needed"] == need and s["start_blocked"]["balance"] == 100
     assert s["pay"] == {"credits": need, "usd": f"{need / 100:.2f}", "cost": need, "extra": 0}
-    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 402
-    c.fake.session = "cs_test_s1"
-    r = c.post(f"/api/projects/{pid}/pay", json={})
-    assert r.status_code == 200 and r.json()["url"].startswith("https://checkout.stripe.com/")
-    form = c.fake.calls[-1][1]
-    assert form["line_items[0][price_data][unit_amount]"] == str(need) and form["metadata[pack]"] == "study" and form["metadata[credits]"] == str(need)
-    assert form["metadata[project]"] == pid and f"/p/{pid}?paid=1&payment=" in form["success_url"] and form["cancel_url"].endswith(f"/p/{pid}?paid=0")
-    pay = form["metadata[payment]"]
-    assert c.get(f"/api/credits/payments/{pay}").json()["status"] == "open" and ledger.balances(uid)["paid"] == 0       # coming back is not a payment
-    assert c.get("/api/credits/payments/" + "0" * 32).status_code == 404 and c.get("/api/credits/payments/x").status_code == 404
-    # a session that says another size than the one we opened is not credited
-    assert hook(c, {**study_event(uid, pay, need + 500, pid=pid), "id": "evt_s0"}).json()["handled"] == "paid_not_fulfilled"
-    assert ledger.balances(uid)["paid"] == 0
-    c.app_ref.state.db.run("UPDATE payments SET status='open' WHERE id=?", (pay,))
-    assert hook(c, {**study_event(uid, pay, need, pid=pid), "id": "evt_s1"}).json() == {"ok": True, "handled": "checkout.session.completed", "credits": need}
-    assert hook(c, {**study_event(uid, pay, need, pid=pid), "id": "evt_s2"}).json()["credits"] == 0      # told twice, credited once
-    assert ledger.balances(uid) == {"free": 100, "paid": need, "total": 100 + need}
-    assert c.get(f"/api/credits/payments/{pay}").json() == {"status": "paid", "credits": need, "balance": 100 + need}
+    assert c.post("/api/credits/pay", json={"project": pid}).status_code == 409                # the amount shown must come with it
+    r = c.post("/api/credits/pay", json={"project": pid, "cents": need})
+    assert r.status_code == 200 and r.json()["credits"] == need
+    form = [f for m, p, f in c.api.calls if p == "payment_intents"][-1]
+    assert form["amount"] == str(need) and form["metadata[pack]"] == "study" and form["metadata[project]"] == pid
+    pay = r.json()["payment"]
+    hook(c, intent_event("evt_s1", c.api.succeed("pi_t1")))
+    assert c.get(f"/api/credits/payments/{pay}").json()["project"] == pid and ledger.balances(uid) == {"free": 100, "paid": need, "total": 100 + need}
     s = c.get(f"/api/projects/{pid}").json()
     assert "start_blocked" not in s and s["pay"] is None
-    assert c.post(f"/api/projects/{pid}/pay", json={}).status_code == 409                               # enough credits: no second payment page
+    assert c.post("/api/credits/pay", json={"project": pid}).status_code == 409          # enough credits now: nothing to pay
     page = c.get("/credits").text
-    assert "One study" in page and f'href="/p/{pid}"' in page and "study payment" in page
+    assert "One study" in page and f'href="/p/{pid}"' in page
     assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
-    # the money goes back: so do the credits, as for a pack
-    ev = charge_event("evt_sr", "charge.refunded", pay, amount=need, amount_refunded=need, refunded=True)
-    ev["data"]["object"]["payment_intent"] = "pi_s1"
-    assert hook(c, ev).json()["credits"] == -need
+    assert c.post("/api/credits/pay", json={"project": pid}).status_code == 409          # running: nothing to pay for
+    assert c.post("/api/credits/pay", json={"project": "0" * 12}).status_code == 404
 
 
-def test_a_study_cheaper_than_the_card_minimum_is_paid_with_the_minimum(shop, monkeypatch):
+def test_a_study_payment_is_only_for_ones_own_study_at_the_amount_shown(shop, make_client):
+    c = shop(signup_credits=100)
+    pid = to_approval(c)
+    need = c.get(f"/api/projects/{pid}").json()["est_credits"]
+    r = c.post("/api/credits/pay", json={"project": pid, "cents": need + 1})        # the page showed another amount
+    assert r.status_code == 409 and "Nothing was charged" in r.json()["error"] and not c.api.calls
+    assert c.post("/api/credits/pay", json={"project": pid, "cents": need}).status_code == 200
+    other = make_client(login="someone-else", stripe_secret_key=SK, stripe_webhook_secret=WHSEC, stripe_publishable_key=PK)
+    sign_in(other)
+    assert other.post("/api/credits/pay", json={"project": pid}).status_code == 404
+
+
+def test_a_study_cheaper_than_the_card_minimum_is_paid_with_the_minimum(shop):
     c = shop(signup_credits=0)
     uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
     c.app_ref.state.ledger.grant(uid, 200)
     pid = to_approval(c)
     c.app_ref.state.db.run("UPDATE projects SET est_credits=20 WHERE id=?", (pid,))
-    c.app_ref.state.ledger.grant(uid, -195)                 # 5 credits left: not enough even for this one
-    s = c.get(f"/api/projects/{pid}").json()
-    assert s["pay"] == {"credits": 50, "usd": "0.50", "cost": 20, "extra": 30}
-    assert c.post(f"/api/projects/{pid}/pay", json={}).status_code == 200
-    form = c.fake.calls[-1][1]
-    assert form["line_items[0][price_data][unit_amount]"] == "50" and form["metadata[credits]"] == "50"
+    c.app_ref.state.ledger.grant(uid, -195)
+    assert c.get(f"/api/projects/{pid}").json()["pay"] == {"credits": 50, "usd": "0.50", "cost": 20, "extra": 30}
+    assert c.post("/api/credits/pay", json={"project": pid, "cents": 50}).json()["credits"] == 50
+    assert [f for m, p, f in c.api.calls if p == "payment_intents"][-1]["amount"] == "50"
 
 
-def test_no_study_payment_without_card_payments_for_a_gpu_study_or_for_someone_elses_study(shop, site, github_users, client):
-    sign_in(client)                                         # a site with no Stripe keys
+def test_no_study_payment_for_a_gpu_study_or_without_card_payments(shop, client):
+    sign_in(client)
     pid = to_approval(client)
     client.app_ref.state.ledger.grant(client.app_ref.state.db.one("SELECT id FROM users")["id"], -10_000)
     s = client.get(f"/api/projects/{pid}").json()
     assert s["start_blocked"]["reason"] == "credits" and s["pay"] is None
-    assert client.post(f"/api/projects/{pid}/pay", json={}).status_code == 403
+    assert client.post("/api/credits/pay", json={"project": pid}).status_code == 403
     c = shop(signup_credits=100)
     pid = to_approval(c)
-    assert c.post("/api/projects/" + "0" * 12 + "/pay", json={}).status_code == 404
     db = c.app_ref.state.db
-    brief = db.project(pid)["brief"]
-    db.update_project(pid, brief={**brief, "hardware": "gpu-t4"})
+    db.update_project(pid, brief={**db.project(pid)["brief"], "hardware": "gpu-t4"})
     s = c.get(f"/api/projects/{pid}").json()
     assert s["start_blocked"]["reason"] == "gpu_closed" and s["pay"] is None
-    assert c.post(f"/api/projects/{pid}/pay", json={}).status_code == 409 and not c.fake.calls       # no payment opens a GPU study
-    db.update_project(pid, brief=brief, status="running")
-    assert c.post(f"/api/projects/{pid}/pay", json={}).status_code == 409 and not c.fake.calls       # a run in progress has its hold
+    assert c.post("/api/credits/pay", json={"project": pid}).status_code == 409 and not c.api.calls
 
 
 def test_a_study_that_joins_the_line_with_its_answers_says_its_cost_before_they_are_typed(shop):
@@ -1161,17 +1270,20 @@ def test_a_study_that_joins_the_line_with_its_answers_says_its_cost_before_they_
     assert s["pay"]["credits"] == need
     answers = {q["id"]: q["options"][0] for q in s["questions"]["questions"]}
     assert c.post(f"/api/projects/{pid}/answers", json={"answers": answers}).status_code == 402
-    assert c.post(f"/api/projects/{pid}/pay", json={}).status_code == 200
-    form = c.fake.calls[-1][1]
-    assert form["line_items[0][price_data][unit_amount]"] == str(need)
+    assert c.post("/api/credits/pay", json={"project": pid, "cents": need}).json()["credits"] == need
 
 
-def test_the_credits_page_is_a_pricing_page_with_plans_and_packs_as_cards(shop, client):
+def test_the_credits_page_is_the_balance_one_button_and_the_tables(shop, client):
     c = shop()
-    page = c.get("/credits").text
-    assert page.count('<li class="plan') == 2 + len(billing.PACKS) and 'class="plan mine"' in page and "Your plan" in page
-    assert '<button class="btn ghost" type="button" disabled aria-disabled="true">Coming soon</button>' in page          # Pro cannot be pressed
-    for p in billing.PACKS:
-        assert f'data-pack="{p["id"]}"' in page and f"Buy for ${p['usd']}" in page
-    assert "500 extra credits on top" in page and "Buying credits is not open yet" not in page
-    assert "Not open yet" not in page
+    uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]
+    c.app_ref.state.ledger.grant(uid, 250, paid=True)
+    r = c.get("/credits")
+    page = r.text
+    assert page.count("data-add-credits") == 1 and "/static/credits.js" in page and 'id="bal-paid">250<' in page
+    assert "Credit balance" in page and "What a study costs" in page and "History" in page and "<strong>Pro</strong>" in page
+    assert "Cannot be bought yet" not in page and "Buying credits does not unlock it" not in page and "Buy for $" not in page
+    csp = r.headers["content-security-policy"]
+    assert "https://js.stripe.com" in csp and "connect-src 'self' https://api.stripe.com" in csp and "frame-src 'self' https://js.stripe.com" in csp
+    assert "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0]
+    sign_in(client)                                                     # no Stripe: no button, the plain word
+    assert "data-add-credits" not in client.get("/credits").text

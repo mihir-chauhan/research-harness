@@ -76,13 +76,12 @@ PACKS = [
 
 # What an account can be on. `buy` says whether anything can be bought for it today.
 PLANS = [
-    {"id": "basic", "name": "Basic", "buy": True, "status": "open", "price": "$0", "per": "then pay as you go",
-     "what": "CPU studies. Free welcome credits, and credit packs when you want to run more.",
-     "features": ["CPU studies on the site's own machine", "Credits by the pack, or one study at a time",
-                  "Charged for what a run uses, the rest returned", "Peer review and a place in the library"]},
-    {"id": "pro", "name": "Pro", "buy": False, "status": "coming soon", "price": "Soon", "per": "price not set yet",
+    {"id": "basic", "name": "Basic", "buy": True, "status": "open", "price": "$0", "per": "pay as you go",
+     "what": "CPU studies. Free welcome credits, and credits when you want to run more.",
+     "features": ["CPU studies", "Pay only for what a run uses"]},
+    {"id": "pro", "name": "Pro", "buy": False, "status": "coming soon", "price": "Soon", "per": "",
      "what": "GPU studies. Not available yet: it cannot be bought, and buying credits does not unlock it.",
-     "features": ["Everything in Basic", "GPU studies, T4 to H100", "Cannot be bought yet", "Buying credits does not unlock it"]},
+     "features": ["Everything in Basic", "GPU studies, T4 to H100"]},
 ]
 
 
@@ -298,7 +297,12 @@ class CheckoutResult:
 
 
 class PaymentError(Exception):
-    """The processor could not be reached or refused; or a webhook that is not what it claims to be."""
+    """The processor could not be reached or refused; or a webhook that is not what it claims to be. `card`: the bank
+    declined the card, and the message is the one meant for the cardholder."""
+
+    def __init__(self, message: str = "", card: bool = False):
+        super().__init__(message)
+        self.card = card
 
 
 STRIPE_SESSIONS = "https://api.stripe.com/v1/checkout/sessions"
@@ -320,22 +324,47 @@ def study_payment(cost) -> dict | None:
             "cost": cost, "extra": cents // CENTS_PER_CREDIT - cost}
 
 
+CREDITS = "credits"             # any amount of credits, chosen in the "Add credits" window: one credit per cent
+CREDITS_MIN_CENTS = 500         # the smallest amount that window sells ($5)
+CREDITS_MAX_CENTS = 100_000     # and the largest ($1,000)
+PRESETS_CENTS = (500, 1000, 2500, 5000)
+# kept out of the in-page form: money that takes days to arrive, or a page of its own to pay on. Cards stay; the page
+# also hides Stripe's Link (it offers bank payments), which the intent still allows. The page's form excludes the same list (static/credits.js).
+EXCLUDED_METHODS = ("us_bank_account", "cashapp", "klarna", "amazon_pay", "affirm", "afterpay_clearpay")
+
+
+def credits_payment(cents) -> dict | None:
+    """An amount of credits bought in the "Add credits" window, in cents: CREDITS_MIN_CENTS to CREDITS_MAX_CENTS."""
+    try:
+        cents = int(cents)
+    except (TypeError, ValueError):
+        return None
+    if not CREDITS_MIN_CENTS <= cents <= CREDITS_MAX_CENTS:
+        return None
+    return _item(CREDITS, cents // CENTS_PER_CREDIT)
+
+
 def _item(pack_id, credits=None) -> dict | None:
-    """What is sold under this name: a pack, or a study's cost (`credits`, as many cents). None when it is neither."""
+    """What is sold under this name: a pack, a study's cost or an amount of credits (`credits`, as many cents).
+    None when it is none of them."""
     pack = next((p for p in PACKS if p["id"] == pack_id), None)
     if pack:
         return {"id": pack["id"], "credits": pack["credits"], "cents": pack["usd"] * 100, "usd": str(pack["usd"]),
                 "name": f"{pack['credits']} compute credits ({pack['id']} pack)", "what": f"{pack['id']} pack"}
-    if pack_id == STUDY and str(credits or "").isdigit() and STRIPE_MIN_CENTS <= int(credits) * CENTS_PER_CREDIT and int(credits) <= STUDY_MAX:
+    if pack_id == STUDY and re.fullmatch(r"[0-9]{1,7}", str(credits or "")) and STRIPE_MIN_CENTS <= int(credits) * CENTS_PER_CREDIT and int(credits) <= STUDY_MAX:
         n = int(credits)
         return {"id": STUDY, "credits": n, "cents": n * CENTS_PER_CREDIT, "usd": f"{n * CENTS_PER_CREDIT / 100:.2f}",
                 "name": f"{n} compute credits (one study)", "what": "study payment"}
+    if pack_id == CREDITS and re.fullmatch(r"[0-9]{1,7}", str(credits or "")) and CREDITS_MIN_CENTS <= int(credits) * CENTS_PER_CREDIT <= CREDITS_MAX_CENTS:
+        n = int(credits)
+        return {"id": CREDITS, "credits": n, "cents": n * CENTS_PER_CREDIT, "usd": f"{n * CENTS_PER_CREDIT / 100:.2f}",
+                "name": f"{n} compute credits", "what": "credit purchase"}
     return None
 
 
 def _what(row: dict) -> str:
     """A payment's row in words: "the lab pack", "the study payment"."""
-    return "the study payment" if row["pack"] == STUDY else f"the {row['pack']} pack"
+    return {STUDY: "the study payment", CREDITS: "the credit purchase"}.get(row["pack"]) or f"the {row['pack']} pack"
 
 
 def _meta(obj: dict) -> dict:
@@ -346,7 +375,7 @@ def _meta(obj: dict) -> dict:
 PARK_DAYS = 90                  # how long a refund or dispute for a payment that never becomes known is kept
 _UNFULFILLED = object()         # what the paid step answers for money it could not match to a pack
 # the events the webhook endpoint must be subscribed to (docs/BILLING.md)
-STRIPE_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
+STRIPE_EVENTS = ("payment_intent.succeeded", "checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
                  "checkout.session.expired", "charge.succeeded", "charge.refunded", "charge.dispute.created", "charge.dispute.closed")
 
 
@@ -360,9 +389,171 @@ class StripeCheckout:
     (RH_STRIPE_SECRET_KEY, RH_STRIPE_WEBHOOK_SECRET). A live key does nothing unless RH_STRIPE_LIVE=1: test
     mode is the default. Nothing here stores a key or a card."""
 
-    def __init__(self, ledger: "Ledger", secret_key: str = "", webhook_secret: str = "", allow_live: bool = False, post=None, tax: bool = False):
+    def __init__(self, ledger: "Ledger", secret_key: str = "", webhook_secret: str = "", allow_live: bool = False, post=None, tax: bool = False,
+                 publishable_key: str = "", http=None):
         self.ledger, self.secret_key, self.webhook_secret, self.allow_live = ledger, secret_key or "", webhook_secret or "", allow_live
         self._post, self.tax = post, tax
+        self.publishable_key, self._http = publishable_key or "", http
+        self._synced: dict[str, float] = {}
+
+    @property
+    def inpage(self) -> bool:
+        """The card form inside the site's own pages (Stripe's Payment Element): needs the publishable key of the
+        same mode as the secret key."""
+        return self.ready and self.publishable_key.startswith("pk_live_" if self.live else "pk_test_")
+
+    # ---- the in-page payment: a PaymentIntent, on a Stripe customer per account that keeps its saved cards
+    def _api(self, method: str, path: str, form: dict | None = None, idem: str | None = None) -> dict:
+        """One call to Stripe. Raises PaymentError in words a person can read (never the key; Stripe's own text only
+        for a card the bank declined, which is meant for the cardholder)."""
+        url = "https://api.stripe.com/v1/" + path
+        try:
+            if self._http is not None:
+                status, body = self._http(method, url, form or {}, self.secret_key)
+            else:
+                import requests
+                r = requests.request(method, url, data=form if method != "GET" else None, params=form if method == "GET" else None,
+                                     auth=(self.secret_key, ""), timeout=20, headers={"Idempotency-Key": idem} if idem else None)
+                status, body = r.status_code, r.json()
+        except Exception as e:
+            raise PaymentError(f"The card service could not be reached ({type(e).__name__}).") from None
+        if status != 200 or not isinstance(body, dict):
+            err = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+            log.error("stripe: %s %s answered %s (%s %s %s)", method, path.split("?")[0][:60], status, str(err.get("type"))[:60],
+                      str(err.get("code"))[:60], str(err.get("param"))[:60])
+            if err.get("type") == "card_error":
+                raise PaymentError(str(err.get("message") or "The card was declined.")[:200], card=True)
+            raise PaymentError("The card service refused the request.")
+        return body
+
+    def customer(self, user_id: int, create: bool = False) -> str | None:
+        """The Stripe customer that keeps this account's saved cards (one per mode). Made at the first purchase."""
+        db = self.ledger.db
+        row = db.one("SELECT customer FROM stripe_customers WHERE user_id=? AND livemode=?", (user_id, int(self.live)))
+        if row or not create:
+            return row["customer"] if row else None
+        c = self._api("POST", "customers", {"description": f"Stemma account {user_id}", "metadata[user_id]": str(user_id)},
+                      idem=uuid.uuid4().hex)       # two at once make two customers; the first one written is kept
+        if not str(c.get("id", "")).startswith("cus_"):
+            raise PaymentError("The card service refused the request.")
+        db.run("INSERT OR IGNORE INTO stripe_customers(user_id, livemode, customer, created) VALUES (?,?,?,?)", (user_id, int(self.live), c["id"], now()))
+        return self.customer(user_id)
+
+    def cards(self, user_id: int) -> list[dict]:
+        """The account's saved cards: id, brand, last four digits, expiry. Nothing else about a card is read."""
+        cus = self.customer(user_id)
+        if not cus:
+            return []
+        body = self._api("GET", f"customers/{cus}/payment_methods", {"type": "card", "limit": "10"})
+        out, seen = [], set()
+        for pm in body.get("data") or []:
+            card = pm.get("card") if isinstance(pm, dict) and isinstance(pm.get("card"), dict) else None
+            same = (card or {}).get("fingerprint") or (card or {}).get("last4"), (card or {}).get("exp_month"), (card or {}).get("exp_year")
+            if card and same in seen:               # the same card saved again by a later purchase: listed once
+                continue
+            seen.add(same)
+            if card and re.fullmatch(r"pm_[A-Za-z0-9]{1,250}", str(pm.get("id", ""))):
+                out.append({"id": pm["id"], "brand": str(card.get("brand") or "card")[:20], "last4": str(card.get("last4") or "")[:4],
+                            "exp": f"{int(card.get('exp_month') or 0):02d}/{str(card.get('exp_year') or '')[-2:]}"})
+        return out
+
+    def pay(self, user_id: int, item: dict, return_url: str, payment_method: str | None = None, project_id: str | None = None) -> dict:
+        """A PaymentIntent for `item` (an amount of credits or a study's cost) on the account's Stripe customer, the card
+        kept for next time. With `payment_method` (one of the account's saved cards) it is confirmed here; without, the page
+        confirms it with the card typed into Stripe's form. Returns {"payment", "client_secret", "status"}. Gives no credits
+        itself unless Stripe says at once that the money arrived; otherwise they come with `payment_intent.succeeded`,
+        `charge.succeeded` or `sync`, whichever is first, once (the ledger's unique reference)."""
+        if not self.inpage:
+            raise PaymentError("Card payments are not open yet.")
+        pm = None
+        if payment_method is not None and not re.fullmatch(r"pm_[A-Za-z0-9]{1,250}", str(payment_method)):
+            raise PaymentError("That card is not one of yours.")
+        cus = self.customer(user_id, create=True)
+        if payment_method:
+            pm = self._api("GET", f"payment_methods/{payment_method}")
+            if pm.get("customer") != cus:           # only a card this account saved
+                raise PaymentError("That card is not one of yours.")
+        pay = uuid.uuid4().hex
+        form = {"amount": str(item["cents"]), "currency": "usd", "customer": cus, "setup_future_usage": "off_session",
+                "automatic_payment_methods[enabled]": "true", "description": item["name"],
+                **{f"excluded_payment_method_types[{i}]": t for i, t in enumerate(EXCLUDED_METHODS)},
+                "metadata[user_id]": str(user_id), "metadata[pack]": item["id"], "metadata[payment]": pay,
+                "metadata[credits]": str(item["credits"])}
+        if project_id:
+            form["metadata[project]"] = project_id
+        if pm:
+            form.update({"payment_method": payment_method, "confirm": "true", "return_url": return_url})
+        self._payment(pay, user_id, item, project_id=project_id)
+        try:
+            pi = self._api("POST", "payment_intents", form, idem=pay)
+        except PaymentError as e:
+            if not e.card:                          # no answer we can read: Stripe may still have taken it (then the webhook credits it)
+                raise PaymentError("The card service did not answer in time. If the payment went through, its credits "
+                                   "appear in your history in a minute; check there before paying again.") from None
+            self._set(pay, status="failed")
+            return {"payment": pay, "client_secret": None, "status": "failed", "error": str(e)}
+        if not re.fullmatch(r"pi_[A-Za-z0-9]{1,250}", str(pi.get("id", ""))):
+            raise PaymentError("The card service refused the request.")
+        self._set(pay, payment_intent=pi["id"])
+        if pi.get("status") == "succeeded":         # a saved card that went through at once
+            self._intent_paid(pi)
+        return {"payment": pay, "client_secret": pi.get("client_secret"), "status": pi.get("status")}
+
+    def sync(self, row: dict) -> dict:
+        """Ask Stripe how an open in-page payment stands, for a page waiting on it, and credit it if the money has arrived
+        before the webhook said so (the same one grant either way). At most every 2 seconds per payment."""
+        if row["status"] != "open" or row["session_id"] or not row["payment_intent"] or not self.ready:
+            return row
+        t = time.time()
+        if t - self._synced.get(row["id"], 0) < 2:
+            return row
+        if len(self._synced) > 1000:                # forget old entries: only the last few seconds matter
+            self._synced = {k: v for k, v in self._synced.items() if t - v < 10}
+        self._synced[row["id"]] = t
+        try:
+            pi = self._api("GET", f"payment_intents/{row['payment_intent']}")
+        except PaymentError:
+            return row
+        if pi.get("status") == "succeeded":
+            self._intent_paid(pi)
+        return self._find(pay=row["id"]) or row
+
+    def _intent(self, obj: dict, kind: str) -> int | None:
+        """payment_intent.succeeded: an in-page payment went through."""
+        if obj.get("status") != "succeeded":
+            return None
+        if not (self._find(payment_intent=obj.get("id")) or self._find(pay=_meta(obj).get("payment"))):
+            return None
+        return self._intent_paid(obj)
+
+    def _intent_paid(self, pi: dict) -> int:
+        """The money of an in-page payment arrived: the credits of the payment we opened, once, if Stripe took its exact amount."""
+        row = self._find(payment_intent=pi.get("id")) or self._find(pay=_meta(pi).get("payment"))
+        if not row or row["session_id"]:
+            return 0
+        return self._fulfil_intent(row, str(pi.get("id") or ""), pi.get("amount_received", pi.get("amount")), pi.get("currency"))
+
+    def _fulfil_intent(self, row: dict, pi: str, amount, currency) -> int:
+        if not re.fullmatch(r"pi_[A-Za-z0-9]{1,250}", pi) or (row["payment_intent"] and row["payment_intent"] != pi):
+            return 0
+        if amount != row["amount"] or str(currency).lower() != "usd" or not self.ledger.db.one("SELECT 1 AS x FROM users WHERE id=?", (row["user_id"],)):
+            log.error("stripe: PAID BUT NOT FULFILLED intent=%s amount=%s currency=%s expected=%s user=%s: settle by hand "
+                      "(rhweb grant --paid, or refund)", pi[:80], amount, str(currency)[:8], row["amount"], row["user_id"])
+            self.ledger.db.run("UPDATE payments SET status='unfulfilled', updated=? WHERE id=? AND status IN ('open','failed')", (now(), row["id"]))
+            return 0
+        item = _item(row["pack"], row["credits"]) or {"what": f"{row['pack']} pack", "usd": f"{row['amount'] / 100:.2f}"}
+        added = self.ledger.purchase(row["user_id"], row["credits"], ref=self._ref({**row, "payment_intent": pi}),
+                                     note=f"{item['what']} (${item['usd']}) by card" + ("" if self.live else ", Stripe test mode"))
+        self._set(row["id"], payment_intent=pi)
+        self.ledger.db.run("UPDATE payments SET status='paid', updated=? WHERE id=? AND status IN ('open','failed','expired')", (now(), row["id"]))
+        late = self._unpark(pi)
+        late += self._reconcile(row["id"], "refund", "late", f"refund or dispute of {_what(row)} reported before the payment")
+        return (row["credits"] if added else 0) + late
+
+    @staticmethod
+    def _ref(row: dict) -> str:
+        """The ledger reference of a payment's purchase row: its Checkout Session, or its PaymentIntent for an in-page payment."""
+        return f"stripe:{row['session_id']}" if row["session_id"] else f"stripe:pi:{row['payment_intent']}"
 
     @property
     def live(self) -> bool:
@@ -485,7 +676,7 @@ class StripeCheckout:
             return {"handled": "ignored", "credits": 0}
         if db.one("SELECT 1 AS x FROM stripe_events WHERE id=?", (eid,)):
             return {"handled": "duplicate", "credits": 0}
-        step = {"checkout.session.completed": self._paid, "checkout.session.async_payment_succeeded": self._paid,
+        step = {"payment_intent.succeeded": self._intent, "checkout.session.completed": self._paid, "checkout.session.async_payment_succeeded": self._paid,
                 "checkout.session.async_payment_failed": self._not_paid, "checkout.session.expired": self._not_paid,
                 "charge.succeeded": self._charge, "charge.refunded": self._refunded,
                 "charge.dispute.created": self._disputed, "charge.dispute.closed": self._dispute_closed}.get(kind)
@@ -592,8 +783,12 @@ class StripeCheckout:
         url = str(obj.get("receipt_url") or "")
         pi = obj.get("payment_intent") if isinstance(obj.get("payment_intent"), str) else None
         known = row["payment_intent"]
+        if not row["session_id"] and known and pi != known:
+            return None                             # an in-page payment's row names its own intent: not this charge's
         self._set(row["id"], payment_intent=pi or row["payment_intent"],
                   receipt_url=url if re.fullmatch(r"https://([a-z0-9-]+\.)*stripe\.com/[^\s<>\"'`\\]{1,1000}", url) else row["receipt_url"])
+        if not row["session_id"] and pi and obj.get("paid") is True and obj.get("status") == "succeeded":
+            return self._fulfil_intent(self._find(pay=row["id"]), pi, obj.get("amount"), obj.get("currency"))
         return self._unpark(pi) if pi and pi != known else 0
 
     def _reconcile(self, pay: str, kind: str, key: str, note: str, refunded: int | None = None, dispute: tuple | None = None) -> int:
@@ -623,7 +818,8 @@ class StripeCheckout:
                     c.execute(f"UPDATE stripe_disputes SET {col}=MAX(COALESCE({col}, 0), ?), lost=MAX(lost, ?) WHERE id=?", (int(at), int(what == "lost"), did))
                 d = c.execute("SELECT COALESCE(MAX(lost), 0) AS lost, COALESCE(MAX(opened_at IS NOT NULL AND (closed_at IS NULL OR opened_at > closed_at)), 0) AS open "
                               "FROM stripe_disputes WHERE pay=?", (pay,)).fetchone()
-                granted = c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind='purchase'", (f"stripe:{row['session_id']}",)).fetchone()
+                granted = (c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind='purchase'", (self._ref(row),)).fetchone()
+                           if row["session_id"] or row["payment_intent"] else None)
                 level = min(row["credits"], max(int(row["refunded"] or 0), int(refunded or 0)))
                 state = row["status"]
                 if state in ("disputed", "dispute_lost"):   # what it would be with no dispute; the disputes are looked at next

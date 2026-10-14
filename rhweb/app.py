@@ -166,9 +166,13 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         print(f"redecide: {len(moved)} decided again, {sum(1 for m in moved if m['from'] != m['to'])} changed status "
               f"({sum(1 for m in moved if m['to'] == 'accepted' and m['from'] != 'accepted')} now accepted)", flush=True)
     checkout = billing.TestCheckout(ledger)
-    stripe = billing.StripeCheckout(ledger, s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_live, tax=s.stripe_tax)
+    stripe = billing.StripeCheckout(ledger, s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_live, tax=s.stripe_tax,
+                                    publishable_key=s.stripe_publishable_key)
     if s.stripe_secret_key and not stripe.ready:
         log.warning("Stripe is not switched on: %s", "a live key needs RH_STRIPE_LIVE=1" if s.stripe_webhook_secret else "RH_STRIPE_WEBHOOK_SECRET is missing")
+    elif stripe.ready and not stripe.inpage:
+        log.warning("Stripe is on but no credits can be bought on the site: RH_STRIPE_PUBLISHABLE_KEY is %s",
+                    "missing" if not s.stripe_publishable_key else "not of the same mode as the secret key")
     publish_lock = threading.Lock()
     sessions = security.Sessions(db)                     # signed-in browsers: signing out ends them on the server
     quotas = security.Quotas(db, {"study": s.daily_studies, "chat": s.daily_chats, "revision": s.daily_revisions,
@@ -322,8 +326,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             h.setdefault("Strict-Transport-Security", "max-age=31536000")
         if h.get("content-type", "").startswith("text/html") and not path.startswith("/api/docs"):
             h.setdefault("Content-Security-Policy",
-                         f"default-src 'self'; script-src 'self' 'nonce-{request.state.nonce}'; style-src 'self'; img-src 'self' data:; "
-                         "font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; "
+                         f"default-src 'self'; script-src 'self' 'nonce-{request.state.nonce}' https://js.stripe.com https://*.js.stripe.com; "
+                         "style-src 'self'; img-src 'self' data: https://*.stripe.com; font-src 'self'; connect-src 'self' https://api.stripe.com; "
+                         "frame-src 'self' https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com; frame-ancestors 'self'; base-uri 'self'; "
                          "form-action 'self'; object-src 'none'")
         if path.startswith("/api/docs"):
             # the API explorer is a large third-party script (Swagger UI), served from this site's own /static/vendor so that
@@ -1226,7 +1231,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     def study_pay(u: dict, p: dict) -> dict | None:
         """This study's cost as a card payment (billing.study_payment), where card payments are on for the account."""
-        if not (stripe.ready and can_run(u)):
+        if not (stripe.inpage and can_run(u)):
             return None
         pay = billing.study_payment(study_cost(p))
         return {k: pay[k] for k in ("credits", "usd", "cost", "extra")} if pay else None
@@ -1356,16 +1361,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise
         return {"ok": True}
 
-    @app.post("/api/projects/{pid}/pay")
-    async def api_pay_study(request: Request, pid: str):
-        """A card payment for this one study's cost, for an account that has not the credits to start it. The
-        credits come by the webhook like a pack's; the browser comes back to the study, which then starts."""
-        await json_body(request)
-        u, p = own_project(request, pid)
-        if not can_run(u):
-            raise HTTPException(403, "Compute is invite-only during the preview.")
-        if not stripe.ready:
-            raise HTTPException(403, "Card payments are not open yet.")
+    def study_charge(u: dict, p: dict) -> dict:
+        """What paying for this study by card comes to (billing.study_payment), or HTTPException when it cannot be paid for:
+        it is not waiting to be started, it is a GPU study (no payment opens one), or the account has the credits already."""
         waiting = p["status"] == "awaiting_answers" or (p["brief"] and (p["status"] in ("awaiting_approval", "failed", "cancelled") or p["paper_id"]))
         if not waiting or p["status"] in ("queued", "running"):
             raise HTTPException(409, "This study is not waiting to be started.")
@@ -1375,13 +1373,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         cost, bal = study_cost(p), ledger.balances(u["id"])
         if (bal["paid"] if gpu else bal["total"]) >= cost:
             raise HTTPException(409, "You have enough credits for this study. Nothing was charged.")
-        spend(request, u, "card")
-        try:
-            url = await run_in_threadpool(stripe.start_study, u["id"], pid, cost, base_url(request))
-        except billing.PaymentError as e:
-            quotas.give_back(u, "card")             # no page was opened
-            raise HTTPException(502, f"{e} Nothing was charged.")
-        return {"ok": True, "url": url}
+        pay = billing.study_payment(cost)
+        item = billing._item(billing.STUDY, pay["credits"]) if pay else None
+        if not item:
+            raise HTTPException(409, "This study cannot be paid for by card.")
+        return item
 
     @app.post("/api/projects/{pid}/cancel")
     async def api_cancel(request: Request, pid: str):
@@ -1548,7 +1544,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def credits_page(request: Request):
         u = require_user(request)
         mine = stripe.payment_of(u["id"], request.query_params.get("payment", ""))
-        card = stripe.ready and can_run(u)          # credits buy compute: an account that cannot run anything is not sold any
+        card = stripe.inpage and can_run(u)         # credits buy compute: an account that cannot run anything is not sold any
         return page(request, "credits.html", card=card, card_test=card and not stripe.live, payment=mine, payments=stripe.payments(u["id"]),
                     # back from the payment page: said only for a payment of this account's (or the plain "not completed")
                     paid_return=request.query_params.get("paid") if mine or request.query_params.get("paid") == "0" else None,
@@ -1587,13 +1583,67 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 "message": r.message, "test_mode": r.test_mode}
 
     @app.get("/api/credits/payments/{pay}")
-    def api_payment(request: Request, pay: str):
-        """How one of the account's own card payments stands: what a page asks while it waits for the webhook."""
+    async def api_payment(request: Request, pay: str):
+        """How one of the account's own card payments stands: what a page asks while it waits for the webhook. An open
+        in-page payment is looked up at Stripe as well, so the credits do not wait on the webhook's delivery."""
         u = require_user(request)
         row = stripe.payment_of(u["id"], pay)
         if not row:
             raise HTTPException(404, "No such payment.")
-        return {"status": row["status"], "credits": row["credits"], "balance": ledger.balance(u["id"])}
+        row = await run_in_threadpool(stripe.sync, row)
+        return {"status": row["status"], "credits": row["credits"], "project": row["project_id"], "balance": ledger.balance(u["id"]),
+                "balances": ledger.balances(u["id"])}
+
+    @app.get("/api/credits/wallet")
+    async def api_wallet(request: Request):
+        """What the "Add credits" window shows: the balance, the amounts, and the account's saved cards."""
+        u = require_user(request)
+        on = stripe.inpage and can_run(u)
+        cards, problem = [], None
+        if on:
+            try:
+                cards = await run_in_threadpool(stripe.cards, u["id"])
+            except billing.PaymentError as e:
+                problem = f"Your saved cards could not be read just now ({e}). You can still pay with a new card."
+        return {"open": on, "publishable_key": stripe.publishable_key if on else None, "test_mode": on and not stripe.live,
+                "balance": ledger.balance(u["id"]), "balances": ledger.balances(u["id"]), "cards": cards, "cards_error": problem,
+                "presets": list(billing.PRESETS_CENTS), "min_cents": billing.CREDITS_MIN_CENTS, "max_cents": billing.CREDITS_MAX_CENTS,
+                "tax_cents": 0}
+
+    @app.post("/api/credits/pay")
+    async def api_pay(request: Request):
+        """Pay by card inside the page: an amount of credits ({"cents"}), or one study's cost ({"project"}). With a saved
+        card ({"payment_method"}) the payment is made here; without, the page confirms it with Stripe's card form.
+        The credits come when Stripe says the money arrived, never from this request's word."""
+        body = await json_body(request)
+        u = require_user(request)
+        if not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview.")
+        if not stripe.inpage:
+            raise HTTPException(403, "Card payments are not open yet.")
+        pid = str(body.get("project") or "")
+        if pid:
+            _, p = own_project(request, pid)
+            item = study_charge(u, p)
+            if body.get("cents") != item["cents"]:       # the amount the page showed, always: never charge one not shown
+                raise HTTPException(409, f"This study now costs ${item['usd']}. Look at the new amount, then pay. Nothing was charged.")
+        else:
+            raw = body.get("cents")
+            item = billing.credits_payment(raw) if isinstance(raw, int) and not isinstance(raw, bool) else None
+            if not item:
+                raise HTTPException(400, f"Choose an amount from ${billing.CREDITS_MIN_CENTS / 100:.0f} to ${billing.CREDITS_MAX_CENTS / 100:,.0f}.")
+        method = body.get("payment_method")
+        if method is not None and not isinstance(method, str):
+            raise HTTPException(400, "That card is not one of yours. Nothing was charged.")
+        spend(request, u, "card")
+        back = base_url(request) + (f"/p/{pid}" if pid else "/credits")
+        try:
+            out = await run_in_threadpool(stripe.pay, u["id"], item, back, method or None, pid or None)
+        except billing.PaymentError as e:
+            quotas.give_back(u, "card")
+            raise HTTPException(400 if "not one of yours" in str(e) else 502, str(e) if "did not answer" in str(e) else f"{e} Nothing was charged.")
+        out["credits"], out["usd"] = item["credits"], item["usd"]
+        return out
 
     @app.post("/stripe/webhook")
     async def stripe_webhook(request: Request):

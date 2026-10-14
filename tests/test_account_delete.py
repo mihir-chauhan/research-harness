@@ -337,6 +337,7 @@ def test_a_stripe_customers_table_of_another_shape_does_not_stop_a_deletion(clie
     monkeypatch.setattr(account, "_delete", lambda url, key: pytest.fail("no customer to delete"))
     sign_in(client)
     db = client.app_ref.state.db
+    db.run("DROP TABLE IF EXISTS stripe_customers")             # the site makes its own (rhweb/db.py): this is a table of another shape
     db.run("CREATE TABLE stripe_customers (account INTEGER, cus TEXT)")
     db.run("INSERT INTO stripe_customers VALUES (1, 'cus_x')")
     assert delete(client).status_code == 200 and not me(client)
