@@ -37,6 +37,10 @@ services:
         sync: false
       - key: CLAUDE_CODE_OAUTH_TOKEN
         sync: false
+      - key: ANTHROPIC_FALLBACK_API_KEY   # used automatically when the subscription's usage limit is reached (docs/MODEL_FALLBACK.md)
+        sync: false
+      - key: OPENAI_FALLBACK_API_KEY
+        sync: false
       - key: RH_ALLOWED_USERS # GitHub logins invited to the trial, comma separated
         value: mihir-chauhan
       - key: RH_DEV_LOGIN

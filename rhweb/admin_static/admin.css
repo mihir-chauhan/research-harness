@@ -216,3 +216,19 @@ ul.plain li:first-child { border-top: 0; }
 ul.plain li br { flex-basis: 100%; content: ""; }
 img.thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; border: 1px solid var(--rule); }
 .map.small { height: 300px; margin-top: 0.8rem; }
+
+/* Model access (rhweb/admin_templates/_models.html) */
+.models { margin-top: 1rem; }
+.models .model + .model { border-top: 1px solid var(--rule); margin-top: 1rem; padding-top: 1rem; }
+.models .model.stale { opacity: 0.75; }
+.models .mode-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; margin: 0 0 0.6rem; }
+.models .tag.mode-subscription { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+.models .tag.mode-anthropic_api, .models .tag.mode-openai { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.models .tag.mode-waiting { background: color-mix(in srgb, var(--red) 16%, transparent); color: var(--red-ink); }
+.models .warn { color: var(--warn); }
+.models .cols3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem 1.6rem; }
+.models h3 { margin: 0 0 0.5rem; font-size: 0.9rem; }
+.models .meter { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.6rem; font-size: 0.86rem; }
+.models meter { width: 100%; height: 0.7rem; }  /* the page's policy allows no inline style: the browser colours it by low/high */
+.models table { font-size: 0.84rem; }
+.models details { margin-top: 0.4rem; }

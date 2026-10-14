@@ -1,0 +1,59 @@
+{# Which model login the studies run on (rhweb/modelstatus.py, rhweb/agent/fallback.py) #}
+{% macro usd(x) %}${{ '%.2f'|format(x or 0) }}{% endmacro %}
+{% macro tokens(n) %}{% set n = n or 0 %}{% if n >= 1000000 %}{{ '%.1f'|format(n / 1000000) }}M{% elif n >= 1000 %}{{ '%.0f'|format(n / 1000) }}k{% else %}{{ n }}{% endif %}{% endmacro %}
+{% set names = {"subscription": "Usage credits", "anthropic_api": "Anthropic API key", "openai": "OpenAI API key", "waiting": "Waiting"} %}
+<section class="card models" aria-labelledby="models-h">
+  <h2 id="models-h">Model access</h2>
+  {% for m in models %}
+  {% set st = m.s %}
+  <div class="model{% if m.stale %} stale{% endif %}">
+    <p class="mode-line">
+      <span class="tag mode-{{ m.mode }}">{{ names.get(m.mode, m.mode) }}</span>
+      <b>{{ st.label or m.mode }}</b>
+      <span class="note">{% if m.local %}on this server{% else %}executor <span class="mono">{{ m.name }}</span>{% endif %}{% if st.since %}, since {{ st.since|when }}{% endif %}</span>
+    </p>
+    {% if m.stale %}<p class="note warn">This executor last reported {{ m.received|when }}: the figures below may be out of date.</p>{% endif %}
+    {% if st.fallback_enabled == false %}<p class="note">The automatic fallback is off on this machine{% if st.fallback_off %} ({{ st.fallback_off }}){% endif %}.</p>{% endif %}
+
+    <div class="cols3">
+      <div>
+        <h3>Usage credits (Claude subscription)</h3>
+        {% for w in m.windows %}
+        <div class="meter">
+          <span class="ml">{{ w.label }} <b>{{ w.pct }}% used</b>{% if w.resets_at %} <span class="note">resets {{ w.resets_at|when }}</span>{% endif %}</span>
+          <meter min="0" max="100" low="70" high="90" optimum="0" value="{{ w.pct }}" aria-label="{{ w.label }}: {{ w.pct }} percent used">{{ w.pct }}%</meter>
+        </div>
+        {% else %}<p class="note">No reading yet: the meter fills in after the next study or check.</p>{% endfor %}
+        <p class="note">Status: <b>{{ {"ok": "available", "warning": "close to its limit", "limited": "limit reached", "signed out": "signed out", "unknown": "not checked yet"}.get(m.sub.status, m.sub.status) }}</b>{% if m.sub.measured_at %}, measured {{ m.sub.measured_at|when }}{% endif %}{% if m.sub.blocked_until and m.mode != "subscription" %}; reset reported for {{ m.sub.blocked_until|when }}{% endif %}</p>
+        {% if st.mode and st.mode != "subscription" %}<p class="note">Next check of the subscription: {{ st.next_probe|when if st.next_probe else "soon" }}{% if st.last_probe %}; last check {{ st.last_probe.at|when }}: {{ "answered" if st.last_probe.ok else st.last_probe.detail }}{% endif %}.</p>{% endif %}
+      </div>
+      <div>
+        <h3>Last switch</h3>
+        {% if st.last_switch %}
+        <p><b>{{ st.last_switch.at|when }}</b>: {{ names.get(st.last_switch.from, st.last_switch.from) }} &rarr; {{ names.get(st.last_switch.to, st.last_switch.to) }}<br><span class="note">{{ st.last_switch.reason }}</span></p>
+        {% if st.history|length > 1 %}
+        <details><summary class="note">Earlier switches ({{ st.history|length - 1 }})</summary>
+          <ol class="feed">{% for e in st.history|reverse %}{% if not loop.first %}<li><time>{{ e.at|when }}</time> {{ names.get(e.from, e.from) }} &rarr; {{ names.get(e.to, e.to) }} <span class="note">{{ e.reason }}</span></li>{% endif %}{% endfor %}</ol>
+        </details>{% endif %}
+        {% else %}<p class="note">Never switched: everything has run on the usage credits.</p>{% endif %}
+      </div>
+      <div>
+        <h3>Spent on fallback keys <span class="note">(total {{ usd(m.total_usd) }})</span></h3>
+        <div class="scroll"><table class="num">
+          <tr><th></th><th>Calls</th><th>Tokens in / out</th><th>Cost</th></tr>
+          {% for key, label, configured in [("anthropic_api", "Anthropic key", st.get("keys", {}).get("anthropic")), ("openai", "OpenAI key", st.get("keys", {}).get("openai"))] %}
+          {% set sp = m.spend.get(key) or {} %}
+          <tr><td>{{ label }}{% if not configured %} <span class="note">(not set)</span>{% elif st.blocked and st.blocked.get(key) %} <span class="tag failed">{{ st.blocked[key].kind }}</span>{% endif %}</td>
+            <td>{{ sp.calls or 0 }}</td>
+            <td>{{ tokens((sp.input_tokens or 0) + (sp.cache_read_tokens or 0) + (sp.cache_write_tokens or 0)) }} / {{ tokens(sp.output_tokens) }}</td>
+            <td>{{ usd(sp.cost_usd) }}{% if sp.estimated_usd %} <span class="note">({{ usd(sp.estimated_usd) }} est.)</span>{% endif %}</td></tr>
+          {% endfor %}
+        </table></div>
+        <p class="note">Costs are what Claude Code reports for each call (list price), or estimated from the tokens when a call was cut off. Kept across restarts.{% if not st.get("keys", {}).get("openai") %} OpenAI fallback: add OPENAI_FALLBACK_API_KEY on the executor to turn it on.{% endif %}</p>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <p class="note">No machine has reported yet. The executor sends its model status within a minute of starting.</p>
+  {% endfor %}
+</section>
