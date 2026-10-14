@@ -13,7 +13,7 @@
       <span class="note">{% if m.local %}on this server{% else %}executor <span class="mono">{{ m.name }}</span>{% endif %}{% if st.since %}, since {{ st.since|when }}{% endif %}</span>
     </p>
     {% if m.stale %}<p class="note warn">This executor last reported {{ m.received|when }}: the figures below may be out of date.</p>{% endif %}
-    {% if st.fallback_enabled == false %}<p class="note">The automatic fallback is off on this machine (RH_MODEL_AUTH=api: provider keys are the primary).</p>{% endif %}
+    {% if st.fallback_enabled == false %}<p class="note">The automatic fallback is off on this machine{% if st.fallback_off %} ({{ st.fallback_off }}){% endif %}.</p>{% endif %}
 
     <div class="cols3">
       <div>

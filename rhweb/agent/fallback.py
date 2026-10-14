@@ -16,7 +16,8 @@ one) with one tiny call, and the host moves back as soon as it answers. What the
 Claude Code reports them or as estimated from the price table) is counted and kept in `<data>/model_fallback.json`, so
 it survives restarts; `snapshot()` is what the admin dashboard shows. No key is ever written there or logged.
 
-RH_MODEL_AUTH=api (a key is the primary) turns the switch off: the host then uses its keys as before."""
+The switch is off, and every failure is the plain error it always was, when no fallback key is set, and with
+RH_MODEL_AUTH=api (a key is the primary: the host uses its keys as before)."""
 from __future__ import annotations
 
 import json
@@ -173,8 +174,24 @@ class Switch:
                 st[k] = {**st[k], **v}
             elif k in st and (st[k] is None or isinstance(v, type(st[k]))):
                 st[k] = v
-        for tier in (ANTHROPIC, OPENAI):
-            st["spend"][tier] = {**_blank_spend(), **(st["spend"].get(tier) or {})}
+        for tier in (ANTHROPIC, OPENAI):          # a damaged file: wrong inner types count from zero, never break a call
+            got_sp = st["spend"].get(tier) if isinstance(st["spend"].get(tier), dict) else {}
+            sp = _blank_spend()
+            for k, v in sp.items():
+                g = got_sp.get(k)
+                if isinstance(v, (int, float)) and isinstance(g, (int, float)) and not isinstance(g, bool):
+                    sp[k] = type(v)(g)
+                elif k in ("first", "last") and isinstance(g, (int, float)):
+                    sp[k] = g
+            bm = got_sp.get("by_model")
+            sp["by_model"] = {str(m): {"calls": int(r.get("calls") or 0) if isinstance(r.get("calls"), (int, float)) else 0,
+                                       "cost_usd": float(r.get("cost_usd") or 0) if isinstance(r.get("cost_usd"), (int, float)) else 0.0}
+                              for m, r in (bm.items() if isinstance(bm, dict) else []) if isinstance(r, dict)}
+            st["spend"][tier] = sp
+        if not isinstance(st["subscription"].get("blocked_until"), (int, float, type(None))):
+            st["subscription"]["blocked_until"] = None
+        st["blocked"] = {k: v for k, v in st["blocked"].items() if isinstance(v, dict) and isinstance(v.get("until"), (int, float))}
+        st["history"] = [h for h in st["history"] if isinstance(h, dict)][-HISTORY:]
         if st["mode"] not in (*TIERS, WAITING):
             st["mode"] = SUBSCRIPTION
         return st
@@ -196,8 +213,17 @@ class Switch:
     # ---- what is available
     @staticmethod
     def enabled() -> bool:
+        return not Switch.off_because()
+
+    @staticmethod
+    def off_because() -> str:
+        """Why the switch is off on this host ("" when it is on)."""
         from .backends import model_auth
-        return model_auth() != "api"
+        if model_auth() == "api":
+            return "RH_MODEL_AUTH=api: provider keys are the primary"
+        if not anthropic_key() and not openai_key():
+            return "no fallback key is set (ANTHROPIC_FALLBACK_API_KEY, OPENAI_FALLBACK_API_KEY)"
+        return ""
 
     def configured(self, tier: str) -> bool:
         return tier == SUBSCRIPTION or (tier == ANTHROPIC and bool(anthropic_key())) or (tier == OPENAI and bool(openai_key()))
@@ -407,8 +433,9 @@ class Switch:
         with self.lock:
             st = json.loads(json.dumps(self.state))
         mode = st["mode"] if self.enabled() else SUBSCRIPTION
-        return {"mode": mode, "label": LABELS.get(mode, mode) if self.enabled() else "Provider API keys (RH_MODEL_AUTH=api)",
-                "fallback_enabled": self.enabled(), "since": st["since"], "last_switch": st["last_switch"],
+        api = not self.enabled() and "RH_MODEL_AUTH" in self.off_because()
+        return {"mode": mode, "label": "Provider API keys (RH_MODEL_AUTH=api)" if api else LABELS.get(mode, mode),
+                "fallback_enabled": self.enabled(), "fallback_off": self.off_because(), "since": st["since"], "last_switch": st["last_switch"],
                 "history": st["history"][-10:], "subscription": st["subscription"], "blocked": st["blocked"],
                 "spend": st["spend"], "next_probe": st["next_probe"], "last_probe": st["last_probe"],
                 "keys": {"anthropic": bool(anthropic_key()), "openai": bool(openai_key())},

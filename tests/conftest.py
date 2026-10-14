@@ -25,6 +25,18 @@ def _passable_tmp(tmp_path):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _fresh_model_switch():
+    """The model-access switch (rhweb/agent/fallback.py) is one per process: each test starts on the subscription,
+    with nothing kept on disk, and leaves none of its state to the next."""
+    from rhweb.agent import fallback
+    sw = fallback.SWITCH
+    saved = (sw.path, sw.state, sw.prober, sw.probing)
+    sw.path, sw.state, sw.prober, sw.probing = None, fallback._blank(), None, False
+    yield
+    sw.path, sw.state, sw.prober, sw.probing = saved
+
+
 KNOWN_ARXIV = {
     "1412.6980": {"title": "Adam: A Method for Stochastic Optimization", "authors": ["Diederik P. Kingma", "Jimmy Ba"], "year": 2014,
                   "url": "https://arxiv.org/abs/1412.6980", "arxiv": "1412.6980"},

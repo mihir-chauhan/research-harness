@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 import time
 
 import pytest
@@ -114,20 +115,17 @@ def test_the_probe_runs_only_when_due(switch, monkeypatch):
     assert ran and switch.state["mode"] == fallback.SUBSCRIPTION
 
 
-def test_without_a_key_the_work_waits_and_a_refused_key_is_skipped(switch, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_FALLBACK_API_KEY")
-    assert switch.limit_hit(fallback.SUBSCRIPTION, "limit", "x") is None
-    assert switch.mode() == fallback.WAITING
+def test_when_every_key_is_refused_the_work_waits_and_a_refused_key_is_skipped(switch, monkeypatch):
+    assert switch.limit_hit(fallback.SUBSCRIPTION, "limit", "x") == fallback.ANTHROPIC
+    assert switch.limit_hit(fallback.ANTHROPIC, "credit", "Credit balance is too low") is None
+    assert switch.mode() == fallback.WAITING and switch.state["blocked"]["anthropic_api"]["kind"] == "credit"
     with pytest.raises(ModelUnavailable):
         switch.claude_mode()
-    # with a key: the key; a key with no credit: on to OpenAI when configured, else waiting
-    monkeypatch.setenv("ANTHROPIC_FALLBACK_API_KEY", KEY)
-    assert switch.mode() == fallback.ANTHROPIC
+    # an OpenAI key: the short calls go there; a study still cannot run on it, so it waits
     monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
-    assert switch.limit_hit(fallback.ANTHROPIC, "credit", "Credit balance is too low") == fallback.OPENAI
-    assert switch.mode() == fallback.OPENAI and switch.state["blocked"]["anthropic_api"]["kind"] == "credit"
+    assert switch.mode() == fallback.OPENAI
     with pytest.raises(ModelUnavailable):
-        switch.claude_mode()                                          # a study cannot run on the OpenAI tier: it waits
+        switch.claude_mode()
 
 
 def test_rh_model_auth_api_turns_the_switch_off(switch, monkeypatch):
@@ -201,12 +199,12 @@ def test_an_ordinary_failure_is_not_retried_on_the_key(switch, tmp_path):
     assert len(calls(tmp_path)) == 1 and switch.state["mode"] == fallback.SUBSCRIPTION
 
 
-def test_with_no_key_left_the_call_waits_instead_of_failing_the_work(switch, tmp_path, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_FALLBACK_API_KEY")
-    exe = fake_cli(tmp_path, LIMITED_OR_OK)
+def test_with_no_key_left_the_call_waits_instead_of_failing_the_work(switch, tmp_path):
+    exe = fake_cli(tmp_path, "out({'type': 'result', 'is_error': True, 'result': \"You've hit your limit\" if not key else "
+                             "'Credit balance is too low to access the Anthropic API'})\nsys.exit(1)\n")
     with pytest.raises(ModelUnavailable):
         ClaudeBackend(str(exe))._ask("a question")
-    assert switch.state["mode"] == fallback.WAITING
+    assert [c["key"] for c in calls(tmp_path)] == ["", KEY] and switch.state["mode"] == fallback.WAITING
 
 
 STREAM = """
@@ -325,7 +323,11 @@ def test_the_executor_gives_work_back_untouched_when_no_model_is_there(switch, t
     s = load_settings({"RH_DATA_DIR": str(tmp_path / "box"), "RH_AGENT": "mock"})
     site = FakeSite()
     ex = Executor(s, site, backend=NoModel())
-    ex._work({"id": "a" * 32, "kind": "clarify", "args": {"seed": "x"}, "lease": "L"}, "light", counted=False)
+    # in a thread of its own, as the executor runs it (the thread that works a job counts as the executor's)
+    t = threading.Thread(target=ex._work, args=({"id": "a" * 32, "kind": "clarify", "args": {"seed": "x"}, "lease": "L"}, "light"),
+                         kwargs={"counted": False})
+    t.start()
+    t.join(30)
     assert site.released == ["a" * 32] and site.finished == []        # back in line, not failed
     assert ex.held["light"] > time.time() + 30 and "clarify" not in ex._free_kinds() and "run" in ex._free_kinds()
     # the status goes to the site, and again only when it changed
@@ -334,7 +336,15 @@ def test_the_executor_gives_work_back_untouched_when_no_model_is_there(switch, t
     assert ex.report_status() and site.statuses[-1]["mode"] == "anthropic_api" and KEY not in json.dumps(site.statuses)
 
 
-def test_the_site_keeps_the_executors_status_and_the_dashboard_shows_it(make_client, settings, switch):
+@pytest.fixture
+def remote_site(make_client):
+    """A site whose model work goes to an executor; this process refuses local model work while it lives."""
+    yield make_client
+    backends.refuse_local(None)
+
+
+def test_the_site_keeps_the_executors_status_and_the_dashboard_shows_it(remote_site, settings, switch):
+    make_client = remote_site
     c = make_client(executor="remote", executor_token_sha256=remote.token_hash(TOKEN), admin_host="admin.example.org",
                     admin_pass_hash=admin.hash_passphrase("k7mpq-x2hnd-wr4tz-9bcfy", n=2 ** 14), public_url="https://stemma.example")
     switch.limit_hit(fallback.SUBSCRIPTION, "limit", "You've hit your limit", time.time() + 7200)
@@ -432,3 +442,25 @@ def test_a_malformed_status_shows_blanks_not_an_error_page(settings, monkeypatch
     [e] = modelstatus.view(settings)
     assert e["spend"]["anthropic_api"]["cost_usd"] == 0 and e["s"]["keys"] == {"anthropic": False, "openai": False}
     assert e["sub"]["status"] == "unknown" and e["windows"] == [] and e["s"]["history"] == [] and e["s"]["last_switch"] is None
+
+
+def test_with_no_fallback_key_the_switch_is_off_and_failures_are_what_they_were(switch, tmp_path, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_FALLBACK_API_KEY")
+    assert not switch.enabled() and "no fallback key" in switch.snapshot()["fallback_off"]
+    exe = fake_cli(tmp_path, LIMITED_OR_OK)
+    with pytest.raises(backends.AgentError) as e:
+        ClaudeBackend(str(exe))._ask("a question")
+    assert not isinstance(e.value, ModelUnavailable) and len(calls(tmp_path)) == 1 and switch.state["history"] == []
+
+
+def test_a_damaged_state_file_counts_from_zero_and_breaks_nothing(switch, tmp_path):
+    p = tmp_path / "state" / "model_fallback.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"mode": "anthropic_api", "spend": {"anthropic_api": {"calls": "x", "cost_usd": [1], "by_model": {"m": "y"}}},
+                             "blocked": {"openai": "z"}, "history": ["bad", {"at": 1, "from": "subscription", "to": "anthropic_api"}],
+                             "subscription": {"blocked_until": "soon"}}))
+    sw = fallback.Switch()
+    sw.configure(tmp_path / "state")
+    sw.spend(fallback.ANTHROPIC, {"input_tokens": 1, "output_tokens": 1}, 0.5, "claude-opus-5-5")
+    assert sw.state["spend"]["anthropic_api"]["calls"] == 1 and sw.state["mode"] == "anthropic_api"
+    assert sw.state["blocked"] == {} and len(sw.state["history"]) == 1 and sw.usable(fallback.OPENAI) is False

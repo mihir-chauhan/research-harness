@@ -28,7 +28,8 @@ would need a Codex-driven study runner with the same per-study sandbox; that is 
   limit cut off is started again on the key as a resume in the same folder (the agent is told to continue from the
   first unfinished phase); its owner sees no error line for it.
 - **Back to the subscription:** while on a key, the subscription is asked once every `RH_MODEL_PROBE_S` seconds
-  (default 300; when the CLI reported a reset time, not before it) with one tiny call (`claude -p` on Haiku, no tools,
+  (default 300; when the CLI reported a reset time further away, just after that reset, but at least every six periods,
+  so extra usage bought in between is noticed) with one tiny call (`claude -p` on Haiku, no tools,
   no folder). The moment it answers, new work goes to the subscription again.
 - While all is well the executor makes the same tiny call every `RH_MODEL_METER_S` (default 1800) so the dashboard's
   usage meter stays current. `0` turns that off.
