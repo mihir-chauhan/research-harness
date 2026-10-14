@@ -353,8 +353,12 @@ class Data:
     def invitations(self, rng: Range) -> dict:
         t = time.time()
         rows = self.db.all("SELECT id, email, idea, login, ts, status, invited_ts, redeemed_ts, source FROM access_requests ORDER BY ts DESC LIMIT 5000")
+        # how each address was invited: its last invitation mail (or code shown) that went out
+        how = {r["email"]: r["how"] for r in self.db.all("SELECT email, how FROM invite_log WHERE ok=1 ORDER BY id")}
         for r in rows:
             r["handout"] = r["email"].endswith("@codes.invalid")
+            r["how"] = how.get(r["email"], "")
+            r["busy"] = r["status"] == "sending" and (r["invited_ts"] or 0) > t - invites.SENDING_S      # another send has it right now
             st = r["status"] or "pending"
             r["state"] = "expired" if st == "invited" and (r["invited_ts"] or 0) < t - invites.INVITE_DAYS * 86400 else st
         asked = [r for r in rows if rng.t0 <= r["ts"] < rng.t1 and not r["handout"]]
@@ -829,28 +833,44 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
 
     @app.post("/invitations/approve")
     async def invitations_approve(request: Request):
-        """Send the code to an address that asked. With mail off, or when the mail fails, nothing is sent and the
-        request keeps waiting; `show` makes the code and shows it here once instead, to pass on by hand."""
+        """Send invitations by hand: one request (its row's button) or the ones ticked (`id` given more than once).
+        The mail is the invitation with its button (rhweb/invitejob.py), the same one the evening's run sends, and
+        the same rules hold: only a request still waiting gets one, and an address that was invited (by hand or by
+        the evening) is never sent a second. Nothing goes out without `sure=1`, which the page's confirm dialog
+        adds; without it (no script) this answers with the list and a button that confirms. `show` (one request)
+        makes a code and shows it here once instead, to pass on by hand; it counts as the invitation."""
         row = need(request)
         form = await form_of(request, row)
-        req = db.one("SELECT * FROM access_requests WHERE id=?", (str(form.get("id", ""))[:12],))
-        if not req or (req["status"] or "pending") not in ("pending", "sending", "invited"):
-            return invitations_view(request, row, {"error": "That request is no longer waiting."}, 409)
-        show = bool(form.get("show")) or not (mailer and mailer.enabled)
-        code = invites.new_code()
-        if not show:
-            # the mail is the invitation with its button (rhweb/invitejob.py), the same one the evening's run sends
-            if (req["status"] or "pending") == "invited":
-                db.run("UPDATE access_requests SET status='pending', code_hash=NULL, invited_ts=NULL WHERE id=? AND status='invited'", (req["id"],))    # a new link replaces the old
-            if not await run_in_threadpool(invitejob.send_one, db, mailer, s, req["email"], "owner"):
-                again = (req["status"] or "pending") == "invited"
-                return invitations_view(request, row, {"error": f"The mail to {req['email']} did not go out. " + ("Their earlier link no longer works: send again, " if again else
-                                                                "Nothing changed; try again, ") + "or show a code and pass it on."}, 502)
-            audit("invitation_sent", request, f"request {req['id']}")
-            return invitations_view(request, row, {"email": req["email"], "code": "", "mailed": True})
-        invites.issue(db, req["email"], code)
-        audit("invitation_sent" if not show else "invitation_code_shown", request, f"request {req['id']}")
-        return invitations_view(request, row, {"email": req["email"], "code": invites.shown(code) if show else "", "mailed": not show})
+        ids = list(dict.fromkeys(str(i)[:12] for i in form.getlist("id")))[:invitejob.MOST]
+        reqs = [r for r in (db.one("SELECT * FROM access_requests WHERE id=?", (i,)) for i in ids) if r and not r["email"].endswith("@codes.invalid")]
+        if not reqs:
+            return invitations_view(request, row, {"error": "Nothing was picked, or those requests are no longer on the list."}, 409)
+        before = [{"email": r["email"], "ts": r["invited_ts"]} for r in reqs if (r["status"] or "pending") in ("invited", "redeemed")]
+        if form.get("show"):
+            req = reqs[0]
+            if len(reqs) != 1:
+                raise HTTPException(400, "Refused.")
+            if before or not invites.claim(db, req["email"]):
+                return invitations_view(request, row, {"result": {"sent": [], "already": before, "busy": [] if before else [{"email": req["email"]}], "failed": [], "gone": []}}, 409)
+            code = invites.new_code()
+            invites.issue(db, req["email"], code)
+            db.run("INSERT INTO invite_log(ts, email, how, ok, run_id) VALUES (?,?,?,?,NULL)", (time.time(), req["email"], "code", 1))
+            audit("invitation_code_shown", request, f"request {req['id']}")
+            return invitations_view(request, row, {"email": req["email"], "code": invites.shown(code), "mailed": False})
+        if not (mailer and mailer.enabled and s.public_url):
+            return invitations_view(request, row, {"error": "Mail is not set up on this server, so nothing can be sent: use Show code and pass it on."}, 409)
+        if form.get("sure") != "1":
+            todo = [{"id": r["id"], "email": r["email"]} for r in reqs if (r["status"] or "pending") not in ("invited", "redeemed")]
+            return invitations_view(request, row, {"confirm": todo, "already": before})
+        how = "owner" if len(reqs) == 1 else "chosen"
+        done = await run_in_threadpool(invitejob.send_chosen, db, mailer, s, [r["email"] for r in reqs], how)
+        by_email = {r["email"]: r["id"] for r in reqs}
+        for r in done["sent"]:
+            audit("invitation_sent", request, f"request {by_email.get(r['email'])}")
+        if len(reqs) > 1:
+            audit("invitations_sent_chosen", request, f"{len(done['sent'])} sent, {len(done['already'])} already invited, {len(done['failed']) + len(done['busy'])} not")
+        code = 200 if done["sent"] else 502 if done["failed"] else 409
+        return invitations_view(request, row, {"result": done}, code)
 
     @app.post("/invitations/auto")
     async def invitations_auto(request: Request):

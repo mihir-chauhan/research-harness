@@ -75,8 +75,15 @@ from the dashboard are listed under **Security**.
 - At most `RH_MAIL_DAILY` (90) invitations go out in 24 hours; with more waiting, the rest stay on the list.
 - With `RH_SIGNUP_CREDITS` set, every account that may start studies gets them once, also one on the allow-list.
 - The **Invitations** tab shows whether it is on, the next run, who is waiting, the last runs and every invitation
-  mail. **Pause** stops the evening runs; **Send to everyone waiting now** does a run at once; **Send invitation**
-  on one request sends that one; **Show code** makes an XXX-XXX code to pass on by hand.
+  mail. **Pause** stops the evening runs; **Send to everyone waiting now** does a run at once; **Send invite**
+  on one request sends that one; tick rows and **Send to selected** sends those; **Show code** makes an XXX-XXX
+  code to pass on by hand (it counts as the invitation).
+- Sends by hand are the evening's invitation and follow its rules: a dialog asks first (without a script the page
+  asks), only a request still waiting is sent to (never a handed-out code), at most 500 at a time and
+  `RH_MAIL_DAILY` a day, and one invitation per address: an address invited by hand or by the evening is never sent
+  a second, from a second tab or a double tap either (the same UPDATE that the evening run takes it with). Paused
+  evenings do not stop them. Every try is in the mail log (`invite_log`: how = owner, chosen, code) and the audit
+  trail; **Answered** shows when and how each address was invited.
 - The door (`rhweb/gate.py`): the link (`/i/<token>`) or a typed code leaves a pass in the visitor's session for
   half an hour; GitHub's answer makes a new account only for a session that holds one, and that is the moment the
   invitation is spent, by that account and no other. The server stores hashes only. The GitHub account's address

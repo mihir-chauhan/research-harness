@@ -1,10 +1,30 @@
 {% extends "base.html" %}
 {% block title %}Invitations: {{ brand }} admin{% endblock %}
 {% block main %}
+{% set hows = {'auto': 'evening run', 'manual': 'all at once, by hand', 'owner': 'one, by hand', 'chosen': 'selected, by hand', 'code': 'code shown, by hand'} %}
 {% if made %}
 <section class="card flash" role="status">
   {% if made.error %}<p class="alert">{{ made.error }}</p>
   {% elif made.note %}<p><b>{{ made.note }}</b></p>
+  {% elif made.confirm is defined %}
+    {% if made.confirm %}
+    <p><b>Send {{ made.confirm|length }} invitation{{ 's' if made.confirm|length != 1 }}?</b> Each address gets one email with its own link. It can't be taken back.</p>
+    <ul class="names">{% for r in made.confirm %}<li>{{ r.email }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if made.already %}<p class="note">Already invited, so not sent again: {% for r in made.already %}{{ r.email }} ({{ r.ts|when }}){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+    <div class="row">
+      {% if made.confirm %}<form method="post" action="/invitations/approve?{{ rng.query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sure" value="1">
+        {% for r in made.confirm %}<input type="hidden" name="id" value="{{ r.id }}">{% endfor %}
+        <button class="btn small" type="submit">Yes, send {{ made.confirm|length }}</button></form>{% endif %}
+      <a class="btn ghost small" href="/invitations?{{ rng.query }}">{{ 'Cancel' if made.confirm else 'Back' }}</a>
+    </div>
+  {% elif made.result %}{% set x = made.result %}
+    {% if x.sent %}<p><b>Sent {{ x.sent|length }} invitation{{ 's' if x.sent|length != 1 }}.</b> Each link works once, for {{ days }} days.</p>
+      <ul class="names">{% for r in x.sent %}<li>{{ r.email }} <span class="note">{{ r.ts|when }}</span></li>{% endfor %}</ul>{% endif %}
+    {% if x.already %}<p class="note">Already invited, so not sent again (one invitation per address): {% for r in x.already %}{{ r.email }}{% if r.ts %} ({{ r.ts|when }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+    {% if x.busy %}<p class="note">Being sent right now by another send, so not sent here: {% for r in x.busy %}{{ r.email }}{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+    {% if x.failed %}<p class="alert">The mail did not go out to {% for r in x.failed %}{{ r.email }}{{ ', ' if not loop.last }}{% endfor %}. Nothing changed for them: they are still waiting. Try again, or show a code and pass it on.</p>{% endif %}
+    {% if x.gone %}<p class="note">{{ x.gone|length }} no longer on the list.</p>{% endif %}
   {% elif made.mailed %}<p><b>Sent.</b> {{ made.email }} has an invitation in their inbox. Its link works once, for {{ days }} days.</p>
   {% else %}<p>Access code for <b>{{ made.email }}</b>, shown this once:</p><p class="code">{{ made.code }}</p><p class="note">It works once, for {{ days }} days. Nobody was mailed: pass it on yourself.</p>{% endif %}
 </section>
@@ -41,7 +61,7 @@
   {% if auto.log %}
   <h2>Invitation mails <span class="note">newest 100</span></h2>
   <div class="scroll"><table><thead><tr><th>When</th><th>Address</th><th>How</th><th>Result</th></tr></thead>
-  <tbody>{% for r in auto.log %}<tr><td class="nw">{{ r.ts|when }}</td><td>{{ r.email }}</td><td>{{ {'auto': 'evening run', 'manual': 'all at once, by hand', 'owner': 'one, by hand'}.get(r.how, r.how) }}</td>
+  <tbody>{% for r in auto.log %}<tr><td class="nw">{{ r.ts|when }}</td><td>{{ r.email }}</td><td>{{ hows.get(r.how, r.how) }}</td>
     <td><span class="tag {{ 'done' if r.ok else 'failed' }}">{{ 'sent' if r.ok else 'not sent' }}</span></td></tr>{% endfor %}</tbody></table></div>
   {% endif %}
 </section>
@@ -50,13 +70,18 @@
 <section class="card">
   <h2>Waiting for an answer <span class="count">{{ d.pending|length }}</span></h2>
   {% if d.pending %}
+  {% if mail_on %}<form id="pick" class="row pick" method="post" action="/invitations/approve?{{ rng.query }}" data-sure="bulk"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sure" value="">
+    <button class="btn small" type="submit" data-pick-send data-n="0">Send to selected</button>
+    <span class="note">Tick the ones to invite. You confirm before anything is sent; an address is never invited twice.</span></form>{% endif %}
   <div class="scroll"><table>
-    <thead><tr><th>Asked</th><th>Address</th><th>Idea</th><th>From</th><th></th></tr></thead>
+    <thead><tr>{% if mail_on %}<th class="tick"><input type="checkbox" aria-label="Select all waiting" data-pick-all hidden></th>{% endif %}<th>Address</th><th></th><th>Asked</th><th>Idea</th><th>From</th></tr></thead>
     <tbody>{% for r in d.pending %}
-    <tr><td class="nw">{{ r.ts|when }}</td><td>{{ r.email }}</td><td class="long">{{ r.idea or '' }}</td><td>{{ r.source or '' }}</td>
-      <td class="acts"><form method="post" action="/invitations/approve?{{ rng.query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
-        {% if mail_on %}<button class="btn small" type="submit">Send invitation</button>{% endif %}
-        <button class="btn ghost small" type="submit" name="show" value="1">Show code</button></form></td></tr>
+    <tr>{% if mail_on %}<td class="tick">{% if not r.busy %}<input type="checkbox" form="pick" name="id" value="{{ r.id }}" aria-label="Select {{ r.email }}" data-pick>{% endif %}</td>{% endif %}
+      <td>{{ r.email }}{% if r.busy %} <span class="tag running">sending</span>{% endif %}</td>
+      <td class="acts">{% if not r.busy %}<form method="post" action="/invitations/approve?{{ rng.query }}" data-sure="{{ r.email }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="sure" value="">
+        {% if mail_on %}<button class="btn small" type="submit">Send invite</button>{% endif %}
+        <button class="btn ghost small" type="submit" name="show" value="1">Show code</button></form>{% endif %}</td>
+      <td class="nw">{{ r.ts|when }}</td><td class="long">{{ r.idea or '' }}</td><td>{{ r.source or '' }}</td></tr>
     {% endfor %}</tbody>
   </table></div>
   {% else %}<p class="note">Nobody is waiting.</p>{% endif %}
@@ -83,12 +108,12 @@
 <section class="card">
   <h2>Answered <a class="btn ghost small" href="/invitations.csv">Export CSV</a></h2>
   <div class="scroll"><table>
-    <thead><tr><th>Asked</th><th>Address or note</th><th>State</th><th>Invited</th><th>Used</th><th>Account</th></tr></thead>
+    <thead><tr><th>Address or note</th><th>State</th><th>Invited</th><th>How</th><th>Asked</th><th>Used</th><th>Account</th></tr></thead>
     <tbody>{% for r in d.recent %}
-    <tr><td class="nw">{{ r.ts|when }}</td><td>{% if r.handout %}<span class="note">handed out:</span> {{ r.idea }}{% else %}{{ r.email }}{% endif %}</td>
-      <td><span class="tag {{ r.state }}">{{ {'invited': 'code sent', 'redeemed': 'used', 'expired': 'ran out'}.get(r.state, r.state) }}</span></td>
-      <td class="nw">{{ r.invited_ts|when }}</td><td class="nw">{{ r.redeemed_ts|when }}</td><td>{{ r.login or '' }}</td></tr>
-    {% else %}<tr><td colspan="6" class="note">No invitations yet.</td></tr>{% endfor %}</tbody>
+    <tr><td>{% if r.handout %}<span class="note">handed out:</span> {{ r.idea }}{% else %}{{ r.email }}{% endif %}</td>
+      <td><span class="tag {{ r.state }}">{{ {'invited': 'invited', 'redeemed': 'used', 'expired': 'ran out'}.get(r.state, r.state) }}</span></td>
+      <td class="nw">{{ r.invited_ts|when }}</td><td class="nw">{{ hows.get(r.how, r.how) if r.how else ('handed out' if r.handout else '') }}</td><td class="nw">{{ r.ts|when }}</td><td class="nw">{{ r.redeemed_ts|when }}</td><td>{{ r.login or '' }}</td></tr>
+    {% else %}<tr><td colspan="7" class="note">No invitations yet.</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>
 {% endblock %}

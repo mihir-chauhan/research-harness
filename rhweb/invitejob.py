@@ -103,6 +103,38 @@ def send_one(db: DB, mailer, s, email: str, how: str, run_id: int | None = None)
     return ok
 
 
+def send_chosen(db: DB, mailer, s, emails: list[str], how: str = "owner") -> dict:
+    """The owner's own sends from the dashboard: one address, or the ones ticked. The same invitation, and the
+    same rules, as the evening's run: only a request that is still waiting is sent to, at most MOST at a time,
+    and never one that was invited already, by hand or by the evening (no second mail, even from a second tab or
+    a double tap at the same moment: `invites.claim` lets one caller through). Every address lands in one list:
+    sent, already (invited before: no mail), busy (another send has it right now), failed (the mail did not go
+    out; it waits as before) or gone (not a request that is waiting)."""
+    out = {"sent": [], "already": [], "busy": [], "failed": [], "gone": []}
+    seen = set()
+    for email in emails[:MOST]:
+        if email in seen:
+            continue
+        seen.add(email)
+        row = db.one("SELECT status, invited_ts FROM access_requests WHERE email=? AND email NOT LIKE '%@codes.invalid'", (email,))
+        st = (row or {}).get("status") or "pending"
+        if not row:
+            out["gone"].append({"email": email})
+        elif st in ("invited", "redeemed"):
+            out["already"].append({"email": email, "ts": row["invited_ts"]})
+        elif send_one(db, mailer, s, email, how):
+            out["sent"].append({"email": email, "ts": (db.one("SELECT invited_ts FROM access_requests WHERE email=?", (email,)) or {}).get("invited_ts")})
+        else:
+            now = db.one("SELECT status, invited_ts FROM access_requests WHERE email=?", (email,)) or {}
+            if now.get("status") in ("invited", "redeemed"):
+                out["already"].append({"email": email, "ts": now.get("invited_ts")})
+            elif now.get("status") == "sending":
+                out["busy"].append({"email": email})
+            else:
+                out["failed"].append({"email": email})
+    return out
+
+
 STALE_S = 600                                      # a run that began this long ago and never finished was cut off (a restart)
 
 

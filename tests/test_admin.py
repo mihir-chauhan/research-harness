@@ -398,8 +398,11 @@ def test_the_owner_sees_and_steers_the_evenings_invitations(owner, monkeypatch):
     paused = owner.call("post", "/invitations/auto", data={"csrf": owner.csrf(), "do": "pause"})
     assert paused.status_code == 200 and "are paused" in paused.text and invitejob.paused(db) and "Switch back on" in paused.text
     assert owner.call("post", "/invitations/auto", data={"csrf": "guess", "do": "run"}).status_code == 403 and not sent
-    one = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": db.one("SELECT id FROM access_requests WHERE email='ada@example.org'")["id"]})
-    assert one.status_code == 200 and "ada@example.org has an invitation in their inbox" in one.text and len(sent) == 1 and "Start Researching" in sent[0]["html"]
+    ada = db.one("SELECT id FROM access_requests WHERE email='ada@example.org'")["id"]
+    ask = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": ada})       # no answer to the question yet: it is asked
+    assert ask.status_code == 200 and "Send 1 invitation?" in ask.text and "Yes, send 1" in ask.text and not sent
+    one = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": ada, "sure": "1"})
+    assert one.status_code == 200 and "Sent 1 invitation." in one.text and len(sent) == 1 and "Start Researching" in sent[0]["html"]
     run = owner.call("post", "/invitations/auto", data={"csrf": owner.csrf(), "do": "run"})
     assert "1 invitation sent." in run.text and [m["to"][0] for m in sent] == ["ada@example.org", "bob@example.org", "owner@example.org"]
     assert "by hand" in run.text and "bob@example.org" in run.text and "Send to everyone waiting now" not in run.text       # nobody is waiting any more
@@ -407,6 +410,101 @@ def test_the_owner_sees_and_steers_the_evenings_invitations(owner, monkeypatch):
     assert "on again" in on.text and not invitejob.paused(db)
     assert owner.call("post", "/invitations/auto", data={"csrf": owner.csrf(), "do": "nonsense"}).status_code == 400
     first = sent[0]["text"].split("Start Researching:\n")[1].split("\n")[0].rsplit("/", 1)[1]
-    again = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": db.one("SELECT id FROM access_requests WHERE email='ada@example.org'")["id"]})
-    assert again.status_code == 200 and invites.link_state(db, first) == "wrong"                 # a new link replaced the first
+    again = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": ada, "sure": "1"})
+    assert again.status_code == 409 and "Already invited, so not sent again" in again.text            # one invitation per address
+    assert invites.link_state(db, first) == "ok" and len(sent) == 3                                 # no second mail, and the first link still works
     assert {"invitations_paused", "invitations_resumed", "invitations_sent_now", "invitation_sent"} <= {r["event"] for r in db.all("SELECT event FROM admin_audit")}
+
+
+def test_the_owner_invites_one_or_the_ones_ticked_and_nobody_twice(owner, monkeypatch):
+    """Invitations by hand from the dashboard: a row's button or the ticked rows, after a question; the same mail as
+    the evening's; one invitation per address whatever is pressed, and the evening's run sends nobody a second."""
+    from datetime import datetime
+
+    from rhweb import invitejob, mail
+    sent, fail = [], set()
+
+    class Answer:
+        def __init__(self, code):
+            self.status_code = code
+    monkeypatch.setattr(mail.requests, "post", lambda url, json=None, headers=None, timeout=None:
+                        (sent.append(json), Answer(500 if json["to"][0] in fail else 200))[1])
+    s, db, mailer = owner.app_ref.state.settings, db_of(owner), owner.app_ref.state.mailer
+    mailer.sender, mailer.owner, mailer.resend_key = "Stemma <invites@stemma.example>", "owner@example.org", "re_test"
+    t = time.time()
+    for i, who in enumerate(("ada@example.org", "bob@example.org", "cy@example.org", "dee@example.org", "eve@example.org")):
+        db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", (who, "", t - 100 + i))
+    code = invites.handout(db, "for a friend")
+    hid = lambda who: db.one("SELECT id FROM access_requests WHERE email=?", (who,))["id"]      # noqa: E731
+    owner.admin_sign_in()
+
+    page = owner.call("get", "/invitations").text
+    assert page.count('data-pick value=') == 0 and page.count('form="pick" name="id"') == 5 and "Send to selected" in page
+    assert page.count(">Send invite</button>") == 5 and 'data-sure="ada@example.org"' in page
+
+    # ticked rows: asked first (nothing sent), then sent once each; a repeated or made-up id is harmless
+    many = {"csrf": owner.csrf(), "id": [hid("ada@example.org"), hid("bob@example.org"), hid("bob@example.org"), "999999"]}
+    ask = owner.call("post", "/invitations/approve", data=many)
+    assert ask.status_code == 200 and "Send 2 invitations?" in ask.text and "Yes, send 2" in ask.text and not sent
+    done = owner.call("post", "/invitations/approve", data={**many, "sure": "1"})
+    assert done.status_code == 200 and "Sent 2 invitations." in done.text
+    assert sorted(m["to"][0] for m in sent) == ["ada@example.org", "bob@example.org"] and all("Start Researching" in m["html"] for m in sent)
+    assert {r["status"] for r in db.all("SELECT status FROM access_requests WHERE email IN ('ada@example.org','bob@example.org')")} == {"invited"}
+    log = db.all("SELECT email, how, ok FROM invite_log ORDER BY id")
+    assert [(r["email"], r["how"], r["ok"]) for r in log] == [("ada@example.org", "chosen", 1), ("bob@example.org", "chosen", 1)]
+
+    # the same again (a second tab, a back button): nobody is mailed twice, and the page says when they were
+    twice = owner.call("post", "/invitations/approve", data={**many, "csrf": owner.csrf(), "sure": "1"})
+    assert twice.status_code == 409 and "Already invited, so not sent again" in twice.text and len(sent) == 2
+    asked_again = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": hid("ada@example.org")})
+    assert "Yes, send" not in asked_again.text and "Already invited" in asked_again.text
+    shown_again = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": hid("ada@example.org"), "show": "1"})
+    assert shown_again.status_code == 409 and "shown this once" not in shown_again.text            # no code for an address that has its link
+
+    # a send another caller is in the middle of (the evening, a double tap) is left to it
+    assert invites.claim(db, "cy@example.org")
+    busy = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": hid("cy@example.org"), "sure": "1"})
+    assert busy.status_code == 409 and "Being sent right now" in busy.text and len(sent) == 2
+    assert 'Select cy@example.org' not in owner.call("get", "/invitations").text                   # no tick box while it is being sent
+    invites.release(db, "cy@example.org")
+
+    # a mail the provider refuses: nothing changes for that address, and it can be tried again
+    fail.add("dee@example.org")
+    bad = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": [hid("dee@example.org"), hid("cy@example.org")], "sure": "1"})
+    assert bad.status_code == 200 and "Sent 1 invitation." in bad.text and "did not go out to dee@example.org" in bad.text
+    assert db.one("SELECT status FROM access_requests WHERE email='dee@example.org'")["status"] == "pending"
+    fail.clear()
+    retry = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": hid("dee@example.org"), "sure": "1"})
+    assert retry.status_code == 200 and "Sent 1 invitation." in retry.text
+
+    # one row by its button: "owner"; a handed-out code is not a request anybody can be mailed at
+    one = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": hid("eve@example.org"), "sure": "1"})
+    assert one.status_code == 200 and db.one("SELECT how FROM invite_log WHERE email='eve@example.org' AND ok=1")["how"] == "owner"
+    handout_id = db.one("SELECT id FROM access_requests WHERE email LIKE 'handout-%'")["id"]
+    n = len(sent)
+    assert owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": handout_id, "sure": "1"}).status_code == 409 and len(sent) == n
+    assert invites.state(db, code) == "ok"
+
+    # the evening's run that follows finds nobody waiting: nothing is sent twice
+    s.invite_auto = True
+    ran = invitejob.run(db, mailer, s, datetime.now().date().isoformat(), "auto")
+    assert ran["sent"] == [] and [m["to"][0] for m in sent[n:]] == []
+    page = owner.call("get", "/invitations").text
+    assert "Nobody is waiting." in page and "selected, by hand" in page and "one, by hand" in page
+    events = [r["event"] for r in db.all("SELECT event FROM admin_audit")]
+    assert events.count("invitation_sent") == 5 and "invitations_sent_chosen" in events
+
+
+def test_without_mail_a_code_is_shown_once_and_counts_as_the_invitation(owner):
+    db = db_of(owner)
+    db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", ("ada@example.org", "", time.time()))
+    rid = db.one("SELECT id FROM access_requests")["id"]
+    owner.admin_sign_in()
+    page = owner.call("get", "/invitations").text
+    assert ">Send invite</button>" not in page and "Send to selected" not in page and "Show code" in page
+    assert owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": rid, "sure": "1"}).status_code == 409
+    shown = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": rid, "show": "1"})
+    code = re.search(r'<p class="code">([A-Z]{3}-[A-Z]{3})</p>', shown.text).group(1)
+    assert invites.state(db, code) == "ok" and db.one("SELECT how FROM invite_log")["how"] == "code"
+    again = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": rid, "show": "1"})
+    assert again.status_code == 409 and invites.state(db, code) == "ok"                           # the first code still works; no second
