@@ -72,6 +72,8 @@ class Settings:
     criterion_floor: float = 5.0           # every criterion's panel mean
     soundness_floor: float = 6.0           # the panel mean of soundness
     min_reviews: int = 2                   # valid reviews a round needs
+    accept_rule: str = "full"              # "full", "checks" or "overall": what acceptance asks for (RH_ACCEPT_RULE; docs/REVIEW.md)
+    redecide: bool = False                 # at start, decide stored rounds again where the rule has changed since (RH_REDECIDE=1)
     review_panel: str = "anthropic:opus,openai:codex"     # one seat per model family: family:model, comma separated
     review_chair: str = "anthropic:opus"   # the area chair, its own session
     max_reviews: int = 2                   # review rounds running at once (model calls; separate from study slots)
@@ -248,6 +250,8 @@ def load_settings(env: dict | None = None) -> Settings:
         criterion_floor=float(e.get("RH_CRITERION_FLOOR", "5.0")),
         soundness_floor=float(e.get("RH_SOUNDNESS_FLOOR", "6.0")),
         min_reviews=int(e.get("RH_MIN_REVIEWS", "2")),
+        accept_rule=(e.get("RH_ACCEPT_RULE") or "full").strip().lower(),
+        redecide=(e.get("RH_REDECIDE") or "0").strip().lower() in ("1", "true", "yes"),
         review_panel=e.get("RH_REVIEW_PANEL") or "anthropic:opus,openai:codex",
         review_chair=e.get("RH_REVIEW_CHAIR") or "anthropic:opus",
         max_reviews=max(1, int(e.get("RH_MAX_REVIEWS", "2"))),

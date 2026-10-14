@@ -7,11 +7,11 @@
   {% if sent %}
   <section class="card" role="status">
     <h2>You are on the list</h2>
-    <p>Thank you. Your request is saved, and we will write to you when there is a place for you. {% if mailed %}A short confirmation is on its way to your address; nothing else is sent until then.{% else %}Nothing else is sent to your address.{% endif %}</p>
+    <p>Thank you. Your request is saved and we will email you if you have been accepted at your email listed.</p>
     <p>In the meantime the <a href="/library">library</a> is open: every paper, its code and its reviews.</p>
   </section>
   {% else %}
-  <p class="note">Reading {{ brand }} needs no account. Running a study uses real compute, so for now it is by invitation. Leave your email address and we will write to you when there is a place.</p>
+  <p class="note">{{ brand }} is currently invite-only, we will email you if you have been accepted</p>
   {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
   <section class="card">
   <form class="stack" method="post" action="/access">
@@ -21,7 +21,7 @@
     <textarea class="plain" id="idea" name="idea" rows="4" maxlength="4000" placeholder="One or two sentences about the question you want answered">{{ seed }}</textarea>
     <p class="hp" aria-hidden="true"><label for="website">Leave this empty</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></p>
     <div class="actions"><button class="btn" type="submit">Ask for an invitation</button></div>
-    <p class="note">Your address is used only to invite you. It is not shown on the site or shared.</p>
+    <p class="note">Your address is used only to invite you. It is not shown on the site or shared. <a href="/privacy-policy">Privacy policy</a></p>
   </form>
   </section>
   <p class="note">Have an invitation code? <a href="/invite">Use it</a>. Already invited? <a href="/login">Log in</a>. New here? <a href="/how">See how {{ brand }} works</a>.</p>

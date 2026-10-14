@@ -102,6 +102,11 @@ def test_a_visitor_who_cannot_sign_in_is_offered_an_invitation(make_client):
     assert "does not look like an email address" in c.get("/access?error=email").text
     r = c.post("/access", data={"email": "Ada@Example.org", "idea": SEED}, follow_redirects=False)
     assert r.headers["location"] == "/access?sent=1" and "You are on the list" in c.get("/access?sent=1").text
+    sent = c.get("/access?sent=1").text
+    assert "Thank you. Your request is saved and we will email you if you have been accepted at your email listed." in sent
+    assert 'In the meantime the <a href="/library">library</a> is open: every paper, its code and its reviews.' in sent
+    assert "Stemma is currently invite-only, we will email you if you have been accepted" in page and "needs no account" not in page
+    assert "write to you when there is a place" not in page + sent
     db = c.app_ref.state.db
     assert [(x["email"], x["idea"]) for x in db.all("SELECT email, idea FROM access_requests")] == [("ada@example.org", SEED)]
     c.post("/access", data={"email": "ada@example.org", "idea": ""})        # asking again keeps one row and the idea

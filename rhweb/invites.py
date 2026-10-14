@@ -268,16 +268,15 @@ def site_footer(brand: str, base: str, why: str) -> str:
 
 
 def acknowledgement(brand: str, base: str = "") -> tuple[str, str, str]:
-    subject = f"Your request for an invitation to {brand}"
-    text = (f"Thank you for asking for an invitation to {brand}.\n\n"
-            "Your request is saved. Running a study uses real compute, so places are given out a few at a time. "
-            "When there is one for you, an invitation comes to this address.\n\n"
+    """The one confirmation an address gets for asking: short, and it promises a mail only on acceptance."""
+    subject = f"You're on the {brand} waitlist"
+    line = f"Thanks, you're on the {brand} waitlist. We'll email you if you're accepted."
+    text = (f"{line}\n\n"
             "If you did not ask for this, ignore this message: nothing else is sent.\n\n"
             f"{brand}\n")
-    body = (para(f"Thank you for asking for an invitation to {esc(brand)}. Your request is saved.")
-            + para("Running a study uses real compute, so places are given out a few at a time. When there is one for you, an invitation comes to this address.")
+    body = (para(esc(line))
             + (button("Read the library", base + "/library") + small("Every paper, its code and its reviews are open to read while you wait.") if base else ""))
-    return subject, text, layout(brand, "You are on the list", body, "Your request is saved. An invitation comes to this address.",
+    return subject, text, layout(brand, "You're on the waitlist", body, line,
                                  site_footer(brand, base, "If you did not ask for this, ignore this message: nothing else is sent."))
 
 

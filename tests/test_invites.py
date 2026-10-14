@@ -75,23 +75,62 @@ def approval_token(outbox):
 def test_a_request_is_acknowledged_and_the_owner_gets_an_approval_link(make_client, outbox):
     c = invite_only(make_client, public_url=SITE)
     assert ask(c, "Ada@Example.org").headers["location"] == "/access?sent=1"
-    assert "A short confirmation is on its way" in c.get("/access?sent=1").text
+    assert "we will email you if you have been accepted at your email listed." in c.get("/access?sent=1").text
     (ack,), (note,) = outbox.to("ada@example.org"), outbox.to("owner@example.org")
-    assert ack["from"] == "Stemma <invites@stemma.example>" and "Your request is saved" in ack["text"] and "reply_to" not in ack
+    assert ack["from"] == "Stemma <invites@stemma.example>" and "reply_to" not in ack
+    assert ack["subject"] == "You're on the Stemma waitlist" and ack["text"].startswith("Thanks, you're on the Stemma waitlist. We'll email you if you're accepted.")
+    assert "on the waitlist" in ack["html"] and "ll email you if you" in ack["html"]
     assert "reply_to" not in note and "curriculum" in note["text"]         # a reply to the note must not carry its link to the visitor
     assert f"{SITE}/access/approve?t=" in note["text"]
     assert note["text"].index("/access/approve?t=") < note["text"].index("----") < note["text"].index("curriculum")   # the site's link, then their words
     row = c.app_ref.state.db.one("SELECT * FROM access_requests")
     token = approval_token(outbox)
     assert row["approve_hash"] == invites.digest(token) and token not in str(row)       # the token itself is stored nowhere
+    assert row["acked_ts"]
     ask(c, "ada@example.org", "another idea")                # asking again mails nobody
+    ask(c, "ADA@example.org")
     assert len(outbox.sent) == 2
+
+
+def test_an_address_whose_confirmation_never_went_out_gets_it_once_when_it_asks_again(make_client, outbox):
+    c = invite_only(make_client, public_url=SITE)
+    db = c.app_ref.state.db
+    # a request from before confirmations were counted (or one whose mail the provider refused): the row is there, unconfirmed
+    db.run("INSERT INTO access_requests(email, idea, ip, ts) VALUES ('old@example.org', '', '', 1)")
+    ask(c, "old@example.org")
+    (ack,) = outbox.to("old@example.org")
+    assert "on the Stemma waitlist" in ack["text"] and not outbox.to("owner@example.org")       # the owner was told the first time
+    ask(c, "old@example.org")
+    assert len(outbox.to("old@example.org")) == 1                                              # and never twice
+    # a send the provider refuses leaves the address unconfirmed, so the next request tries again
+    outbox.status = 500
+    ask(c, "bea@example.org")
+    assert db.one("SELECT acked_ts FROM access_requests WHERE email='bea@example.org'")["acked_ts"] is None
+    outbox.status = 200
+    ask(c, "bea@example.org")
+    assert len(outbox.to("bea@example.org")) == 1 and db.one("SELECT acked_ts FROM access_requests WHERE email='bea@example.org'")["acked_ts"]
+    # an address that is already invited is not told it is waiting
+    db.run("INSERT INTO access_requests(email, idea, ip, ts, status) VALUES ('inv@example.org', '', '', 1, 'invited')")
+    ask(c, "inv@example.org")
+    assert not outbox.to("inv@example.org")
+
+
+def test_the_privacy_policy_is_a_page_linked_from_every_page_and_from_the_form(make_client):
+    c = invite_only(make_client, public_url=SITE)
+    r = c.get("/privacy-policy")
+    assert r.status_code == 200
+    for needle in ("<h1>Privacy policy</h1>", "email address", "Stripe", "Resend", "as long as necessary", "We may change this policy",
+                   'href="mailto:invites@stemma.example"', "not legal advice"):
+        assert needle in r.text, needle
+    for path in ("/", "/access", "/how", "/library", "/privacy-policy"):
+        assert 'href="/privacy-policy"' in c.get(path).text, path
+    assert c.get("/access").text.count('href="/privacy-policy"') == 2          # by the form, and in the footer
 
 
 def test_without_mail_settings_nothing_is_sent_and_the_page_says_so(make_client, outbox):
     c = make_client(allowed_users={"mihir-chauhan"})
     assert ask(c).headers["location"] == "/access?sent=1" and outbox.sent == []
-    assert "Nothing else is sent to your address" in c.get("/access?sent=1").text
+    assert "we will email you if you have been accepted at your email listed." in c.get("/access?sent=1").text      # the page says the same with or without a mailer
     assert c.app_ref.state.db.one("SELECT COUNT(*) AS n FROM access_requests")["n"] == 1
 
 
