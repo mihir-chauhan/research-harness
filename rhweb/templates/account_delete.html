@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Delete your account: {{ brand }}{% endblock %}
+{% block main %}
+<div class="page delete-account">
+  {% if done %}
+  <h1>Your account was deleted</h1>
+  <p>Your studies, your private papers, your credits and your sign-in are gone, and you are signed out everywhere. Papers you chose to keep stay in the library as they were, linked to no account.</p>
+  <p><a class="btn ghost" href="/">Back to {{ brand }}</a></p>
+  {% else %}
+  <h1>Delete your account</h1>
+  <p>This cannot be undone. Deleting the account <strong class="mono">{{ user.login }}</strong>:</p>
+  <ul class="del-list">
+    <li>deletes all your studies ({{ info.studies }}) and the papers that are not public ({{ info.private }}), with their chats, files and activity;{% if info.active %} the {{ info.active }} that are running or waiting in line are stopped first;{% endif %}</li>
+    <li>deletes your credits ({{ '{:,}'.format(balance) }}), purchased ones included, and their history. Card payments are kept as accounting records, without your account.{% if contact %} For a refund of purchased credits, write to <a href="mailto:{{ contact }}">{{ contact }}</a> before you delete.{% endif %}</li>
+    <li>signs you out everywhere and removes {{ brand }}'s access to your GitHub account. Repositories on your GitHub stay yours.</li>
+  </ul>
+
+  <form id="del" novalidate>
+    {% if info.papers %}
+    <fieldset class="del-papers">
+      <legend>Your public papers</legend>
+      <p class="note">For each one: keep it public (it stays in the library as it is, with the same byline, but belongs to no account, so nobody can revise or withdraw it) or delete it with its reviews.</p>
+      <ul>
+        {% for p in info.papers %}
+        <li data-paper="{{ p.id }}">
+          <p class="t"><a href="/papers/{{ p.id }}">{{ p.title }}</a> <span class="mono note">{{ p.id }}</span></p>
+          <p class="opts">
+            <label><input type="radio" name="p-{{ p.id }}" value="keep"> Keep public</label>
+            <label><input type="radio" name="p-{{ p.id }}" value="delete"> Delete</label>
+          </p>
+        </li>
+        {% endfor %}
+      </ul>
+    </fieldset>
+    {% endif %}
+    <label class="del-confirm" for="confirm">To confirm, type your account name, <strong class="mono">{{ user.login }}</strong></label>
+    <input id="confirm" name="confirm" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-login="{{ user.login }}">
+    <p><button class="btn danger" type="submit" id="go" disabled>Delete my account</button> <a class="btn ghost" href="/credits">Cancel</a></p>
+    <p class="note" id="msg" role="status" aria-live="polite"></p>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+{% if not done %}
+<script nonce="{{ nonce }}">
+(() => {
+  const form = document.getElementById('del'), go = document.getElementById('go'), msg = document.getElementById('msg');
+  const box = document.getElementById('confirm'), papers = [...document.querySelectorAll('[data-paper]')];
+  const chosen = () => Object.fromEntries(papers.map(li => [li.dataset.paper, (li.querySelector('input:checked') || {}).value]));
+  const ready = () => box.value.trim().toLowerCase() === box.dataset.login.toLowerCase() && Object.values(chosen()).every(Boolean);
+  form.addEventListener('input', () => { go.disabled = !ready(); });
+  let tries = 0;
+  const send = async () => {
+    let r, j = {};
+    try {
+      r = await fetch('/api/account/delete', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({confirm: box.value, papers: chosen()})});
+      j = await r.json();
+    } catch (e) {}
+    if (r && r.ok && j.ok) { location.replace('/account/delete?done=1'); return; }
+    if (r && r.status === 409 && j.busy && ++tries < 60) {     // runs are stopping: ask again in a few seconds
+      msg.textContent = 'Stopping what is still running: ' + (j.items || []).join(' ') + ' Your account is deleted as soon as it has stopped. Keep this page open.';
+      setTimeout(send, 4000);
+      return;
+    }
+    msg.textContent = (j && (j.error || j.detail)) || 'The account could not be deleted. Try again.';
+    go.disabled = !ready();
+  };
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    if (!ready()) return;
+    go.disabled = true;
+    tries = 0;
+    msg.textContent = 'Deleting…';
+    send();
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

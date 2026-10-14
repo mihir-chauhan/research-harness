@@ -89,6 +89,10 @@
     <tbody>{% for h in history %}<tr><td class="mono">{{ h.ts[:16].replace('T', ' ') }}</td><td class="mono">{{ '%+d' % h.delta }}</td><td>{{ 'purchased' if h.pool == 'paid' else 'free' }}</td><td>{{ h.note or h.kind }}</td><td>{% if h.project_id %}<a href="/p/{{ h.project_id }}" class="mono">{{ h.project_id[:6] }}</a>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="note">No activity yet.</p>{% endif %}
+
+  <section class="account-end" aria-label="Account">
+    <p class="note">Signed in as <strong class="mono">{{ user.login }}</strong>. <a href="/account/delete">Delete your account</a></p>
+  </section>
 </div>
 {% endblock %}
 {% block scripts %}

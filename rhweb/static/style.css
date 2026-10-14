@@ -146,8 +146,11 @@ html.side-closed .has-side .col { margin-left: 0; }
 .avatar { width: 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--paper); font-weight: 700; font-size: 0.84rem; }
 .who { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
 .who .name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-link { grid-column: 1 / 3; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0.6rem;
+  margin: -0.3rem; padding: 0.3rem; border-radius: 10px; color: inherit; text-decoration: none; }
+.who-link:hover, .who-link[aria-current="page"] { background: var(--wash); color: inherit; }
 .credits-pill, .out { font-size: 0.78rem; color: var(--graphite); }
-.credits-pill:hover, .out:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--red); }
+.who-link:hover .credits-pill, .out:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--red); }
 .scrim { position: fixed; inset: 0; z-index: 25; background: var(--scrim); }
 
 
@@ -631,3 +634,20 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
 .page.auth .door .ok::before { content: "\2713\00a0"; color: var(--red-ink); }
 .page.auth .door #device { margin-top: 1rem; }
 .page.auth > .note + .note { margin-top: 0.4rem; }
+
+/* deleting one's account (templates/account_delete.html), and the way to it at the foot of the credits page */
+.btn.danger { background: var(--red); border-color: var(--red); color: var(--on-red); }
+.btn.danger:hover { background: var(--red-dark); border-color: var(--red-dark); }
+.btn.danger:disabled, .btn.danger:disabled:hover { opacity: 0.45; cursor: not-allowed; background: var(--red); border-color: var(--red); }
+.delete-account .del-list li { margin: 0.35rem 0; }
+.delete-account form { margin-top: 1.6rem; }
+.del-papers { border: 1px solid var(--rule); border-radius: 12px; padding: 0.9rem 1rem 0.4rem; margin: 0 0 1.4rem; }
+.del-papers legend { font-weight: 700; padding: 0 0.3rem; }
+.del-papers ul { list-style: none; padding: 0; margin: 0.6rem 0 0; }
+.del-papers li { padding: 0.7rem 0; border-top: 1px solid var(--rule); }
+.del-papers .t { margin: 0 0 0.4rem; overflow-wrap: anywhere; }
+.del-papers .opts { margin: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1.4rem; }
+.del-papers label { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; }
+.del-confirm { display: block; margin-bottom: 0.4rem; }
+.delete-account #confirm { width: 100%; max-width: 22rem; font: 1rem var(--mono, monospace); padding: 0.6rem 0.75rem; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.account-end { margin-top: 2.6rem; padding-top: 1rem; border-top: 1px solid var(--rule); }

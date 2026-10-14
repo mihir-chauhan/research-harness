@@ -50,9 +50,12 @@
     {% endif %}
   </nav>
   <div class="side-foot">
-    <span class="avatar" aria-hidden="true">{{ (user.name or user.login)[:1] | upper }}</span>
-    <span class="who"><span class="name">{{ user.name or user.login }}</span>
-      <a class="credits-pill" href="/credits" title="Compute credits: {{ balance }}" aria-label="{{ balance }} compute credits">{{ balance }} credits</a></span>
+    {# the picture, the name and the balance are one link: all three lead to the account's credits page #}
+    <a class="who-link" href="/credits"{% if path == '/credits' or path.startswith('/account') %} aria-current="page"{% endif %} title="Your account and credits">
+      <span class="avatar" aria-hidden="true">{{ (user.name or user.login)[:1] | upper }}</span>
+      <span class="who"><span class="name">{{ user.name or user.login }}</span>
+        <span class="credits-pill">{{ balance }} credits<span class="sr"> (your account and credits)</span></span></span>
+    </a>
     <a class="out" href="/logout">Log out</a>
   </div>
 </aside>
