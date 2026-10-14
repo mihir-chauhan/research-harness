@@ -41,8 +41,8 @@ services:
         value: mihir-chauhan,avikam-chauhan
       - key: RH_DEV_LOGIN     # no owner access code on a public host
         value: "0"
-      - key: RH_SIGNUP_CREDITS
-        value: "0"
+      - key: RH_SIGNUP_CREDITS  # the welcome credits of an invited account, once
+        value: "500"
       - key: RH_RATE_READ
         value: "1500"
       # ---- the queue and the executor
@@ -83,3 +83,6 @@ services:
         sync: false
       - key: RH_QR_HOST           # the short host inside the flyers' codes: forwards /q/<code> to the site, where the scan is counted
         value: go.stemma.pub
+      # ---- the evening's invitations (docs/ADMIN.md, "Invitations"): everyone who asked is invited at 7 PM Eastern
+      - key: RH_INVITE_AUTO
+        value: "1"

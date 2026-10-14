@@ -1,5 +1,6 @@
 """Outgoing mail: the acknowledgement of a request for an invitation, the note to the owner and the
-invitation itself. Plain text only. Two ways out, chosen by what is configured: Resend's HTTP API
+invitation itself. Each mail has a plain text and, beside it, the same words as HTML (rhweb/invites.py
+builds both). Two ways out, chosen by what is configured: Resend's HTTP API
 (`RH_RESEND_API_KEY`) or an SMTP account (`RH_SMTP_HOST`). With neither, or without `RH_MAIL_FROM`,
 nothing is sent and the site works as before.
 
@@ -48,7 +49,7 @@ class Mailer:
     def enabled(self) -> bool:
         return bool(ADDRESS.fullmatch(parseaddr(self.sender)[1]) and (self.resend_key or self.smtp[0]))
 
-    def send(self, to: str, subject: str, text: str, reply_to: str = "", invitation: bool = False) -> bool:
+    def send(self, to: str, subject: str, text: str, html: str = "", reply_to: str = "", invitation: bool = False) -> bool:
         """True when the provider took the message. False (and one log line) for anything else.
         `invitation`: the owner decided to send this one; it is counted with the invitations only."""
         to, reply_to = (to or "").strip(), (reply_to or "").strip()
@@ -67,9 +68,9 @@ class Mailer:
             return False
         try:
             if self.resend_key:
-                self._resend(to, one_line(subject), text, reply_to)
+                self._resend(to, one_line(subject), text, reply_to, html)
             else:
-                self._smtp(to, one_line(subject), text, reply_to)
+                self._smtp(to, one_line(subject), text, reply_to, html)
             return True
         except (Refused, requests.RequestException, smtplib.SMTPException, OSError, ValueError) as e:
             # the reason is the kind of error, never its text: a server's reply can quote the request
@@ -77,21 +78,25 @@ class Mailer:
                            status=getattr(e, "status", ""))
             return False
 
-    def _resend(self, to: str, subject: str, text: str, reply_to: str) -> None:
+    def _resend(self, to: str, subject: str, text: str, reply_to: str, html: str = "") -> None:
         body = {"from": self.sender, "to": [to], "subject": subject, "text": text}
+        if html:
+            body["html"] = html                 # the plain text stays: a mail program that shows no HTML shows that
         if reply_to:
             body["reply_to"] = reply_to
         r = requests.post(RESEND_URL, json=body, headers={"Authorization": f"Bearer {self.resend_key}"}, timeout=TIMEOUT)
         if r.status_code >= 300:
             raise Refused(r.status_code)
 
-    def _smtp(self, to: str, subject: str, text: str, reply_to: str) -> None:
+    def _smtp(self, to: str, subject: str, text: str, reply_to: str, html: str = "") -> None:
         host, port, user, password = self.smtp
         m = EmailMessage()                      # refuses a line break in a header by itself
         m["From"], m["To"], m["Subject"] = self.sender, to, subject
         if reply_to:
             m["Reply-To"] = reply_to
         m.set_content(text)
+        if html:
+            m.add_alternative(html, subtype="html")
         ctx = ssl.create_default_context()
         if port == 465:
             server = smtplib.SMTP_SSL(host, port, timeout=TIMEOUT, context=ctx)

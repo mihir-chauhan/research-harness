@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import invites, security, track
+from . import invitejob, invites, security, track
 from .config import Settings
 from .db import DB
 
@@ -819,7 +819,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
     def invitations_view(request: Request, row: dict, made: dict | None = None, status: int = 200) -> HTMLResponse:
         rng = rng_of(request)
         r = view(request, row, "invitations", "invitations.html", rng=rng, d=data.invitations(rng), made=made, mail_on=bool(mailer and mailer.enabled),
-                 days=invites.INVITE_DAYS)
+                 days=invites.INVITE_DAYS, auto=invitejob.status(db, mailer, s, tz) if mailer else None)
         r.status_code = status
         return r
 
@@ -839,15 +839,39 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         show = bool(form.get("show")) or not (mailer and mailer.enabled)
         code = invites.new_code()
         if not show:
-            if (req["status"] or "pending") != "invited" and not invites.claim(db, req["email"]):
-                return invitations_view(request, row, {"error": "That request is being answered already."}, 409)
-            ok = await run_in_threadpool(lambda: mailer.send(req["email"], *invites.invitation(s.brand, code, s.public_url), invitation=True))
-            if not ok:
-                invites.release(db, req["email"])
-                return invitations_view(request, row, {"error": f"The mail to {req['email']} did not go out. Nothing changed; try again, or show the code and pass it on."}, 502)
+            # the mail is the invitation with its button (rhweb/invitejob.py), the same one the evening's run sends
+            if (req["status"] or "pending") == "invited":
+                db.run("UPDATE access_requests SET status='pending', code_hash=NULL, invited_ts=NULL WHERE id=? AND status='invited'", (req["id"],))    # a new link replaces the old
+            if not await run_in_threadpool(invitejob.send_one, db, mailer, s, req["email"], "owner"):
+                again = (req["status"] or "pending") == "invited"
+                return invitations_view(request, row, {"error": f"The mail to {req['email']} did not go out. " + ("Their earlier link no longer works: send again, " if again else
+                                                                "Nothing changed; try again, ") + "or show a code and pass it on."}, 502)
+            audit("invitation_sent", request, f"request {req['id']}")
+            return invitations_view(request, row, {"email": req["email"], "code": "", "mailed": True})
         invites.issue(db, req["email"], code)
         audit("invitation_sent" if not show else "invitation_code_shown", request, f"request {req['id']}")
         return invitations_view(request, row, {"email": req["email"], "code": invites.shown(code) if show else "", "mailed": not show})
+
+    @app.post("/invitations/auto")
+    async def invitations_auto(request: Request):
+        """The evening's invitations: pause them, switch them back on, or send to everyone waiting now."""
+        row = need(request)
+        form = await form_of(request, row)
+        what = str(form.get("do", ""))
+        if what in ("pause", "resume"):
+            invitejob.set_paused(db, what == "pause")
+            audit("invitations_" + what + "d", request)
+            return invitations_view(request, row, {"note": "The evening's invitations are paused. Nobody is invited until you switch them back on or send by hand."
+                                                   if what == "pause" else "The evening's invitations are on again, from the next hour. To send to those waiting now, use the button."})
+        if what == "run":
+            if not (mailer and mailer.enabled and s.public_url):
+                return invitations_view(request, row, {"error": "Mail is not set up on this server."}, 409)
+            day = datetime.now(tz).date().isoformat()
+            done = await run_in_threadpool(invitejob.run, db, mailer, s, day, "manual")
+            audit("invitations_sent_now", request, f"{len(done['sent'])} sent, {len(done['failed'])} not")
+            return invitations_view(request, row, {"note": f"{len(done['sent'])} invitation{'s' if len(done['sent']) != 1 else ''} sent"
+                                                   + (f", {len(done['failed'])} not sent (they stay on the list)." if done["failed"] else ".")})
+        raise HTTPException(400, "Refused.")
 
     @app.post("/invitations/code")
     async def invitations_code(request: Request):

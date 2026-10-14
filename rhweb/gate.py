@@ -24,7 +24,10 @@ MESSAGES = {"wrong": "That access code is not right. Check it and try again.",
             "locked": "Too many attempts. Wait 15 minutes.",
             "locked_day": "Too many attempts today. Try again tomorrow.",
             "needed": "Enter your access code first. New accounts need one.",
-            "taken": "That access code was used while you were signing in. Ask for a new invitation."}
+            "taken": "That access code was used while you were signing in. Ask for a new invitation.",
+            "link_wrong": "That invitation link is not right. Open it from your invitation mail again.",
+            "link_used": "That invitation was already used. Each one works once. If the account is yours, log in with GitHub.",
+            "link_expired": f"That invitation has run out. Invitations work for {invites.INVITE_DAYS} days. Ask for a new one."}
 
 
 def ensure(db: DB) -> None:
@@ -65,9 +68,17 @@ def open_pass(session, code: str) -> None:
     session["door"] = {"h": invites.code_digest(code), "t": int(time.time())}
 
 
+def open_pass_hash(session, code_hash: str) -> None:
+    """The same pass, for an invitation link (rhweb/invites.py: link_digest)."""
+    session["door"] = {"h": code_hash, "t": int(time.time())}
+
+
 def held(session) -> str | None:
-    """The hash of the code this session came in with, while its pass lasts."""
+    """The hash of the code this session came in with, while its pass lasts. Anything that is not a pass is none."""
     door = session.get("door")
-    if not isinstance(door, dict) or not isinstance(door.get("h"), str) or time.time() - float(door.get("t") or 0) > PASS_S:
+    try:
+        if not isinstance(door, dict) or not isinstance(door.get("h"), str) or time.time() - float(door.get("t") or 0) > PASS_S:
+            return None
+    except (TypeError, ValueError):
         return None
     return door["h"]

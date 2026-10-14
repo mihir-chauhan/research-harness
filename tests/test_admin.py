@@ -252,7 +252,7 @@ def test_a_new_account_needs_an_access_code_and_a_known_one_does_not(make_client
     code = invites.handout(db, "for grace")
     assert re.fullmatch(r"[a-z]{3}-[a-z]{3}", code)
     assert c.post("/auth/code", data={"code": code.upper().replace("-", " ")}, follow_redirects=False).headers["location"] == "/login"
-    assert "Access code accepted" in c.get("/login").text
+    assert "Invitation accepted" in c.get("/login").text
     assert github_login(c, "grace").headers["location"] == "/"
     c.get("/logout")
     assert github_login(c, "grace").headers["location"] == "/"                          # she has an account now: no code asked
@@ -375,3 +375,38 @@ def test_the_shell_writes_a_run_down(tmp_path, monkeypatch, capsys):
     assert db.one("SELECT COUNT(*) AS n FROM qr_codes")["n"] == 250
     with pytest.raises(SystemExit):
         cli.main(["qr-styles", "1", "0", "--style", "x"])
+
+
+def test_the_owner_sees_and_steers_the_evenings_invitations(owner, monkeypatch):
+    from rhweb import invitejob, mail
+    sent = []
+
+    class Answer:
+        status_code = 200
+    monkeypatch.setattr(mail.requests, "post", lambda url, json=None, headers=None, timeout=None: (sent.append(json), Answer())[1])
+    s, db = owner.app_ref.state.settings, db_of(owner)
+    mailer = owner.app_ref.state.mailer
+    owner.admin_sign_in()
+    page = owner.call("get", "/invitations").text
+    assert "Automatic invitations" in page and "Switched off on this server" in page
+    s.invite_auto = True
+    mailer.sender, mailer.owner, mailer.resend_key = "Stemma <invites@stemma.example>", "owner@example.org", "re_test"
+    for who in ("ada@example.org", "bob@example.org"):
+        db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", (who, "", time.time()))
+    page = owner.call("get", "/invitations").text
+    assert "Every evening at 7:00 PM" in page and "for 2 waiting now" in page and "Send to everyone waiting now" in page
+    paused = owner.call("post", "/invitations/auto", data={"csrf": owner.csrf(), "do": "pause"})
+    assert paused.status_code == 200 and "are paused" in paused.text and invitejob.paused(db) and "Switch back on" in paused.text
+    assert owner.call("post", "/invitations/auto", data={"csrf": "guess", "do": "run"}).status_code == 403 and not sent
+    one = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": db.one("SELECT id FROM access_requests WHERE email='ada@example.org'")["id"]})
+    assert one.status_code == 200 and "ada@example.org has an invitation in their inbox" in one.text and len(sent) == 1 and "Start Researching" in sent[0]["html"]
+    run = owner.call("post", "/invitations/auto", data={"csrf": owner.csrf(), "do": "run"})
+    assert "1 invitation sent." in run.text and [m["to"][0] for m in sent] == ["ada@example.org", "bob@example.org", "owner@example.org"]
+    assert "by hand" in run.text and "bob@example.org" in run.text and "Send to everyone waiting now" not in run.text       # nobody is waiting any more
+    on = owner.call("post", "/invitations/auto", data={"csrf": owner.csrf(), "do": "resume"})
+    assert "on again" in on.text and not invitejob.paused(db)
+    assert owner.call("post", "/invitations/auto", data={"csrf": owner.csrf(), "do": "nonsense"}).status_code == 400
+    first = sent[0]["text"].split("Start Researching:\n")[1].split("\n")[0].rsplit("/", 1)[1]
+    again = owner.call("post", "/invitations/approve", data={"csrf": owner.csrf(), "id": db.one("SELECT id FROM access_requests WHERE email='ada@example.org'")["id"]})
+    assert again.status_code == 200 and invites.link_state(db, first) == "wrong"                 # a new link replaced the first
+    assert {"invitations_paused", "invitations_resumed", "invitations_sent_now", "invitation_sent"} <= {r["event"] for r in db.all("SELECT event FROM admin_audit")}

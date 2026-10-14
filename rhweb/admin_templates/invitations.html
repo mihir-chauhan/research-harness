@@ -4,7 +4,8 @@
 {% if made %}
 <section class="card flash" role="status">
   {% if made.error %}<p class="alert">{{ made.error }}</p>
-  {% elif made.mailed %}<p><b>Sent.</b> {{ made.email }} has a new access code in their inbox. It works once, for {{ days }} days.</p>
+  {% elif made.note %}<p><b>{{ made.note }}</b></p>
+  {% elif made.mailed %}<p><b>Sent.</b> {{ made.email }} has an invitation in their inbox. Its link works once, for {{ days }} days.</p>
   {% else %}<p>Access code for <b>{{ made.email }}</b>, shown this once:</p><p class="code">{{ made.code }}</p><p class="note">It works once, for {{ days }} days. Nobody was mailed: pass it on yourself.</p>{% endif %}
 </section>
 {% endif %}
@@ -17,6 +18,35 @@
 </section>
 {% if not rng.single %}{% set chart = {'title': 'Per day', 'data': d.chart} %}<section class="charts one">{% include "_chart.html" %}</section>{% endif %}
 
+{% if auto %}
+<section class="card">
+  <h2>Automatic invitations
+    {% if not auto.configured %}<span class="tag">off</span>{% elif not auto.mail %}<span class="tag failed">mail not set up</span>{% elif auto.paused %}<span class="tag invited">paused</span>{% else %}<span class="tag done">on</span>{% endif %}</h2>
+  {% if auto.on %}<p>Every evening at {{ '%d:00 %s'|format(auto.hour % 12 or 12, 'PM' if auto.hour >= 12 else 'AM') }} ({{ tz }}) everyone waiting below is sent an invitation, and you get a note with the count and the addresses. Next: <b>{{ auto.next|when }}</b>, for {{ auto.waiting }} waiting now.</p>
+  {% elif auto.paused %}<p>Paused: nobody is invited by itself. {{ auto.waiting }} waiting.</p>
+  {% elif not auto.configured %}<p class="note">Switched off on this server (<span class="mono">RH_INVITE_AUTO=1</span> switches it on). Requests wait until you send an invitation.</p>
+  {% else %}<p class="note">Mail or the site's public address is not set up, so nothing can be sent.</p>{% endif %}
+  <div class="row">
+    {% if auto.configured %}<form method="post" action="/invitations/auto?{{ rng.query }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if auto.paused %}<button class="btn small" type="submit" name="do" value="resume">Switch back on</button>{% else %}<button class="btn ghost small" type="submit" name="do" value="pause">Pause</button>{% endif %}</form>{% endif %}
+    {% if auto.mail and auto.waiting %}<form method="post" action="/invitations/auto?{{ rng.query }}" data-confirm="Send an invitation to all {{ auto.waiting }} waiting now?"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn small" type="submit" name="do" value="run">Send to everyone waiting now</button></form>{% endif %}
+  </div>
+  {% if auto.runs %}
+  <h2>Last runs</h2>
+  <div class="scroll"><table><thead><tr><th>Day</th><th>When</th><th>Kind</th><th class="r">Sent</th><th class="r">Not sent</th><th>Note to you</th></tr></thead>
+  <tbody>{% for r in auto.runs %}<tr><td class="nw">{{ r.day }}</td><td class="nw">{{ r.started|when }}</td><td>{{ 'evening' if r.kind == 'auto' else 'by hand' }}</td><td class="r"><b>{{ r.sent }}</b></td><td class="r">{{ r.failed }}</td>
+    <td>{% if not r.finished %}<span class="tag running">running</span>{% elif r.told %}sent{% elif r.sent or r.failed %}<span class="tag failed">not sent</span>{% else %}<span class="note">nothing to report</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% endif %}
+  {% if auto.log %}
+  <h2>Invitation mails <span class="note">newest 100</span></h2>
+  <div class="scroll"><table><thead><tr><th>When</th><th>Address</th><th>How</th><th>Result</th></tr></thead>
+  <tbody>{% for r in auto.log %}<tr><td class="nw">{{ r.ts|when }}</td><td>{{ r.email }}</td><td>{{ {'auto': 'evening run', 'manual': 'all at once, by hand', 'owner': 'one, by hand'}.get(r.how, r.how) }}</td>
+    <td><span class="tag {{ 'done' if r.ok else 'failed' }}">{{ 'sent' if r.ok else 'not sent' }}</span></td></tr>{% endfor %}</tbody></table></div>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="card">
   <h2>Waiting for an answer <span class="count">{{ d.pending|length }}</span></h2>
   {% if d.pending %}
@@ -25,7 +55,7 @@
     <tbody>{% for r in d.pending %}
     <tr><td class="nw">{{ r.ts|when }}</td><td>{{ r.email }}</td><td class="long">{{ r.idea or '' }}</td><td>{{ r.source or '' }}</td>
       <td class="acts"><form method="post" action="/invitations/approve?{{ rng.query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
-        {% if mail_on %}<button class="btn small" type="submit">Send code</button>{% endif %}
+        {% if mail_on %}<button class="btn small" type="submit">Send invitation</button>{% endif %}
         <button class="btn ghost small" type="submit" name="show" value="1">Show code</button></form></td></tr>
     {% endfor %}</tbody>
   </table></div>
