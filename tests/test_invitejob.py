@@ -148,8 +148,11 @@ def test_paused_or_switched_off_nothing_goes_out_and_the_owner_can_send_by_hand(
     assert invitejob.status(db, mailer, s, NY, at("2026-10-13T19:00:01"))["on"] is False
     by_hand = invitejob.run(db, mailer, s, "2026-10-13", "manual")
     assert by_hand["sent"] == ["ada@example.org"] and db.one("SELECT kind FROM invite_runs")["kind"] == "manual"
-    invitejob.set_paused(db, False)
-    assert invitejob.tick(db, mailer, s, NY, at("2026-10-13T19:10:00"))["sent"] == []     # the evening's own run still happens once; ada has hers
+    ask(db, "cy@example.org")
+    invitejob.set_paused(db, False)                                                     # switched back on after the hour: that hour stays passed
+    assert invitejob.tick(db, mailer, s, NY, at("2026-10-13T19:10:00")) is None and not box.to("cy@example.org")
+    db.run("UPDATE site_flags SET ts=?", (at("2026-10-13T19:10:00").timestamp(),))
+    assert invitejob.tick(db, mailer, s, NY, at("2026-10-14T19:00:05"))["sent"] == ["cy@example.org"]      # the next hour is done as ever
     assert len(box.to("ada@example.org")) == 1
     s.invite_auto = False
     ask(db, "bob@example.org")
@@ -178,3 +181,27 @@ def test_every_mail_has_its_words_twice_and_escapes_what_it_is_given():
         assert subject and text.strip() and html.startswith("<!doctype html>") and html.count("<table") >= 3 and "<script" not in html
         assert 'href="https://evil.example"' not in html and "prefers-color-scheme: dark" in html and 'style="' in html
         assert "\n" not in subject and "—" not in text + html
+
+
+def test_a_run_cut_off_by_a_restart_is_taken_up_again_and_reaches_nobody_twice(job, box, monkeypatch):
+    db, mailer, s = job
+    ask(db, "ada@example.org", "bob@example.org", "cy@example.org")
+    real, calls = invitejob.send_one, []
+
+    def dies_after_one(db_, mailer_, s_, email, how, run_id=None):
+        if calls:
+            raise SystemExit("the server was stopped")
+        calls.append(email)
+        return real(db_, mailer_, s_, email, how, run_id)
+    monkeypatch.setattr(invitejob, "send_one", dies_after_one)
+    with pytest.raises(SystemExit):
+        invitejob.tick(db, mailer, s, NY, at("2026-10-13T19:00:01"))
+    monkeypatch.setattr(invitejob, "send_one", real)
+    assert db.one("SELECT finished FROM invite_runs")["finished"] is None and len(box.sent) == 1
+    assert invitejob.tick(db, mailer, s, NY, at("2026-10-13T19:01:00")) is None          # too soon to call it cut off: it may still be going
+    db.run("UPDATE invite_runs SET started=started-?", (invitejob.STALE_S + 5,))
+    done = invitejob.tick(db, mailer, s, NY, at("2026-10-13T19:12:00"))
+    assert done["sent"] == ["ada@example.org", "bob@example.org", "cy@example.org"] and db.one("SELECT COUNT(*) AS n FROM invite_runs")["n"] == 1
+    assert [len(box.to(f"{n}@example.org")) for n in ("ada", "bob", "cy")] == [1, 1, 1]
+    (note,) = box.to("owner@example.org")
+    assert note["subject"] == "Stemma: 3 invitations sent today" and invitejob.tick(db, mailer, s, NY, at("2026-10-13T19:13:00")) is None

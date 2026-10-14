@@ -231,3 +231,36 @@ def test_the_evenings_link_is_what_the_door_takes(site, github_login, monkeypatc
     assert github_login(c, "ada").headers["location"] == "/"
     uid = db.one("SELECT id FROM users WHERE login='ada'")["id"]
     assert c.app_ref.state.ledger.balance(uid) == 500
+
+
+def test_an_account_from_before_the_door_opens_its_link_signed_in(site, github_login):
+    """It could sign in and could not start studies. Its invitation is spent by it, where it is; a second such
+    account with the same link gets nothing, and the link's token is in no log line."""
+    c = site()
+    db, ledger = c.app_ref.state.db, c.app_ref.state.ledger
+    for login in ("old-timer", "other-old"):
+        db.run("INSERT INTO users(login, auth, created) VALUES (?,?,?)", (login, "github", "2026-10-01T00:00:00Z"))
+    token = invited(db)
+    assert github_login(c, "old-timer").headers["location"] == "/" and not c.app_ref.state.can_run({"login": "old-timer"})
+    uid = db.one("SELECT id FROM users WHERE login='old-timer'")["id"]
+    assert ledger.balance(uid) == 0
+    assert c.get(f"/i/{token}", follow_redirects=False).headers["location"] == "/auth/github"     # once more through GitHub, for the token a study needs
+    assert c.app_ref.state.can_run({"login": "old-timer"}) and ledger.balance(uid) == 500
+    assert db.one("SELECT status, login FROM access_requests") == {"status": "redeemed", "login": "old-timer"}
+    assert c.get(f"/i/{token}", follow_redirects=False).headers["location"] == "/"                 # in already: nothing more happens
+    assert ledger.balance(uid) == 500
+    other = site()
+    github_login(other, "other-old")
+    assert other.get(f"/i/{token}", follow_redirects=False).headers["location"] == "/invite?error=code"
+    assert not other.app_ref.state.can_run({"login": "other-old"})
+
+
+def test_the_links_token_is_in_no_log_line(site, github_login, caplog):
+    c = site()
+    token = invited(c.app_ref.state.db)
+    with caplog.at_level("DEBUG"):
+        c.get(f"/i/{token}")
+        c.get(f"/i/{invites.new_link()}")
+        github_login(c, "ada")
+    ours = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("rhweb"))       # the site's own lines (the test client logs its requests too)
+    assert token not in ours and "invitation_link_ok" in ours and "invitation_link_refused" in ours

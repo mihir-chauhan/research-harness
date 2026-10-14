@@ -843,7 +843,9 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
             if (req["status"] or "pending") == "invited":
                 db.run("UPDATE access_requests SET status='pending', code_hash=NULL, invited_ts=NULL WHERE id=? AND status='invited'", (req["id"],))    # a new link replaces the old
             if not await run_in_threadpool(invitejob.send_one, db, mailer, s, req["email"], "owner"):
-                return invitations_view(request, row, {"error": f"The mail to {req['email']} did not go out. Nothing changed; try again, or show a code and pass it on."}, 502)
+                again = (req["status"] or "pending") == "invited"
+                return invitations_view(request, row, {"error": f"The mail to {req['email']} did not go out. " + ("Their earlier link no longer works: send again, " if again else
+                                                                "Nothing changed; try again, ") + "or show a code and pass it on."}, 502)
             audit("invitation_sent", request, f"request {req['id']}")
             return invitations_view(request, row, {"email": req["email"], "code": "", "mailed": True})
         invites.issue(db, req["email"], code)
@@ -860,7 +862,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
             invitejob.set_paused(db, what == "pause")
             audit("invitations_" + what + "d", request)
             return invitations_view(request, row, {"note": "The evening's invitations are paused. Nobody is invited until you switch them back on or send by hand."
-                                                   if what == "pause" else "The evening's invitations are on again."})
+                                                   if what == "pause" else "The evening's invitations are on again, from the next hour. To send to those waiting now, use the button."})
         if what == "run":
             if not (mailer and mailer.enabled and s.public_url):
                 return invitations_view(request, row, {"error": "Mail is not set up on this server."}, 409)

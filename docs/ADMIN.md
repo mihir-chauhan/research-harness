@@ -67,8 +67,13 @@ from the dashboard are listed under **Security**.
   its button only invites sooner.
 - Nothing is sent twice: an evening's run is one row (`invite_runs`), an address is taken by one UPDATE before its
   mail goes out, and a mail that failed leaves its request waiting for the next run. The clock is a thread of the
-  server that reads what is due from the database every half minute, so a restart loses nothing and a server that
-  was down at the hour does the run when it is back.
+  server that reads what is due from the database every half minute: a server that was down at the hour does the
+  run when it is back, and a run that a restart cut off is taken up again ten minutes later for whoever it had not
+  reached. An hour that passed while the runs were paused stays passed.
+- An account that could already sign in but was not invited (from before the door) opens its link while signed in,
+  and the invitation is spent by that account there.
+- At most `RH_MAIL_DAILY` (90) invitations go out in 24 hours; with more waiting, the rest stay on the list.
+- With `RH_SIGNUP_CREDITS` set, every account that may start studies gets them once, also one on the allow-list.
 - The **Invitations** tab shows whether it is on, the next run, who is waiting, the last runs and every invitation
   mail. **Pause** stops the evening runs; **Send to everyone waiting now** does a run at once; **Send invitation**
   on one request sends that one; **Show code** makes an XXX-XXX code to pass on by hand.

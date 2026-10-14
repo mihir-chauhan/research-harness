@@ -667,6 +667,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             security.audit("invitation_code_wrong", request, login=u["login"])
             return RedirectResponse("/invite?error=code", status_code=303)
         security.audit("invitation_used", request, login=u["login"])
+        return now_invited(request, u)
+
+    def now_invited(request: Request, u: dict) -> RedirectResponse:
+        """An account that exists has just used its invitation: its welcome credits, and the GitHub token it needs."""
         welcome(u)                                          # the welcome credits, now that the account can start studies
         if u["session_auth"] == "github" and not u.get("token_enc"):
             # The GitHub token of an account that could not start studies was dropped when it signed in. Now it is
@@ -687,17 +691,27 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         makes, and not before (mail programs open links by themselves to look at them). A link that is not good
         counts as a wrong guess for its address."""
         headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
-        if current_user(request):
+        u, ip = current_user(request), client_ip(request)
+        if u and can_run(u):                                # already in: the link is not needed and is left as it is
             return RedirectResponse("/", status_code=303, headers=headers)
-        ip = client_ip(request)
         what = gate.locked(db, ip) or invites.link_state(db, token)
         if what != "ok":
             if what in ("wrong", "used", "expired"):
                 gate.wrong(db, ip)
-            security.audit("invitation_link_refused", request, why=what)
-            return RedirectResponse(f"/login?error=code_{'link_' + what if what in ('used', 'expired', 'wrong') else what}", status_code=303, headers=headers)
+            security.audit("invitation_link_refused", None, ip=ip, why=what)        # never the request's path: the token is in it
+            key = f"code_{'link_' + what if what in ('used', 'expired', 'wrong') else what}"
+            return RedirectResponse("/invite?error=code" if u else f"/login?error={key}", status_code=303, headers=headers)
+        if u:
+            # An account from before the door (it could sign in, and could not start studies) opens its invitation:
+            # the invitation is spent by this account, here.
+            if not invites.redeem_hash(db, invites.link_digest(token), u["login"]):
+                return RedirectResponse("/invite?error=code", status_code=303, headers=headers)
+            security.audit("invitation_used", None, ip=ip, login=u["login"], by="link")
+            r = now_invited(request, u)
+            r.headers.update(headers)
+            return r
         gate.open_pass_hash(request.session, invites.link_digest(token))
-        security.audit("invitation_link_ok", request)
+        security.audit("invitation_link_ok", None, ip=ip)
         return RedirectResponse("/login", status_code=303, headers=headers)
 
     @app.get("/q/{code}", include_in_schema=False)

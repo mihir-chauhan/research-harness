@@ -103,19 +103,27 @@ def send_one(db: DB, mailer, s, email: str, how: str, run_id: int | None = None)
     return ok
 
 
+STALE_S = 600                                      # a run that began this long ago and never finished was cut off (a restart)
+
+
 def run(db: DB, mailer, s, day: str, kind: str = "auto") -> dict | None:
     """One run: everyone waiting gets their invitation, then the owner is told. None when this evening's run
     already exists (another caller has it, or it is done): then nothing is sent here."""
-    t = time.time()
     with db.conn() as c:
-        cur = c.execute("INSERT OR IGNORE INTO invite_runs(day, kind, started) VALUES (?,?,?)", (day, kind, t))
+        cur = c.execute("INSERT OR IGNORE INTO invite_runs(day, kind, started) VALUES (?,?,?)", (day, kind, time.time()))
         if cur.rowcount != 1:
             return None
         run_id = cur.lastrowid
+    return _carry_out(db, mailer, s, run_id, day, kind)
+
+
+def _carry_out(db: DB, mailer, s, run_id: int, day: str, kind: str) -> dict:
     sent, failed = [], []
-    for row in waiting(db, t)[:MOST]:
+    for row in waiting(db)[:MOST]:
         (sent if send_one(db, mailer, s, row["email"], kind, run_id) else failed).append(row["email"])
     left = len(waiting(db))
+    # the note names everyone this run reached, also those it reached before it was cut off and taken up again
+    sent = [r["email"] for r in db.all("SELECT email FROM invite_log WHERE run_id=? AND ok=1 ORDER BY id", (run_id,))]
     told = 0
     if (sent or failed) and mailer.enabled and mailer.owner:
         nice = datetime.strptime(day, "%Y-%m-%d").strftime("%b %d, %Y").replace(" 0", " ")
@@ -127,13 +135,21 @@ def run(db: DB, mailer, s, day: str, kind: str = "auto") -> dict | None:
 
 def tick(db: DB, mailer, s, tz, now: datetime | None = None) -> dict | None:
     """Do the evening's run if its hour has come and it has not been done. Called every half minute; cheap when
-    there is nothing to do. While paused, or with mail off, the hour passes: those waiting are sent to at the
-    next hour after it is switched on again (or when the owner presses the button)."""
+    there is nothing to do. With mail off the hour passes, and an hour that passed while the owner had it paused
+    stays passed: those waiting are sent to at the next hour, or when the owner presses the button. A run that a
+    restart cut off is taken up again: whoever it had not reached is still waiting, and nobody is sent to twice."""
     if not s.invite_auto or not mailer.enabled or not s.public_url or paused(db):
         return None
     now = now or datetime.now(tz)
-    day, _ = due(now, s.invite_hour)
-    if db.one("SELECT 1 AS x FROM invite_runs WHERE day=? AND kind='auto'", (day,)):
+    day, at = due(now, s.invite_hour)
+    row = db.one("SELECT id, started, finished FROM invite_runs WHERE day=? AND kind='auto'", (day,))
+    if row:
+        if row["finished"] is None and row["started"] < time.time() - STALE_S and \
+                db.changed("UPDATE invite_runs SET started=? WHERE id=? AND finished IS NULL AND started=?", (time.time(), row["id"], row["started"])) == 1:
+            return _carry_out(db, mailer, s, row["id"], day, "auto")
+        return None
+    switched = db.one("SELECT ts FROM site_flags WHERE key='invites_paused'")
+    if switched and switched["ts"] > at.timestamp():        # paused over the hour, and switched back on after it
         return None
     return run(db, mailer, s, day, "auto")
 
