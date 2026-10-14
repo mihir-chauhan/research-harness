@@ -169,6 +169,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                                     publishable_key=s.stripe_publishable_key)
     if s.stripe_secret_key and not stripe.ready:
         log.warning("Stripe is not switched on: %s", "a live key needs RH_STRIPE_LIVE=1" if s.stripe_webhook_secret else "RH_STRIPE_WEBHOOK_SECRET is missing")
+    elif stripe.ready and not stripe.inpage:
+        log.warning("Stripe is on but no credits can be bought on the site: RH_STRIPE_PUBLISHABLE_KEY is %s",
+                    "missing" if not s.stripe_publishable_key else "not of the same mode as the secret key")
     publish_lock = threading.Lock()
     sessions = security.Sessions(db)                     # signed-in browsers: signing out ends them on the server
     quotas = security.Quotas(db, {"study": s.daily_studies, "chat": s.daily_chats, "revision": s.daily_revisions,
@@ -1561,6 +1564,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if pid:
             _, p = own_project(request, pid)
             item = study_charge(u, p)
+            if "cents" in body and body.get("cents") != item["cents"]:     # the page showed another amount: never charge one not shown
+                raise HTTPException(409, f"This study now costs ${item['usd']}. Look at the new amount, then pay. Nothing was charged.")
         else:
             raw = body.get("cents")
             item = billing.credits_payment(raw) if isinstance(raw, int) and not isinstance(raw, bool) else None
@@ -1575,7 +1580,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             out = await run_in_threadpool(stripe.pay, u["id"], item, back, method or None, pid or None)
         except billing.PaymentError as e:
             quotas.give_back(u, "card")
-            raise HTTPException(400 if "not one of yours" in str(e) else 502, f"{e} Nothing was charged.")
+            raise HTTPException(400 if "not one of yours" in str(e) else 502, str(e) if "did not answer" in str(e) else f"{e} Nothing was charged.")
         out["credits"], out["usd"] = item["credits"], item["usd"]
         return out
 

@@ -1220,6 +1220,18 @@ def test_a_study_short_of_credits_is_paid_for_in_the_page_at_its_cost(shop):
     assert c.post("/api/credits/pay", json={"project": "0" * 12}).status_code == 404
 
 
+def test_a_study_payment_is_only_for_ones_own_study_at_the_amount_shown(shop, make_client):
+    c = shop(signup_credits=100)
+    pid = to_approval(c)
+    need = c.get(f"/api/projects/{pid}").json()["est_credits"]
+    r = c.post("/api/credits/pay", json={"project": pid, "cents": need + 1})        # the page showed another amount
+    assert r.status_code == 409 and "Nothing was charged" in r.json()["error"] and not c.api.calls
+    assert c.post("/api/credits/pay", json={"project": pid, "cents": need}).status_code == 200
+    other = make_client(login="someone-else", stripe_secret_key=SK, stripe_webhook_secret=WHSEC, stripe_publishable_key=PK)
+    sign_in(other)
+    assert other.post("/api/credits/pay", json={"project": pid}).status_code == 404
+
+
 def test_a_study_cheaper_than_the_card_minimum_is_paid_with_the_minimum(shop):
     c = shop(signup_credits=0)
     uid = c.app_ref.state.db.one("SELECT id FROM users")["id"]

@@ -328,8 +328,8 @@ CREDITS = "credits"             # any amount of credits, chosen in the "Add cred
 CREDITS_MIN_CENTS = 500         # the smallest amount that window sells ($5)
 CREDITS_MAX_CENTS = 100_000     # and the largest ($1,000)
 PRESETS_CENTS = (500, 1000, 2500, 5000)
-# kept out of the in-page form: money that takes days to arrive, or a page of its own to pay on. Cards (and Stripe's
-# Link, which pays with a card) stay. The page's form excludes the same list (static/credits.js).
+# kept out of the in-page form: money that takes days to arrive, or a page of its own to pay on. Cards stay; the page
+# also hides Stripe's Link (it offers bank payments), which the intent still allows. The page's form excludes the same list (static/credits.js).
 EXCLUDED_METHODS = ("us_bank_account", "cashapp", "klarna", "amazon_pay", "affirm", "afterpay_clearpay")
 
 
@@ -487,9 +487,10 @@ class StripeCheckout:
         try:
             pi = self._api("POST", "payment_intents", form, idem=pay)
         except PaymentError as e:
+            if not e.card:                          # no answer we can read: Stripe may still have taken it (then the webhook credits it)
+                raise PaymentError("The card service did not answer in time. If the payment went through, its credits "
+                                   "appear in your history in a minute; check there before paying again.") from None
             self._set(pay, status="failed")
-            if not e.card:
-                raise
             return {"payment": pay, "client_secret": None, "status": "failed", "error": str(e)}
         if not re.fullmatch(r"pi_[A-Za-z0-9]{1,250}", str(pi.get("id", ""))):
             raise PaymentError("The card service refused the request.")

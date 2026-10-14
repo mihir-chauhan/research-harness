@@ -27,7 +27,7 @@
     }
     return el;
   }
-  const usd = c => '$' + (c / 100).toFixed(2);
+  const usd = c => '$' + (c / 100).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const num = n => Number(n).toLocaleString('en-US');
   const call = (url, body) => fetch(url, body === undefined ? {headers: {Accept: 'application/json'}}
     : {method: 'POST', headers: {'Content-Type': 'application/json', Accept: 'application/json'}, body: JSON.stringify(body)})
@@ -81,7 +81,7 @@
       return b;
     }
     if (!study) {
-      wal.presets.forEach(c => amount.append(chip(usd(c).replace('.00', ''), c)));
+      wal.presets.forEach(c => amount.append(chip('$' + (c / 100), c)));
       amount.append(chip('Other', null));
     }
     function fromOther() {
@@ -147,7 +147,7 @@
         excludedPaymentMethodTypes: ['us_bank_account', 'cashapp', 'klarna', 'amazon_pay', 'affirm', 'afterpay_clearpay'],
         appearance: {theme: dark ? 'night' : 'stripe', variables: {colorPrimary: dark ? '#f2836d' : '#b32c14', borderRadius: '10px',
           colorBackground: dark ? '#181818' : '#ffffff', fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif'}}});
-      element = elements.create('payment', {layout: 'tabs', wallets: {applePay: 'never', googlePay: 'never'}});
+      element = elements.create('payment', {layout: 'tabs', wallets: {applePay: 'never', googlePay: 'never', link: 'never'}});
       element.mount(pe);
     } catch (e) {
       element = null;
@@ -163,7 +163,7 @@
         const sub = await elements.submit();
         if (sub.error) { fail(sub.error.message); return; }
       }
-      const r = await call('/api/credits/pay', Object.assign(study ? {project: opts.project} : {cents}, method === 'new' ? {} : {payment_method: method}));
+      const r = await call('/api/credits/pay', Object.assign(study ? {project: opts.project, cents} : {cents}, method === 'new' ? {} : {payment_method: method}));
       if (!r.ok) { fail(r.body.error || 'The payment could not be started. Nothing was charged.'); return; }
       const pay = r.body;
       if (pay.status === 'failed') { fail(pay.error || 'The card was declined. Nothing was charged.'); return; }
@@ -174,6 +174,7 @@
         const res = await stripe.confirmPayment({elements, clientSecret: pay.client_secret, confirmParams: {return_url: back}, redirect: 'if_required'});
         if (res.error) { fail(res.error.message || 'The payment did not go through. Nothing was charged.'); return; }
       } else if (pay.status === 'requires_action') {
+        if (!stripe) { fail('Your bank wants to confirm this payment, and its page could not be loaded. Reload and try again; nothing was charged yet.'); return; }
         say('Your bank wants to confirm the payment', 'working');
         const res = await stripe.handleNextAction({clientSecret: pay.client_secret});
         if (res.error) { fail(res.error.message || 'The payment was not confirmed. Nothing was charged.'); return; }

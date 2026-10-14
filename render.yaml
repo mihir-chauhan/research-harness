@@ -73,6 +73,8 @@ services:
         sync: false
       - key: RH_STRIPE_LIVE
         sync: false
+      - key: RH_STRIPE_PUBLISHABLE_KEY   # pk_live_... (pk_test_... with a test key): the card form inside the page. Without it nothing can be bought
+        sync: false
       # Invitation mails (docs/DEPLOY.md, "Invitations"). Without a key nothing is sent and requests are only stored.
       - key: RH_MAIL_FROM
         value: Stemma <invites@stemma.pub>
