@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -179,13 +180,14 @@ class Switch:
             sp = _blank_spend()
             for k, v in sp.items():
                 g = got_sp.get(k)
-                if isinstance(v, (int, float)) and isinstance(g, (int, float)) and not isinstance(g, bool):
+                if isinstance(v, (int, float)) and isinstance(g, (int, float)) and not isinstance(g, bool) and math.isfinite(g):
                     sp[k] = type(v)(g)
-                elif k in ("first", "last") and isinstance(g, (int, float)):
+                elif k in ("first", "last") and isinstance(g, (int, float)) and math.isfinite(g):
                     sp[k] = g
             bm = got_sp.get("by_model")
-            sp["by_model"] = {str(m): {"calls": int(r.get("calls") or 0) if isinstance(r.get("calls"), (int, float)) else 0,
-                                       "cost_usd": float(r.get("cost_usd") or 0) if isinstance(r.get("cost_usd"), (int, float)) else 0.0}
+            fin = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+            sp["by_model"] = {str(m): {"calls": int(r.get("calls")) if fin(r.get("calls")) else 0,
+                                       "cost_usd": float(r.get("cost_usd")) if fin(r.get("cost_usd")) else 0.0}
                               for m, r in (bm.items() if isinstance(bm, dict) else []) if isinstance(r, dict)}
             st["spend"][tier] = sp
         if not isinstance(st["subscription"].get("blocked_until"), (int, float, type(None))):
@@ -404,6 +406,7 @@ class Switch:
         """Ask the subscription once, now. True when it answered (and the host is back on it)."""
         with self.lock:
             self.probing = True
+        started = time.time()
         ok, detail, info = False, "", None
         try:
             ok, detail, info = self.prober() if self.prober else (False, "no prober", None)
@@ -418,7 +421,7 @@ class Switch:
             if info:
                 self.meter(info)
             if ok:
-                self.ok(SUBSCRIPTION)
+                self.ok(SUBSCRIPTION, started)     # not when a limit was seen while the probe was out
             else:
                 kind = "limit" if refused(info) else classify(str(detail), SUBSCRIPTION)
                 if self.state["mode"] == SUBSCRIPTION and kind:

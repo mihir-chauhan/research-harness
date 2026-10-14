@@ -464,3 +464,31 @@ def test_a_damaged_state_file_counts_from_zero_and_breaks_nothing(switch, tmp_pa
     sw.spend(fallback.ANTHROPIC, {"input_tokens": 1, "output_tokens": 1}, 0.5, "claude-opus-5-5")
     assert sw.state["spend"]["anthropic_api"]["calls"] == 1 and sw.state["mode"] == "anthropic_api"
     assert sw.state["blocked"] == {} and len(sw.state["history"]) == 1 and sw.usable(fallback.OPENAI) is False
+
+
+def test_times_no_clock_can_show_are_blanks_on_the_dashboard(remote_site, settings, switch):
+    c = remote_site(executor="remote", executor_token_sha256=remote.token_hash(TOKEN), admin_host="admin.example.org",
+                    admin_pass_hash=admin.hash_passphrase("k7mpq-x2hnd-wr4tz-9bcfy", n=2 ** 14), public_url="https://stemma.example")
+    st = switch.snapshot()
+    st.update(since=1e14, next_probe=-1e14, last_switch={"at": 1e12, "from": "subscription", "to": "anthropic_api", "reason": "r"},
+              history=[{"at": 1e14, "from": "a", "to": "b"}, {"at": 1e14, "from": "b", "to": "c"}], last_probe={"at": -5e13, "ok": False, "detail": "x"},
+              mode="anthropic_api", subscription={"measured_at": 1e14, "blocked_until": 1e14, "five_hour": {"utilization": 0.5, "resets_at": 1e14}})
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    assert c.post("/internal/executor/model-status", json={"executor": "mac", "status": st}, headers=auth).status_code == 200
+    c.base_url = "https://testserver"
+    h = {"host": "admin.example.org"}
+    csrf = re.search(r'name="csrf" value="([^"]+)"', c.get("/login", headers=h).text).group(1)
+    c.post("/login", data={"csrf": csrf, "passphrase": "k7mpq-x2hnd-wr4tz-9bcfy"}, headers={**h, "origin": "https://admin.example.org"},
+           follow_redirects=False)
+    ov = c.get("/", headers=h)
+    assert ov.status_code == 200 and "Model access" in ov.text and "50% used" in ov.text
+
+
+def test_nan_or_infinity_in_the_state_file_load_as_zeros(switch, tmp_path):
+    p = tmp_path / "state" / "model_fallback.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text('{"spend": {"anthropic_api": {"calls": NaN, "input_tokens": Infinity, "cost_usd": -Infinity, "by_model": {"m": {"calls": NaN}}}}}')
+    sw = fallback.Switch()
+    sw.configure(tmp_path / "state")
+    sp = sw.state["spend"]["anthropic_api"]
+    assert sp["calls"] == 0 and sp["input_tokens"] == 0 and sp["cost_usd"] == 0 and sp["by_model"]["m"]["calls"] == 0

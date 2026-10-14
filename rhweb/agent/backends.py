@@ -777,9 +777,8 @@ class ClaudeBackend:
                 out = claude_call(auth)
                 sw.ok(auth, started)
                 return out
-            except LimitHit as hit:
-                if sw.limit_hit(auth, hit.kind, hit.detail, hit.resets_at) is None:
-                    break
+            except LimitHit as hit:             # the next tier, or the one the host is on now (a late refusal moves nothing)
+                sw.limit_hit(auth, hit.kind, hit.detail, hit.resets_at)
             except RuntimeError as e:
                 if isinstance(e, (AgentError, ModelUnavailable)):
                     raise

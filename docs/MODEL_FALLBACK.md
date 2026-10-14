@@ -34,14 +34,17 @@ would need a Codex-driven study runner with the same per-study sandbox; that is 
 - While all is well the executor makes the same tiny call every `RH_MODEL_METER_S` (default 1800) so the dashboard's
   usage meter stays current. `0` turns that off.
 
-`RH_MODEL_AUTH=api` (keys as the primary) turns the switch off.
+The switch is off, and every failure is the plain error it always was, when no fallback key is set and with
+`RH_MODEL_AUTH=api` (keys as the primary). Note that `OPENAI_API_KEY` alone counts as a fallback key: it turns the
+switch on, and short calls are then made on OpenAI when the subscription is used up.
 
 ## The keys stay with the CLI
 
 The fallback key is handed only to the Claude CLI's own process, as its `ANTHROPIC_API_KEY`, and the
 subscription's OAuth token is removed from that process. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` is set with it, so the
 shell commands the agent runs (model-written code) do not inherit the key; on Linux that switch also starts Claude
-Code's own sandbox, so there it follows `RH_CLAUDE_ENV_SCRUB`, as for the login. `rh`, the paper build and re-runs
+Code's own sandbox, so there it follows `RH_CLAUDE_ENV_SCRUB`, as for the login. **On a Linux executor with a
+fallback key, set `RH_CLAUDE_ENV_SCRUB=1`**, or the code an agent or a Claude review seat runs can read the paid key. `rh`, the paper build and re-runs
 never get any key. Neither key is written to the state file, the status the executor sends, or a log line.
 
 ## What is counted and shown

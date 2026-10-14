@@ -804,7 +804,10 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
 
     def when(t, fmt: str = "%b %-d, %-I:%M %p") -> str:
         t = iso_epoch(t)
-        return datetime.fromtimestamp(t, tz).strftime(fmt) if t else ""
+        try:
+            return datetime.fromtimestamp(t, tz).strftime(fmt) if t else ""
+        except (ValueError, OverflowError, OSError):      # a time no clock shows (an executor's bad value): blank, never a 500
+            return ""
 
     tpl.env.filters["when"] = when
     tpl.env.filters["day"] = lambda t: when(t, "%b %-d, %Y")

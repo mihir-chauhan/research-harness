@@ -72,7 +72,17 @@ def store(data_dir, executor: str, status: dict) -> bool:
 
 
 def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def _when(v) -> float | None:
+    """A time stamp the page can show: seconds between 2000 and 2100, else None."""
+    t = _num(v)
+    return t if t is not None and 946684800 <= t <= 4102444800 else None
+
+
+def _times(d: dict, *keys) -> dict:
+    return {**d, **{k: _when(d.get(k)) for k in keys}}
 
 
 SPEND_FIELDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "estimated_usd")
@@ -85,11 +95,11 @@ def _shape(st: dict) -> dict:
     out = dict(st)
     out["keys"] = {k: bool(d(st.get("keys")).get(k)) for k in ("anthropic", "openai")}
     out["blocked"] = {k: d(v) for k, v in d(st.get("blocked")).items()}
-    out["last_switch"] = d(st.get("last_switch")) or None
-    out["last_probe"] = d(st.get("last_probe")) or None
-    out["history"] = [h for h in st.get("history") or [] if isinstance(h, dict)] if isinstance(st.get("history"), list) else []
-    for k in ("since", "next_probe"):
-        out[k] = _num(st.get(k))
+    out["last_switch"] = _times(d(st.get("last_switch")), "at") if d(st.get("last_switch")) else None
+    out["last_probe"] = _times(d(st.get("last_probe")), "at") if d(st.get("last_probe")) else None
+    out["history"] = [_times(h, "at") for h in st.get("history") if isinstance(h, dict)] if isinstance(st.get("history"), list) else []
+    for k in ("since", "next_probe", "reported_at"):
+        out[k] = _when(st.get(k))
     out["spend"] = {tier: {f: _num(d(v).get(f)) or 0 for f in SPEND_FIELDS} for tier, v in d(st.get("spend")).items()}
     return out
 
@@ -99,13 +109,13 @@ def _entry(name: str, st: dict, received: float | None, local: bool) -> dict:
     st = _shape(st if isinstance(st, dict) else {})
     sub = st.get("subscription") if isinstance(st.get("subscription"), dict) else {}
     sub = {**sub, "status": str(sub.get("status") or "unknown") if isinstance(sub.get("status"), (str, type(None))) else "unknown",
-           "measured_at": _num(sub.get("measured_at")), "blocked_until": _num(sub.get("blocked_until"))}
+           "measured_at": _when(sub.get("measured_at")), "blocked_until": _when(sub.get("blocked_until"))}
     windows = []
     for key, label in (("five_hour", "5-hour window"), ("seven_day", "Weekly limit")):
         w = sub.get(key) if isinstance(sub.get(key), dict) else None
         u = _num((w or {}).get("utilization"))
         if u is not None:
-            windows.append({"label": label, "pct": max(0, min(100, round(u * 100))), "resets_at": _num(w.get("resets_at"))})
+            windows.append({"label": label, "pct": max(0, min(100, round(u * 100))), "resets_at": _when(w.get("resets_at"))})
     spend = st.get("spend") if isinstance(st.get("spend"), dict) else {}
     total = sum(_num((v or {}).get("cost_usd")) or 0.0 for v in spend.values() if isinstance(v, dict))
     age = time.time() - received if received else None
