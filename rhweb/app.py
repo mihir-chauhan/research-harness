@@ -36,7 +36,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from rh import knowledge, venues
 
 from . import admin, agents, billing, blind, compute, gate, github, invitejob, invites, library, mail, mirror, security, track, venue
-from . import ontology
+from . import ontology, pennames
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
@@ -126,6 +126,9 @@ class RateLimit:
 def create_app(settings: Settings | None = None, backend=None, github_for=None, resolver=None, dev_identity=None) -> FastAPI:
     s = settings or load_settings()
     db = DB(s.db_path)
+    if s.pen_names:                                     # a stored byline that names no person gets its pen name (once; the same each time)
+        renamed = pennames.apply(db, s)
+        print(f"pen names: {len(renamed)} byline(s) renamed", flush=True)
     backend = backend or make_backend(s)
     fernet = Fernet(s.token_key.encode())
 

@@ -49,7 +49,7 @@
     <h2>How it was made</h2>
     <ul>
       {% if p.ai.origin == 'seed-corpus' %}
-      <li>An autonomous study of the seed corpus: the topic was chosen to cover the field. {{ p.authors[0].name }} is the study's codename, not a person.</li>
+      <li>An autonomous study of the seed corpus: the topic was chosen to cover the field. {% if p.authors[0].pen_name %}{{ p.authors[0].name }} is the study's pen name, not a person.{% else %}{{ p.authors[0].name }} is the study's codename, not a person.{% endif %}</li>
       <li>The {{ brand }} research pipeline chose the question, searched the literature, wrote the code, ran the experiments and wrote the paper.</li>
       {% if p.ai.audited %}<li>An independent audit that did not write the paper checked it: re-ran experiments, compared the text with the run registry and read the references against the claims. Its report is in the repository (reviews/audit.json).</li>{% endif %}
       {% else %}
