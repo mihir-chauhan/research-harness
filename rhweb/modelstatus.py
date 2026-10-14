@@ -85,6 +85,15 @@ def _times(d: dict, *keys) -> dict:
     return {**d, **{k: _when(d.get(k)) for k in keys}}
 
 
+def _text(v) -> str:
+    """A value the page prints as text: a string, or a plain number written out; anything else is blank."""
+    return v[:300] if isinstance(v, str) else str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else ""
+
+
+def _event(h: dict) -> dict:
+    return {"at": _when(h.get("at")), "from": _text(h.get("from")), "to": _text(h.get("to")), "reason": _text(h.get("reason"))}
+
+
 SPEND_FIELDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "estimated_usd")
 
 
@@ -95,9 +104,13 @@ def _shape(st: dict) -> dict:
     out = dict(st)
     out["keys"] = {k: bool(d(st.get("keys")).get(k)) for k in ("anthropic", "openai")}
     out["blocked"] = {k: d(v) for k, v in d(st.get("blocked")).items()}
-    out["last_switch"] = _times(d(st.get("last_switch")), "at") if d(st.get("last_switch")) else None
-    out["last_probe"] = _times(d(st.get("last_probe")), "at") if d(st.get("last_probe")) else None
-    out["history"] = [_times(h, "at") for h in st.get("history") if isinstance(h, dict)] if isinstance(st.get("history"), list) else []
+    out["last_switch"] = _event(d(st.get("last_switch"))) if d(st.get("last_switch")) else None
+    lp = d(st.get("last_probe"))
+    out["last_probe"] = {"at": _when(lp.get("at")), "ok": lp.get("ok") is True, "detail": _text(lp.get("detail"))} if lp else None
+    out["history"] = [_event(h) for h in st.get("history") if isinstance(h, dict)] if isinstance(st.get("history"), list) else []
+    out["blocked"] = {_text(k): {"kind": _text(v.get("kind"))} for k, v in out["blocked"].items()}
+    out["mode"], out["label"], out["fallback_off"] = _text(st.get("mode")), _text(st.get("label")), _text(st.get("fallback_off"))
+    out["fallback_enabled"] = st.get("fallback_enabled") is not False
     for k in ("since", "next_probe", "reported_at"):
         out[k] = _when(st.get(k))
     out["spend"] = {tier: {f: _num(d(v).get(f)) or 0 for f in SPEND_FIELDS} for tier, v in d(st.get("spend")).items()}
@@ -115,7 +128,7 @@ def _entry(name: str, st: dict, received: float | None, local: bool) -> dict:
         w = sub.get(key) if isinstance(sub.get(key), dict) else None
         u = _num((w or {}).get("utilization"))
         if u is not None:
-            windows.append({"label": label, "pct": max(0, min(100, round(u * 100))), "resets_at": _when(w.get("resets_at"))})
+            windows.append({"label": label, "pct": round(max(0.0, min(1.0, u)) * 100), "resets_at": _when(w.get("resets_at"))})
     spend = st.get("spend") if isinstance(st.get("spend"), dict) else {}
     total = sum(_num((v or {}).get("cost_usd")) or 0.0 for v in spend.values() if isinstance(v, dict))
     age = time.time() - received if received else None
@@ -126,9 +139,9 @@ def _entry(name: str, st: dict, received: float | None, local: bool) -> dict:
 def view(settings) -> list[dict]:
     """The panels to show: one per executor that reported (newest first), or this host's own switch."""
     if getattr(settings, "executor", "local") == "remote":
-        got = load(settings.data_dir)
-        rows = sorted(got.items(), key=lambda kv: float((kv[1] or {}).get("received") or 0), reverse=True)
-        return [_entry(name, (v or {}).get("status") or {}, _num((v or {}).get("received")), False) for name, v in rows]
+        got = {str(k): v for k, v in load(settings.data_dir).items() if isinstance(v, dict)}      # a damaged file: what can be read
+        rows = sorted(got.items(), key=lambda kv: _num(kv[1].get("received")) or 0.0, reverse=True)
+        return [_entry(name, v.get("status") if isinstance(v.get("status"), dict) else {}, _num(v.get("received")), False) for name, v in rows]
     if getattr(settings, "agent_backend", "") != "claude":
         return []
     from .agent import fallback

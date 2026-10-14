@@ -29,6 +29,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -825,13 +826,23 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
                    session_left=f"{left // 60}h {left % 60:02d}m" if left >= 60 else f"{left} min", session_idle=IDLE_S // 60, session_most=MAX_S // 3600)
         return tpl.TemplateResponse(request, name, ctx)
 
+    def models_panel() -> Markup:
+        """The "Model access" panel (rhweb/modelstatus.py), made on its own: what an executor sent can at worst make
+        this panel say it could not be read, never the Overview fail."""
+        try:
+            return Markup(tpl.env.get_template("_models.html").render(models=modelstatus.view(s)))
+        except Exception:
+            log.exception("the model-access panel could not be made")
+            return Markup('<section class="card models"><h2>Model access</h2><p class="note">The model status could not be read; '
+                          'it is shown again when the executor next reports.</p></section>')
+
     @app.get("/", response_class=HTMLResponse)
     def overview(request: Request):
         row, rng = need(request), rng_of(request)
         now_, before = data.counts(rng), data.counts(rng.before()) if not rng.quick == "all" else None
         ser = data.series(rng)
         charts = [("Invitation requests", "requests"), ("Signups", "signups"), ("Active accounts", "active"), ("Studies started", "studies"), ("QR scans", "scans")]
-        return view(request, row, "", "overview.html", rng=rng, n=now_, before=before, live=data.live(), models=modelstatus.view(s),
+        return view(request, row, "", "overview.html", rng=rng, n=now_, before=before, live=data.live(), models_html=models_panel(),
                     charts=[{"title": title, "data": {"days": ser["days"], "series": [{"name": title, "values": ser[k]}]}} for title, k in charts])
 
     @app.get("/api/live")

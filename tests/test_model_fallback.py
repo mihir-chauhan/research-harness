@@ -492,3 +492,28 @@ def test_nan_or_infinity_in_the_state_file_load_as_zeros(switch, tmp_path):
     sw.configure(tmp_path / "state")
     sp = sw.state["spend"]["anthropic_api"]
     assert sp["calls"] == 0 and sp["input_tokens"] == 0 and sp["cost_usd"] == 0 and sp["by_model"]["m"]["calls"] == 0
+
+
+def test_no_value_an_executor_sends_takes_the_overview_down(remote_site, settings, switch, monkeypatch):
+    c = remote_site(executor="remote", executor_token_sha256=remote.token_hash(TOKEN), admin_host="admin.example.org",
+                    admin_pass_hash=admin.hash_passphrase("k7mpq-x2hnd-wr4tz-9bcfy", n=2 ** 14), public_url="https://stemma.example")
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    c.base_url = "https://testserver"
+    h = {"host": "admin.example.org"}
+    csrf = re.search(r'name="csrf" value="([^"]+)"', c.get("/login", headers=h).text).group(1)
+    c.post("/login", data={"csrf": csrf, "passphrase": "k7mpq-x2hnd-wr4tz-9bcfy"}, headers={**h, "origin": "https://admin.example.org"},
+           follow_redirects=False)
+    odd = [["x"], {"a": 1}, 1e307, True, None, "s"]
+    for v in odd:
+        st = {"mode": v, "label": v, "last_switch": {"at": time.time(), "from": v, "to": v, "reason": v}, "history": [{"at": v, "from": v, "to": v}],
+              "blocked": {"openai": {"kind": v}}, "last_probe": {"at": v, "ok": v, "detail": v}, "keys": v,
+              "subscription": {"status": v, "five_hour": {"utilization": v if not isinstance(v, str) else 1e307}}, "spend": {"anthropic_api": {"calls": v}}}
+        assert c.post("/internal/executor/model-status", json={"executor": "mac", "status": st}, headers=auth).status_code == 200
+        ov = c.get("/", headers=h)
+        assert ov.status_code == 200 and "Model access" in ov.text, v
+    # a damaged file, and a panel that fails for any other reason: the Overview still answers
+    (settings.data_dir / "model_status.json").write_text('{"mac": 5, "box": {"status": 5, "received": "x"}}')
+    assert c.get("/", headers=h).status_code == 200
+    monkeypatch.setattr(modelstatus, "view", lambda s: 1 / 0)
+    ov = c.get("/", headers=h)
+    assert ov.status_code == 200 and "could not be read" in ov.text

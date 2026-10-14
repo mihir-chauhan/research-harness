@@ -180,12 +180,19 @@ class Switch:
             sp = _blank_spend()
             for k, v in sp.items():
                 g = got_sp.get(k)
-                if isinstance(v, (int, float)) and isinstance(g, (int, float)) and not isinstance(g, bool) and math.isfinite(g):
-                    sp[k] = type(v)(g)
-                elif k in ("first", "last") and isinstance(g, (int, float)) and math.isfinite(g):
-                    sp[k] = g
+                try:
+                    if isinstance(v, (int, float)) and isinstance(g, (int, float)) and not isinstance(g, bool) and math.isfinite(g):
+                        sp[k] = type(v)(g)
+                    elif k in ("first", "last") and isinstance(g, (int, float)) and math.isfinite(g):
+                        sp[k] = g
+                except (OverflowError, ValueError):     # a number too big for a float: counted from zero
+                    pass
             bm = got_sp.get("by_model")
-            fin = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+            def fin(x) -> bool:
+                try:
+                    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+                except OverflowError:
+                    return False
             sp["by_model"] = {str(m): {"calls": int(r.get("calls")) if fin(r.get("calls")) else 0,
                                        "cost_usd": float(r.get("cost_usd")) if fin(r.get("cost_usd")) else 0.0}
                               for m, r in (bm.items() if isinstance(bm, dict) else []) if isinstance(r, dict)}
@@ -333,7 +340,7 @@ class Switch:
             windows = info.get("unifiedWindows") if isinstance(info.get("unifiedWindows"), dict) else {}
             for name in ("five_hour", "seven_day"):
                 w = windows.get(name)
-                if isinstance(w, dict) and isinstance(w.get("utilization"), (int, float)):
+                if isinstance(w, dict) and isinstance(w.get("utilization"), (int, float)) and math.isfinite(w["utilization"]):
                     sub[name] = {"utilization": float(w["utilization"]), "resets_at": w.get("resetsAt")}
             status = str(info.get("status") or "")
             sub["overage"] = {"status": info.get("overageStatus"), "using": bool(info.get("isUsingOverage"))}
