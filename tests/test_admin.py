@@ -1,0 +1,285 @@
+"""The owner's dashboard on its own host name, the tracked /q/<code> links, the codes and where they hang,
+and the access code a new account needs at the log-in page."""
+from __future__ import annotations
+
+import re
+import time
+
+import pytest
+
+from rhweb import admin, github, invites, track
+
+ADMIN, SITE, GO = "admin.example.org", "https://stemma.example", "go.example.org"
+PASSWORD = "k7mpq-x2hnd-wr4tz-9bcfy"
+PHONE = {"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"}
+
+
+@pytest.fixture
+def owner(make_client):
+    """A site with the dashboard switched on, and a way into the dashboard."""
+    c = make_client(admin_host=ADMIN, admin_pass_hash=admin.hash_passphrase(PASSWORD, n=2 ** 14), qr_host=GO, public_url=SITE, signup_code=True)
+    c.base_url = "https://testserver"              # the site is public over https here: its cookies are Secure
+
+    def call(method, path, **kw):
+        kw.setdefault("follow_redirects", False)
+        headers = {"host": ADMIN, **kw.pop("headers", {})}
+        if method == "post":
+            headers.setdefault("origin", f"https://{ADMIN}")
+        return getattr(c, method)(path, headers=headers, **kw)
+
+    def sign_in(password=PASSWORD, **more):
+        page = call("get", "/login")
+        token = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+        return call("post", "/login", data={"csrf": token, "passphrase": password, **more})
+
+    def csrf():
+        return re.search(r'name="csrf" value="([^"]+)"', call("get", "/placements").text).group(1)
+
+    c.call, c.admin_sign_in, c.csrf = call, sign_in, csrf
+    return c
+
+
+def db_of(c):
+    return c.app_ref.state.db
+
+
+def test_the_dashboard_answers_on_its_own_host_only_and_asks_for_the_password(owner):
+    assert owner.get("/placements").status_code == 404                      # the public site has no such page
+    assert owner.get("/login").status_code == 200 and "Password" not in owner.get("/login").text
+    for path in ("/", "/placements", "/placements/001", "/scans", "/users", "/revenue", "/placements.csv", "/placements/qr.zip", "/placements/001/qr.png", "/api/live"):
+        r = owner.call("get", path)
+        assert r.status_code in (303, 401) and "QR" not in r.text, path
+    page = owner.call("get", "/login")
+    assert page.status_code == 200 and "Password" in page.text and "Authenticator" not in page.text
+    assert "noindex" in page.headers["x-robots-tag"] and page.headers["cache-control"] == "no-store"
+    assert page.headers["referrer-policy"] == "same-origin"                 # no-referrer would make a browser post the form with "Origin: null"
+    token = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    assert owner.call("post", "/login", data={"csrf": token, "passphrase": PASSWORD}, headers={"origin": "null"}).status_code == 403
+
+
+def test_a_wrong_password_is_refused_and_slows_the_address_down(owner):
+    for _ in range(admin.FREE_TRIES):
+        r = owner.admin_sign_in("not-the-password")
+        assert r.status_code == 401 and "did not work" in r.text
+    locked = owner.admin_sign_in(PASSWORD)                                 # the right one too, while the address waits
+    assert locked.status_code == 429 and "Too many tries" in locked.text
+    assert owner.call("get", "/").status_code == 303
+    db_of(owner).run("DELETE FROM admin_attempts")
+    assert owner.admin_sign_in(PASSWORD).headers["location"] == "/"
+    assert owner.call("get", "/").status_code == 200
+
+
+def test_sessions_end_by_themselves_and_all_at_once(owner):
+    owner.admin_sign_in()
+    db = db_of(owner)
+    assert owner.call("get", "/").status_code == 200
+    db.run("UPDATE admin_sessions SET seen=seen-?", (admin.IDLE_S + 5,))                # nobody used it for half an hour
+    assert owner.call("get", "/").status_code == 303 and db.one("SELECT COUNT(*) AS n FROM admin_sessions")["n"] == 0
+    owner.admin_sign_in()
+    db.run("UPDATE admin_sessions SET created=created-?", (admin.MAX_S + 5,))           # used all along, but a working day old
+    assert owner.call("get", "/placements").status_code == 303
+    owner.admin_sign_in()
+    other = db.run("INSERT INTO admin_sessions(sid, csrf, created, seen) VALUES ('another-phone', 'x', ?, ?)", (time.time(), time.time()))
+    assert other and owner.call("post", "/logout", data={"csrf": owner.csrf(), "everywhere": "1"}).status_code == 303
+    assert db.one("SELECT COUNT(*) AS n FROM admin_sessions")["n"] == 0 and owner.call("get", "/").status_code == 303
+
+
+def test_the_dashboards_forms_are_small(owner):
+    """The dashboard sits beside the site, not inside it: it has the site's limit on what a request may send."""
+    page = owner.call("get", "/login")
+    token = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    big = owner.call("post", "/login", data={"csrf": token, "passphrase": "x" * 300_000})
+    assert big.status_code == 413
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM admin_attempts")["n"] == 0
+
+
+def test_codes_nobody_made_cannot_fill_the_list(owner):
+    for i in range(15):
+        owner.cookies.clear()
+        owner.get(f"/q/made-up-{i}", headers=PHONE, follow_redirects=False)
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM qr_scans")["n"] == 10            # the rest were sent on, uncounted
+    track.add_codes(db_of(owner), ["017"])
+    owner.get("/q/017", headers=PHONE, follow_redirects=False)                          # a listed code is still counted
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM qr_scans WHERE code='017'")["n"] == 1
+
+
+def test_a_form_without_the_sessions_token_changes_nothing(owner):
+    owner.admin_sign_in()
+    assert owner.call("post", "/placements/add", data={"code": "poster", "csrf": "guess"}).status_code == 403
+    assert owner.call("post", "/placements/add", data={"code": "poster", "csrf": owner.csrf()}, headers={"origin": "https://evil.example"}).status_code == 403
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM qr_codes")["n"] == 0
+
+
+def test_with_an_authenticator_secret_the_six_digits_are_needed_too(make_client):
+    secret = admin.new_totp_secret()
+    c = make_client(admin_host=ADMIN, admin_pass_hash=admin.hash_passphrase(PASSWORD, n=2 ** 14), admin_totp_secret=secret)
+    h = {"host": ADMIN, "origin": f"http://{ADMIN}"}
+    page = c.get("/login", headers=h)
+    token = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    assert "Authenticator" in page.text
+    assert c.post("/login", headers=h, data={"csrf": token, "passphrase": PASSWORD, "code": "000000"}, follow_redirects=False).status_code == 401
+    token = re.search(r'name="csrf" value="([^"]+)"', c.get("/login", headers=h).text).group(1)
+    good = c.post("/login", headers=h, data={"csrf": token, "passphrase": PASSWORD, "code": admin.totp(secret, int(time.time() // 30))}, follow_redirects=False)
+    assert good.status_code == 303 and good.headers["location"] == "/"
+    c.cookies.clear()
+    token = re.search(r'name="csrf" value="([^"]+)"', c.get("/login", headers=h).text).group(1)
+    again = c.post("/login", headers=h, data={"csrf": token, "passphrase": PASSWORD, "code": admin.totp(secret, int(time.time() // 30))}, follow_redirects=False)
+    assert again.status_code == 401                                                     # the same six digits work once
+
+
+def test_a_scan_is_recorded_on_the_redirect_and_phones_are_told_apart(owner):
+    first = owner.get("/q/017", headers=PHONE, follow_redirects=False)
+    assert first.status_code == 302 and first.headers["location"] == "/" and first.headers["cache-control"] == "no-store"
+    assert "qv=" in first.headers["set-cookie"]
+    owner.get("/q/017", headers=PHONE, follow_redirects=False)              # the same phone again: its cookie comes back
+    owner.cookies.clear()
+    owner.get("/q/017", headers=PHONE, follow_redirects=False)              # another phone at the same address
+    owner.get("/q/017", headers={"user-agent": "Slackbot-LinkExpanding 1.0"}, follow_redirects=False)
+    owner.get("/q/..%2f..%2fetc", follow_redirects=False)                   # not the shape of a code: sent on, not counted
+    rows = db_of(owner).all("SELECT code, visitor, bot, device FROM qr_scans ORDER BY id")
+    assert [r["code"] for r in rows] == ["017"] * 4 and [r["bot"] for r in rows] == [0, 0, 0, 1]
+    assert rows[0]["visitor"] == rows[1]["visitor"] != rows[2]["visitor"] and rows[0]["device"] == "iPhone"
+    assert "testclient" not in str(rows) and "127.0.0.1" not in str(rows)   # no address is stored
+
+
+def test_the_short_host_of_the_printed_codes_forwards_to_the_site(owner):
+    r = owner.get("/q/017", headers={"host": GO, **PHONE}, follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == f"{SITE}/q/017"
+    assert owner.get("/papers", headers={"host": GO}, follow_redirects=False).headers["location"] == f"{SITE}/"
+    assert owner.get("/q/a%0d%0ab", headers={"host": GO}, follow_redirects=False).headers["location"] == f"{SITE}/"
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM qr_scans")["n"] == 0  # counted once, on the site, not here
+
+
+def test_codes_are_made_placed_and_shown_with_their_scans(owner):
+    owner.admin_sign_in()
+    added = owner.call("post", "/placements/add", data={"csrf": owner.csrf(), "start": "1", "count": "250", "campaign": "campus flyers"})
+    assert added.status_code == 200 and "250 new codes added" in added.text
+    again = owner.call("post", "/placements/add", data={"csrf": owner.csrf(), "start": "249", "count": "3"})
+    assert "1 new code added (2 were there already)" in again.text
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM qr_codes")["n"] == 251
+    one = owner.call("post", "/placements/add", data={"csrf": owner.csrf(), "code": "library-poster"})
+    assert one.status_code == 303 and one.headers["location"].startswith("/placements/library-poster")
+    assert owner.call("post", "/placements/add", data={"csrf": owner.csrf(), "code": "no spaces"}).status_code == 400
+
+    for _ in range(3):
+        owner.get("/q/017", headers=PHONE, follow_redirects=False)
+    owner.cookies.clear()
+    owner.get("/q/017", headers=PHONE, follow_redirects=False)
+    owner.get("/q/unlisted", headers=PHONE, follow_redirects=False)
+    owner.cookies.clear()
+    owner.admin_sign_in()
+
+    saved = owner.call("post", "/placements/017", data={"csrf": owner.csrf(), "place": "WALC, 1st floor board", "notes": "by the stairs", "campaign": "campus flyers",
+                                                        "lat": "40.427400", "lon": "-86.913100"})
+    assert saved.status_code == 200 and "Saved." in saved.text and "WALC, 1st floor board" in saved.text
+    assert owner.call("post", "/placements/017", data={"csrf": owner.csrf(), "place": "x", "lat": "91", "lon": "0"}).status_code == 400
+    assert owner.call("post", "/placements/017", data={"csrf": owner.csrf(), "place": "x", "lat": "40.4"}).status_code == 400
+
+    page = owner.call("get", "/placements?r=7d").text
+    row = re.search(r'<tr><td><a class="codelink" href="/placements/017\?r=7d">017</a>.*?</tr>', page, re.S).group(0)
+    assert "WALC, 1st floor board" in row and re.findall(r'<td class="r">(?:<b>)?(\d+)', row) == ["4", "2", "4", "0", "0"]     # scans, phones, ever, accounts, requests
+    assert "not on the list" in page and "/placements/unlisted" in page and "/placements/018" not in page
+    assert "/placements/018" in owner.call("get", "/placements?r=7d&show=all").text
+
+    detail = owner.call("get", "/placements/017?r=7d")
+    assert detail.status_code == 200 and f"https://{GO}/q/017" in detail.text and '"values":[0,0,0,0,0,0,4]' in detail.text
+    csv = owner.call("get", "/placements.csv?r=7d").text
+    assert f"017,https://{GO}/q/017,campus flyers,\"WALC, 1st floor board\",by the stairs,40.4274,-86.9131," in csv
+
+    png = owner.call("get", "/placements/017/qr.png?dl=1")
+    assert png.content[:8] == b"\x89PNG\r\n\x1a\n" and 'filename="stemma-qr-017.png"' in png.headers["content-disposition"]
+    svg = owner.call("get", "/placements/017/qr.svg")
+    assert svg.headers["content-type"].startswith("image/svg") and b"<svg" in svg.content
+    assert owner.call("get", "/placements/unlisted/qr.png").status_code == 404 and owner.call("get", "/placements/nope").status_code == 404
+    zipped = owner.call("get", "/placements/qr.zip?campaign=campus%20flyers")
+    import io
+    import zipfile
+    names = zipfile.ZipFile(io.BytesIO(zipped.content)).namelist()
+    assert len(names) == 250 and names[0] == "qr-001.png"
+
+    listed = owner.call("post", "/placements/unlisted", data={"csrf": owner.csrf(), "register": "1", "place": "Union"})
+    assert listed.status_code == 200 and db_of(owner).one("SELECT place FROM qr_codes WHERE code='unlisted'")["place"] == "Union"
+    gone = owner.call("post", "/placements/017", data={"csrf": owner.csrf(), "remove": "1"})
+    assert gone.status_code == 303 and db_of(owner).one("SELECT 1 AS x FROM qr_codes WHERE code='017'") is None
+    assert db_of(owner).one("SELECT COUNT(*) AS n FROM qr_scans WHERE code='017'")["n"] == 4       # its scans stay
+    log = [r["event"] for r in db_of(owner).all("SELECT event FROM admin_audit")]
+    assert {"sign_in", "codes_added", "code_placed", "code_removed"} <= set(log)
+
+
+def test_the_qr_image_holds_the_codes_link():
+    assert track.qr_link("https://go.example.org/", "017") == "https://go.example.org/q/017"
+    assert track.numbered(8, 3) == ["008", "009", "010"] and track.numbered(1, 99999)[-1] == "2000"
+    png = track.qr_image("https://go.example.org/q/017")
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 300
+
+
+@pytest.fixture
+def github_login(monkeypatch, settings):
+    settings.github_client_id, settings.github_client_secret = "id", "secret"
+    monkeypatch.setattr(github, "oauth_exchange", lambda cid, secret, code, redirect: f"tok-{code}")
+    monkeypatch.setattr(github.GitHub, "user", lambda self: {"login": self.token.removeprefix("tok-"), "name": "", "avatar_url": ""})
+
+    def login(client, login):
+        state = client.get("/auth/github", follow_redirects=False).headers["location"].split("state=")[1].split("&")[0]
+        return client.get(f"/auth/github/callback?code={login}&state={state}", follow_redirects=False)
+    return login
+
+
+def test_an_account_that_came_through_a_code_is_counted_for_it(owner, github_login):
+    """Scan, access code, GitHub: the new account carries the code it arrived by, and the dashboard shows it."""
+    c, db = owner, db_of(owner)
+    code = invites.handout(db, "for ada")
+    c.get("/q/017", headers=PHONE, follow_redirects=False)
+    assert c.post("/auth/code", data={"code": code}, follow_redirects=False).headers["location"] == "/login"
+    assert github_login(c, "ada").headers["location"] == "/"
+    assert db.one("SELECT source FROM users WHERE login='ada'")["source"] == "017"
+    c.cookies.clear()
+    c.admin_sign_in()
+    row = re.search(r'href="/placements/017\?r=7d">017</a>.*?</tr>', c.call("get", "/placements?r=7d").text, re.S).group(0)
+    assert re.findall(r'<td class="r">(?:<b>)?(\d+)', row) == ["1", "1", "1", "1", "0"]
+    assert "ada" in c.call("get", "/placements/017").text
+
+
+def test_a_new_account_needs_an_access_code_and_a_known_one_does_not(make_client, github_login):
+    c = make_client(allowed_users={"owner"}, signup_code=True)
+    db = c.app_ref.state.db
+    assert github_login(c, "stranger").headers["location"] == "/login?error=code_needed"
+    assert db.one("SELECT 1 AS x FROM users WHERE login='stranger'") is None            # nothing stored: no account, no token
+    assert c.post("/auth/code", data={"code": "abc-def"}, follow_redirects=False).headers["location"] == "/login?error=code_wrong"
+    code = invites.handout(db, "for grace")
+    assert re.fullmatch(r"[a-z]{3}-[a-z]{3}", code)
+    assert c.post("/auth/code", data={"code": code.upper().replace("-", " ")}, follow_redirects=False).headers["location"] == "/login"
+    assert "Access code accepted" in c.get("/login").text
+    assert github_login(c, "grace").headers["location"] == "/"
+    c.get("/logout")
+    assert github_login(c, "grace").headers["location"] == "/"                          # she has an account now: no code asked
+    other = make_client(allowed_users={"owner"}, signup_code=True)
+    assert other.post("/auth/code", data={"code": code}, follow_redirects=False).headers["location"] == "/login?error=code_used"
+    assert github_login(other, "owner").headers["location"] == "/"                      # the allow-list signs in as before
+
+
+def test_wrong_access_codes_are_counted_per_address(make_client):
+    c = make_client(signup_code=True)
+    for _ in range(8):
+        assert c.post("/auth/code", data={"code": "abc-def"}, follow_redirects=False).headers["location"] == "/login?error=code_wrong"
+    assert c.post("/auth/code", data={"code": "abc-def"}, follow_redirects=False).headers["location"] == "/login?error=code_locked"
+
+
+def test_settings_for_the_dashboard_come_from_the_environment(tmp_path):
+    from rhweb.config import load_settings
+    s = load_settings({"RH_DATA_DIR": str(tmp_path / "d"), "RH_ADMIN_HOST": "Admin.Example.org.", "RH_ADMIN_PASS_HASH": " scrypt$x ", "RH_QR_HOST": "GO.example.org"})
+    assert (s.admin_host, s.admin_pass_hash, s.qr_host, s.admin_totp_secret) == ("admin.example.org", "scrypt$x", "go.example.org", "")
+    assert admin.configured(s) and not admin.configured(load_settings({"RH_DATA_DIR": str(tmp_path / "d")}))
+    s.admin_totp_secret = "SHORT"
+    assert not admin.configured(s)                                                      # a broken second step shuts the dashboard, it does not drop the step
+
+
+def test_the_password_command_prints_a_password_and_its_hash(settings, monkeypatch, capsys):
+    import rhweb.config
+    from rhweb.cli import main as cli
+    monkeypatch.setattr(rhweb.config, "load_settings", lambda env=None: settings)
+    cli(["admin-setup"])
+    out = capsys.readouterr().out
+    password = re.search(r"password \(shown once, stored nowhere\): (\S+)", out).group(1)
+    stored = re.search(r"RH_ADMIN_PASS_HASH=(\S+)", out).group(1)
+    assert len(password) == 23 and admin.verify_passphrase(stored, password) and not admin.verify_passphrase(stored, password + "x")

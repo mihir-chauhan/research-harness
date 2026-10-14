@@ -6,29 +6,44 @@
   {% if pending_seed %}<p class="note">Your seed is saved and the study starts right after you log in.</p>{% endif %}
   {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
-  {% if invite_only %}<p class="note">Don't have an access code? <a href="/access">Ask for an invitation</a></p>{% endif %}
-  {% if github_enabled %}
-  <section class="card">
-  <h2>GitHub</h2>
-  <p>{{ brand }} creates a repository in your account for each study and commits the code, the results and the paper there.</p>
+  {% set ask_code = code_gate and not door_open and not returning %}
+  {% if ask_code %}
+  {# The door: a new account needs an access code before GitHub is asked for anything (rhweb/gate.py) #}
+  <section class="card door">
+  <h2>Access code</h2>
+  <form class="code-form" method="post" action="/auth/code">
+    <label for="access-code" class="sr">Access code</label>
+    <input id="access-code" class="code-input" name="code" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="14" placeholder="XXX-XXX" required autofocus data-code>
+    <button class="btn wide" type="submit">Continue</button>
+  </form>
+  <p class="note">The six letters from your invitation. It works once.</p>
+  </section>
+  <p class="note">Don't have an access code? <a href="/access">Ask for an invitation</a></p>
+  {% if github_enabled %}<p class="note">Already have an account? <a href="/login?have=1">Log in with GitHub</a></p>{% endif %}
+  {% elif invite_only and not door_open %}<p class="note">Don't have an access code? <a href="/access">Ask for an invitation</a></p>{% endif %}
+  {% if github_enabled and not ask_code %}
+  <section class="card door">
+  {% if door_open %}<p class="ok" role="status">Access code accepted.</p>{% endif %}
   {% if web_flow %}
-    <p><a class="btn" href="/auth/github">Continue with GitHub</a></p>
+    <a class="btn wide gh-btn" href="/auth/github"><svg class="gh-mark" viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>Login with GitHub</span></a>
   {% else %}
-    <p><button class="btn" id="device-start" type="button">Continue with GitHub</button></p>
+    <button class="btn wide gh-btn" id="device-start" type="button"><svg class="gh-mark" viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>Login with GitHub</span></button>
     <div id="device" hidden>
       <p>Open <a id="device-link" href="https://github.com/login/device" target="_blank" rel="noopener">github.com/login/device</a> and enter this code:</p>
       <p class="mono device-code" id="device-code"></p>
       <p class="working" id="device-status">Waiting for you to approve on GitHub</p>
     </div>
   {% endif %}
+  <p class="note">{{ brand }} creates a repository in your account for each study and commits the code, the results and the paper there.</p>
   </section>
+  {% if code_gate and returning and not door_open %}<p class="note">New here? A new account needs an access code. <a href="/login">Enter your code</a></p>{% endif %}
   {% endif %}
 
   {% if dev_login %}
   <section class="card">
-  <h2>Access code</h2>
+  <h2>Owner code</h2>
   <form class="inline-form" method="post" action="/auth/dev">
-    <label for="code" class="sr">Access code</label>
+    <label for="code" class="sr">Owner code</label>
     <input id="code" name="code" type="text" autocomplete="off" autocapitalize="off" placeholder="xxx-xxx" required>
     <button class="btn" type="submit">Log in</button>
   </form>
@@ -38,6 +53,13 @@
 {% endblock %}
 {% block scripts %}
 <script nonce="{{ nonce }}">
+// The access code is shown as it is typed, in capitals, with its dash: plain characters, never dots.
+const codeBox = document.querySelector('input[data-code]');
+if (codeBox) codeBox.addEventListener('input', () => {
+  const raw = codeBox.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  const size = raw.length <= 6 ? 3 : 4;
+  codeBox.value = (raw.match(new RegExp('.{1,' + size + '}', 'g')) || []).join('-');
+});
 const start = document.getElementById('device-start');
 if (start) start.addEventListener('click', async () => {
   start.disabled = true;

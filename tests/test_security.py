@@ -246,7 +246,7 @@ def test_two_requests_at_once_cannot_both_take_the_last_place(settings):
 
 # ---------------------------------------------------------------------- GitHub accounts and tokens
 def test_a_token_is_kept_only_for_an_account_that_can_run_studies(site, github_users, settings):
-    c = site(allowed_users={"alice"})
+    c = site(allowed_users={"alice"}, signup_code=False)      # the door without the access code: an account that cannot run studies
     github_users(c, "mallory")
     github_users(c, "alice")
     rows = {r["login"]: r["token_enc"] for r in c.app_ref.state.db.all("SELECT login, token_enc FROM users")}

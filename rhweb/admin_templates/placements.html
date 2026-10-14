@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}QR codes: {{ brand }} admin{% endblock %}
+{% block main %}
+{% if note %}<section class="card flash" role="status">{% if note.error %}<p class="alert">{{ note.error }}</p>{% else %}<p><b>{{ note.ok }}</b></p>{% endif %}</section>{% endif %}
+<section class="tiles">
+  <div class="tile"><span class="k">Scans</span><span class="n">{{ d.scans }}</span><span class="d"><span>{{ d.scans_all }} all time</span></span></div>
+  <div class="tile"><span class="k">Codes scanned</span><span class="n">{{ d.scanned }}</span><span class="d"><span>of {{ d.registered }} made, all time</span></span></div>
+  <div class="tile"><span class="k">Placed</span><span class="n">{{ d.placed }}</span><span class="d"><span>codes with a place written down</span></span></div>
+  <div class="tile"><span class="k">Accounts from a code</span><span class="n">{{ d.signups }}</span><span class="d"><span>{{ d.requests }} invitation requests, all time</span></span></div>
+</section>
+
+{% set shown = d.rows if everything else d.busy %}
+<section class="card">
+  <h2>Scans per code <span class="count">{{ shown|length }}</span>
+    <a class="btn ghost small" href="/placements.csv?{{ rng.query }}">Export CSV</a></h2>
+  <p class="note">Scans and phones are for {{ rng.label }}; "ever" is all time. Link previews and crawlers are not counted.
+    {% if everything %}<a href="/placements?{{ rng.query }}">Only codes that are placed or were scanned</a>{% else %}<a href="/placements?{{ rng.query }}&amp;show=all">Show all {{ d.rows|length }} codes</a>{% endif %}</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Code</th><th>Where</th><th class="r">Scans</th><th class="r">Phones</th><th class="r">Ever</th><th class="r">Accounts</th><th class="r">Requests</th><th>Last scan</th></tr></thead>
+    <tbody>{% for r in shown %}
+    <tr><td><a class="codelink" href="/placements/{{ r.code|urlencode }}?{{ rng.query }}">{{ r.code }}</a>{% if not r.registered %} <span class="tag">not on the list</span>{% endif %}</td>
+      <td>{% if r.place %}{{ r.place }}{% else %}<span class="note">not placed</span>{% endif %}</td>
+      <td class="r"><b>{{ r.scans }}</b></td><td class="r">{{ r.phones }}</td><td class="r">{{ r.scans_all }}</td><td class="r">{{ r.signups }}</td><td class="r">{{ r.requests }}</td>
+      <td class="nw">{{ r.last|when if r.last else '' }}</td></tr>
+    {% else %}<tr><td colspan="8" class="note">{% if d.rows %}No code has been scanned or placed yet.{% else %}No codes yet. Add some below.{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+
+{% if d.places %}
+<section class="card">
+  <h2>By place</h2>
+  <div class="scroll"><table><thead><tr><th>Place</th><th class="r">Codes</th><th class="r">Scans</th><th class="r">Ever</th><th class="r">Accounts</th></tr></thead>
+  <tbody>{% for p in d.places %}<tr><td>{{ p.place }}</td><td class="r">{{ p.codes }}</td><td class="r"><b>{{ p.scans }}</b></td><td class="r">{{ p.scans_all }}</td><td class="r">{{ p.signups }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endif %}
+
+<div class="cols">
+<section class="card">
+  <h2>Add one code</h2>
+  <form class="stack" method="post" action="/placements/add?{{ rng.query }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Code <input type="text" name="code" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" placeholder="e.g. 251 or library-poster" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+    <label>Print run or purpose <input type="text" name="campaign" maxlength="80" placeholder="optional"></label>
+    <button class="btn small" type="submit">Add and open</button>
+  </form>
+  <p class="note">Its link will be <span class="mono">{{ qr_base }}/q/&lt;code&gt;</span>. You get the QR image on the next page.</p>
+</section>
+<section class="card">
+  <h2>Add a numbered run</h2>
+  <form class="stack" method="post" action="/placements/add?{{ rng.query }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="pair"><label>First number <input type="number" name="start" min="0" max="999999" inputmode="numeric" placeholder="1" required></label>
+    <label>How many <input type="number" name="count" min="1" max="2000" inputmode="numeric" placeholder="250" required></label></div>
+    <label>Print run <input type="text" name="campaign" maxlength="80" placeholder="e.g. campus flyers, October"></label>
+    <button class="btn small" type="submit">Add the run</button>
+  </form>
+  <p class="note">Numbers are written with three digits (001, 002, ...), as on the flyers. Codes that exist are left alone.</p>
+  {% if d.registered %}<p><a class="btn ghost small" href="/placements/qr.zip">Download all QR images (zip)</a></p>{% endif %}
+</section>
+</div>
+{% endblock %}

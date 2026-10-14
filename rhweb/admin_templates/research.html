@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Research: {{ brand }} admin{% endblock %}
+{% block keep %}{% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}{% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}{% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}{% endblock %}
+{% block main %}
+<section class="card">
+  <form class="row filters" method="get" action="/research">
+    {% if rng.quick %}<input type="hidden" name="r" value="{{ rng.quick }}">{% else %}<input type="hidden" name="from" value="{{ rng.first.isoformat() }}"><input type="hidden" name="to" value="{{ rng.last.isoformat() }}">{% endif %}
+    <label class="grow">Search <input type="search" name="q" value="{{ q }}" maxlength="200" placeholder="Words in a prompt, a title, a login or an address"></label>
+    <label>Kind <select name="kind">
+      <option value="">Everything</option>
+      <option value="study"{% if kind == 'study' %} selected{% endif %}>Studies</option>
+      <option value="visitor"{% if kind == 'visitor' %} selected{% endif %}>Typed without signing in</option>
+      <option value="request"{% if kind == 'request' %} selected{% endif %}>In an invitation request</option></select></label>
+    <label>Status <select name="status"><option value="">Any</option>{% for st in d.statuses %}<option value="{{ st }}"{% if st == status %} selected{% endif %}>{{ st.replace('_', ' ') }}</option>{% endfor %}</select></label>
+    <button class="btn small" type="submit">Filter</button>
+    <a class="btn ghost small" href="/research.csv?{{ rng.query }}{{ extra }}">Export CSV</a>
+  </form>
+  <p class="note">{{ d.total }} prompt{{ 's' if d.total != 1 }} in {{ rng.label }}: {{ d.by_kind.study }} studies, {{ d.by_kind.visitor }} typed without signing in, {{ d.by_kind.request }} in invitation requests.{% if d.total > d.rows|length %} Showing the newest {{ d.rows|length }}; the CSV has all of them.{% endif %}</p>
+</section>
+<section class="prompts">
+  {% for r in d.rows %}
+  <article class="card prompt">
+    <header><time>{{ r.t|when }}</time> <b>{{ r.who }}</b> <span class="tag {{ r.status }}">{{ r.status.replace('_', ' ') }}</span>
+      {% if r.paper_id %}<span class="tag paper {{ r.paper_status }}">{{ r.paper_id }}: {{ r.paper_status.replace('_', ' ') }}{% if r.score is not none %}, score {{ '%.1f'|format(r.score) }}{% endif %}</span>{% endif %}
+      {% if r.field %}<span class="note">{{ r.field }}</span>{% endif %}</header>
+    {% if r.title %}<h3>{{ r.title }}</h3>{% endif %}
+    <p class="text">{{ r.text }}</p>
+    {% if r.error %}<p class="err">{{ r.error }}</p>{% endif %}
+  </article>
+  {% else %}<p class="card note">No prompts match in this range.</p>{% endfor %}
+</section>
+{% endblock %}

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% macro tile(label, key, href) %}
+<a class="tile" href="/{{ href }}?{{ rng.query }}">
+  <span class="k">{{ label }}</span>
+  <span class="n">{{ n[key] }}</span>
+  {% if before is not none %}{% set d = n[key] - before[key] %}
+  <span class="d">{% if d > 0 %}+{{ d }}{% elif d < 0 %}&minus;{{ -d }}{% else %}no change{% endif %} <span>vs the {{ rng.days|length }} day{{ 's' if rng.days|length != 1 }} before</span></span>{% endif %}
+</a>
+{% endmacro %}
+{% block main %}
+<section class="live card" data-live aria-live="polite">
+  <h2><span class="pulse" aria-hidden="true"></span>Live <span class="note" data-live-at>updates every 10 seconds</span></h2>
+  <div class="live-grid">
+    <div><b data-n="active_now">{{ live.active_now }}</b><span>active now</span></div>
+    <div><b data-n="signed_in">{{ live.signed_in }}</b><span>signed in, last 30 min</span></div>
+    <div><b data-n="running">{{ live.running }}</b><span>studies running</span></div>
+    <div><b data-n="queued">{{ live.queued }}</b><span>queued</span></div>
+    <div><b data-n="preparing">{{ live.preparing }}</b><span>being set up</span></div>
+    <div><b data-n="waiting">{{ live.waiting }}</b><span>waiting for their owner</span></div>
+    <div><b data-n="reviewing">{{ live.reviewing }}</b><span>papers in review</span></div>
+    <div><b data-n="pending_requests">{{ live.pending_requests }}</b><span>invitation requests waiting</span></div>
+  </div>
+  <p class="who note" data-live-who>{% if live.active_users %}Now: {% for p in live.active_users %}{{ p.login }}{{ ', ' if not loop.last }}{% endfor %}{% else %}Nobody is signed in and active right now.{% endif %}</p>
+  <h3>Latest activity</h3>
+  <ol class="feed" data-live-feed>
+    {% for e in live.events %}<li><time>{{ e.ts|when }}</time> <b>{{ e.login }}</b> <span class="tag {{ e.kind }}">{{ e.phase or e.kind }}</span> {{ e.message }} <span class="note">{{ e.study }}</span></li>
+    {% else %}<li class="note">No study activity yet.</li>{% endfor %}
+  </ol>
+</section>
+
+<h2 class="h">{{ rng.label }}</h2>
+<section class="tiles">
+  {{ tile('Invitation requests', 'requests', 'invitations') }}
+  {{ tile('Invitations sent', 'invites', 'invitations') }}
+  {{ tile('Codes used', 'redeemed', 'invitations') }}
+  {{ tile('Signups', 'signups', 'users') }}
+  {{ tile('Active accounts', 'active', 'users') }}
+  {{ tile('Studies started', 'studies', 'research') }}
+  {{ tile('Papers submitted', 'papers', 'research') }}
+  {{ tile('QR scans', 'scans', 'scans') }}
+  {{ tile('Failed runs', 'failed', 'errors') }}
+</section>
+{% if not rng.single %}
+<section class="charts">
+  {% for chart in charts %}{% include "_chart.html" %}{% endfor %}
+</section>
+{% endif %}
+{% endblock %}

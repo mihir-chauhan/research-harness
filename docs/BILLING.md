@@ -1,4 +1,4 @@
-# Credits and the paywall (design; payments are stubbed)
+# Credits and the paywall
 
 Users pay for the compute a study uses. Reading the library, the registry and the API is free.
 
@@ -13,6 +13,27 @@ Users pay for the compute a study uses. Reading the library, the registry and th
   - Compute: machine time x the hourly rate of the hardware the run occupies (`COMPUTE_RATES`):
     CPU 20, T4 60, L4 100, A100 280, H100 450 credits per hour. These are cost-plus placeholders,
     to be replaced by the real provider prices plus a margin when GPU capacity is connected.
+- **Plans** (`PLANS`).
+  - **Basic**: every account. The free welcome credits, and credit packs to buy for more **CPU studies**.
+  - **Pro**: "coming soon". It cannot be bought and no account has it. It is what will allow **GPU studies**.
+  - **Buying credits does not unlock GPU studies.** A GPU study (class `gpu`: any brief whose `hardware` names a
+    GPU) starts only for an account on the Pro plan (`users.plan = 'pro'`, which nothing on the site sets yet)
+    **and** where a GPU host is connected (`RH_GPU_BACKEND` naming a dispatcher that exists in
+    `rhweb/compute.py: GPU_BACKENDS`; none does: the main server has no GPU). Today every GPU start is refused
+    (HTTP 409, "GPU studies are not open yet: they come with the Pro plan..."), whatever the balance.
+- **Two kinds of credits** (the ledger's `pool` column).
+  - *Free*: the welcome credits and the owner's ordinary grants.
+  - *Paid*: credits that were bought, or granted as paid by the owner.
+  - A CPU study spends free credits first, then paid ones. The split matters for refunds (a refund takes back
+    paid credits) and for later: when Pro and a GPU host exist, a GPU study is held against paid credits alone,
+    so the free allowance never rents a GPU.
+- **The gate is at run start** (`Pipeline._hold`, used by a first run, a restart and a revision), before the run
+  joins the queue: a GPU study without Pro and a GPU host -> 409; not enough credits -> 402 with the numbers; in
+  both cases nothing is held, nothing is queued and the day's start count is given back. The study page shows the
+  same sentence before the button is pressed (`start_blocked` in `GET /api/projects/{id}`).
+  With `RH_AUTO_START=1` a study joins the line with its answers, before it has a brief: the same gate is passed
+  when its turn comes and the brief is written (`Runner._admit`). A study refused there ends as failed with the
+  same sentence, with nothing held and nothing charged.
 - **Hold, then settle.** Approving a brief puts the estimate on hold. When the run ends (finished,
   failed, stopped) the hold is released and the actual usage is charged, never more than the hold.
   A run that cannot start for lack of credits returns HTTP 402 and holds nothing.
@@ -23,15 +44,171 @@ Users pay for the compute a study uses. Reading the library, the registry and th
 
 ## What exists in code
 
-`rhweb/billing.py`: `estimate()`, `actual()`, `Ledger` (append-only `ledger` table: `grant`,
-`purchase_test`, `hold`, `release`, `charge`), and `TestCheckout`, which adds a pack's credits
-without charging anything and labels the row `purchase_test`. The credits page shows a "Test mode"
-notice.
+`rhweb/billing.py`: `estimate()`, `actual()`, `study_class()`, `Ledger` (append-only `ledger` table: `grant`,
+`grant_paid`, `purchase`, `purchase_test`, `hold`, `release`, `charge`, each row in the `free` or `paid` pool;
+`balances()` gives both), and `TestCheckout`, which adds a pack's credits to the paid pool without charging
+anything and labels the row `purchase_test`. The credits page shows a "Test mode" notice and both balances.
+`StripeCheckout` sells the packs by card when the Stripe keys are set (below). `rhweb/compute.py` holds the (empty) list of GPU hosts.
 
-## Going live (not done)
+Rows written before the pools existed have no pool and are read by their kind (purchases paid, the rest free);
+no data is rewritten on upgrade.
 
-1. Create a payment-processor account (needs the owner's decision and bank details).
-2. Implement a `Checkout` class with the same `buy()` contract: create a hosted checkout session
-   for the pack, and credit the ledger only from the processor's signed webhook.
-3. Add refunds as negative `purchase` rows; keep the ledger append-only.
-4. Add per-account spending limits and a low-balance warning before long GPU runs.
+## The owner's grant
+
+    rhweb grant <login> 500                       # free credits: CPU studies
+    rhweb grant <login> 2000 --paid --note "..."  # paid credits (e.g. someone paid another way)
+    rhweb grant <login> -500                      # take credits back
+    rhweb balance <login>                         # both balances and the last ledger rows
+
+A grant for a login that has not signed in yet creates the account and waits there; the welcome credits still
+come at the first sign-in, on top of it.
+
+One exception: an account that already has free credits written into the ledger by hand under the note "manual
+grant by Mihir" (not through `RH_PENDING_GRANTS`) gets no welcome credits on top when it is let in later: those
+were its credits. Give more with `rhweb grant` if that is wanted.
+
+On a host where there is no shell on the database (the site on Render), the same grant goes into the server's
+settings: `RH_PENDING_GRANTS="some-login=500"` (comma separated; `=2000!paid` for paid credits). Each pair is
+applied once, ever, when the server starts, as a ledger row with the note "manual grant by Mihir" and a unique
+reference, so a restart does not repeat it. A pair is also skipped when the account already has a grant of that
+amount whose note begins "manual grant by Mihir": a grant written by hand under that note is the same grant, not a
+second one. The setting can stay or be removed afterwards.
+
+## A GPU host (not connected; prices read 2026-10-12)
+
+The OVH SYS-4 server is CPU only, so GPU studies need a second, rented machine that exists only while a run
+uses it. USD per GPU-hour, on demand, billed by the second unless noted, as the providers' pricing pages
+showed them on 2026-10-12 (read through a page summariser: check again before committing to one):
+
+| Provider | 24 GB entry | A100 80 GB | H100 80 GB | Notes |
+|---|---|---|---|---|
+| RunPod pods, community | RTX 3090 0.22, RTX 4090 0.34, L4 0.44 | 1.19 | 1.99 | cheapest; peer-hosted machines; prepaid balance |
+| RunPod pods, secure | L4 0.49, RTX 4090 0.74 | 1.59 | 2.89 | data-centre hosts; prepaid balance |
+| Modal | T4 0.59, L4 0.80 | 2.50 | 3.95 | plus CPU and memory (about 0.1 to 0.2 more); a documented sandbox for untrusted code; 30 USD of free credit a month |
+| Hyperstack | A4000 0.15, A6000 48 GB 0.50 | 1.35 to 1.60 | 2.50 to 3.20 | by the minute; API not checked |
+| Lambda | none under A10 1.29 | 1.99 (another Lambda page says 2.79) | 3.99 to 4.29 | by the minute |
+| Vast.ai | about 0.29 for an RTX 4090 (third-party figure, not verified) | not found | about 1.47 (third-party, not verified) | strangers' machines: the host can read what runs; not for users' studies |
+
+All of these cost nothing while no run is going. What opening GPU studies takes (the Pro plan first: its price,
+how it is bought, and a way to put an account on it; none of that exists), and then for the host:
+1. A dispatcher in `rhweb/compute.py: GPU_BACKENDS` that starts a container on the provider for one run, runs
+   the study's experiments there, streams the log, fetches the results and always stops the machine (also on
+   Stop, timeout and server restart). The agent itself stays on the main server.
+2. A hard ceiling on spend at the provider (prepaid balance or spend limit), so a bug cannot run up a bill.
+3. `COMPUTE_RATES` set from the provider's real price plus a margin, and `RH_GPU_BACKEND=<name>`.
+4. Before switching it on, look at accounts holding `purchase_test` credits (`rhweb balance <login>`): credits
+   from the no-card test top-up count as paid and would rent GPU time. Take back what was not meant to.
+5. The dispatcher must run a study as the class its hold was taken for (GPU hold rows are all in the paid
+   pool), not as the brief reads later.
+6. The provider account and its payment method are the owner's decision: nothing here signs up or pays.
+
+## Buying credits by card (Stripe Checkout)
+
+Built, and **off until the keys are in the server's environment**. With test keys it runs in Stripe's test
+mode; real money needs live keys and one more switch. Test or live is decided by environment values only:
+there is no key in the code or the repository.
+
+How it works (`billing.StripeCheckout`, routes in `rhweb/app.py`):
+1. "Buy" on `/credits` posts to `/api/credits/checkout`. The server asks Stripe for a Checkout Session for
+   that pack (price and name sent inline from `PACKS`: **no products or prices to create in the dashboard**),
+   notes it in the `payments` table, and sends the browser to Stripe's page. The card is typed there. No
+   card data reaches this server and no Stripe script runs on the site (the publishable key is not needed).
+2. **Success and cancel pages.** Stripe sends the browser back to `/credits?paid=1&payment=<id>` or
+   `/credits?paid=0`. Coming back adds nothing: the page reads the payment's row and says "Payment received",
+   "on its way" or "did not go through".
+3. **The webhook.** Stripe calls `POST /stripe/webhook`. The server checks the `Stripe-Signature` header with
+   the webhook secret (HMAC-SHA256 over the raw body, at most 5 minutes old) and refuses anything else (400).
+4. **No double credit.** Every event id is acted on once (`stripe_events`), and every thing an event reports
+   is one ledger row with a unique `ref` (`stripe:<session>` for the purchase, `stripe:adj:<payment>:...` for
+   what refunds and disputes take back or return): a
+   repeat, a retry or two deliveries at the same moment change nothing more.
+
+| Event | What the site does |
+|---|---|
+| `checkout.session.completed`, `checkout.session.async_payment_succeeded` | Paid: the pack's credits go to the paid pool, if the session is a one-off payment for one of our packs, the amount before tax and the currency are the pack's price in USD, the mode (test or live) is the key's, and the account exists. Completed but not yet paid (a slow payment method): nothing until the money arrives |
+| `checkout.session.async_payment_failed`, `checkout.session.expired` | No credits were given, none are taken. The payment's row says `failed` or `expired` |
+| `charge.succeeded` | Keeps the address of Stripe's receipt page; the credits page links it |
+| `charge.refunded` | Takes back the same share of the pack's credits as the share of money refunded (all of them for a full refund), once. Credits already spent are taken back too: the balance goes below zero and nothing can start until it is topped up |
+| `charge.dispute.created` | Withdraws that payment's remaining credits while the dispute (or the bank's inquiry) is open |
+| `charge.dispute.closed` | Lost: the credits stay withdrawn. Any other ending: they are returned, less what refunds have sent back to the card |
+
+A payment that was taken but cannot be matched (the pack's price changed while the page was open, another
+currency, an account that is gone) gets **no** credits by guesswork: the server log gets a line
+`stripe: PAID BUT NOT FULFILLED session=... `, the row says `unfulfilled`, and the owner settles it by hand
+(`rhweb grant <login> <n> --paid`, or a refund in the dashboard). Search the log for it after any price change.
+
+What has been taken back for a payment is read from the ledger inside one transaction, so the order events
+arrive in does not matter (a refund after a dispute, a dispute after a part refund, a refund reported before the
+payment itself): the account never loses more than the pack gave and never keeps credits whose money went back.
+
+Only accounts that may start studies can buy (`RH_DAILY_CARD_CHECKOUTS`, 20 payment pages a day per account). With Stripe on, the no-card test top-up is closed for everyone.
+
+| Setting | What | Default |
+|---|---|---|
+| `RH_STRIPE_SECRET_KEY` | Stripe secret key (`sk_test_...` or `sk_live_...`) | empty: card payments off |
+| `RH_STRIPE_WEBHOOK_SECRET` | signing secret of the webhook endpoint (`whsec_...`); test and live each have their own | empty: card payments off |
+| `RH_STRIPE_LIVE` | `1` lets a live key work. Without it a live key is ignored (a line in the log says so) | `0` |
+| `RH_STRIPE_TAX` | `1` asks Stripe Tax to add sales tax at checkout (set Stripe Tax up in the dashboard first) | `0` |
+
+Keys live in the server's environment file only: never in the repository, never in a log. The agent's
+environment is an allow-list and drops every name with SECRET in it, so a study never sees them.
+
+### Set-up, test mode (the owner, about 10 minutes)
+
+1. Stripe dashboard, **Test mode** on. Developers > API keys: copy the **Secret key** (`sk_test_...`).
+2. Developers > Webhooks > Add endpoint (an "event destination"):
+   - URL: `https://stemma.pub/stripe/webhook`
+   - Events (8): `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+     `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.succeeded`,
+     `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`
+   - Save, then reveal the **Signing secret** (`whsec_...`).
+3. On the server, add to the environment file and restart:
+   `RH_STRIPE_SECRET_KEY=sk_test_...` and `RH_STRIPE_WEBHOOK_SECRET=whsec_...`
+4. Try it: `/credits` shows "Stripe is in test mode". Buy the Starter pack with card `4242 4242 4242 4242`,
+   any future date, any CVC. You land on "Payment received. 1000 credits..." with a Receipt link, and
+   `rhweb balance <login>` shows a `purchase` row. In Stripe, the webhook's page shows 200s.
+5. Resend that event from the webhook's page: the answer says `duplicate` and the balance does not move.
+6. Refund the payment in the dashboard (Payments > the payment > Refund): the 1000 credits are taken back.
+   Card `4000 0000 0000 0259` makes a payment that is disputed: the credits are withdrawn.
+   Card `4000 0000 0000 0002` is declined on Stripe's page: nothing reaches the site.
+
+### Go-live checklist (the owner; real money)
+
+1. **Business details.** Activate the Stripe account: legal name or business, address, tax ID or SSN, bank
+   account for payouts. Settings > Business > Public details: the name, support email and site people see;
+   the **statement descriptor** (what appears on a card statement, e.g. `STEMMA.PUB`).
+2. **Receipts.** Settings > Emails (Customer emails): switch on "Successful payments" and "Refunds". Stripe
+   then emails a receipt to the address typed at checkout. The credits page links the same receipt.
+3. **Tax.** Decide with an accountant whether sales tax or VAT applies to compute credits where your buyers
+   are. If it does: set up Stripe Tax (Settings > Tax: origin address, product tax category, registrations),
+   then set `RH_STRIPE_TAX=1`. If not, leave it off.
+4. **Products and prices.** None to create in Stripe. Confirm the packs in `rhweb/billing.py: PACKS`
+   (Starter $10 = 1000, Lab $50 = 5500, Group $200 = 24000). Change them only when no checkout page is open,
+   or expect a "PAID BUT NOT FULFILLED" line to settle by hand.
+5. **Refund policy and terms.** Write them, link them on the site and in Stripe's Checkout settings
+   (Settings > Checkout and Payment Links > Policies).
+6. **Payment methods.** Settings > Payment methods: cards on. Slow methods (bank debits) work, with credits
+   arriving when the money does; switch them off if you want cards only. Leave Adaptive Pricing as it is:
+   the site asks for USD on every checkout.
+7. **Live keys.** Dashboard with Test mode **off**: Developers > API keys, copy `sk_live_...`.
+8. **Live webhook.** Add the endpoint again in live mode: `https://stemma.pub/stripe/webhook`, the same 8
+   events. Copy its own `whsec_...`.
+9. **Test credits.** Credits bought with test cards are ordinary paid credits and stay after the switch. Take them
+   back first: `rhweb balance <login>`, then `rhweb grant <login> -<n> --paid --note "test purchase"`.
+10. **Server.** `RH_STRIPE_SECRET_KEY=sk_live_...`, `RH_STRIPE_WEBHOOK_SECRET=<live whsec>`,
+   `RH_STRIPE_LIVE=1`, restart. `/credits` no longer says test mode.
+11. **One real purchase.** Buy the smallest pack with a real card, check the credits and the receipt email,
+    then refund it in the dashboard and check the credits are taken back.
+12. **Watch.** Stripe's webhook page should show only 200s (a 429 during a burst is retried by Stripe). Turn
+    on Radar's default rules and dispute emails. Back up `platform.db`: the ledger is the record of who paid.
+
+### Not built
+
+- A refund that later fails at Stripe (rare; `charge.refund.updated`) leaves its credits taken back: give them
+  again by hand with `rhweb grant <login> <n> --paid`.
+- A refund or dispute for a payment the site does not know (yet) is kept (`stripe_parked`) and acted on when that
+  payment's own event arrives; the log says so. One that never matches a payment stays there, harmless.
+
+- Invoices with a buyer's company details (Stripe can make them; it charges for it).
+- A page for the owner listing payments: use the Stripe dashboard and `rhweb balance <login>`.
+- Per-account spending limits and a low-balance warning before long GPU runs.

@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}QR scans: {{ brand }} admin{% endblock %}
+{% block head %}<link rel="stylesheet" href="/assets/vendor/leaflet.css?v=1.9.4">{% endblock %}
+{% block keep %}{% if code %}<input type="hidden" name="code" value="{{ code }}">{% endif %}{% if bots %}<input type="hidden" name="bots" value="1">{% endif %}{% endblock %}
+{% block main %}
+<section class="tiles">
+  <div class="tile"><span class="k">Scans</span><span class="n">{{ d.total }}</span></div>
+  <div class="tile"><span class="k">Different phones</span><span class="n">{{ d.people }}</span></div>
+  <div class="tile"><span class="k">Codes scanned</span><span class="n">{{ d.codes|length }}</span></div>
+  <div class="tile"><span class="k">With a place</span><span class="n">{{ d.located }}</span></div>
+</section>
+<section class="card">
+  <form class="row filters" method="get" action="/scans">
+    {% if rng.quick %}<input type="hidden" name="r" value="{{ rng.quick }}">{% else %}<input type="hidden" name="from" value="{{ rng.first.isoformat() }}"><input type="hidden" name="to" value="{{ rng.last.isoformat() }}">{% endif %}
+    <label>Code <select name="code"><option value="">All codes</option>{% for c in d.all_codes %}<option value="{{ c }}"{% if c == code %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+    <label class="check"><input type="checkbox" name="bots" value="1"{% if bots %} checked{% endif %}> Include link previews and crawlers</label>
+    <button class="btn small" type="submit">Filter</button>
+    <a class="btn ghost small" href="/scans.csv?{{ rng.query }}{{ extra }}">Export CSV</a>
+  </form>
+</section>
+<section class="card">
+  <h2>Where <span class="note">to the city, as worked out from the network address; a phone on mobile data can show up a town away</span></h2>
+  <div id="map" class="map" role="img" aria-label="Map of scans"></div>
+  <script type="application/json" id="map-data">{{ d.points|tojson_block|safe }}</script>
+  {% if not d.points %}<p class="note">No scan in this range has a place yet.</p>{% endif %}
+</section>
+{% if not rng.single %}{% set chart = {'title': 'Scans per day', 'data': d.chart} %}<section class="charts one">{% include "_chart.html" %}</section>{% endif %}
+<div class="cols">
+<section class="card">
+  <h2>By code</h2>
+  <div class="scroll"><table><thead><tr><th>Code</th><th class="r">Scans</th><th class="r">Phones</th><th>Last</th></tr></thead>
+  <tbody>{% for c in d.codes %}<tr><td><a href="/scans?{{ rng.query }}&amp;code={{ c.code|urlencode }}">{{ c.code }}</a></td><td class="r">{{ c.scans }}</td><td class="r">{{ c.people }}</td><td class="nw">{{ c.last|when }}</td></tr>
+  {% else %}<tr><td colspan="4" class="note">No scans in this range.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<section class="card">
+  <h2>By place</h2>
+  <div class="scroll"><table><thead><tr><th>Place</th><th class="r">Scans</th></tr></thead>
+  <tbody>{% for name, k in d.places %}<tr><td>{{ name }}</td><td class="r">{{ k }}</td></tr>{% else %}<tr><td colspan="2" class="note">Nothing yet.</td></tr>{% endfor %}</tbody></table></div>
+  <h2>By device</h2>
+  <div class="scroll"><table><thead><tr><th>Device</th><th class="r">Scans</th></tr></thead>
+  <tbody>{% for name, k in d.devices %}<tr><td>{{ name }}</td><td class="r">{{ k }}</td></tr>{% else %}<tr><td colspan="2" class="note">Nothing yet.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+</div>
+<section class="card">
+  <h2>Per day</h2>
+  <div class="scroll"><table class="num"><thead><tr><th>Day</th><th>Scans</th></tr></thead>
+    <tbody>{% for r in d.table %}<tr><td>{{ r.day }}</td><td>{{ r.scans }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<section class="card">
+  <h2>Every scan {% if d.total > d.rows|length %}<span class="note">newest {{ d.rows|length }} of {{ d.total }}; the CSV has all</span>{% endif %}</h2>
+  <div class="scroll"><table><thead><tr><th>When</th><th>Code</th><th>Place</th><th>Device</th><th>Phone</th><th>User agent</th></tr></thead>
+  <tbody>{% for r in d.rows %}<tr><td class="nw">{{ r.ts|when }}</td><td>{{ r.code }}</td><td>{{ r.place }}</td><td>{{ r.device }}{% if r.bot %} <span class="tag">bot</span>{% endif %}</td><td class="mono">{{ (r.visitor or '')[:6] }}</td><td class="ua">{{ r.ua }}</td></tr>
+  {% else %}<tr><td colspan="6" class="note">No scans in this range.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/assets/vendor/leaflet.js?v=1.9.4"></script>{% endblock %}

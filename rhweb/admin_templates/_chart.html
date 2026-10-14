@@ -1,0 +1,6 @@
+{# one chart: {title, data: {days, series: [{name, values}], unit?}}; the same numbers are in a table on the page #}
+<figure class="chart card" data-chart>
+  <figcaption>{{ chart.title }}{% if chart.note %} <span class="note">{{ chart.note }}</span>{% endif %}</figcaption>
+  <div class="plot"></div>
+  <script type="application/json">{{ chart.data|tojson_block|safe }}</script>
+</figure>

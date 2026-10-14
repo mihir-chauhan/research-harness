@@ -76,3 +76,10 @@ services:
         sync: false
       - key: RH_RESEND_API_KEY   # a sending-only key; typed in the dashboard, never in git
         sync: false
+      # ---- the owner's dashboard and the printed QR codes (docs/ADMIN.md). Both host names are public hostnames of the same tunnel.
+      - key: RH_ADMIN_HOST
+        value: admin.stemma.pub
+      - key: RH_ADMIN_PASS_HASH   # scrypt hash from `rhweb admin-setup`; typed in the dashboard, never in git. Never the password
+        sync: false
+      - key: RH_QR_HOST           # the short host inside the flyers' codes: forwards /q/<code> to the site, where the scan is counted
+        value: go.stemma.pub

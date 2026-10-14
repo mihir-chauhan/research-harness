@@ -2,7 +2,11 @@
 
   rhweb serve [--host 127.0.0.1] [--port 8787]       run the web platform
   rhweb code                                          print the owner's access code
-  rhweb grant <login> <credits>                       add credits to an account
+  rhweb grant <login> <credits> [--paid] [--note N]   add credits to an account (a negative number takes them back). A login with
+                                                      no account yet gets one: the grant waits there for the first sign-in,
+                                                      and comes on top of the welcome credits.
+                                                      --paid puts them with the bought credits. No credits open GPU studies
+  rhweb balance <login>                               an account's free and paid credits and its last ledger rows
   rhweb scaffold <workspace> --seed S --title T ...   create a study workspace (same layout the site creates)
   rhweb submit <workspace> --login L [...]            verify a finished harness project and submit it to the venue
                                                       (status `submitted`; no review is started). Alias: import-paper
@@ -17,6 +21,7 @@
   rhweb papers                                        list papers: id, status, round, score
   rhweb panel                                         the review panel's seats and which are available on this host
   rhweb requests                                      people who asked for an invitation on the site (newest first)
+  rhweb admin-setup [--totp]                          make the owner's dashboard password and its hash (docs/ADMIN.md)
   rhweb invite <email>                                send that address an invitation code (docs/DEPLOY.md, "Invitations")
   rhweb mirror [project_id]                           check every study repository against the platform's copy; a change made
                                                       there from outside is rejected and overwritten (docs/GITHUB.md)
@@ -38,6 +43,9 @@ def main(argv=None) -> None:
     s = sp.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8787)
     sp.add_parser("code")
     s = sp.add_parser("grant"); s.add_argument("login"); s.add_argument("credits", type=int)
+    s.add_argument("--paid", action="store_true", help="grant them as paid credits (as if bought)")
+    s.add_argument("--note", default="")
+    s = sp.add_parser("balance"); s.add_argument("login")
     for name in ("submit", "import-paper"):         # `import-paper` is the older name of `submit`
         s = sp.add_parser(name); s.add_argument("workspace"); s.add_argument("--login", required=True)
         s.add_argument("--name"); s.add_argument("--field", default=""); s.add_argument("--subfield", default="")
@@ -63,6 +71,8 @@ def main(argv=None) -> None:
     sp.add_parser("requests", help="people who asked for an invitation: when, email, the idea they typed")
     s = sp.add_parser("invite", help="send an address an invitation code; without mail configured, print the code to pass on")
     s.add_argument("email")
+    s = sp.add_parser("admin-setup", help="make a password for the owner's dashboard and print it once with its hash (docs/ADMIN.md)")
+    s.add_argument("--totp", action="store_true", help="also make an authenticator secret: signing in then takes its six digits too")
     sp.add_parser("panel", help="the configured review panel and which seats this host can use")
     sp.add_parser("executor", help="take model work from a site elsewhere and do it here (RH_SITE_URL, RH_EXECUTOR_TOKEN; docs/EXECUTOR.md)")
     s = sp.add_parser("agents", help="where model-written code runs on this host and whether Claude and Codex are signed in")
@@ -199,8 +209,19 @@ def main(argv=None) -> None:
         print(f"{len(rows)} studies checked, {changed} outside change(s) undone")
     elif a.cmd == "grant":
         u = user_for(a.login)
-        billing.Ledger(db).add(u["id"], a.credits, "grant", note="granted from the command line")
-        print(f"{a.login}: balance {billing.Ledger(db).balance(u['id'])}")
+        ledger = billing.Ledger(db)
+        ledger.grant(u["id"], a.credits, paid=a.paid, note=a.note or "granted from the command line")
+        b = ledger.balances(u["id"])
+        print(f"{a.login}: balance {b['total']} ({b['free']} free, {b['paid']} paid)")
+    elif a.cmd == "balance":
+        u = db.one("SELECT * FROM users WHERE login=?", (a.login,))
+        if not u:
+            sys.exit(f"no account: {a.login}")
+        ledger = billing.Ledger(db)
+        b = ledger.balances(u["id"])
+        print(f"{a.login}: balance {b['total']} ({b['free']} free, {b['paid']} paid)")
+        for r in ledger.history(u["id"], 15):
+            print(f"  {r['ts']}  {r['delta']:+6d}  {r['pool']:4}  {r['kind']:13}  {r['project_id'] or '':12}  {r['note'] or ''}")
     elif a.cmd in ("submit", "import-paper"):
         u = user_for(a.login, a.name)
         ws = Path(a.workspace).resolve()
@@ -229,6 +250,14 @@ def main(argv=None) -> None:
                            user={"login": a.login, "name": a.name or a.login}, venue=a.venue, repo_url=a.repo_url, origin=a.origin)
         commit_all(ws, "scaffold: project, brief and paper template")
         print(json.dumps({"workspace": str(ws), "rh": str(ensure_rh_shim(settings.data_dir / "bin", default_python(settings)))}))
+    elif a.cmd == "admin-setup":
+        from . import admin
+        password = admin.new_passphrase(4, 5)
+        print(f"password (shown once, stored nowhere): {password}\nRH_ADMIN_PASS_HASH={admin.hash_passphrase(password)}")
+        if a.totp:
+            secret = admin.new_totp_secret()
+            print(f"RH_ADMIN_TOTP_SECRET={secret}\nauthenticator app: {admin.otpauth_uri(secret, 'owner', settings.brand + ' admin')}")
+        print("Set RH_ADMIN_HOST to the dashboard's own host name and restart the server.")
     elif a.cmd == "invite":
         import time
         from . import invites
@@ -241,6 +270,7 @@ def main(argv=None) -> None:
             sys.exit("that invitation was already used")
         if not row:                                 # invited without having asked on the site
             db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", (email, "", time.time()))
+        invites.configure(settings.token_key)       # the code's hash is keyed as the site keys it, or the site would not know the code
         mailer, code = Mailer(settings), invites.new_code()
         if mailer.enabled and not mailer.send(email, *invites.invitation(settings.brand, code, settings.public_url), invitation=True):
             sys.exit("the mail was not sent (see the log); no code was issued")

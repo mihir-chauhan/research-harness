@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Credits: {{ brand }} admin{% endblock %}
+{% block main %}
+{% if d.payments %}
+<section class="tiles">
+  <div class="tile"><span class="k">Paid, live</span><span class="n">{{ d.payments.live_cents|money }}</span></div>
+  <div class="tile"><span class="k">Paid, test mode</span><span class="n">{{ d.payments.test_cents|money }}</span><span class="d"><span>no real money</span></span></div>
+  <div class="tile"><span class="k">Payments</span><span class="n">{{ d.payments.count }}</span></div>
+  <div class="tile"><span class="k">Refunded or disputed</span><span class="n">{{ d.payments.refunded }}</span></div>
+  <div class="tile"><span class="k">Failed or abandoned</span><span class="n">{{ d.payments.failed }}</span></div>
+</section>
+{% if not rng.single %}{% set chart = {'title': 'Paid per day (USD, live and test)', 'data': d.payments.chart} %}<section class="charts one">{% include "_chart.html" %}</section>{% endif %}
+<section class="card">
+  <h2>Payments</h2>
+  <div class="scroll"><table><thead><tr><th>When</th><th>Account</th><th>Pack</th><th class="r">Credits</th><th class="r">Amount</th><th>Status</th><th>Mode</th></tr></thead>
+  <tbody>{% for p in d.payments.rows %}<tr><td class="nw">{{ p.created|when }}</td><td>{{ p.login }}</td><td>{{ p.pack }}</td><td class="r">{{ p.credits }}</td><td class="r">{{ p.amount|money }}</td>
+    <td><span class="tag {{ p.status }}">{{ p.status.replace('_', ' ') }}</span></td><td>{{ 'live' if p.livemode else 'test' }}</td></tr>
+  {% else %}<tr><td colspan="7" class="note">No payments in this range.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% else %}
+<section class="card"><p class="note">Card payments are not part of this server yet. When they are, paid amounts, refunds and failed payments appear here. The credit ledger below is live.</p></section>
+{% endif %}
+<section class="card">
+  <h2>Credit ledger in this range</h2>
+  <div class="scroll"><table><thead><tr><th>Kind</th><th class="r">Entries</th><th class="r">Credits</th></tr></thead>
+  <tbody>{% for k in d.kinds %}<tr><td>{{ k.kind.replace('_', ' ') }}</td><td class="r">{{ k.n }}</td><td class="r">{{ k.credits }}</td></tr>{% else %}<tr><td colspan="3" class="note">No credits moved in this range.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<div class="cols">
+<section class="card"><h2>Top spenders <span class="note">credits charged in this range</span></h2>
+  <div class="scroll"><table><thead><tr><th>Account</th><th class="r">Credits</th></tr></thead>
+  <tbody>{% for r in d.spenders %}<tr><td>{{ r.login }}</td><td class="r">{{ r.spent }}</td></tr>{% else %}<tr><td colspan="2" class="note">Nobody was charged.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="card"><h2>Largest balances <span class="note">now</span></h2>
+  <div class="scroll"><table><thead><tr><th>Account</th><th class="r">Credits</th></tr></thead>
+  <tbody>{% for r in d.balances %}<tr><td>{{ r.login }}</td><td class="r">{{ r.balance }}</td></tr>{% else %}<tr><td colspan="2" class="note">No balances.</td></tr>{% endfor %}</tbody></table></div></section>
+</div>
+{% endblock %}
