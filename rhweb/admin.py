@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import flyers, invitejob, invites, security, track
+from . import flyers, invitejob, invites, modelstatus, security, track
 from .config import Settings
 from .db import DB
 
@@ -828,7 +828,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         now_, before = data.counts(rng), data.counts(rng.before()) if not rng.quick == "all" else None
         ser = data.series(rng)
         charts = [("Invitation requests", "requests"), ("Signups", "signups"), ("Active accounts", "active"), ("Studies started", "studies"), ("QR scans", "scans")]
-        return view(request, row, "", "overview.html", rng=rng, n=now_, before=before, live=data.live(),
+        return view(request, row, "", "overview.html", rng=rng, n=now_, before=before, live=data.live(), models=modelstatus.view(s),
                     charts=[{"title": title, "data": {"days": ser["days"], "series": [{"name": title, "values": ser[k]}]}} for title, k in charts])
 
     @app.get("/api/live")

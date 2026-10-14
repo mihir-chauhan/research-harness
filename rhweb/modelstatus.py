@@ -1,0 +1,104 @@
+"""Which model login the studies run on, for the admin dashboard (rhweb/agent/fallback.py, docs/MODEL_FALLBACK.md).
+
+With an executor (RH_EXECUTOR=remote) the switch lives on that machine, which sends its status to
+`/internal/executor/model-status`; the site keeps the last one of each executor in `<data>/model_status.json`, so the
+panel shows it after a restart too. With the models on this host, the panel reads the switch here directly.
+
+What arrives is the executor's word and is treated as data: only plain values, bounded in depth, length and size, are
+kept, and the template escapes all of it."""
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+import time
+from pathlib import Path
+
+MAX_EXECUTORS = 5
+MAX_BYTES = 64_000
+STALE_S = 15 * 60                       # an executor that has said nothing for this long is shown as out of touch
+_lock = threading.Lock()
+
+
+def clean(value, depth: int = 0):
+    """A copy of `value` with only JSON-plain values: strings cut to 300 characters, at most 60 keys or items per level,
+    six levels deep. Anything else becomes None."""
+    if depth > 6:
+        return None
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value if math.isfinite(value) and abs(value) < 1e15 else None     # no NaN, no absurd numbers
+    if isinstance(value, str):
+        return value[:300]
+    if isinstance(value, list):
+        return [clean(v, depth + 1) for v in value[:60]]
+    if isinstance(value, dict):
+        return {str(k)[:60]: clean(v, depth + 1) for k, v in list(value.items())[:60]}
+    return None
+
+
+def _path(data_dir) -> Path:
+    return Path(data_dir) / "model_status.json"
+
+
+def load(data_dir) -> dict:
+    try:
+        got = json.loads(_path(data_dir).read_text())
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def store(data_dir, executor: str, status: dict) -> bool:
+    """Keep `status` as what `executor` reported last. False (nothing kept) when it is not an object or too large."""
+    if not isinstance(status, dict):
+        return False
+    st = clean(status)
+    if len(json.dumps(st)) > MAX_BYTES:
+        return False
+    name = str(executor or "executor")[:60]
+    with _lock:
+        all_ = load(data_dir)
+        all_[name] = {"status": st, "received": time.time()}
+        keep = sorted(all_.items(), key=lambda kv: float((kv[1] or {}).get("received") or 0), reverse=True)[:MAX_EXECUTORS]
+        p = _path(data_dir)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(keep), indent=1, sort_keys=True))
+        os.replace(tmp, p)
+    return True
+
+
+def _num(v) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _entry(name: str, st: dict, received: float | None, local: bool) -> dict:
+    """One machine's panel: the status as sent, plus what the template needs worked out."""
+    st = st if isinstance(st, dict) else {}
+    sub = st.get("subscription") if isinstance(st.get("subscription"), dict) else {}
+    windows = []
+    for key, label in (("five_hour", "5-hour window"), ("seven_day", "Weekly limit")):
+        w = sub.get(key) if isinstance(sub.get(key), dict) else None
+        u = _num((w or {}).get("utilization"))
+        if u is not None:
+            windows.append({"label": label, "pct": max(0, min(100, round(u * 100))), "resets_at": _num(w.get("resets_at"))})
+    spend = st.get("spend") if isinstance(st.get("spend"), dict) else {}
+    total = sum(_num((v or {}).get("cost_usd")) or 0.0 for v in spend.values() if isinstance(v, dict))
+    age = time.time() - received if received else None
+    return {"name": name, "local": local, "s": st, "sub": sub, "windows": windows, "spend": spend, "total_usd": total,
+            "received": received, "stale": bool(age is not None and age > STALE_S), "mode": str(st.get("mode") or "unknown")}
+
+
+def view(settings) -> list[dict]:
+    """The panels to show: one per executor that reported (newest first), or this host's own switch."""
+    if getattr(settings, "executor", "local") == "remote":
+        got = load(settings.data_dir)
+        rows = sorted(got.items(), key=lambda kv: float((kv[1] or {}).get("received") or 0), reverse=True)
+        return [_entry(name, (v or {}).get("status") or {}, _num((v or {}).get("received")), False) for name, v in rows]
+    if getattr(settings, "agent_backend", "") != "claude":
+        return []
+    from .agent import fallback
+    return [_entry("this server", fallback.SWITCH.snapshot(), time.time(), True)]

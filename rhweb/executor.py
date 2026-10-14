@@ -29,7 +29,8 @@ from pathlib import Path
 import requests
 
 from . import remote
-from .agent.backends import AgentError, Cancelled, RunContext, default_python, make_backend
+from .agent import fallback
+from .agent.backends import AgentError, Cancelled, ModelUnavailable, RunContext, default_python, make_backend
 
 log = logging.getLogger("rhweb.executor")
 
@@ -37,6 +38,9 @@ HEAVY = ("run", "revise")                       # one of RH_MAX_JOBS each
 REVIEW = ("review", "meta_review", "verify")    # one of the review places each
 LIGHT = ("clarify", "brief", "chat")            # one of RH_MAX_INTAKE each
 BEAT_S = 10.0
+STATUS_S = 15.0                                 # how often the model-access status is looked at (and the subscription probed when due)
+STATUS_EVERY_S = 300.0                          # sent to the site at least this often, and at once when it changed
+HOLD_S = (60.0, 600.0)                          # a lane with no model waits this long (at least, at most) before it asks for work again
 SAFE_REL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
 
@@ -95,6 +99,12 @@ class Site:
             self._post(f"/jobs/{job_id}/release", {"lease": lease}, timeout=15)
         except requests.RequestException:
             pass
+
+    def model_status(self, status: dict) -> None:
+        """Which model login this machine uses and what the fallback keys cost (rhweb/agent/fallback.py), for the
+        site's admin dashboard. Never a key: `fallback.Switch.snapshot` holds none."""
+        r = self._post("/model-status", {"status": status}, timeout=15)
+        r.raise_for_status()
 
     def done(self, job_id: str, lease: str, ok: bool, result: dict | None = None, error: str = "") -> None:
         r = self._post(f"/jobs/{job_id}/done", {"lease": lease, "ok": ok, "result": result or {}, "error": error[:2000]}, timeout=60)
@@ -167,6 +177,9 @@ class Executor:
         self.max_mb = int(getattr(settings, "remote_max_mb", 2048))
         self.work_dir = Path(settings.data_dir) / "exec"
         self.work_dir.mkdir(parents=True, exist_ok=True)
+        self.held: dict[str, float] = {}        # lane -> until when it asks for no work (no model login was available)
+        self.status_sent = (-1, 0.0)            # (version, when) of the last model-access status the site took
+        self.status_failed = 0.0                # when the site last did not take it: tried again a minute later
 
     # ------------------------------------------------------------ the loop
     @staticmethod
@@ -174,13 +187,15 @@ class Executor:
         return "heavy" if kind in HEAVY else "review" if kind in REVIEW else "light"
 
     def _free_kinds(self) -> list[str]:
+        now = time.time()
         with self.lock:
-            free = [k for k in self.places if self.busy[k] < self.places[k]]
+            free = [k for k in self.places if self.busy[k] < self.places[k] and self.held.get(k, 0) <= now]
         return [kind for lane, kinds in (("heavy", HEAVY), ("review", REVIEW), ("light", LIGHT)) if lane in free for kind in kinds]
 
     def run_forever(self) -> None:
         log.info("executor %s: %s; %d studies, %d review calls, %d intake calls at once", self.site.name, self.site.base,
                  self.places["heavy"], self.places["review"], self.places["light"])
+        threading.Thread(target=self._status_loop, daemon=True, name="model-status").start()
         wait = 1.0
         while not self.stopping.is_set():
             kinds = self._free_kinds()
@@ -209,6 +224,38 @@ class Executor:
             t = threading.Thread(target=self._work, args=(job, lane), daemon=True, name=f"job-{job['id'][:8]}")
             self.threads.append(t)
             t.start()
+
+    # ------------------------------------------------------------ model access (rhweb/agent/fallback.py)
+    def _status_loop(self) -> None:
+        while not self.stopping.wait(STATUS_S):
+            self.report_status()
+
+    def report_status(self, force: bool = False) -> bool:
+        """Probe the subscription when due and send the site the model-access status when it changed (or every
+        STATUS_EVERY_S). Never raises: the dashboard's numbers are not a reason to stop taking work."""
+        try:
+            sw = fallback.SWITCH
+            sw.mode()                           # moves off a tier that is gone; starts the probe when one is due
+            sw.maybe_probe(meter=True)          # and keeps the usage meter fresh while all is well
+            ver, at = self.status_sent
+            if not force and (sw.version == ver and time.time() - at < STATUS_EVERY_S or time.time() - self.status_failed < 60):
+                return False
+            ver = sw.version
+            self.site.model_status(sw.snapshot())
+            self.status_sent = (ver, time.time())
+            return True
+        except Exception as e:
+            self.status_failed = time.time()
+            log.warning("the model-access status was not sent (%s)", type(e).__name__)
+            return False
+
+    def _hold(self, lane: str) -> None:
+        """No model login can do this lane's work now: it asks for none until the subscription is next probed."""
+        nxt = fallback.SWITCH.state.get("next_probe") or 0
+        until = min(max(float(nxt), time.time() + HOLD_S[0]), time.time() + HOLD_S[1])
+        with self.lock:
+            self.held[lane] = until
+        log.warning("no model login is available: %s work waits until %s", lane, time.strftime("%H:%M:%S", time.localtime(until)))
 
     def stop(self, timeout: float = 30) -> None:
         """Stop taking jobs and stop the ones in flight; the site hands them out again when their lease runs out."""
@@ -263,6 +310,15 @@ class Executor:
                     self._finish(job, False, error="stopped")
                     return
                 raise Lost(job.id)              # this machine is stopping, or the job was taken again: the site's lease deals with it
+            except ModelUnavailable as e:
+                # no model login can do it now (the subscription's limit, no fallback key left): not the study's failure.
+                # The job goes back in line untouched (no attempt counted) and this lane waits for the next probe.
+                log.warning("job %s (%s) waits for a model: %s", job.id[:8], job.kind, e)
+                self._hold(lane)
+                job.over.set()
+                job.flush()
+                self.site.release(job.id, job.lease)
+                return
             except (AgentError, remote.RemoteError) as e:
                 self._send_what_is_there(job, stage)
                 self._finish(job, False, error=str(e))
@@ -430,6 +486,8 @@ class Executor:
     def _do_review(self, job: Job, stage: Path):
         from .review import ReviewError
         a = job.args
+        if str(a.get("seat") or "").startswith("anthropic"):
+            fallback.SWITCH.claude_mode()       # no Claude login now: the seat waits, before its submission is fetched
         try:
             raw = self._reviewer(str(a.get("seat") or "")).review(self._materials(job, stage), round=int(a.get("round") or 1),
                                                                   previous=a.get("previous"), rubric_prompt=str(a.get("rubric_prompt") or ""))
@@ -440,6 +498,8 @@ class Executor:
     def _do_meta_review(self, job: Job, stage: Path):
         from .review import ReviewError
         a = job.args
+        if str(a.get("seat") or "").startswith("anthropic"):
+            fallback.SWITCH.claude_mode()
         try:
             raw = self._reviewer(str(a.get("seat") or "")).meta_review(self._materials(job, stage), a.get("reviews") or [],
                                                                        a.get("rule_preview") or {}, previous=a.get("previous"))

@@ -37,7 +37,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from rh import knowledge, venues
 
 from . import admin, agents, billing, blind, compute, gate, github, invitejob, invites, library, mail, mirror, security, track, venue
-from . import account, ontology, pennames
+from . import account, modelstatus, ontology, pennames
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
@@ -858,6 +858,16 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         body = await executor_body(request)
         if not await run_in_threadpool(rem.release, jid, str(body.get("lease") or "")):
             raise HTTPException(410, "Not your job.")
+        return {"ok": True}
+
+    @app.post("/internal/executor/model-status", include_in_schema=False)
+    async def executor_model_status(request: Request):
+        """Which model login the executor uses and what its fallback keys cost (rhweb/modelstatus.py): kept for the
+        admin dashboard. Holds no key; whatever arrives is kept only as plain, bounded data."""
+        executor_call(request)
+        body = await executor_body(request)
+        if not await run_in_threadpool(modelstatus.store, s.data_dir, str(body["executor"]), body.get("status")):
+            raise HTTPException(400, "Expected a status object of reasonable size.")
         return {"ok": True}
 
     @app.post("/internal/executor/jobs/{jid}/done", include_in_schema=False)

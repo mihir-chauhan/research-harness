@@ -28,7 +28,8 @@ from rh import knowledge
 
 from .. import blind
 from .. import review as rv
-from . import jail, limits, usage
+from . import fallback, jail, limits, usage
+from .fallback import LimitHit
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 Emit = Callable[[str, str, str | None], None]   # (kind, message, phase)
@@ -40,6 +41,10 @@ class AgentError(RuntimeError):
 
 class Cancelled(AgentError):
     pass
+
+
+class ModelUnavailable(AgentError):
+    """No model login that can do this work is available now (rhweb/agent/fallback.py): the work waits for one."""
 
 
 @dataclass
@@ -754,24 +759,52 @@ class ClaudeBackend:
         self.settings = None                    # set by make_backend: the per-run limits (rhweb/agent/limits.py)
 
     # ---- short structured calls
+    def _short(self, claude_call, openai_prompt: str | None = None):
+        """One short call on the tier in use (rhweb/agent/fallback.py): on a usage limit, a lost login or a refused key
+        the host moves to the next tier and the call is made again there at once, so the person waiting sees no gap.
+        `claude_call(auth)` makes it with the Claude CLI; on the OpenAI tier `openai_prompt` goes to the chat API."""
+        sw = fallback.SWITCH
+        for _ in range(len(fallback.TIERS) + 1):
+            auth = sw.mode()
+            if auth == fallback.WAITING:
+                break
+            try:
+                if auth == fallback.OPENAI:
+                    if openai_prompt is None:
+                        break
+                    return fallback.openai_chat(openai_prompt)
+                out = claude_call(auth)
+                sw.ok(auth)
+                return out
+            except LimitHit as hit:
+                if sw.limit_hit(auth, hit.kind, hit.detail, hit.resets_at) is None:
+                    break
+            except RuntimeError as e:
+                if isinstance(e, (AgentError, ModelUnavailable)):
+                    raise
+                raise AgentError(str(e)) from None
+        raise ModelUnavailable("no model is available right now (the subscription's usage limit is reached and no fallback key "
+                               "can take the call); the work waits")
+
+    def _claude_json(self, r_code: int, stdout: str, stderr: str, auth: str, what: str = "claude") -> dict:
+        return claude_reply(r_code, stdout, stderr, auth, what, self.fast_model)
+
     def _ask(self, prompt: str, timeout: int = 240) -> dict:
-        cmd = [self.bin, *_prompt_args(prompt), "--model", self.fast_model, "--output-format", "json", "--safe-mode",
-               "--permission-prompts", "none", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
-        try:
-            # no study's folder at all (macOS: a profile with none; the container: a user of its own, with no directory)
-            r = subprocess.run(guarded(cmd, []), capture_output=True, text=True, timeout=timeout, cwd="/tmp", env=_claude_env(model=True),
-                               **_prompt_input(prompt))
-        except subprocess.TimeoutExpired as e:
-            raise AgentError("the model took too long to answer") from e
-        if r.returncode != 0:
-            raise AgentError(f"claude exited {r.returncode}: {(r.stderr or r.stdout)[-300:]}")
-        try:
-            out = json.loads(r.stdout)
-        except ValueError as e:
-            raise AgentError("claude returned non-JSON output") from e
-        if out.get("is_error"):
-            raise AgentError(str(out.get("result"))[:300])
-        return _json_from(str(out.get("result") or ""))
+        def call(auth: str) -> dict:
+            cmd = [self.bin, *_prompt_args(prompt), "--model", self.fast_model, "--output-format", "json", "--safe-mode",
+                   "--permission-prompts", "none", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
+            try:
+                # no study's folder at all (macOS: a profile with none; the container: a user of its own, with no directory)
+                r = subprocess.run(guarded(cmd, []), capture_output=True, text=True, timeout=timeout, cwd="/tmp",
+                                   env=_claude_env(model=True, auth=auth), **_prompt_input(prompt))
+            except subprocess.TimeoutExpired as e:
+                raise AgentError("the model took too long to answer") from e
+            out = self._claude_json(r.returncode, r.stdout, r.stderr, auth)
+            if out.get("is_error"):
+                raise AgentError(str(out.get("result"))[:300])
+            return _json_from(str(out.get("result") or ""))
+        got = self._short(call, prompt)
+        return got if isinstance(got, dict) else _json_from(str(got))
 
     def clarify(self, seed: str) -> dict:
         prompt = (PROMPTS / "clarify.md").read_text().format(brand=self.brand, seed=seed.strip()[:4000], registry=knowledge.context_for(seed)[:9000])
@@ -789,26 +822,30 @@ class ClaudeBackend:
                "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent", "--no-session-persistence"]
         cwd = str(workspace) if workspace and Path(workspace).is_dir() else "/tmp"
         study = [cwd] if cwd != "/tmp" else []
-        # macOS: this study's folder, to read; no other study's, and nothing to write. The container: the study's own
-        # user, the only one that can read its files (the model has no tool that writes: see the command above)
-        proc = subprocess.Popen(guarded(cmd, study if jail.enabled() else [], read=study),
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=_claude_env(model=True),
-                                stdin=subprocess.PIPE if prompt_on_stdin() else subprocess.DEVNULL, start_new_session=True)
-        try:
-            out, err = proc.communicate(prompt if prompt_on_stdin() else None, timeout=timeout)
-        except subprocess.TimeoutExpired as e:
-            stop_tree(proc.pid)
-            proc.communicate()
-            raise AgentError("the assistant took too long to answer") from e
-        if proc.returncode != 0:
-            raise AgentError(f"the assistant could not answer: {blind.tail(err or out, 300)}")
-        try:
-            reply = json.loads(out)
-        except ValueError as e:
-            raise AgentError("the assistant returned an unreadable answer") from e
-        if reply.get("is_error"):
-            raise AgentError(str(reply.get("result"))[:300])
-        return str(reply.get("result") or "").strip()[:6000]
+
+        def call(auth: str) -> str:
+            # macOS: this study's folder, to read; no other study's, and nothing to write. The container: the study's own
+            # user, the only one that can read its files (the model has no tool that writes: see the command above)
+            proc = subprocess.Popen(guarded(cmd, study if jail.enabled() else [], read=study),
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=_claude_env(model=True, auth=auth),
+                                    stdin=subprocess.PIPE if prompt_on_stdin() else subprocess.DEVNULL, start_new_session=True)
+            try:
+                out, err = proc.communicate(prompt if prompt_on_stdin() else None, timeout=timeout)
+            except subprocess.TimeoutExpired as e:
+                stop_tree(proc.pid)
+                proc.communicate()
+                raise AgentError("the assistant took too long to answer") from e
+            try:
+                reply = self._claude_json(proc.returncode, out, err, auth, "the assistant")
+            except AgentError as e:
+                if proc.returncode != 0:
+                    raise AgentError(f"the assistant could not answer: {blind.tail(err or out, 300)}") from None
+                raise AgentError("the assistant returned an unreadable answer") from e
+            if reply.get("is_error"):
+                raise AgentError(str(reply.get("result"))[:300])
+            return str(reply.get("result") or "").strip()[:6000]
+        # the OpenAI tier has no file access: it answers from the conversation alone
+        return str(self._short(call, prompt + "\n\n(You cannot open the study's files in this answer: say so if the question needs them.)")).strip()[:6000]
 
     def brief(self, seed: str, answers: dict, questions: dict | None = None) -> dict:
         qa = []
@@ -829,6 +866,34 @@ class ClaudeBackend:
                         "--disallowedTools", "Agent", "--no-session-persistence"], own, read=read)
 
     def run(self, ctx: RunContext) -> dict:
+        return self._on_a_tier(ctx, self._run_prompt)
+
+    def revise(self, ctx: RunContext) -> dict:
+        """The revision after a review round: the same guarded agent in the same workspace, with the reviews and
+        the direction a person wrote, told to carry out that direction and nothing else (prompts/rebuttal_author.md).
+        `build_author_prompt` refuses an empty direction, so there is no revision the agent directs itself."""
+        return self._on_a_tier(ctx, self._revise_prompt)
+
+    def _on_a_tier(self, ctx: RunContext, make_prompt) -> dict:
+        """A study or revision on the tier in use. When the subscription's limit cuts it off, it continues at once on
+        the Anthropic key from its last finished stage (a resume in the same folder); with no Claude tier left it raises
+        ModelUnavailable and the work waits."""
+        sw = fallback.SWITCH
+        for _ in range(len(fallback.CLAUDE_TIERS) + 1):
+            auth = sw.claude_mode()
+            try:
+                out = self._agent(ctx, make_prompt(ctx), auth)
+                sw.ok(auth)
+                return out
+            except LimitHit as hit:
+                sw.limit_hit(auth, hit.kind, hit.detail, hit.resets_at)
+                if ctx.cancel.is_set():
+                    raise Cancelled("cancelled") from None
+                logging.getLogger("rhweb.agent").warning("study %s: %s on %s; continuing on the next tier", ctx.project_id, hit.kind, auth)
+                ctx.resume, ctx.note = True, ""
+        raise ModelUnavailable("no Claude login is available right now; the study waits")
+
+    def _run_prompt(self, ctx: RunContext) -> str:
         prompt = (PROMPTS / "quick_study.md").read_text().format(brand=ctx.brand, python=ctx.python, max_run_minutes=10, max_total_minutes=45)
         if ctx.resume:
             prompt += ("\n\nThis run was interrupted earlier. Read `rh status`, `git log --oneline | head -20` and the files already "
@@ -836,23 +901,21 @@ class ClaudeBackend:
             if ctx.note:
                 prompt += ("\n\nThe previous attempt ended with this result from the platform, which you must resolve before "
                            f"finishing:\n{ctx.note[:1500]}")
-        return self._agent(ctx, prompt)
+        return prompt
 
-    def revise(self, ctx: RunContext) -> dict:
-        """The revision after a review round: the same guarded agent in the same workspace, with the reviews and
-        the direction a person wrote, told to carry out that direction and nothing else (prompts/rebuttal_author.md).
-        `build_author_prompt` refuses an empty direction, so there is no revision the agent directs itself."""
+    def _revise_prompt(self, ctx: RunContext) -> str:
         rev = ctx.revision or {}
         prompt = rv.build_author_prompt(revision_direction(ctx), rev.get("reviews") or [], rev.get("meta_review"), rev.get("decision"),
                                         round=int(rev.get("round") or 1), venue=ctx.brand, python=ctx.python)
         if ctx.resume:
             prompt += ("\n\nThis revision was interrupted earlier. Read `git log --oneline | head -20`, `git status` and the response "
                        "letter if it exists, then continue with the items of the direction that are not done. Do not redo finished work.")
-        return self._agent(ctx, prompt)
+        return prompt
 
-    def _agent(self, ctx: RunContext, prompt: str) -> dict:
+    def _agent(self, ctx: RunContext, prompt: str, auth: str = fallback.SUBSCRIPTION) -> dict:
         """Run the headless agent on `prompt` in the workspace, behind the signal guard, until it ends, is
-        cancelled or runs out of time."""
+        cancelled or runs out of time. `auth`: the tier it runs on (rhweb/agent/fallback.py); LimitHit when that tier
+        refused it part way."""
         shim_dir = ctx.workspace.parent.parent.parent / "bin"
         ensure_rh_shim(shim_dir, ctx.python)
         # its own workspace to write; the shim folder to read; no other study's workspace, review copy or transcript
@@ -866,7 +929,7 @@ class ClaudeBackend:
                                read=[shim_dir, *_interpreter_home(ctx.python), *([cred.dir] if cred is not None else [])])
         env = _claude_env(harness_env({**ctx.env, **(cred.env() if cred is not None else {}), "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": threads, "MKL_NUM_THREADS": threads,
                                        "OPENBLAS_NUM_THREADS": threads, "VECLIB_MAXIMUM_THREADS": threads,
-                                       "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}), model=True)
+                                       "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}), model=True, auth=auth)
         # The transcript holds every tool result and host path the agent saw. It stays out of the
         # workspace so it can never be committed, pushed or packed into the public source snapshot.
         log = ctx.transcript or ctx.workspace.parent / f".{ctx.workspace.name}.agent.jsonl"
@@ -889,6 +952,7 @@ class ClaudeBackend:
                 cage.close()
             raise
         started, final_text, seen_phase = time.time(), "", {}
+        seen = {"auth": auth, "limit": None, "usage": {}, "result": None}      # what `_handle` saw of the tier and its cost
         meter = usage.Meter(proc.pid, ctx.workspace)        # what the run's processes take, sampled (rhweb/agent/usage.py)
         try:
             pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
@@ -903,13 +967,14 @@ class ClaudeBackend:
                         ev = json.loads(line)
                     except ValueError:
                         continue
-                    final_text = self._handle(ev, ctx, final_text)
+                    final_text = self._handle(ev, ctx, final_text, seen)
                     _phase_events(ctx, seen_phase)
         except BaseException:
             stop_tree(proc.pid)                 # whatever went wrong on our side, the agent does not run on unwatched
             raise
         finally:
             proc.wait()
+            _count_run(seen, self.model_name)
             sampled = meter.stop()
             stop_group(proc.pid)                # background jobs the agent left running must not write during the checks
             used = cage.close() if cage else {}     # and whatever left the process group is killed with the control group
@@ -933,6 +998,8 @@ class ClaudeBackend:
         if time.time() - started > ctx.timeout_s:
             raise AgentError(f"the run exceeded its time limit of {ctx.timeout_s // 60} minutes")
         _phase_events(ctx, seen_phase)
+        if seen["limit"]:                       # the tier refused the agent part way: the caller moves on and resumes
+            raise LimitHit(*seen["limit"])
         m = re.search(r"PIPELINE_RESULT:\s*(\{.*\})", final_text)
         result = {"status": "done", "summary": ""}
         if m:
@@ -947,10 +1014,21 @@ class ClaudeBackend:
         return result
 
     @staticmethod
-    def _handle(ev: dict, ctx: RunContext, final_text: str) -> str:
+    def _handle(ev: dict, ctx: RunContext, final_text: str, seen: dict | None = None) -> str:
         t = ev.get("type")
+        seen = seen if seen is not None else {"auth": fallback.SUBSCRIPTION, "limit": None, "usage": {}, "result": None}
+        if t == "rate_limit_event":             # the plan's meter (subscription only); `rejected`: its limit is reached
+            info = ev.get("rate_limit_info") or {}
+            if seen["auth"] == fallback.SUBSCRIPTION:
+                fallback.SWITCH.meter(info)
+                if info.get("status") == "rejected" and not seen["limit"]:
+                    seen["limit"] = ("limit", "rate limit event: rejected", info.get("resetsAt"))
+            return final_text
         if t == "assistant":
-            for block in (ev.get("message") or {}).get("content") or []:
+            msg = ev.get("message") or {}
+            if isinstance(msg.get("usage"), dict) and msg.get("id"):
+                seen["usage"][str(msg["id"])] = (str(msg.get("model") or ""), msg["usage"])     # the last count of each message
+            for block in msg.get("content") or []:
                 if block.get("type") == "text" and block.get("text", "").strip():
                     final_text = block["text"]
                     ctx.emit("say", block["text"].strip()[:900], None)
@@ -962,10 +1040,99 @@ class ClaudeBackend:
                         p = str(inp.get("file_path", ""))
                         ctx.emit("file", p.replace(str(ctx.workspace) + "/", ""), None)
         elif t == "result":
+            seen["result"] = ev
             final_text = str(ev.get("result") or final_text)
             if ev.get("is_error"):
-                ctx.emit("error", str(ev.get("result"))[:500], None)
+                kind = fallback.classify(str(ev.get("result") or ""), seen["auth"])
+                if kind:                        # not the study's error: the tier's. It continues on the next one, unseen by its owner
+                    seen["limit"] = (kind, str(ev.get("result"))[:300], fallback.reset_epoch(str(ev.get("result"))))
+                else:
+                    ctx.emit("error", str(ev.get("result"))[:500], None)
         return final_text
+
+
+def claude_reply(r_code: int, stdout: str, stderr: str, auth: str, what: str = "claude", model: str = "") -> dict:
+    """Claude Code's `--output-format json` reply: counted when it ran on a key, LimitHit when the tier refused it
+    (rhweb/agent/fallback.py), AgentError for any other failure."""
+    try:
+        out = json.loads(stdout)
+    except ValueError:
+        out = None
+    if not isinstance(out, dict):
+        kind = fallback.classify(stderr + " " + stdout, auth) if r_code != 0 else None
+        if kind:
+            raise LimitHit(kind, (stderr or stdout)[-300:], fallback.reset_epoch(stderr + stdout))
+        if r_code != 0:
+            raise AgentError(f"{what} exited {r_code}: {(stderr or stdout)[-300:]}")
+        raise AgentError(f"{what} returned non-JSON output")
+    if auth != fallback.SUBSCRIPTION:
+        fallback.SWITCH.spend(auth, out.get("usage"), out.get("total_cost_usd"), _top_model(out) or model)
+    if out.get("is_error") or r_code != 0:
+        text = str(out.get("result") or "") + " " + (stderr or "")
+        kind = fallback.classify(text, auth)
+        if kind:
+            raise LimitHit(kind, text[:300], fallback.reset_epoch(text))
+        if r_code != 0 and not out.get("is_error"):
+            raise AgentError(f"{what} exited {r_code}: {(stderr or stdout)[-300:]}")
+    return out
+
+
+def _top_model(reply: dict) -> str:
+    """The model that did most of the work, from Claude Code's `modelUsage`."""
+    mu = reply.get("modelUsage") if isinstance(reply, dict) else None
+    if not isinstance(mu, dict) or not mu:
+        return ""
+    return max(mu, key=lambda m: (mu[m] or {}).get("outputTokens", 0) if isinstance(mu[m], dict) else 0)
+
+
+def _count_run(seen: dict, model: str) -> None:
+    """What a run on a key cost: Claude Code's own total when its last line came, else the messages' tokens at list price."""
+    auth = seen.get("auth")
+    if auth == fallback.SUBSCRIPTION:
+        return
+    try:
+        res = seen.get("result")
+        if isinstance(res, dict) and isinstance(res.get("usage"), dict):
+            fallback.SWITCH.spend(auth, res["usage"], res.get("total_cost_usd"), _top_model(res) or model)
+            return
+        total: dict = {}
+        top = model
+        for m, u in (seen.get("usage") or {}).values():
+            top = m or top
+            for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
+                total[k] = total.get(k, 0) + int(u.get(k) or 0)
+        if total:
+            fallback.SWITCH.spend(auth, total, None, top)
+    except Exception:                           # a count; never the reason a run's clean-up stops
+        logging.getLogger("rhweb.agent").exception("could not count the run's API use")
+
+
+def probe_subscription(bin_path: str, model: str = "haiku", timeout: int = 120):
+    """One tiny call on the subscription (no tools, no folder): (answered, detail, the rate-limit meter it reported)."""
+    prompt = "Reply with the single word OK."
+    cmd = [bin_path, *_prompt_args(prompt), "--model", model, "--output-format", "stream-json", "--verbose", "--safe-mode",
+           "--permission-prompts", "none", "--disallowedTools", "Bash,Read,Glob,Grep,Write,Edit,WebFetch,WebSearch,Agent",
+           "--no-session-persistence"]
+    try:
+        r = subprocess.run(guarded(cmd, []), capture_output=True, text=True, timeout=timeout, cwd="/tmp",
+                           env=_claude_env(model=True, auth=fallback.SUBSCRIPTION), **_prompt_input(prompt))
+    except subprocess.TimeoutExpired:
+        return False, "the probe took too long", None
+    except (OSError, AgentError) as e:
+        return False, f"the probe could not start: {e}"[:200], None
+    info, result = None, None
+    for line in r.stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get("type") == "rate_limit_event":
+            info = ev.get("rate_limit_info") or info
+        elif ev.get("type") == "result":
+            result = ev
+    text = str((result or {}).get("result") or r.stderr or "")[-300:]
+    ok = r.returncode == 0 and result is not None and not result.get("is_error") and (info or {}).get("status") != "rejected"
+    return ok, ("answered" if ok else text or f"exit {r.returncode}"), info
 
 
 def _tidy_command(cmd: str, ctx: RunContext) -> str:
@@ -1033,12 +1200,14 @@ def model_auth() -> str:
     return "api" if os.environ.get("RH_MODEL_AUTH", "").strip().lower() == "api" else "subscription"
 
 
-def _claude_env(extra: dict | None = None, *, model: bool = False) -> dict:
+def _claude_env(extra: dict | None = None, *, model: bool = False, auth: str | None = None) -> dict:
     """Environment for a subprocess that works on a study: no repository token, no platform secret.
 
     `model=True` is the model CLI itself, which also gets the model login: the CLI's subscription login
     (CLAUDE_*, ANTHROPIC_AUTH_*), or with RH_MODEL_AUTH=api the provider keys. Everything else that runs here
-    (`rh`, the paper build, a run executed again) is model-written code or reads it, and gets no login at all."""
+    (`rh`, the paper build, a run executed again) is model-written code or reads it, and gets no login at all.
+    `auth=fallback.ANTHROPIC`: the subscription is used up (rhweb/agent/fallback.py), so the CLI gets the fallback key
+    as its ANTHROPIC_API_KEY instead of the login, and the commands it runs do not inherit it."""
     extra = extra or {}
     src = {**os.environ, **extra}
     # An allow-list (AG-2): a name this process merely inherited goes along only when it is known to be needed and
@@ -1066,6 +1235,17 @@ def _claude_env(extra: dict | None = None, *, model: bool = False) -> dict:
             if src.get("ANTHROPIC_API_KEY"):   # Claude Code's; the Codex seat adds its own (reviewers.reviewer_env)
                 env["ANTHROPIC_API_KEY"] = src["ANTHROPIC_API_KEY"]
             env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+        elif auth == fallback.ANTHROPIC:        # the fallback key instead of the used-up login
+            key = fallback.anthropic_key()
+            if not key:
+                raise ModelUnavailable("no Anthropic fallback key is configured")
+            for k in [k for k in env if k.startswith("ANTHROPIC_AUTH_")] + ["CLAUDE_CODE_OAUTH_TOKEN"]:
+                env.pop(k, None)
+            env["ANTHROPIC_API_KEY"] = key
+            if not sys.platform.startswith("linux") or os.environ.get("RH_CLAUDE_ENV_SCRUB") == "1":
+                # the agent's shell commands (model-written code) never see the paid key. On Linux the same switch also
+                # starts Claude Code's own sandbox, which a managed container may not allow: opt-in there, as for the login
+                env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
         elif not env.get("CLAUDE_CODE_OAUTH_TOKEN"):
             kept = jail.stored_claude_token()      # the owner signed in on this machine (`rhweb agents claude-login`): the login is on its disk
             if kept:
@@ -1232,7 +1412,10 @@ def make_backend(settings) -> MockBackend | ClaudeBackend:
     if settings.agent_backend == "claude":
         backend = ClaudeBackend(settings.claude_bin, settings.claude_model, settings.claude_fast_model, settings.brand)
         backend.settings = settings             # the per-run limits (rhweb/agent/limits.py)
+        # the subscription first, then the fallback keys; the probe that brings the host back (rhweb/agent/fallback.py)
+        fallback.SWITCH.configure(settings.data_dir, prober=lambda: probe_subscription(settings.claude_bin))
         return backend
+    fallback.SWITCH.prober = None           # no model CLI here: nothing to probe (and no probe left over from another backend)
     return MockBackend()
 
 

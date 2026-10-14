@@ -53,6 +53,7 @@ every address answers 404, as if it did not exist.
 | `PUT jobs/<id>/folder?lease=` | the folder on its way back |
 | `POST jobs/<id>/release` `{executor, lease}` | the job goes back in line untouched (the machine is stopping) |
 | `POST jobs/<id>/done` `{executor, lease, ok, result, error}` | the end |
+| `POST model-status` `{executor, status}` | which model login the executor uses and what its fallback keys cost, for the admin dashboard (docs/MODEL_FALLBACK.md) |
 
 Every taking of a job has a lease of its own. A worker whose lease is no longer the job's (the site heard nothing
 from it for 90 s and gave the job out again, to another machine or to the same one) gets 410 on everything and

@@ -31,8 +31,8 @@ from pathlib import Path
 
 from .. import review as rv
 from ..review import Materials, ReviewError
-from .backends import AgentError, _claude_env, _prompt_args, guarded, prompt_on_stdin, signal_guard, stop_group, stop_tree
-from . import jail
+from .backends import AgentError, _claude_env, _prompt_args, claude_reply, guarded, prompt_on_stdin, signal_guard, stop_group, stop_tree
+from . import fallback, jail
 
 DEFAULT_PANEL = "anthropic:opus,openai:codex"       # one seat per model family
 DEFAULT_CHAIR = "anthropic:opus"
@@ -100,16 +100,21 @@ def stop_running() -> int:
     return len(pids)
 
 
-def reviewer_env(extra: dict | None = None, seat_key: str | None = None) -> dict:
+def reviewer_env(extra: dict | None = None, seat_key: str | None = None, auth: str | None = None) -> dict:
     """Environment of a reviewer process: as for the author agent (subscription login, no repository
-    tokens, no platform secrets), and without any provider API key: a reviewer runs shell commands."""
-    env = _claude_env(extra, model=True)
+    tokens, no platform secrets), and without any provider API key: a reviewer runs shell commands.
+    `auth=fallback.ANTHROPIC`: the Claude seat on the fallback key (rhweb/agent/fallback.py), which `_claude_env` gives
+    the CLI alone (its shell commands do not inherit it)."""
+    env = _claude_env(extra, model=True, auth=auth)
+    fallback_key = env.get("ANTHROPIC_API_KEY") if auth == fallback.ANTHROPIC else None
     paid = {seat_key} if seat_key and backends_model_auth() == "api" else set()     # RH_MODEL_AUTH=api: the seat's own key stays, no other
     for k in [k for k in env if k.endswith("_API_KEY") and k not in paid]:
         env.pop(k, None)
     for k in paid:
         if os.environ.get(k):
             env[k] = os.environ[k]
+    if fallback_key:
+        env["ANTHROPIC_API_KEY"] = fallback_key
     return env
 
 
@@ -119,12 +124,12 @@ def backends_model_auth() -> str:
 
 
 def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = None, what: str = "the reviewer",
-            env: dict | None = None, seat_key: str | None = None) -> tuple[int, str, str, float]:
+            env: dict | None = None, seat_key: str | None = None, auth: str | None = None) -> tuple[int, str, str, float]:
     """Run a reviewer process in its own session, with a time limit. On the limit the whole process
     tree is stopped; whatever it left running is stopped when it ends. -> (exit code, stdout, stderr, seconds)."""
     started = time.time()
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(env, seat_key), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+        proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(env, seat_key, auth), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as e:
         raise ReviewError(f"{what} could not be started: {e}") from e
@@ -279,18 +284,27 @@ class ClaudeReviewer(_Base):
             cmd = self.command(prompt, [rerun] if rerun else [], read=[cwd])
         except AgentError as e:
             raise ReviewError(str(e)) from e
-        # this seat's reply is the process's own output, so nothing a rerun leaves behind can stand in for it
-        rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what="the reviewer",
-                                        stdin=prompt if prompt_on_stdin() else None, seat_key="ANTHROPIC_API_KEY")
-        if rc != 0:
-            raise ReviewError(f"claude exited {rc}: {(err or out)[-300:]}")
-        try:
-            reply = json.loads(out)
-        except ValueError as e:
-            raise ReviewError("claude returned non-JSON output") from e
-        if not isinstance(reply, dict) or reply.get("is_error"):
-            raise ReviewError(str((reply or {}).get("result") if isinstance(reply, dict) else reply)[:300])
-        return str(reply.get("result") or ""), _claude_model(reply), seconds
+        # this seat's reply is the process's own output, so nothing a rerun leaves behind can stand in for it.
+        # On the subscription first; when its usage limit refuses the seat, again at once on the fallback key
+        # (rhweb/agent/fallback.py). With no Claude login left, ModelUnavailable: the review waits for one.
+        sw, spent = fallback.SWITCH, 0.0
+        for _ in range(len(fallback.CLAUDE_TIERS) + 1):
+            auth = sw.claude_mode()
+            rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what="the reviewer",
+                                            stdin=prompt if prompt_on_stdin() else None, seat_key="ANTHROPIC_API_KEY", auth=auth)
+            spent += seconds
+            try:
+                reply = claude_reply(rc, out, err, auth, "claude", self.model)
+            except fallback.LimitHit as hit:
+                sw.limit_hit(auth, hit.kind, hit.detail, hit.resets_at)
+                continue
+            except AgentError as e:
+                raise ReviewError(str(e)) from None
+            if reply.get("is_error"):
+                raise ReviewError(str(reply.get("result"))[:300])
+            sw.ok(auth)
+            return str(reply.get("result") or ""), _claude_model(reply), spent
+        raise ReviewError("the Claude seat could not be filled: no Claude login is available right now")
 
     def review(self, materials: Materials, *, round: int, previous: dict | None, rubric_prompt: str) -> dict:
         with rerun_copy(materials) as copy:

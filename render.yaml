@@ -54,6 +54,8 @@ services:
         value: remote
       - key: RH_EXECUTOR_TOKEN_SHA256   # SHA-256 of the executor's token; typed in the dashboard. The token itself lives on the box only
         sync: false
+      - key: ANTHROPIC_FALLBACK_API_KEY # kept here by the owner's wish (Oct 14 2026); this service runs no model, so it is used where the
+        sync: false                     # models run: the executor's env file (docs/MODEL_FALLBACK.md). Set with the Render API, never in git
       - key: RH_AUTO_START    # a study joins the line when its answers arrive; nobody has to stay on the page
         value: "1"
       - key: RH_QUEUE_ORDER
