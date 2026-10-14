@@ -22,7 +22,7 @@ from rhweb.agent.backends import signal_guard
 from rhweb.review import CRITERIA, MalformedReview, ReviewError
 
 ENV_NAMES = ("RH_ACCEPT_THRESHOLD", "RH_REVISE_FLOOR", "RH_CRITERION_FLOOR", "RH_SOUNDNESS_FLOOR", "RH_MIN_REVIEWS",
-             "RH_REVIEW_PANEL", "RH_REVIEW_CHAIR", "RH_MOCK_REVIEW", "RH_REVIEW_TIMEOUT", "RH_MAX_ROUNDS", "RH_MAX_REVIEWS",
+             "RH_ACCEPT_RULE", "RH_REDECIDE", "RH_REVIEW_PANEL", "RH_REVIEW_CHAIR", "RH_MOCK_REVIEW", "RH_REVIEW_TIMEOUT", "RH_MAX_ROUNDS", "RH_MAX_REVIEWS",
              "RH_CODEX_EFFORT", "RH_CODEX_BIN")
 
 
@@ -1215,3 +1215,48 @@ def test_the_rerun_copy_gets_the_studys_untracked_input_data_and_startable_scrip
             assert not (copy / "data" / "sub").exists() and "is not in it" in R.rerun_access(copy, 1800)
     finally:
         R.MAX_INPUT_BYTES = kept
+
+
+# ============================================================================= what acceptance asks for (RH_ACCEPT_RULE)
+def test_the_overall_rule_accepts_on_the_mean_score_alone_and_keeps_every_finding_on_the_record():
+    low = {c: 3 for c in CRITERIA}
+    reviews = [review(4.5, scores=low, slot=1), review(5.0, scores=low, slot=2, number_check=FAIL, reproduction={**REPRODUCED, "status": "fail"})]
+    full = rv.decide(reviews, final_round=True, integrity_ok=False, settings={"accept_threshold": 4.5}, chair_recommendation="reject")
+    assert full["decision"] == "reject" and full["accept_rule"] == "full"
+    checks = rv.decide(reviews, final_round=True, integrity_ok=False, settings={"accept_threshold": 4.5, "accept_rule": "checks"})
+    assert checks["decision"] == "reject" and any(r.startswith("number check failed") for r in checks["reasons"])
+    assert any(r.startswith("noted, and not part of this venue's acceptance rule: novelty") for r in checks["reasons"])
+    st = {"accept_threshold": 4.5, "accept_rule": "overall"}
+    d = rv.decide(reviews, final_round=True, integrity_ok=False, settings=st, chair_recommendation="reject")
+    assert d["decision"] == d["rule_decision"] == "accept" and d["final"] and d["accept_rule"] == "overall" and d["mean_overall"] == 4.75
+    assert d["chair_recommendation"] == "reject" and d["number_check_failed"] == ["Reviewer 2"] and d["reproduction_failed"] == ["Reviewer 2"]
+    noted = [r for r in d["reasons"] if r.startswith("noted, and not part of this venue's acceptance rule: ")]
+    for finding in ("soundness: panel mean", "number check failed", "reproduction failed", "integrity check failed"):
+        assert any(finding in r for r in noted), finding
+    assert d["reasons"][-1] == "the area chair recommended reject; under this venue's rule the panel's scores decide, so the decision is accept"
+    # the score still decides, and so does the number of reviews
+    below = rv.decide([review(4.5), review(4.4)], final_round=True, integrity_ok=True, settings=st)
+    assert below["decision"] == "reject" and below["mean_overall"] == 4.45
+    assert rv.decide([review(9.0)], final_round=True, integrity_ok=True, settings=st)["decision"] == "reject"
+    assert rv.decide([review(4.0), review(4.0)], final_round=False, integrity_ok=True, settings={**st, "revise_floor": 4.0})["decision"] == "revise"
+    # a clean paper under "checks" needs no criterion floor
+    clean = rv.decide([review(4.5, scores=low), review(4.5, scores=low)], final_round=True, integrity_ok=True,
+                      settings={"accept_threshold": 4.5, "accept_rule": "checks"}, chair_recommendation="reject")
+    assert clean["decision"] == "accept"
+
+
+def test_the_acceptance_rule_is_a_setting_and_the_prompts_say_what_it_is(monkeypatch):
+    assert rv.review_settings(env={}).accept_rule == "full"
+    assert rv.review_settings(env={"RH_ACCEPT_RULE": " Overall "}).accept_rule == "overall"
+    with pytest.raises(ReviewError, match="RH_ACCEPT_RULE"):
+        rv.review_settings(env={"RH_ACCEPT_RULE": "anything"})
+    from rhweb.config import load_settings
+    assert load_settings({"RH_ACCEPT_RULE": "checks", "RH_REDECIDE": "1"}).accept_rule == "checks"
+    assert load_settings({"RH_REDECIDE": "1"}).redecide and not load_settings({}).redecide and load_settings({}).accept_rule == "full"
+    full, overall = rv.review_settings(env={}), rv.review_settings(env={"RH_ACCEPT_RULE": "overall", "RH_ACCEPT_THRESHOLD": "4.5"})
+    assert "the panel mean of every criterion is at least 5" in rv.rule_text(full) and "stricter" in rv.chair_text(full)
+    text = rv.rule_text(overall)
+    assert "accepted when the mean of the panel's overall scores is at least 4.5" in text and "every criterion" not in text
+    assert "floor" not in rv.rule_text(rv.review_settings(env={"RH_ACCEPT_RULE": "checks"})).split("Otherwise")[0]
+    assert "does not change it" in rv.chair_text(overall) and "does\nnot change it" in rv.chair_text(overall, to_chair=True)
+    assert "You can make it stricter" in rv.chair_text(full, to_chair=True)

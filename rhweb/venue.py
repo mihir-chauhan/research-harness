@@ -233,6 +233,59 @@ def run_review(db: DB, settings, paper_id: str, *, panel=None, chair=None, force
             "decision": decision, "reviews": len(result["reviews"])}
 
 
+REDECIDABLE = ("accepted", "revise", "rejected", "rejected_final")       # a decided round, with nothing running and nothing being revised
+
+
+def redecide(db: DB, settings) -> list[dict]:
+    """Decide stored rounds again where the venue's rule has changed since they were decided (RH_REDECIDE=1, at start).
+
+    Only the rule is applied again, to the reviews, the chair's recommendation and the integrity result that
+    are stored: no review is run. A paper is touched only when its latest round has a decision made under other
+    thresholds or another `accept_rule`, and only while it rests on that decision (not while a round runs, a
+    revision is being written, or after a withdrawal). The earlier decision row stays in the table; the new one
+    is appended and says what the earlier one was. Running it twice changes nothing the second time. Returns
+    one entry per paper decided again: {"paper", "from", "to", "score"}."""
+    st = rv.review_settings(settings)
+    changed = []
+    for paper in db.all(f"SELECT * FROM papers WHERE status IN ({', '.join('?' for _ in REDECIDABLE)}) ORDER BY id", REDECIDABLE):
+        if library.pending(paper):
+            continue
+        decisions = db.review_rows(paper["id"], kind="decision")
+        old = decisions[-1]["body"] if decisions else None
+        if not isinstance(old, dict) or "thresholds" not in old:
+            continue
+        if old["thresholds"] == st.thresholds() and (old.get("accept_rule") or "full") == st.accept_rule:
+            continue
+        round_n = int(decisions[-1]["round"])
+        reviews = [r["body"] for r in db.review_rows(paper["id"], round_n, "review")]
+        try:
+            new = rv.decide(reviews, final_round=bool(old.get("final_round")), integrity_ok=bool(old.get("integrity_ok")), settings=st,
+                            chair_recommendation=old.get("chair_recommendation"), round=round_n, traced=int(old.get("traced") or 0))
+        except (rv.ReviewError, KeyError, TypeError, ValueError) as e:       # a row from before a field existed: left as it is
+            print(f"redecide: {paper['id']} left as it is ({type(e).__name__}: {e})", flush=True)
+            continue
+        was = {"decision": old.get("decision"), "accept": old["thresholds"].get("accept"), "accept_rule": old.get("accept_rule") or "full",
+               "status": paper["status"]}
+        new = {**new, "failed_reviewers": old.get("failed_reviewers") or [], "redecided": {"at": now(), "was": was}}
+        new["reasons"] = new["reasons"] + [f"decided again from the stored reviews after the venue's rule changed; the decision at the "
+                                           f"time, with {was['accept']:g} needed to accept, was {was['decision']}"]
+        body = library.finite(blind.public(new))
+        with db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            c.execute("INSERT INTO reviews(paper_id, round, kind, author, body, created) VALUES (?,?,?,?,?,?)",
+                      (paper["id"], round_n, "decision", decisions[-1]["author"] if isinstance(decisions[-1]["author"], str)
+                       else json.dumps(decisions[-1]["author"]), json.dumps(body), now()))
+            c.execute("UPDATE papers SET status=?, decision=?, score=?, updated_at=? WHERE id=?",
+                      (status_after(new), json.dumps(body), new["mean_overall"], now(), paper["id"]))
+            c.execute("COMMIT")
+        try:
+            _refresh_metadata(db, settings, paper["id"])
+        except Exception as e:                # the files of the library follow at the next write; the record is the database
+            print(f"redecide: metadata of {paper['id']} not rewritten ({type(e).__name__}: {e})", flush=True)
+        changed.append({"paper": paper["id"], "from": paper["status"], "to": status_after(new), "score": new["mean_overall"]})
+    return changed
+
+
 def _store_round(db: DB, settings, paper_id: str, round_n: int, result: dict, decision: dict) -> None:
     with db.conn() as c:                    # one transaction: a reader never sees half a round
         c.execute("BEGIN IMMEDIATE")

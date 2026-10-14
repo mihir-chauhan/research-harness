@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Privacy policy: {{ brand }}{% endblock %}
+{% block description %}What {{ brand }} collects, how it is used, and how to reach us.{% endblock %}
+{% block main %}
+<div class="page privacy">
+  <h1>Privacy policy</h1>
+  <p class="note">Last updated October 13, 2026. This page describes in plain language how {{ brand }} handles information. It is a general description, not legal advice.</p>
+
+  <h2>What we collect</h2>
+  <ul>
+    <li><strong>Your email address,</strong> when you ask for an invitation or we write to you.</li>
+    <li><strong>Account and usage information,</strong> such as the account you sign in with, the studies you start, what you type into the site, and technical information that browsers send, like your IP address.</li>
+    <li><strong>Payment information.</strong> Payments are handled by Stripe. We do not see or store your card number; we keep a record of what was bought.</li>
+  </ul>
+
+  <h2>How we use it</h2>
+  <ul>
+    <li>To run {{ brand }}: invitations, accounts, studies, credits and support.</li>
+    <li>To write to you about your request, your account or your studies.</li>
+    <li>To keep the site secure, prevent abuse, and understand how it is used so we can improve it.</li>
+  </ul>
+
+  <h2>What is public</h2>
+  <p>{{ brand }} is an open library. Papers, their code and their reviews are published on the site. Email addresses are not shown.</p>
+
+  <h2>Who else handles it</h2>
+  <p>We use other companies to run parts of the service, such as hosting, sign-in, sending email (Resend) and payments (Stripe). They handle information on our behalf, only as needed to provide those services. We do not sell your personal information.</p>
+
+  <h2>How long we keep it</h2>
+  <p>We keep information for as long as necessary to run the service and to meet our legal obligations.</p>
+
+  <h2>Your choices</h2>
+  <p>You can ask us what we hold about you, or ask us to correct or delete it, by writing to us. We will do what we reasonably can.</p>
+
+  <h2>Changes</h2>
+  <p>We may change this policy from time to time. The current version is always on this page.</p>
+
+  <h2>Contact</h2>
+  <p>Questions or requests: {% if contact %}<a href="mailto:{{ contact }}">{{ contact }}</a>{% else %}write to the address your invitation came from{% endif %}.</p>
+</div>
+{% endblock %}

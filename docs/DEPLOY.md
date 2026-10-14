@@ -59,6 +59,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_REVIEW_PANEL` | the review panel: comma list of `family:model`, one seat per model family; seats that are not available on this host are left out (docs/REVIEW.md) | `anthropic:opus,openai:codex` |
 | `RH_REVIEW_CHAIR` | the area chair, `family:model`; runs in its own session | `anthropic:opus` |
 | `RH_ACCEPT_THRESHOLD`, `RH_REVISE_FLOOR` | panel mean of the overall score needed to accept; below the revise floor, round 1 says "rejected" instead of "revise". A revise floor above the acceptance threshold is lowered to it, so lowering the bar needs one line (stemma.pub runs with `RH_ACCEPT_THRESHOLD=4.5`) | `7.0`, `5.0` |
+| `RH_ACCEPT_RULE`, `RH_REDECIDE` | what acceptance asks for: `full` (score, criterion floors, every check; the chair may be stricter), `checks` (score and checks) or `overall` (the mean overall score alone). `RH_REDECIDE=1` decides the stored rounds again at start when the rule has changed, from the stored reviews (docs/REVIEW.md) | `full`, `0` |
 | `RH_CRITERION_FLOOR`, `RH_SOUNDNESS_FLOOR` | panel mean every criterion needs; the higher one soundness needs | `5.0`, `6.0` |
 | `RH_MIN_REVIEWS` | valid reviews a round needs to decide anything | `2` |
 | `RH_MAX_ROUNDS` | review rounds per paper; the last is final | `2` |
@@ -86,9 +87,9 @@ directory and is not in git. `rhweb code` prints the owner's access code.
 
 ## Invitations
 
-1. A visitor leaves an address on `/access`. The row is stored (`access_requests`); a first request is acknowledged by
-   mail and `RH_MAIL_NOTIFY` gets a note: the address, the idea, and a link to `/access/approve?t=...` (only when
-   `RH_PUBLIC_URL` is set; a link is never built from a request's host name). Asking again mails nobody, so a
+1. A visitor leaves an address on `/access`. The row is stored (`access_requests`); the address gets one short confirmation ("you are on the waitlist"; counted in `acked_ts`, so a second request sends none, and a confirmation that never went out goes out when the address next asks). On a first request
+   `RH_MAIL_NOTIFY` gets a note: the address, the idea, and a link to `/access/approve?t=...` (only when
+   `RH_PUBLIC_URL` is set; a link is never built from a request's host name). Asking again sends the owner no second note, so a
    request whose note did not go out (mail down, the day's count used up, or a row from before mail was set up)
    has no link: `rhweb requests` shows it and `rhweb invite <email>` invites it.
 2. Opening the link shows the request and a button. The button mails the visitor a code (`xxxx-xxxx-xxxx`, once,

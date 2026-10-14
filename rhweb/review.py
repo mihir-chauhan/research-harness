@@ -156,6 +156,8 @@ class ReviewSettings:
     criterion_floor: float = 5.0       # every criterion's panel mean
     soundness_floor: float = 6.0       # the panel mean of soundness
     min_reviews: int = 2               # valid reviews needed for any decision of a round
+    accept_rule: str = "full"          # what acceptance asks for besides enough reviews: "full" (score, criterion floors, every check, and
+                                       # the chair may be stricter), "checks" (score and every check), "overall" (the mean overall score alone)
 
     def floor(self, criterion: str) -> float:
         return max(self.criterion_floor, self.soundness_floor) if criterion == "soundness" else self.criterion_floor
@@ -166,7 +168,8 @@ class ReviewSettings:
 
 
 ENV = {"accept_threshold": "RH_ACCEPT_THRESHOLD", "revise_floor": "RH_REVISE_FLOOR", "criterion_floor": "RH_CRITERION_FLOOR",
-       "soundness_floor": "RH_SOUNDNESS_FLOOR", "min_reviews": "RH_MIN_REVIEWS"}
+       "soundness_floor": "RH_SOUNDNESS_FLOOR", "min_reviews": "RH_MIN_REVIEWS", "accept_rule": "RH_ACCEPT_RULE"}
+ACCEPT_RULES = ("full", "checks", "overall")
 
 
 def review_settings(settings=None, env: dict | None = None) -> ReviewSettings:
@@ -181,6 +184,11 @@ def review_settings(settings=None, env: dict | None = None) -> ReviewSettings:
         given = settings.get(name) if isinstance(settings, dict) else getattr(settings, name, None)
         raw, source = (given, name) if given is not None else (e.get(var), var)
         if raw is None or raw == "":
+            continue
+        if name == "accept_rule":
+            vals[name] = str(raw).strip().lower()
+            if vals[name] not in ACCEPT_RULES:
+                raise ReviewError(f"{source} must be one of {', '.join(ACCEPT_RULES)}, not {raw!r}")
             continue
         try:
             vals[name] = int(raw) if name == "min_reviews" else float(raw)
@@ -492,6 +500,11 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
     Otherwise: in the final round, reject; before it, revise when the mean overall reaches the revise
     floor, else reject. The area chair's recommendation can only make this stricter (`combine`).
 
+    That is the rule "full". Under `accept_rule` "checks" the criterion floors are not asked for, and under
+    "overall" neither are the checks: the mean overall score and the number of reviews decide. What a looser
+    rule does not ask for is still found and still written into the reasons, as a note; and under a looser
+    rule the area chair's recommendation is on the record without changing the outcome.
+
     `final` says whether the paper's review ends here: an accept always does; revise and reject do
     only in the final round (before it, the paper waits for a person's direction or a withdrawal)."""
     st = review_settings(settings)
@@ -501,44 +514,51 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
     mean_overall = _mean([float(r["overall"]) for r in reviews])
     criterion_means = {c: _mean([float(r["scores"][c]) for r in reviews]) for c in CRITERIA}
     blockers: list[str] = []
+    floors: list[str] = []          # what "full" alone asks for
+    checks: list[str] = []          # what "full" and "checks" ask for
     if n < st.min_reviews:
         blockers.append(f"too few reviews: {n} valid review{'s' if n != 1 else ''}, the venue requires at least {st.min_reviews}")
     if mean_overall < st.accept_threshold:
         blockers.append(f"mean overall score {mean_overall:.2f} is below the acceptance threshold {st.accept_threshold:g}")
     for c in CRITERIA:
         if criterion_means[c] < st.floor(c):
-            blockers.append(f"{c}: panel mean {criterion_means[c]:.2f} is below its floor {st.floor(c):g}")
+            floors.append(f"{c}: panel mean {criterion_means[c]:.2f} is below its floor {st.floor(c):g}")
     failed = [r for r in reviews if r["number_check"]["status"] != "pass"]
     if failed:
         who = ", ".join(_seat_name(r) for r in failed)
         count = sum(len(r["number_check"]["mismatches"]) for r in failed)
-        blockers.append(f"number check failed: {who} found numbers in the paper that do not match the logs"
+        checks.append(f"number check failed: {who} found numbers in the paper that do not match the logs"
                         + (f" ({count} listed)" if count else ""))
     unchecked = [r for r in reviews if r not in failed and int(r["number_check"].get("checked") or 0) == 0] if traced > 0 else []
     if unchecked:
-        blockers.append(f"number check not done: {', '.join(_seat_name(r) for r in unchecked)} compared none of the paper's "
+        checks.append(f"number check not done: {', '.join(_seat_name(r) for r in unchecked)} compared none of the paper's "
                         f"{traced} reported numbers with the logs")
     repro = [r.get("reproduction") or {"status": "not_run", "mismatches": [], "required": False} for r in reviews]
     not_reproduced = [r for r, p in zip(reviews, repro) if p["status"] == "fail"]
     if not_reproduced:
         count = sum(len((r.get("reproduction") or {}).get("mismatches") or []) for r in not_reproduced)
-        blockers.append(f"reproduction failed: {', '.join(_seat_name(r) for r in not_reproduced)} ran the code again and the "
+        checks.append(f"reproduction failed: {', '.join(_seat_name(r) for r in not_reproduced)} ran the code again and the "
                         "results did not reproduce within the reported error" + (f" ({count} listed)" if count else ""))
     not_rerun = [r for r, p in zip(reviews, repro) if p["status"] == "not_run" and p.get("required")] if traced > 0 else []
     if not_rerun:
-        blockers.append(f"reproduction not done: {', '.join(_seat_name(r) for r in not_rerun)} did not run the study's code again")
+        checks.append(f"reproduction not done: {', '.join(_seat_name(r) for r in not_rerun)} did not run the study's code again")
     elif traced > 0 and not any(p["status"] in ("pass", "fail") for p in repro):
-        blockers.append("reproduction not done: no reviewer on this panel ran the study's code again")
+        checks.append("reproduction not done: no reviewer on this panel ran the study's code again")
     if not integrity_ok:
-        blockers.append("integrity check failed: the platform's deterministic check of the paper's numbers against the run "
+        checks.append("integrity check failed: the platform's deterministic check of the paper's numbers against the run "
                         "registry did not pass, or was never run on this version")
 
+    asked = {"full": floors + checks, "checks": checks, "overall": []}[st.accept_rule]
+    notes = [x for x in floors + checks if x not in asked]
+    blockers += asked
     reasons = list(blockers)
     if not blockers:
         rule = "accept"
-        reasons.append(f"mean overall score {mean_overall:.2f} meets the acceptance threshold {st.accept_threshold:g}; every "
-                       f"criterion is at or above its floor; all {n} number checks, the reproduction checks and the platform's "
-                       "integrity check passed")
+        met = f"mean overall score {mean_overall:.2f} meets the acceptance threshold {st.accept_threshold:g}"
+        reasons.append(met + {"full": f"; every criterion is at or above its floor; all {n} number checks, the reproduction checks and "
+                                      "the platform's integrity check passed",
+                              "checks": f"; all {n} number checks, the reproduction checks and the platform's integrity check passed",
+                              "overall": ", which is what this venue's rule asks for"}[st.accept_rule])
     elif final_round:
         rule = "reject"
         reasons.append("final round: a paper that does not meet every acceptance condition is rejected")
@@ -551,15 +571,20 @@ def decide(reviews: list[dict], *, final_round: bool, integrity_ok: bool, settin
         reasons.append(f"mean overall score {mean_overall:.2f} is below the revise floor {st.revise_floor:g}: rejected in this "
                        "round; the paper may be revised once, as a person directs, before the final decision")
 
+    reasons += [f"noted, and not part of this venue's acceptance rule: {x}" for x in notes]
+
     chair = clean_recommendation(chair_recommendation)
-    decision = combine(rule, chair, final_round=final_round)
-    if chair is not None and decision != rule:
+    decision = combine(rule, chair, final_round=final_round) if st.accept_rule == "full" else rule
+    if chair is not None and st.accept_rule != "full":
+        if STRICTNESS[chair] != STRICTNESS[rule]:
+            reasons.append(f"the area chair recommended {chair}; under this venue's rule the panel's scores decide, so the decision is {rule}")
+    elif chair is not None and decision != rule:
         reasons.append(f"the area chair recommended {chair}, which is stricter than the rule's outcome ({rule}): the decision is {decision}")
     elif chair is not None and STRICTNESS[chair] < STRICTNESS[rule]:
         reasons.append(f"the area chair recommended {chair}; the chair cannot be more lenient than the rule, so the decision stays {rule}")
     return {"round": int(round if round is not None else reviews[0].get("round", 1)), "decision": decision, "rule_decision": rule,
             "chair_recommendation": chair, "mean_overall": mean_overall, "criterion_means": criterion_means,
-            "thresholds": st.thresholds(), "reasons": reasons, "final": decision == "accept" or bool(final_round),
+            "thresholds": st.thresholds(), "accept_rule": st.accept_rule, "reasons": reasons, "final": decision == "accept" or bool(final_round),
             "final_round": bool(final_round), "n_reviews": n, "integrity_ok": bool(integrity_ok), "traced": int(traced),
             "number_check_failed": [_seat_name(r) for r in failed],
             "number_check_not_done": [_seat_name(r) for r in unchecked],
@@ -871,17 +896,46 @@ def rubric_text() -> str:
 
 
 def rule_text(st: ReviewSettings) -> str:
-    return (f"A paper is accepted only if all of these hold: the mean of the panel's overall scores is at least {st.accept_threshold:g}; "
-            f"the panel mean of every criterion is at least {st.criterion_floor:g}, and of soundness at least {st.floor('soundness'):g}; "
-            f"no reviewer's number check failed, and every reviewer actually compared the paper's numbers with the logs (a review "
-            f"that checked none, when the paper reports numbers, blocks acceptance); no reviewer's reproduction check failed, and "
-            f"every reviewer that can run code ran the study's code again and compared the results with the paper within the "
-            f"reported error (a reviewer that could and did not blocks acceptance, and so does a panel on which nobody ran the "
-            f"code); the platform's own integrity check passed; at "
-            f"least {st.min_reviews} reviews were returned. Otherwise, before the final round, the outcome is 'revise' when the mean "
+    tail = (f"Otherwise, before the final round, the outcome is 'revise' when the mean "
             f"overall is at least {st.revise_floor:g} and 'reject' below that; either way the paper gets one revision, carried out "
             f"as a person directs, and then the final round. In the final round a paper that does not meet every condition is "
             f"rejected.")
+    score = f"the mean of the panel's overall scores is at least {st.accept_threshold:g}"
+    checks = (f"no reviewer's number check failed, and every reviewer actually compared the paper's numbers with the logs (a review "
+              f"that checked none, when the paper reports numbers, blocks acceptance); no reviewer's reproduction check failed, and "
+              f"every reviewer that can run code ran the study's code again and compared the results with the paper within the "
+              f"reported error (a reviewer that could and did not blocks acceptance, and so does a panel on which nobody ran the "
+              f"code); the platform's own integrity check passed")
+    if st.accept_rule == "overall":
+        return (f"A paper is accepted when {score} and at least {st.min_reviews} reviews were returned. The criterion scores, the number "
+                f"checks and the reproduction checks do not decide by themselves: they are published with the decision, so let your "
+                f"overall score carry what you found in them. {tail}")
+    floors = (f"the panel mean of every criterion is at least {st.criterion_floor:g}, and of soundness at least {st.floor('soundness'):g}; "
+              if st.accept_rule == "full" else "")
+    return (f"A paper is accepted only if all of these hold: {score}; {floors}{checks}; at "
+            f"least {st.min_reviews} reviews were returned. {tail}")
+
+
+CHAIR_STRICTER = (
+    "You cannot make the outcome more lenient than the rule: if the rule says revise or reject, a\n"
+    "recommendation of accept from you changes nothing. You can make it stricter. Recommend a stricter\n"
+    "outcome only for a reason you can state and that a reader can check, for example: the reviews\n"
+    "missed a flaw that you verified in the paper or the logs; a reviewer's high score rests on a claim\n"
+    "that another reviewer showed to be wrong; the paper is a small reproduction of a known effect and\n"
+    "the scores for novelty or significance do not reflect that; the reviews agree only because none of\n"
+    "them checked the point that matters. Do not go stricter merely because one reviewer was harsher\n"
+    "than the others.")
+
+
+def chair_text(st: ReviewSettings, to_chair: bool = False) -> str:
+    """What the area chair's recommendation does to the outcome, as told to a reviewer or to the chair."""
+    if st.accept_rule == "full":
+        return CHAIR_STRICTER if to_chair else "The area chair can make the outcome stricter than this rule but not more lenient."
+    if to_chair:
+        return ("Under this venue's rule the panel's scores decide: your recommendation is published beside the decision and does\n"
+                "not change it. Give the recommendation you can defend from the paper and the logs, and say plainly where you\n"
+                "would be stricter than the rule and why, in terms a reader can check.")
+    return "The area chair's recommendation is published beside the decision and does not change it."
 
 
 def integrity_text(integrity: dict | None) -> str:
@@ -1053,7 +1107,7 @@ def build_review_prompt(materials: Materials, *, round: int, final_round: bool, 
     return fill_prompt("review.md", venue=materials.venue, rubric=rubric_text(), rule=rule_text(st),
                        title=materials.title or "(no title)", field=materials.field or "(not stated)",
                        abstract=materials.abstract or "(no abstract)", integrity=integrity_text(materials.integrity),
-                       round_context=round_context(round, final_round, previous, reviewer, slot),
+                       chair_power=chair_text(st), round_context=round_context(round, final_round, previous, reviewer, slot),
                        recommendations='"accept" | "reject"' if final_round else '"accept" | "revise" | "reject"')
 
 
@@ -1062,7 +1116,8 @@ def build_meta_prompt(materials: Materials, reviews: list[dict], rule_preview: d
     final_round = bool(rule_preview.get("final_round"))
     st = ReviewSettings(**{k: rule_preview["thresholds"][t] for k, t in (
         ("accept_threshold", "accept"), ("revise_floor", "revise_floor"), ("criterion_floor", "criterion_floor"),
-        ("soundness_floor", "soundness_floor"), ("min_reviews", "min_reviews"))})
+        ("soundness_floor", "soundness_floor"), ("min_reviews", "min_reviews"))},
+        accept_rule=rule_preview.get("accept_rule") or "full")
     preview = (f"Applied to this panel's scores, the rule gives: {rule_preview['rule_decision']}.\n"
                f"Mean overall {rule_preview['mean_overall']:.2f}. Criterion means: "
                + ", ".join(f"{c} {rule_preview['criterion_means'][c]:.2f}" for c in CRITERIA) + ".\n"
@@ -1070,6 +1125,7 @@ def build_meta_prompt(materials: Materials, reviews: list[dict], rule_preview: d
     return fill_prompt("meta_review.md", venue=materials.venue, title=materials.title or "(no title)",
                        field=materials.field or "(not stated)", abstract=materials.abstract or "(no abstract)",
                        integrity=integrity_text(materials.integrity), rule=rule_text(st), rule_preview=preview,
+                       chair_power=chair_text(st, to_chair=True),
                        round_context=round_context(int(rule_preview.get("round") or 1), final_round, previous),
                        reviews="\n\n".join(clip(render_review_md(r), 12000) for r in reviews),
                        recommendations='"accept" | "reject"' if final_round else '"accept" | "revise" | "reject"')

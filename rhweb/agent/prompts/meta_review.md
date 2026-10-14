@@ -28,14 +28,7 @@ The decision is made by a fixed rule, applied to the panel's scores. {{rule}}
 
 {{rule_preview}}
 
-You cannot make the outcome more lenient than the rule: if the rule says revise or reject, a
-recommendation of accept from you changes nothing. You can make it stricter. Recommend a stricter
-outcome only for a reason you can state and that a reader can check, for example: the reviews
-missed a flaw that you verified in the paper or the logs; a reviewer's high score rests on a claim
-that another reviewer showed to be wrong; the paper is a small reproduction of a known effect and
-the scores for novelty or significance do not reflect that; the reviews agree only because none of
-them checked the point that matters. Do not go stricter merely because one reviewer was harsher
-than the others.
+{{chair_power}}
 
 ## What to do
 

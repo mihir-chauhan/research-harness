@@ -339,11 +339,17 @@ def latest_decision(p: dict) -> dict | None:
     return d if isinstance(d, dict) and not d.get("pending") else None
 
 
+def _score(x: float) -> str:
+    """The panel's mean as it was compared with the bar: two decimals, so 4.45 never reads as 4.5."""
+    s = f"{x:.2f}"
+    return s[:-1] if s.endswith("0") else s
+
+
 def status_label(p: dict) -> str:
     """The one-line status shown wherever the paper is shown."""
     st, d = p.get("status"), latest_decision(p)
     score = p.get("score")
-    scored = f", score {score:.1f} of 10" if isinstance(score, (int, float)) and math.isfinite(score) else ""
+    scored = f", score {_score(score)} of 10" if isinstance(score, (int, float)) and math.isfinite(score) else ""
     if st in ("submitted", "published"):
         later = f", round {p.get('round')}" if (p.get("round") or 1) > 1 else ""
         return ("Under review" if pending(p) else "Awaiting review") + later
