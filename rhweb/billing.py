@@ -76,10 +76,13 @@ PACKS = [
 
 # What an account can be on. `buy` says whether anything can be bought for it today.
 PLANS = [
-    {"id": "basic", "name": "Basic", "buy": True, "status": "open",
-     "what": "CPU studies. Free welcome credits, and credit packs when you want to run more."},
-    {"id": "pro", "name": "Pro", "buy": False, "status": "coming soon",
-     "what": "GPU studies. Not available yet: it cannot be bought, and buying credits does not unlock it."},
+    {"id": "basic", "name": "Basic", "buy": True, "status": "open", "price": "$0", "per": "then pay as you go",
+     "what": "CPU studies. Free welcome credits, and credit packs when you want to run more.",
+     "features": ["CPU studies on the site's own machine", "Credits by the pack, or one study at a time",
+                  "Charged for what a run uses, the rest returned", "Peer review and a place in the library"]},
+    {"id": "pro", "name": "Pro", "buy": False, "status": "coming soon", "price": "Soon", "per": "price not set yet",
+     "what": "GPU studies. Not available yet: it cannot be bought, and buying credits does not unlock it.",
+     "features": ["Everything in Basic", "GPU studies, T4 to H100", "Cannot be bought yet", "Buying credits does not unlock it"]},
 ]
 
 
@@ -300,6 +303,41 @@ class PaymentError(Exception):
 
 STRIPE_SESSIONS = "https://api.stripe.com/v1/checkout/sessions"
 STRIPE_TOLERANCE_S = 300        # a signed event older than this is refused (a recorded one played again)
+STRIPE_MIN_CENTS = 50           # the smallest card payment Stripe takes in US dollars
+STUDY = "study"                 # what a payment for one study's cost is called where a pack has its name
+STUDY_MAX = 100_000             # credits: no single study's payment is larger than this ($1,000)
+
+
+def study_payment(cost) -> dict | None:
+    """What paying for one study by card comes to. One credit is one cent, so the payment is the study's cost,
+    and never under the card minimum: a study cheaper than that is paid for with the minimum, and the credits
+    it does not use stay in the account (`extra`). None for a cost no payment is made for."""
+    cost = int(cost or 0)
+    if cost <= 0 or cost > STUDY_MAX:
+        return None
+    cents = max(STRIPE_MIN_CENTS, cost * CENTS_PER_CREDIT)
+    return {"id": STUDY, "credits": cents // CENTS_PER_CREDIT, "cents": cents, "usd": f"{cents / 100:.2f}",
+            "cost": cost, "extra": cents // CENTS_PER_CREDIT - cost}
+
+
+def _item(pack_id, credits=None) -> dict | None:
+    """What is sold under this name: a pack, or a study's cost (`credits`, as many cents). None when it is neither."""
+    pack = next((p for p in PACKS if p["id"] == pack_id), None)
+    if pack:
+        return {"id": pack["id"], "credits": pack["credits"], "cents": pack["usd"] * 100, "usd": str(pack["usd"]),
+                "name": f"{pack['credits']} compute credits ({pack['id']} pack)", "what": f"{pack['id']} pack"}
+    if pack_id == STUDY and str(credits or "").isdigit() and STRIPE_MIN_CENTS <= int(credits) * CENTS_PER_CREDIT and int(credits) <= STUDY_MAX:
+        n = int(credits)
+        return {"id": STUDY, "credits": n, "cents": n * CENTS_PER_CREDIT, "usd": f"{n * CENTS_PER_CREDIT / 100:.2f}",
+                "name": f"{n} compute credits (one study)", "what": "study payment"}
+    return None
+
+
+def _what(row: dict) -> str:
+    """A payment's row in words: "the lab pack", "the study payment"."""
+    return "the study payment" if row["pack"] == STUDY else f"the {row['pack']} pack"
+
+
 def _meta(obj: dict) -> dict:
     """An event object's metadata, whatever shape it came in."""
     return obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
@@ -336,21 +374,36 @@ class StripeCheckout:
 
     def start(self, user_id: int, pack_id: str, base_url: str) -> str:
         """The address of a Checkout page for this pack. Raises PaymentError; nothing is credited here."""
-        pack = next((p for p in PACKS if p["id"] == pack_id), None)
-        if not pack:
+        item = _item(pack_id) if pack_id != STUDY else None
+        if not item:
             raise PaymentError("Unknown credit pack.")
+        return self._open(user_id, item, f"{base_url}/credits")
+
+    def start_study(self, user_id: int, project_id: str, cost: int, base_url: str) -> str:
+        """The address of a Checkout page for one study's cost (`study_payment`): the same payment as a pack's in
+        every other way, and the browser comes back to the study's own page. Raises PaymentError."""
+        pay = study_payment(cost)
+        item = _item(STUDY, pay["credits"]) if pay else None
+        if not item or not re.fullmatch(r"[0-9a-f]{12}", str(project_id or "")):
+            raise PaymentError("This study cannot be paid for by card.")
+        return self._open(user_id, item, f"{base_url}/p/{project_id}", project_id=project_id)
+
+    def _open(self, user_id: int, item: dict, back: str, project_id: str | None = None) -> str:
         if not self.ready:
             raise PaymentError("Card payments are not connected yet.")
         pay = uuid.uuid4().hex                  # our own name for this payment: on the session, and on the charge Stripe makes for it
         form = {"mode": "payment", "client_reference_id": str(user_id),
-                "success_url": f"{base_url}/credits?paid=1&payment={pay}", "cancel_url": f"{base_url}/credits?paid=0",
+                "success_url": f"{back}?paid=1&payment={pay}", "cancel_url": f"{back}?paid=0",
                 "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "usd",
-                "line_items[0][price_data][unit_amount]": str(pack["usd"] * 100),
-                "line_items[0][price_data][product_data][name]": f"{pack['credits']} compute credits ({pack['id']} pack)",
-                "metadata[user_id]": str(user_id), "metadata[pack]": pack["id"], "metadata[payment]": pay,
+                "line_items[0][price_data][unit_amount]": str(item["cents"]),
+                "line_items[0][price_data][product_data][name]": item["name"],
+                "metadata[user_id]": str(user_id), "metadata[pack]": item["id"], "metadata[payment]": pay,
                 "payment_intent_data[metadata][payment]": pay, "payment_intent_data[metadata][user_id]": str(user_id),
-                "payment_intent_data[description]": f"{pack['credits']} compute credits",
+                "payment_intent_data[description]": f"{item['credits']} compute credits",
                 "adaptive_pricing[enabled]": "false"}       # the price stays in US dollars: the webhook checks the amount against the pack's
+        if item["id"] == STUDY:                 # a study's payment has no price list to be checked against: it says its own size
+            form["metadata[credits]"] = str(item["credits"])
+            form["metadata[project]"] = str(project_id or "")
         if self.tax:                            # Stripe Tax works out and collects sales tax on top of the pack's price
             form["automatic_tax[enabled]"] = "true"
         try:
@@ -368,14 +421,14 @@ class StripeCheckout:
             err = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
             log.error("stripe: no checkout page (status %s, %s %s %s)", status, str(err.get("type"))[:60], str(err.get("code"))[:60], str(err.get("param"))[:60])
             raise PaymentError("The payment page could not be opened.")
-        self._payment(pay, user_id, pack, session_id=str(body.get("id") or "") or None)
+        self._payment(pay, user_id, item, session_id=str(body.get("id") or "") or None, project_id=project_id)
         return url
 
     # ---- the payments table: one row per Checkout Session we opened (what was bought, by whom, how it ended)
-    def _payment(self, pay: str, user_id: int, pack: dict, session_id: str | None = None) -> None:
-        self.ledger.db.run("INSERT OR IGNORE INTO payments(id, user_id, pack, credits, amount, session_id, status, livemode, created, updated) "
-                           "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                           (pay, user_id, pack["id"], pack["credits"], pack["usd"] * 100, session_id, "open", int(self.live), now(), now()))
+    def _payment(self, pay: str, user_id: int, item: dict, session_id: str | None = None, project_id: str | None = None) -> None:
+        self.ledger.db.run("INSERT OR IGNORE INTO payments(id, user_id, pack, credits, amount, session_id, status, livemode, created, updated, project_id) "
+                           "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                           (pay, user_id, item["id"], item["credits"], item["cents"], session_id, "open", int(self.live), now(), now(), project_id))
 
     def _find(self, pay=None, session_id=None, payment_intent=None) -> dict | None:
         db = self.ledger.db
@@ -392,7 +445,7 @@ class StripeCheckout:
 
     def payments(self, user_id: int, limit: int = 20) -> list[dict]:
         """An account's card payments that got as far as being paid, newest first, for its credits page."""
-        return self.ledger.db.all("SELECT id, pack, credits, amount, status, refunded, receipt_url, created FROM payments "
+        return self.ledger.db.all("SELECT id, pack, credits, amount, status, refunded, receipt_url, created, project_id FROM payments "
                                   "WHERE user_id=? AND status NOT IN ('open','expired') ORDER BY created DESC LIMIT ?", (user_id, limit))
 
     def payment_of(self, user_id: int, pay: str) -> dict | None:
@@ -453,16 +506,16 @@ class StripeCheckout:
         """A Checkout Session was paid: the pack's credits, once per session, and only when the session is a paid
         one-off purchase of one of our packs at the pack's price, for the account that opened it."""
         meta = _meta(obj)
-        pack = next((p for p in PACKS if p["id"] == meta.get("pack")), None)
+        pack = _item(meta.get("pack"), meta.get("credits"))       # a pack, or a study's cost
         sid = str(obj.get("id") or "")
         price = obj.get("amount_subtotal", obj.get("amount_total"))           # before tax: tax, when collected, comes on top
         row = self._find(pay=meta.get("payment"), session_id=sid)
         user_id = int(meta["user_id"]) if str(meta.get("user_id") or "").isdigit() else 0
         ours = bool(row) or ("pack" in meta and "user_id" in meta)
-        wrong = (obj.get("mode") != "payment" or not pack or not sid.startswith("cs_") or price != pack["usd"] * 100
+        wrong = (obj.get("mode") != "payment" or not pack or not sid.startswith("cs_") or price != pack["cents"]
                  or str(obj.get("currency")).lower() != "usd"
                  or not self.ledger.db.one("SELECT 1 AS x FROM users WHERE id=?", (user_id,))
-                 or (row and (row["user_id"] != user_id or row["pack"] != pack["id"])))       # not the payment we opened under that name
+                 or (row and (row["user_id"] != user_id or row["pack"] != pack["id"] or row["credits"] != pack["credits"])))       # not the payment we opened under that name
         if wrong:
             if ours and obj.get("payment_status") == "paid":
                 # money was taken for something we cannot match to a pack (a price changed while the page was open, an
@@ -477,10 +530,11 @@ class StripeCheckout:
             return 0
         if not row:                                     # the session was opened, our note of it was not written
             pay = meta.get("payment") if re.fullmatch(r"[0-9a-f]{32}", str(meta.get("payment") or "")) else uuid.uuid4().hex
-            self._payment(pay, user_id, pack, session_id=sid)
+            project = meta.get("project") if re.fullmatch(r"[0-9a-f]{12}", str(meta.get("project") or "")) else None
+            self._payment(pay, user_id, pack, session_id=sid, project_id=project)
             row = self._find(pay=pay, session_id=sid)
         added = self.ledger.purchase(user_id, pack["credits"], ref=f"stripe:{sid}",
-                                     note=f"{pack['id']} pack (${pack['usd']}) by card" + ("" if self.live else ", Stripe test mode"))
+                                     note=f"{pack['what']} (${pack['usd']}) by card" + ("" if self.live else ", Stripe test mode"))
         pi = obj.get("payment_intent") if isinstance(obj.get("payment_intent"), str) else None
         self._set(row["id"], session_id=sid, payment_intent=pi or row["payment_intent"])
         # only a payment nothing else has been said about becomes `paid`: a refund or dispute noted meanwhile keeps its word
@@ -488,7 +542,7 @@ class StripeCheckout:
         # a refund or a dispute that was reported before this payment was (Stripe retried the payment's event later)
         # is on the row already: what it should have taken back is taken back now
         late = self._unpark(pi)
-        late += self._reconcile(row["id"], "refund", "late", f"refund or dispute of the {pack['id']} pack reported before the payment")
+        late += self._reconcile(row["id"], "refund", "late", f"refund or dispute of the {pack['what']} reported before the payment")
         return (pack["credits"] if added else 0) + late
 
     def _not_paid(self, obj: dict, kind: str) -> int | None:
@@ -607,7 +661,7 @@ class StripeCheckout:
         if not isinstance(paid, int) or not isinstance(back, int) or paid <= 0 or back <= 0:
             return 0
         target = row["credits"] if obj.get("refunded") or back >= paid else (row["credits"] * back) // paid
-        return self._reconcile(row["id"], "refund", f"refund:{target}", f"refund of the {row['pack']} pack by card", refunded=target)
+        return self._reconcile(row["id"], "refund", f"refund:{target}", f"refund of {_what(row)} by card", refunded=target)
 
     def _disputed(self, obj: dict, kind: str) -> int | None:
         """The cardholder's bank questions or disputes the charge: all of that payment's credits not yet taken back
@@ -619,7 +673,7 @@ class StripeCheckout:
             return None
         if not row:
             return self._park(obj, kind)
-        return self._reconcile(row["id"], "dispute", f"dispute:{did}", f"card dispute on the {row['pack']} pack: credits withdrawn",
+        return self._reconcile(row["id"], "dispute", f"dispute:{did}", f"card dispute on {_what(row)}: credits withdrawn",
                                dispute=(did, "open", int(obj.get("_at") or 0)))
 
     def _dispute_closed(self, obj: dict, kind: str) -> int | None:
@@ -633,7 +687,7 @@ class StripeCheckout:
             return self._park(obj, kind)
         lost = obj.get("status") == "lost"
         return self._reconcile(row["id"], "dispute", f"dispute:{did}:{'lost' if lost else 'closed'}",
-                               f"card dispute on the {row['pack']} pack " + ("lost" if lost else "closed in the site's favour: credits returned"),
+                               f"card dispute on {_what(row)} " + ("lost" if lost else "closed in the site's favour: credits returned"),
                                dispute=(did, "lost" if lost else "closed", int(obj.get("_at") or 0)))
 
 
