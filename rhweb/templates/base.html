@@ -78,6 +78,7 @@
     {% endif %}
   </header>
   <main id="main">{% block main %}{% endblock %}</main>
+  {% if not path.startswith('/p/') %}<footer class="site-foot"><a href="/privacy-policy">Privacy policy</a></footer>{% endif %}
 </div>
 <script src="/static/app.js?v={{ v }}"></script>
 {% block scripts %}{% endblock %}

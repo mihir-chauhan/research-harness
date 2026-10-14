@@ -71,6 +71,8 @@ class Mailer:
                 self._resend(to, one_line(subject), text, reply_to, html)
             else:
                 self._smtp(to, one_line(subject), text, reply_to, html)
+            # no address and no subject: what went out, and that the provider took it
+            security.audit("mail_sent", via="resend" if self.resend_key else "smtp", kind="invitation" if invitation else "owner" if mine else "site")
             return True
         except (Refused, requests.RequestException, smtplib.SMTPException, OSError, ValueError) as e:
             # the reason is the kind of error, never its text: a server's reply can quote the request

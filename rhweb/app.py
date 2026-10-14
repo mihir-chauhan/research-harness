@@ -13,6 +13,7 @@ import secrets
 import threading
 import time
 from datetime import datetime
+from email.utils import parseaddr
 from collections import deque
 from contextlib import asynccontextmanager
 from html import escape as html_escape
@@ -158,6 +159,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         runner.make_panel = lambda: remote_panel(rem, s)
     ledger = billing.Ledger(db)
     ledger.apply_pending_grants(s.pending_grants)       # the owner's grants from the settings: each once, ever
+    venue.rv.review_settings(s)                         # a threshold or rule that cannot be read stops the start, not a later review
+    if s.redecide:                                      # the rule changed: stored rounds are decided again from their stored reviews
+        moved = venue.redecide(db, s)
+        print(f"redecide: {len(moved)} decided again, {sum(1 for m in moved if m['from'] != m['to'])} changed status "
+              f"({sum(1 for m in moved if m['to'] == 'accepted' and m['from'] != 'accepted')} now accepted)", flush=True)
     checkout = billing.TestCheckout(ledger)
     stripe = billing.StripeCheckout(ledger, s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_live, tax=s.stripe_tax)
     if s.stripe_secret_key and not stripe.ready:
@@ -565,6 +571,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def favicon():
         return FileResponse(HERE / "static" / "favicon.svg", media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
+    @app.get("/privacy-policy", response_class=HTMLResponse)
+    def privacy_page(request: Request):
+        return page(request, "privacy.html", contact=parseaddr(s.mail_from)[1] or "")
+
     @app.get("/how", response_class=HTMLResponse)
     def how_page(request: Request):
         """What the site is, how a paper is made and reviewed, and how to read the library, for a first visit.
@@ -573,7 +583,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return page(request, "how.html", criteria=venue.rv.CRITERIA, total=total, accepted=accepted, in_review=in_review,
                     rule={"accept": s.accept_threshold, "revise": s.revise_floor, "criterion": s.criterion_floor,
                           "soundness": max(s.soundness_floor, s.criterion_floor), "rounds": s.max_rounds, "min_reviews": s.min_reviews,
-                          "min_pages": s.min_pages}, github_enabled=s.github_enabled)
+                          "min_pages": s.min_pages, "accept_rule": s.accept_rule}, github_enabled=s.github_enabled)
 
     # ------------------------------------------------------------------ asking for access (studies are invite-only)
     @app.get("/access", response_class=HTMLResponse)
@@ -581,15 +591,15 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         seed = (pending_seeds.get(request.session.get("pending_seed") or "") or ("",))[0]
         errors = {"email": "That does not look like an email address. Check it and try again.",
                   "busy": "Too many requests from your address. Try again in an hour."}
-        return page(request, "access.html", sent=bool(sent), error=errors.get(error, ""), seed=seed, github_enabled=s.github_enabled,
-                    mailed=mailer.enabled)
+        return page(request, "access.html", sent=bool(sent), error=errors.get(error, ""), seed=seed, github_enabled=s.github_enabled)
 
     @app.post("/access")
     async def access_request(request: Request):
         """A visitor leaves an email address (and, if they like, the idea) to be invited. The owner reads the
-        list with `rhweb requests`. With mail configured, a first request is also acknowledged and the owner gets
-        a note with the link that approves it; asking again sends nothing, so the form cannot be used to fill
-        somebody's inbox."""
+        list with `rhweb requests`. With mail configured, the address gets one short confirmation and, on a first
+        request, the owner gets a note with the link that approves it. The confirmation is counted where it was
+        sent (`acked_ts`), so asking again sends none, and the form cannot be used to fill somebody's inbox; an
+        address whose confirmation never went out gets it the next time it asks."""
         check_origin(request)
         form = await request.form()
         email, idea = str(form.get("email", "")).strip()[:254], str(form.get("idea", "")).strip()[:MAX_SEED]
@@ -608,12 +618,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                (email, idea, u["login"] if u else None, ip, t, request.session.get("src")))
         pending_seeds.pop(request.session.pop("pending_seed", None) or "", None)
         # the mails go out after the answer: the page is as quick as before, and the same for every address
-        after = BackgroundTask(mail_request, email, idea) if first and mailer.enabled else None
+        after = BackgroundTask(mail_request, email, idea, first) if mailer.enabled else None
         return RedirectResponse("/access?sent=1", status_code=303, background=after)
 
-    def mail_request(email: str, idea: str) -> None:
-        mailer.send(email, *invites.acknowledgement(s.brand, s.public_url))
-        if mailer.owner:
+    def mail_request(email: str, idea: str, first: bool = True) -> None:
+        # one confirmation per address: the row is marked before the send (two posts at once send one), and unmarked
+        # when the provider did not take it. An address that is already invited is not told it is waiting.
+        if db.changed("UPDATE access_requests SET acked_ts=? WHERE email=? AND acked_ts IS NULL AND (status IS NULL OR status='pending')",
+                      (time.time(), email)):
+            if not mailer.send(email, *invites.acknowledgement(s.brand, s.public_url)):
+                db.run("UPDATE access_requests SET acked_ts=NULL WHERE email=?", (email,))
+        if first and mailer.owner:
             link = f"{s.public_url}/access/approve?t={invites.new_token(db, email)}" if s.public_url else ""    # never a host name a request typed
             # With the evening's invitations on, the note is for the owner's information: it says when the invitation
             # goes out by itself, and its link only sends it sooner.

@@ -151,7 +151,8 @@ def test_other_pages_keep_their_structure(client):
     for path in ("/", "/library", "/login", "/fields", "/credits", "/projects", f"/p/{pid}"):
         body = client.get(path).text
         body = body[body.index("<body"):]
-        assert "<footer" not in body, path
+        # the one footer is the privacy policy's link, and a study's own page has none
+        assert body.replace('<footer class="site-foot"><a href="/privacy-policy">Privacy policy</a></footer>', "").count("<footer") == 0 and ('<a href="/privacy-policy">Privacy policy</a></footer>' in body) == (not path.startswith("/p/")), path
         for hidden in ('href="/about"', 'href="/registry', 'href="/llms.txt"', 'href="/llms-full.txt"', 'href="/api/', 'href="/feed.', 'href="/sitemap.xml"'):
             assert hidden not in body, (path, hidden)             # machine-facing files work but are not linked anywhere visible
     for path in ("/", "/library", "/login", "/fields", "/credits", "/projects", f"/p/{pid}"):

@@ -163,7 +163,7 @@ def test_the_owners_note_about_a_request_is_for_information_when_the_evening_run
     c = make_client(allowed_users={"mihir-chauhan"}, **MAIL)
     assert c.post("/access", data={"email": "ada@example.org", "idea": "Does <b>this</b> help?"}, headers={"origin": SITE}, follow_redirects=False).status_code == 303
     (ack,) = box.to("ada@example.org")
-    assert "You are on the list" in ack["html"] and ack["text"].startswith("Thank you for asking")
+    assert "on the waitlist" in ack["html"] and ack["text"].startswith("Thanks, you're on the Stemma waitlist.")
     (note,) = box.to("owner@example.org")
     assert "Nothing to do: they are invited automatically" in note["text"] and "7:00 PM Eastern" in note["text"] and "Invite now" in note["html"]
     assert "Does &lt;b&gt;this&lt;/b&gt; help?" in note["html"] and "<b>this</b>" not in note["html"]          # what a visitor typed is text, never markup
