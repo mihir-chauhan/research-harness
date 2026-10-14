@@ -29,7 +29,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_RESEND_API_KEY` | way out 1: a Resend API key (the sender's domain must be verified there). A secret: `platform.env` or the host's secret store, never git | unset |
 | `RH_SMTP_HOST`, `RH_SMTP_PORT`, `RH_SMTP_USER`, `RH_SMTP_PASSWORD` | way out 2, used when there is no Resend key: an SMTP account (587 with STARTTLS, or 465). The password is a secret | unset, `587` |
 | `RH_MAIL_DAILY` | in 24 hours at most this many acknowledgements, this many notes to the owner and this many invitations, each counted apart so that requests from strangers cannot use up the invitations (`0`: no limit). One address is acknowledged at most 4 times a day. The counts are in memory: a restart starts them again | `90` |
-| `RH_ADMIN_HOST`, `RH_ADMIN_PASS_HASH`, `RH_ADMIN_TOTP_SECRET`, `RH_ADMIN_TZ`, `RH_QR_HOST`, `RH_SIGNUP_CODE` | the owner's dashboard on its own host name, the short host of the printed QR codes, and the access code a new account needs: [ADMIN.md](ADMIN.md) | off |
+| `RH_ADMIN_HOST`, `RH_ADMIN_PASS_HASH`, `RH_ADMIN_TOTP_SECRET`, `RH_ADMIN_TZ`, `RH_QR_HOST`, `RH_SIGNUP_CODE`, `RH_INVITE_AUTO`, `RH_INVITE_HOUR` | the owner's dashboard on its own host name, the short host of the printed QR codes, the access code a new account needs, and the evening's invitations: [ADMIN.md](ADMIN.md) | off |
 | `RH_DEV_LOGIN` | `0` disables the owner's access-code sign-in | `1` |
 | `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |
 | `RH_HOST_CHECK` | with `RH_PUBLIC_URL` set, a proxied request for any other host name gets 421 (only `/healthz` answers). `0` switches that off, for a proxy that rewrites the Host header | `1` |

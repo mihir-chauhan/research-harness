@@ -120,21 +120,22 @@ def test_approving_sends_a_code_that_one_account_uses_once(make_client, outbox, 
     done = c.post("/access/approve", data={"t": token})
     assert done.status_code == 200 and "Invitation sent" in done.text
     invitation = outbox.to("ada@example.org")[1]
-    code = re.search(r"code: ([A-Z]{3}-[A-Z]{3})\n", invitation["text"]).group(1).lower()
-    assert f"{SITE}/login" in invitation["text"] and code not in done.text.lower()
+    link = re.search(rf"{SITE}(/i/[\w-]+)\n", invitation["text"]).group(1)
+    secret = link.removeprefix("/i/")
+    assert "Start Researching" in invitation["html"] and secret not in done.text
     row = db.one("SELECT * FROM access_requests")
-    assert row["status"] == "invited" and row["code_hash"] == invites.code_digest(code) and code not in str(row) and row["approve_hash"] is None
-    assert c.get(f"/access/approve?t={token}").status_code == 404           # the link is spent
+    assert row["status"] == "invited" and row["code_hash"] == invites.link_digest(secret) and secret not in str(row) and row["approve_hash"] is None
+    assert c.get(f"/access/approve?t={token}").status_code == 404           # the approval link is spent
     assert c.post("/access/approve", data={"t": token}).status_code == 404 and len(outbox.sent) == 3
 
-    # the code comes first (rhweb/gate.py): without it GitHub's answer makes no account
+    # the invitation comes first (rhweb/gate.py): without it GitHub's answer makes no account
     can_run = c.app_ref.state.can_run
     assert github_login(c, "ada").headers["location"] == "/login?error=code_needed"
     assert db.one("SELECT 1 AS x FROM users WHERE login='ada'") is None
     assert c.post("/auth/code", data={"code": "abc-def"}, follow_redirects=False).headers["location"] == "/login?error=code_wrong"
-    assert c.post("/auth/code", data={"code": code}, headers={"origin": "https://evil.example"}).status_code == 403
-    # the right code, however it is typed, opens the door; the sign-in that follows spends it and keeps the token a study's repository needs
-    assert c.post("/auth/code", data={"code": f"  {code.upper().replace('-', ' ')} "}, follow_redirects=False).headers["location"] == "/login"
+    assert c.post("/auth/code", data={"code": "abc-def"}, headers={"origin": "https://evil.example"}).status_code == 403
+    # the mail's link opens the door; the sign-in that follows spends the invitation and keeps the token a study's repository needs
+    assert c.get(link, follow_redirects=False).headers["location"] == "/login"
     assert db.one("SELECT status FROM access_requests")["status"] == "invited"          # not spent before an account takes it
     assert github_login(c, "ada").headers["location"] == "/"
     assert db.one("SELECT token_enc FROM users WHERE login='ada'")["token_enc"]
@@ -143,8 +144,8 @@ def test_approving_sends_a_code_that_one_account_uses_once(make_client, outbox, 
     assert c.post("/api/projects", json={"seed": "Does a curriculum help a small transformer learn?"}).status_code == 200
     c.app_ref.state.runner.wait_idle(30)
 
-    other = invite_only(make_client, public_url=SITE)                       # a second person with the same code
-    assert other.post("/auth/code", data={"code": code}, follow_redirects=False).headers["location"] == "/login?error=code_used"
+    other = invite_only(make_client, public_url=SITE)                       # a second person with the same link
+    assert other.get(link, follow_redirects=False).headers["location"] == "/login?error=code_link_used"
     assert github_login(other, "eve").headers["location"] == "/login?error=code_needed"
     assert not other.app_ref.state.can_run({"login": "eve"})
 

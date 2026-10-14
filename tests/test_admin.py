@@ -252,7 +252,7 @@ def test_a_new_account_needs_an_access_code_and_a_known_one_does_not(make_client
     code = invites.handout(db, "for grace")
     assert re.fullmatch(r"[a-z]{3}-[a-z]{3}", code)
     assert c.post("/auth/code", data={"code": code.upper().replace("-", " ")}, follow_redirects=False).headers["location"] == "/login"
-    assert "Access code accepted" in c.get("/login").text
+    assert "Invitation accepted" in c.get("/login").text
     assert github_login(c, "grace").headers["location"] == "/"
     c.get("/logout")
     assert github_login(c, "grace").headers["location"] == "/"                          # she has an account now: no code asked

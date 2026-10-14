@@ -12,6 +12,7 @@ import re
 import secrets
 import threading
 import time
+from datetime import datetime
 from collections import deque
 from contextlib import asynccontextmanager
 from html import escape as html_escape
@@ -34,7 +35,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import admin, agents, billing, blind, compute, gate, github, invites, library, mail, mirror, security, track, venue
+from . import admin, agents, billing, blind, compute, gate, github, invitejob, invites, library, mail, mirror, security, track, venue
 from . import ontology
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
@@ -197,7 +198,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         log.info("%s; %d run(s) at once", limits.describe(s), s.max_concurrent_jobs)
         gitcred.sweep(s)                       # a run's GitHub login a dead server left behind: no run is going, none is in use
         runner.resume_interrupted()            # runs that were in flight when the server stopped
+        clock = invitejob.Clock(db, mailer, s, admin.zone(s.admin_tz)) if s.invite_auto else None      # the evening's invitations
+        if clock:
+            clock.start()
         yield
+        if clock:
+            clock.stop.set()
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
         runner.queue.close()
 
@@ -218,13 +224,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
     code_lock_log = security.Budget(1, 60)               # and one a minute while the access code is locked for everyone
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
-    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login", "/access", "/invite",
+    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login", "/access", "/invite", "/i/",
                "/internal/")
     mailer = mail.Mailer(s)
     runner.mailer = mailer                               # a mail when a study ends (rhweb/notify.py)
     invite_tries = security.Budget(8, 900)               # invitation codes one address, and one account, may try in 15 minutes
     invites.configure(s.token_key)                       # the hashes of short codes are keyed with a secret that is not in the database
     gate.ensure(db)
+    invitejob.ensure(db)
     # A new account needs an access code (rhweb/gate.py) wherever studies are by invitation, unless RH_SIGNUP_CODE says otherwise
     code_gate = invite_only if s.signup_code is None else bool(s.signup_code)
     tracker = track.Tracker(db, s.token_key, admin.zone(s.admin_tz))             # scans of the printed codes, active accounts per day (the owner's dashboard)
@@ -602,11 +609,15 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return RedirectResponse("/access?sent=1", status_code=303, background=after)
 
     def mail_request(email: str, idea: str) -> None:
-        mailer.send(email, *invites.acknowledgement(s.brand))
+        mailer.send(email, *invites.acknowledgement(s.brand, s.public_url))
         if mailer.owner:
             link = f"{s.public_url}/access/approve?t={invites.new_token(db, email)}" if s.public_url else ""    # never a host name a request typed
+            # With the evening's invitations on, the note is for the owner's information: it says when the invitation
+            # goes out by itself, and its link only sends it sooner.
+            tz = admin.zone(s.admin_tz)
+            when = invitejob.when_text(datetime.now(tz), s.invite_hour) if invitejob.status(db, mailer, s, tz)["on"] else ""
             # no Reply-To of the visitor's: a reply quotes the note, and the note holds the link that approves them
-            mailer.send(mailer.owner, *invites.notification(s.brand, email, idea, link))
+            mailer.send(mailer.owner, *invites.notification(s.brand, email, idea, link, when))
 
     def approval(request: Request, state: str, row: dict | None = None, token: str = "", status: int = 200) -> HTMLResponse:
         r = page(request, "access_approve.html", status=status, state=state, token=token, email=(row or {}).get("email", ""),
@@ -629,13 +640,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         row = invites.waiting(db, token)
         if not row:
             return approval(request, "gone", status=404)
-        if not mailer.enabled or not invites.claim(db, row["email"]):
+        if not await run_in_threadpool(invitejob.send_one, db, mailer, s, row["email"], "owner"):
             return approval(request, "failed", row, token, status=503)
-        code = invites.new_code()
-        if not await run_in_threadpool(lambda: mailer.send(row["email"], *invites.invitation(s.brand, code, s.public_url), invitation=True)):
-            invites.release(db, row["email"])
-            return approval(request, "failed", row, token, status=503)
-        invites.issue(db, row["email"], code)
         security.audit("invitation_sent", request, request_id=row["id"])
         return approval(request, "sent", row)
 
@@ -673,6 +679,26 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             request.session["next"] = "/invite"
             return RedirectResponse("/login", status_code=303)
         return RedirectResponse("/invite", status_code=303)
+
+    @app.get("/i/{token}", include_in_schema=False)
+    def invitation_link(request: Request, token: str):
+        """The button of an invitation mail. A link that is good leaves the same pass in this session as a typed
+        access code and shows the log-in page; the invitation is spent by the account the GitHub sign-in then
+        makes, and not before (mail programs open links by themselves to look at them). A link that is not good
+        counts as a wrong guess for its address."""
+        headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
+        if current_user(request):
+            return RedirectResponse("/", status_code=303, headers=headers)
+        ip = client_ip(request)
+        what = gate.locked(db, ip) or invites.link_state(db, token)
+        if what != "ok":
+            if what in ("wrong", "used", "expired"):
+                gate.wrong(db, ip)
+            security.audit("invitation_link_refused", request, why=what)
+            return RedirectResponse(f"/login?error=code_{'link_' + what if what in ('used', 'expired', 'wrong') else what}", status_code=303, headers=headers)
+        gate.open_pass_hash(request.session, invites.link_digest(token))
+        security.audit("invitation_link_ok", request)
+        return RedirectResponse("/login", status_code=303, headers=headers)
 
     @app.get("/q/{code}", include_in_schema=False)
     def qr_redirect(request: Request, code: str):
@@ -1608,7 +1634,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/robots.txt", include_in_schema=False)
     def robots(request: Request):
         b = base_url(request)
-        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /access\nDisallow: /invite\nDisallow: /q/\n\n"
+        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /access\nDisallow: /invite\nDisallow: /q/\nDisallow: /i/\n\n"
                                  f"# AI crawlers and agents are welcome. Start at {b}/llms.txt\nSitemap: {b}/sitemap.xml\n")
 
     @app.get("/feed.json", include_in_schema=False)

@@ -57,6 +57,28 @@ from the dashboard are listed under **Security**.
   All images of a print run: "Download all QR images (zip)".
 - **QR scans** tab: the same scans on a map and one by one, with a CSV of everything.
 
+## Invitations
+
+- A visitor asks on `/access` (a scanned flyer lands there). They get a short acknowledgement; the owner gets a note.
+- **Every evening** at `RH_INVITE_HOUR` (19) in `RH_ADMIN_TZ` (America/New_York, so 7 PM Eastern in summer and in
+  winter), with `RH_INVITE_AUTO=1`, everyone waiting is sent an invitation: a mail with one button, "Start
+  Researching", whose link is that address's alone. The owner then gets a note with the count and the addresses
+  (none on an evening with nobody waiting). With the evening run on, the note about a request is for information;
+  its button only invites sooner.
+- Nothing is sent twice: an evening's run is one row (`invite_runs`), an address is taken by one UPDATE before its
+  mail goes out, and a mail that failed leaves its request waiting for the next run. The clock is a thread of the
+  server that reads what is due from the database every half minute, so a restart loses nothing and a server that
+  was down at the hour does the run when it is back.
+- The **Invitations** tab shows whether it is on, the next run, who is waiting, the last runs and every invitation
+  mail. **Pause** stops the evening runs; **Send to everyone waiting now** does a run at once; **Send invitation**
+  on one request sends that one; **Show code** makes an XXX-XXX code to pass on by hand.
+- The door (`rhweb/gate.py`): the link (`/i/<token>`) or a typed code leaves a pass in the visitor's session for
+  half an hour; GitHub's answer makes a new account only for a session that holds one, and that is the moment the
+  invitation is spent, by that account and no other. The server stores hashes only. The GitHub account's address
+  is not compared with the invited one (GitHub often hides it): the link is what was sent to the invited address,
+  and the first account that signs in with it owns it. tests/test_door.py tries the ways around.
+- Mails are HTML with the same words as plain text beside it (`rhweb/invites.py`).
+
 ## Things to know
 
 - The dashboard needs the site to be public over https (`RH_PUBLIC_URL=https://...`): that is what makes its
