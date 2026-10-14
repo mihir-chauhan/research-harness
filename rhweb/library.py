@@ -264,9 +264,11 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
     name = " ".join(security.plain_text(user.get("name")).split()) or user["login"]      # a display name is whatever its owner typed
     repo_url = security.http_url(repo_url) or None
     pipeline_note = f"{settings.brand} {PROVENANCE_PHRASE}"
-    if origin == "seed-corpus" and settings.pen_names:
+    pen = pennames.unique_name(pid, pennames.taken_names(db.all("SELECT authors FROM papers"))) \
+        if origin == "seed-corpus" and settings.pen_names else None
+    if pen:
         # an autonomous study under a pen name (rhweb/pennames.py): a realistic name, the same for the same paper id
-        authors = [pennames.author(pennames.unique_name(pid, pennames.taken_names(db.all("SELECT authors FROM papers"))), pipeline_note)]
+        authors = [pennames.author(pen, pipeline_note)]
         human_role = "none: the topic was chosen to cover the field and the study ran autonomously"
     elif origin == "seed-corpus":
         # an autonomous study: the byline is the study's codename (what the PDF shows), never a person
@@ -405,7 +407,7 @@ def bibtex(p: dict, base: str, brand: str = "Stemma") -> str:
         return " ".join(re.sub(r"[{}\\@]", "", str(text or "")).split())
     p = {**p, "title": plain(p["title"]), "authors": [{**a, "name": plain(a.get("name")) or "Unnamed"} for a in p["authors"]] or [{"name": "Unnamed"}]}
     first = p["authors"][0]
-    if (first.get("codename") or first.get("ai")) and not first.get("pen_name"):
+    if first.get("codename") or first.get("ai"):
         authors = ["{" + first["name"] + "}"]        # a codename is one unit, not "Surname, Given"
         key = re.sub(r"[^a-z0-9]", "", first["name"].lower()) + p["published_at"][:4] + re.sub(r"[^a-z0-9]", "", p["id"])
     else:

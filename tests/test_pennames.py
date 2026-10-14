@@ -59,6 +59,9 @@ def test_which_bylines_get_one():
     assert not pennames.needs_pen_name([{"name": "Ada Person", "github": "ada"}, {"name": "Research agent", "ai": True}])
     assert not pennames.needs_pen_name([{"name": "Meera Patil", "pen_name": True}])
     assert not pennames.needs_pen_name([{"name": "Ada Person"}])
+    assert not pennames.needs_pen_name([{"name": "Ada Person"}, {"name": "Research agent", "ai": True}])      # a person on it
+    assert not pennames.needs_pen_name([{"name": "Mira-62A", "codename": True}, {"name": "Ada Person", "github": "ada"}])
+    assert pennames.needs_pen_name([{"name": "Mira-62A", "codename": True}, {"name": "Research agent", "ai": True}])
 
 
 def test_apply_renames_stored_codenames_once_and_touches_nothing_else(settings):
@@ -113,3 +116,14 @@ def test_the_site_shows_the_pen_name_everywhere(make_client, settings):
     assert f"author = {{{name}}}" in bib and bib.startswith("@misc{" + surname.lower())
     assert anon.get(f"/papers/{person}").status_code == 404                     # a hidden paper stays hidden
     assert make_client(pen_names=True).get(f"/api/v1/papers/{pid}").json()["authors"][0]["name"] == name     # same after a restart
+
+
+def test_a_used_up_pool_keeps_the_byline_and_the_site_starts(settings, monkeypatch):
+    db = DB(settings.db_path)
+    pid = add_codename_paper(db, 3, "Mira-62A")
+    monkeypatch.setattr(pennames, "pen_name", lambda p, attempt=0: ("Meera Patil", "indian"))
+    add_codename_paper(db, 4, "Tern-81A")
+    moved = pennames.apply(db, settings)                                         # 3 takes the only name; 4 keeps its codename
+    assert [m["id"] for m in moved] == [pid]
+    assert db.one("SELECT authors FROM papers WHERE id='lib-2610-00004'")["authors"][0]["name"] == "Tern-81A"
+    assert pennames.unique_name("lib-2610-00004", {"Meera Patil"}) is None

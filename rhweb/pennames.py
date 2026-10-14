@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+
+log = logging.getLogger(__name__)
 
 SALT = "stemma-pen-3888"         # fixed: changing it renames every paper that has not been stored yet
 
@@ -50,7 +53,7 @@ BLOCKED = frozenset({"Qiang Liu", "Jun Zhu", "Lei Zhang", "Wei Wang", "Bo Li", "
                      "Michael Price", "James Hayes", "Kevin Ward", "Andrew Russell", "Rachel Reed",
                      "Daniel Sullivan", "Michael Mitchell", "James Fisher", "Sarah Henderson", "Brandon Powell",
                      "Matthew Brooks", "James Price", "Ryan Mitchell", "Kevin Dalton", "Nathan Price", "Nikhil Rao",
-                     "Vikram Reddy", "Anjali Menon", "Arjun Rao", "Vivek Agarwal", "Anand Menon"})
+                     "Vikram Reddy", "Anjali Menon", "Arjun Rao", "Vivek Agarwal", "Anand Menon", "Hao Tang", "Wei Shen"})
 PLACEHOLDERS = {"", "unnamed", "anonymous", "author", "the author", "agent", "ai", "platform"}
 
 
@@ -83,31 +86,33 @@ def author(name: str, pipeline_note: str) -> dict:
 
 
 def needs_pen_name(authors) -> bool:
-    """A byline that names no person: a study codename, an agent or a placeholder. A person's byline (a signed-in
-    author, with a GitHub login) is never touched, nor is one that already carries a pen name."""
+    """A byline that names no person: every author on it is a study codename, an agent or a placeholder. A byline
+    with a person on it (a signed-in author with a GitHub login, or any other name) is never touched, nor is one
+    that already carries a pen name."""
     if not isinstance(authors, list) or not authors:
         return True
-    if any(isinstance(a, dict) and (a.get("github") or a.get("pen_name")) for a in authors):
-        return False
     for a in authors:
         if not isinstance(a, dict):
-            return True
+            continue
         name = " ".join(str(a.get("name") or "").split())
-        if a.get("codename") or a.get("ai") or CODENAME.fullmatch(name) or name.lower() in PLACEHOLDERS:
-            return True
-    return False
+        if a.get("github") or a.get("pen_name"):
+            return False
+        if not (a.get("codename") or a.get("ai") or CODENAME.fullmatch(name) or name.lower() in PLACEHOLDERS):
+            return False
+    return True
 
 
 def taken_names(rows) -> set[str]:
     return {a.get("name") for r in rows for a in (r["authors"] or []) if isinstance(a, dict) and a.get("pen_name")}
 
 
-def unique_name(paper_id: str, taken: set[str]) -> str:
-    for attempt in range(64):
+def unique_name(paper_id: str, taken: set[str]) -> str | None:
+    """The paper's pen name, or the next in line when another paper holds it; None when the pool is used up."""
+    for attempt in range(256):
         name, _ = pen_name(paper_id, attempt)
         if name not in taken:
             return name
-    raise RuntimeError(f"no free pen name for {paper_id}")
+    return None
 
 
 def apply(db, settings) -> list[dict]:
@@ -123,10 +128,16 @@ def apply(db, settings) -> list[dict]:
         if not ID.fullmatch(r["id"] or "") or not needs_pen_name(r["authors"]):
             continue
         name = unique_name(r["id"], taken)
+        if name is None:                    # the pools are used up: the byline stays as it is, the site still starts
+            log.warning("pen names: no free name for %s; its byline is kept", r["id"])
+            continue
         taken.add(name)
         db.run("UPDATE papers SET authors=? WHERE id=?", (json.dumps([author(name, note)]), r["id"]))
         moved.append({"id": r["id"], "from": ", ".join(str((a or {}).get("name") or "") for a in r["authors"] or []
                                                        if isinstance(a, dict)), "to": name})
         paper = db.one("SELECT * FROM papers WHERE id=?", (r["id"],))
-        library.write_metadata(settings, paper, venue.rounds(db, paper))
+        try:
+            library.write_metadata(settings, paper, venue.rounds(db, paper))
+        except OSError as e:                # the row is the record; metadata.json is rebuilt on the paper's next change
+            log.warning("pen names: metadata.json of %s not rewritten: %s", r["id"], e)
     return moved
