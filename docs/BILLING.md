@@ -141,11 +141,36 @@ What has been taken back for a payment is read from the ledger inside one transa
 arrive in does not matter (a refund after a dispute, a dispute after a part refund, a refund reported before the
 payment itself): the account never loses more than the pack gave and never keeps credits whose money went back.
 
+### Paying inside the page: the "Add credits" window, saved cards
+
+The credits page is the balance and one **Add credits** button. It opens a window (`static/credits.js`) with the
+balance, amounts of $5, $10, $25, $50 or **Other** (whole cents, $5 to $1,000: `CREDITS_MIN_CENTS`, `CREDITS_MAX_CENTS`,
+checked again on the server), a summary (credits, estimated tax, total due), the account's saved cards and Stripe's own
+card form (the Payment Element, in Stripe's frames on js.stripe.com: no card number reaches this site), and one
+**Buy $X of credits** button. One credit is one cent; there are no bonus packs in this window.
+
+- **How it pays.** `POST /api/credits/pay` makes a PaymentIntent on the account's Stripe customer (`stripe_customers`,
+  one per account and mode) with `setup_future_usage=off_session`, so the card is kept for next time. A saved card
+  (`payment_method`, checked to belong to that customer) is confirmed by the server in the same request; a new card is
+  confirmed by the page with `stripe.confirmPayment` (a bank that wants 3-D Secure shows its check over the page). Bank
+  debits, Cash App, Klarna, Amazon Pay, Affirm and Afterpay are kept out of the form (`EXCLUDED_METHODS`): their money
+  takes days or they pay on a page of their own.
+- **How credits arrive.** Never from the page's word. Stripe's `payment_intent.succeeded` or `charge.succeeded` webhook,
+  or the server asking Stripe while the page waits (`GET /api/credits/payments/<id>`, at most every 2 s): whichever is
+  first writes the purchase under `stripe:pi:<intent>`, the others find it there. Only Stripe's exact amount for the
+  payment we opened, in USD, is credited; anything else is `unfulfilled` and logged as PAID BUT NOT FULFILLED.
+  Refunds and disputes work as for packs.
+- **Keys.** The window needs `RH_STRIPE_PUBLISHABLE_KEY` (`pk_test_...` or `pk_live_...`, the same mode as the secret
+  key) besides the two keys above; without it there is no Add credits button. The webhook endpoint should also send
+  `payment_intent.succeeded` (it works without, through `charge.succeeded` and the server's own question).
+- **Tax.** `RH_STRIPE_TAX` applies to hosted Checkout only. The window shows estimated tax $0.00 and collects none.
+- The hosted Checkout route for packs (`POST /api/credits/checkout`) is still there, unused by the pages.
+
 ### Paying for one study (the study's own page)
 
 A study that cannot start for lack of credits says so where the person is: its cost, the balance, and two buttons.
-"Add credits" goes to the packs on `/credits`. "Pay $X for this study" (`POST /api/projects/{id}/pay`, shown only when
-card payments are on) opens a Checkout page for that study's cost: one credit per cent, the brief's estimate, or the
+"Add credits" goes to the packs on `/credits`. "Pay $X for this study" (`POST /api/credits/pay` with `project`, shown only when
+card payments are on) opens the same window for that study's cost: one credit per cent, the brief's estimate, or the
 smallest study's estimate when the study is still at its questions. It is the same payment as a pack's in every other
 way: the credits (paid pool) come by the webhook, once, under `stripe:<session>`; a refund or dispute takes them back;
 the `payments` row says `study` where a pack has its name and keeps the study's id.

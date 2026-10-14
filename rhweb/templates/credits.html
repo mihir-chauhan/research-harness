@@ -1,13 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Credits: {{ brand }}{% endblock %}
 {% block main %}
-<div class="page wide pricing">
+<div class="page wide billing">
   <h1>Credits</h1>
-  <div class="bal-card">
-    <p class="bal-n"><strong class="mono" id="bal">{{ balance }}</strong> <span>credits</span></p>
-    <p class="bal-split"><span class="mono" id="bal-free">{{ balances.free }}</span> free <span aria-hidden="true">&middot;</span> <span class="mono" id="bal-paid">{{ balances.paid }}</span> purchased</p>
-    <p class="note">One credit is one US cent. You pay for the compute a study uses: a fee for the research run plus machine time at the rate of the hardware.</p>
-  </div>
+  <section class="bal-card" aria-label="Credit balance">
+    <div>
+      <p class="bal-label">Credit balance</p>
+      <p class="bal-n"><strong class="mono" id="bal">{{ '{:,}'.format(balance) }}</strong> <span>credits</span> <span class="bal-usd">${{ '%.2f' % (balance / 100) }}</span></p>
+      <p class="bal-split"><span class="mono" id="bal-free">{{ balances.free }}</span> free <span aria-hidden="true">&middot;</span> <span class="mono" id="bal-paid">{{ balances.paid }}</span> purchased</p>
+    </div>
+    {% if card %}<button class="btn bal-add" type="button" data-add-credits>Add credits</button>{% endif %}
+  </section>
 
   {% if paid_return == '1' and payment and payment.status == 'paid' %}<p class="alert ok" role="status">Payment received. {{ payment.credits }} credits were added to your purchased credits.{% if payment.receipt_url %} <a href="{{ payment.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</p>
   {% elif paid_return == '1' and payment and payment.status == 'failed' %}<p class="alert" role="status">The payment did not go through. Nothing was added, and nothing is owed.</p>
@@ -15,76 +18,42 @@
   {% elif paid_return == '1' and payment and payment.status != 'open' %}<p class="alert" role="status">This payment is marked {{ payment.status | replace('_', ' ') }}. The table below has the details.</p>
   {% elif paid_return == '1' %}<p class="alert" role="status" id="pending" data-payment="{{ payment.id }}">Thank you. Your credits are added as soon as the payment is confirmed, usually within a few seconds: this page shows them when they arrive.</p>
   {% elif paid_return == '0' %}<p class="alert" role="status">The payment was not completed. Nothing was charged.</p>{% endif %}
+  {% if card and card_test %}<p class="note center"><span class="stamp">Test mode</span> Stripe is in test mode: no real card is charged.</p>
+  {% elif not card and can_buy %}
+  <div class="test-topup"><p class="note"><span class="stamp">Test mode</span> Payments are not connected: these add credits without a card.</p>
+    {% for p in packs %}<button class="btn ghost small" data-pack="{{ p.id }}" type="button">Add {{ p.credits }} credits</button>{% endfor %}
+    <p class="note" id="msg" role="status"></p></div>
+  {% elif not card %}<p class="note center">Buying credits is not open yet. Your welcome credits are yours to use.</p>{% endif %}
 
-  <h2 id="plans">Plans</h2>
-  <ul class="plans">
+  <ul class="plans-mini" aria-label="Plans">
     {% for pl in plans %}
-    <li class="plan{% if pl.id == plan %} mine{% endif %}{% if not pl.buy %} soon{% endif %}">
-      <div class="plan-head">
-        <h3>{{ pl.name }}</h3>
-        {% if pl.id == plan %}<span class="stamp">Your plan</span>{% elif pl.status != 'open' %}<span class="stamp">{{ pl.status | capitalize }}</span>{% endif %}
-      </div>
-      <p class="price"><span class="amount">{{ pl.price }}</span> <span class="per">{{ pl.per }}</span></p>
-      <p class="plan-what">{{ pl.what }}</p>
-      <ul class="feats">
-        {% if pl.id == 'basic' and welcome_credits %}<li>{{ welcome_credits }} welcome credits, free</li>{% endif %}
-        {% for f in pl.features %}<li>{{ f }}</li>{% endfor %}
-      </ul>
-      {% if not pl.buy %}<button class="btn ghost" type="button" disabled aria-disabled="true">{{ pl.status | capitalize }}</button>
-      {% elif can_buy %}<a class="btn" href="#packs">Add credits</a>
-      {% else %}<button class="btn ghost" type="button" disabled aria-disabled="true">{% if pl.id == plan %}Your plan{% else %}Not open yet{% endif %}</button>{% endif %}
+    <li class="{% if pl.id == plan %}mine{% endif %}{% if not pl.buy %} soon{% endif %}">
+      <p class="pm-head"><strong>{{ pl.name }}</strong> {% if pl.id == plan %}<span class="stamp">Your plan</span>{% elif pl.status != 'open' %}<span class="stamp">{{ pl.status | capitalize }}</span>{% endif %}</p>
+      <ul class="feats">{% if pl.id == 'basic' and welcome_credits %}<li>{{ welcome_credits }} welcome credits</li>{% endif %}{% for f in pl.features %}<li>{{ f }}</li>{% endfor %}</ul>
     </li>
     {% endfor %}
   </ul>
-  <p class="note">Credits pay for CPU studies: free credits first, then the ones you bought. {% if not gpu_open %}GPU studies are not open yet. They come with the Pro plan; buying credits does not unlock them.{% endif %}</p>
-
-  <h2 id="packs">{% if can_buy %}Add credits{% else %}Credit packs{% endif %}</h2>
-  {% if card %}
-  <p class="note">{% if card_test %}<span class="stamp">Test mode</span> Stripe is in test mode: no real card is charged. {% endif %}You pay by card on Stripe's page. Card details never reach this site.</p>
-  {% elif can_buy %}
-  <p class="alert"><span class="stamp">Test mode</span> Payments are not connected. Adding credits here charges nothing and no card is asked for.</p>
-  {% else %}
-  <p class="alert">Buying credits is not open yet. Your welcome credits are yours to use; the prices below are what a study will cost.</p>
-  {% endif %}
-  <ul class="plans packs3">
-    {% for p in packs %}
-    <li class="plan pack">
-      <div class="plan-head">
-        <h3>{{ p.id | capitalize }}</h3>
-        {% if 'bonus' in (p.note or '') %}<span class="stamp">{{ p.note }}</span>{% endif %}
-      </div>
-      <p class="price"><span class="amount">${{ p.usd }}</span></p>
-      <p class="plan-what"><span class="mono">{{ '{:,}'.format(p.credits) }}</span> credits</p>
-      <ul class="feats">
-        <li>About {{ p.credits // quick.total }} quick studies</li>
-        <li>{% if p.credits > p.usd * 100 %}{{ '{:,}'.format(p.credits - p.usd * 100) }} extra credits on top{% else %}One credit per cent{% endif %}</li>
-      </ul>
-      {% if can_buy %}<button class="btn" data-pack="{{ p.id }}" type="button">{% if card %}Buy for ${{ p.usd }}{% else %}Add {{ p.credits }} credits{% endif %}</button>
-      {% else %}<button class="btn ghost" type="button" disabled aria-disabled="true">Not open yet</button>{% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  <p class="note" id="msg" role="status"></p>
+  <p class="note center">Credits pay for CPU studies.{% if not gpu_open %} GPU studies are not open yet: they come with Pro, and buying credits does not unlock them.{% endif %}</p>
 
   <h2>What a study costs</h2>
-  <p>A quick study (CPU, about 30 minutes of experiments) is estimated at <span class="mono">{{ quick.total }}</span> credits (${{ '%.2f' % quick.usd }}): {{ quick.research_fee }} for the research run and {{ quick.compute }} for compute. The estimate is held when the run starts; when it ends you are charged for what was used and the rest is returned.{% if card %} A study you have not the credits for can also be paid for on its own page, by card, for its cost.{% endif %}</p>
-  <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table>
-    <thead><tr><th>Hardware</th><th>Credits per hour</th><th>USD per hour</th><th>Paid with</th></tr></thead>
-    <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td><td>{% if k == 'cpu' %}free or purchased credits{% else %}Pro plan{% if not gpu_open %} (coming soon){% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
+  <p>A quick CPU study is about <span class="mono">{{ quick.total }}</span> credits (${{ '%.2f' % quick.usd }}): {{ quick.research_fee }} for the research run and {{ quick.compute }} for 30 minutes of compute. The estimate is held when a run starts; you pay for what it uses and the rest comes back.</p>
+  <div class="scroll-x" tabindex="0" role="region" aria-label="Rates"><table>
+    <thead><tr><th>Hardware</th><th>Credits per hour</th><th>USD per hour</th><th>Plan</th></tr></thead>
+    <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td><td>{% if k == 'cpu' %}Basic{% else %}Pro{% if not gpu_open %} (coming soon){% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
-  <p class="note">Research fee per run: quick study {{ fee.quick }} credits, full study {{ fee.full }} credits. GPU rates are placeholders until a GPU host is connected.</p>
+  <p class="note">Research fee per run: quick study {{ fee.quick }} credits, full study {{ fee.full }}. GPU rates are placeholders until GPU studies open.</p>
 
   {% if payments %}
   <h2>Card payments</h2>
-  <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table>
+  <div class="scroll-x" tabindex="0" role="region" aria-label="Card payments"><table>
     <thead><tr><th>When</th><th>For</th><th>Paid</th><th>Credits</th><th>Status</th><th>Receipt</th></tr></thead>
-    <tbody>{% for q in payments %}<tr><td class="mono">{{ q.created[:16].replace('T', ' ') }}</td><td>{% if q.pack == 'study' %}{% if q.project_id %}<a href="/p/{{ q.project_id }}">One study</a>{% else %}One study{% endif %}{% else %}{{ q.pack | capitalize }} pack{% endif %}</td><td class="mono">${{ '%.2f' % (q.amount / 100) }}</td><td class="mono">{{ q.credits }}</td><td>{{ q.status | replace('_', ' ') }}{% if q.refunded and q.status != 'refunded' %} ({{ q.refunded }} credits refunded){% endif %}</td><td>{% if q.receipt_url %}<a href="{{ q.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for q in payments %}<tr><td class="mono">{{ q.created[:16].replace('T', ' ') }}</td><td>{% if q.pack == 'study' %}{% if q.project_id %}<a href="/p/{{ q.project_id }}">One study</a>{% else %}One study{% endif %}{% elif q.pack == 'credits' %}Credits{% else %}{{ q.pack | capitalize }} pack{% endif %}</td><td class="mono">${{ '%.2f' % (q.amount / 100) }}</td><td class="mono">{{ q.credits }}</td><td>{{ q.status | replace('_', ' ') }}{% if q.refunded and q.status != 'refunded' %} ({{ q.refunded }} credits refunded){% endif %}</td><td>{% if q.receipt_url %}<a href="{{ q.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% endif %}
 
   <h2>History</h2>
   {% if history %}
-  <div class="scroll-x" tabindex="0" role="region" aria-label="Table"><table>
+  <div class="scroll-x" tabindex="0" role="region" aria-label="History"><table>
     <thead><tr><th>When</th><th>Change</th><th>Credits</th><th>What</th><th>Study</th></tr></thead>
     <tbody>{% for h in history %}<tr><td class="mono">{{ h.ts[:16].replace('T', ' ') }}</td><td class="mono">{{ '%+d' % h.delta }}</td><td>{{ 'purchased' if h.pool == 'paid' else 'free' }}</td><td>{{ h.note or h.kind }}</td><td>{% if h.project_id %}<a href="/p/{{ h.project_id }}" class="mono">{{ h.project_id[:6] }}</a>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
@@ -92,21 +61,19 @@
 </div>
 {% endblock %}
 {% block scripts %}
+<script src="/static/credits.js?v={{ v }}"></script>
 <script nonce="{{ nonce }}">
-document.querySelectorAll('[data-pack]').forEach(b => b.addEventListener('click', async () => {
+document.querySelectorAll('[data-pack]').forEach(b => b.addEventListener('click', async () => {     // the no-card test top-up
   const msg = document.getElementById('msg');
-  b.disabled = true; msg.textContent = '';
-  let r, j = {};
-  try {
-    r = await fetch('/api/credits/checkout', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({pack: b.dataset.pack})});
-    j = await r.json();
-  } catch (e) { j = {error: 'The payment page could not be reached. Nothing was charged.'}; }
-  if (j.url) { location.href = j.url; return; }           // the card is typed on the processor's page
+  b.disabled = true;
+  let j = {};
+  try { j = await (await fetch('/api/credits/checkout', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({pack: b.dataset.pack})})).json(); } catch (e) {}
+  if (j.url) { location.href = j.url; return; }
   msg.textContent = j.error || j.message || '';
-  if (j.balance !== undefined) { document.getElementById('bal').textContent = j.balance; setTimeout(() => location.reload(), 900); }
+  if (j.balance !== undefined) setTimeout(() => location.reload(), 900);
   b.disabled = false;
 }));
-// back from the payment page before the processor's word has arrived: ask until it has, then show the page again
+// back from a card's bank page before Stripe's word has arrived: ask until it has, then show the page again
 const pending = document.getElementById('pending');
 if (pending && pending.dataset.payment) {
   let n = 0;

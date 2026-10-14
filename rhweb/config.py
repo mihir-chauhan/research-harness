@@ -57,6 +57,7 @@ class Settings:
     dev_login: bool = True                 # access-code sign-in that acts as this machine's `gh` account
     public_url: str = ""                   # canonical base URL; empty = derive from each request
     signup_credits: int = 500              # the free allowance of a new account: pays for CPU studies only (rhweb/billing.py)
+    stripe_publishable_key: str = ""       # Stripe publishable key (pk_test_... / pk_live_...): the in-page card form (Stripe.js) needs it
     stripe_secret_key: str = ""            # Stripe API key (sk_test_... or sk_live_...); with the webhook secret it switches card payments on
     stripe_webhook_secret: str = ""        # the signing secret of the webhook endpoint (whsec_...)
     stripe_tax: bool = False               # let Stripe Tax add sales tax at checkout (RH_STRIPE_TAX=1; needs Stripe Tax set up in the dashboard)
@@ -231,6 +232,7 @@ def load_settings(env: dict | None = None) -> Settings:
         gpu_backend=(e.get("RH_GPU_BACKEND") or "").strip().lower(),
         pending_grants=(e.get("RH_PENDING_GRANTS") or "").strip(),
         stripe_secret_key=(e.get("RH_STRIPE_SECRET_KEY") or "").strip(),
+        stripe_publishable_key=(e.get("RH_STRIPE_PUBLISHABLE_KEY") or "").strip(),
         stripe_webhook_secret=(e.get("RH_STRIPE_WEBHOOK_SECRET") or "").strip(),
         stripe_live=e.get("RH_STRIPE_LIVE", "0") in ("1", "true", "yes"),
         stripe_tax=e.get("RH_STRIPE_TAX", "0") in ("1", "true", "yes"),
