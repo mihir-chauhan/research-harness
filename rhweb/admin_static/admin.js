@@ -118,6 +118,38 @@
   }
   document.querySelectorAll('form[data-confirm]').forEach(f => f.addEventListener('submit', ev => { if (!confirm(f.dataset.confirm)) ev.preventDefault(); }));
 
+  // ---- invitations by hand: ticking rows, and a question before any invitation goes out (the answer adds sure=1;
+  // without this script the server asks on its own page instead)
+  const pick = document.getElementById('pick');
+  if (pick) {
+    const boxes = [...document.querySelectorAll('input[data-pick]')], all = document.querySelector('[data-pick-all]');
+    const send = pick.querySelector('[data-pick-send]');
+    const sync = () => {
+      const k = boxes.filter(b => b.checked).length;
+      send.textContent = k ? 'Send to selected (' + k + ')' : 'Send to selected'; send.dataset.n = k; send.disabled = !k; send.classList.toggle('off', !k);
+      if (all) { all.checked = k > 0 && k === boxes.length; all.indeterminate = k > 0 && k < boxes.length; }
+    };
+    if (all && boxes.length) { all.hidden = false; all.addEventListener('change', () => { boxes.forEach(b => { b.checked = all.checked; }); sync(); }); }
+    boxes.forEach(b => b.addEventListener('change', sync));
+    sync();
+  }
+  document.querySelectorAll('form[data-sure]').forEach(f => f.addEventListener('submit', ev => {
+    const who = f.dataset.sure, show = ev.submitter && ev.submitter.name === 'show';
+    let ask;
+    if (who === 'bulk') {
+      const picked = [...document.querySelectorAll('input[data-pick]:checked')].map(b => b.closest('tr').children[1].firstChild.textContent.trim());
+      if (!picked.length) { ev.preventDefault(); return; }
+      ask = 'Send ' + picked.length + ' invitation' + (picked.length === 1 ? '' : 's') + '?\n\n' + picked.slice(0, 12).join('\n') + (picked.length > 12 ? '\n...and ' + (picked.length - 12) + ' more' : '')
+        + '\n\nEach address gets one email with its own link. It can\'t be taken back.';
+    } else {
+      ask = show ? 'Make an access code for ' + who + '?\n\nIt counts as their invitation (they won\'t be emailed one later). No email is sent: you pass the code on.'
+                 : 'Send an invitation to ' + who + '?\n\nThey get one email with their own link. It can\'t be taken back.';
+    }
+    if (!confirm(ask)) { ev.preventDefault(); return; }
+    if (!show) f.elements.sure.value = '1';
+    f.querySelectorAll('button').forEach(b => { setTimeout(() => { b.disabled = true; }, 0); });      // one tap sends once
+  }));
+
   // ---- the map of scans
   const mapBox = document.getElementById('map');
   if (mapBox && window.L) {

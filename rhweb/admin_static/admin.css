@@ -126,6 +126,10 @@ tr:last-child td { border-bottom: 0; }
 td.long { min-width: 14rem; max-width: 34rem; overflow-wrap: anywhere; }
 td.ua { color: var(--graphite); font-size: 0.78rem; min-width: 12rem; max-width: 26rem; overflow-wrap: anywhere; }
 td.acts form { display: flex; gap: 0.35rem; justify-content: flex-end; }
+th.tick, td.tick { width: 1.6rem; padding-right: 0.3rem; }
+td.tick input, th.tick input { width: 1.05rem; height: 1.05rem; margin: 0.1rem 0 0; accent-color: var(--ink); }
+form.pick { margin: 0 0 0.6rem; align-items: center; }
+ul.names { margin: 0.2rem 0 0.6rem; padding-left: 1.1rem; font-size: 0.9rem; }
 .err { color: var(--red-ink); }
 .count { font: 700 0.78rem/1 var(--sans); background: var(--wash); border-radius: 999px; padding: 0.25rem 0.55rem; }
 .tag { display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 0.12rem 0.45rem; border-radius: 6px; background: var(--wash); white-space: nowrap; }
