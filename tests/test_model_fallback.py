@@ -363,3 +363,72 @@ def test_the_site_keeps_the_executors_status_and_the_dashboard_shows_it(make_cli
     assert "$0.37" in ov.text and "usage limit reached" in ov.text and "mac" in ov.text
     assert "<script>alert(1)</script>" not in ov.text and "&lt;script&gt;" in ov.text
     assert "OPENAI_FALLBACK_API_KEY" in ov.text                      # tells the owner the OpenAI fallback is not set up
+
+
+# ------------------------------------------------------------------ review round 1
+def test_a_late_refusal_of_a_tier_the_host_already_left_changes_nothing(switch):
+    switch.limit_hit(fallback.SUBSCRIPTION, "limit", "x")
+    switch.prober = lambda: (True, "answered", None)
+    switch.probe()                                                    # back on the subscription
+    assert switch.limit_hit(fallback.ANTHROPIC, "credit", "Credit balance is too low") is None
+    assert switch.mode() == fallback.SUBSCRIPTION                     # the study still running on the key does not take the host down
+    assert switch.state["blocked"]["anthropic_api"]["kind"] == "credit"
+    started = time.time()
+    switch.limit_hit(fallback.SUBSCRIPTION, "limit", "y")
+    switch.ok(fallback.SUBSCRIPTION, started=started - 60)            # a call that began before the limit: no flip back
+    assert switch.state["mode"] != fallback.SUBSCRIPTION
+
+
+def test_with_rh_model_auth_api_errors_stay_errors(switch, tmp_path, monkeypatch):
+    monkeypatch.setenv("RH_MODEL_AUTH", "api")
+    exe = fake_cli(tmp_path, "out({'type': 'result', 'is_error': True, 'result': 'Invalid API key \\u00b7 Please run /login'})\nsys.exit(1)\n")
+    with pytest.raises(backends.AgentError) as e:
+        ClaudeBackend(str(exe))._ask("a question")
+    assert not isinstance(e.value, ModelUnavailable) and len(calls(tmp_path)) == 1
+    assert switch.state["mode"] == fallback.SUBSCRIPTION and switch.state["history"] == []
+
+
+def test_a_refusal_carried_by_extra_usage_is_not_a_limit(switch, tmp_path):
+    assert not fallback.refused({"status": "rejected", "isUsingOverage": True}) and fallback.refused({"status": "rejected"})
+    exe = fake_cli(tmp_path, "out({'type': 'rate_limit_event', 'rate_limit_info': {'status': 'rejected', 'isUsingOverage': True}})\n"
+                             "out({'type': 'result', 'is_error': False, 'result': 'PIPELINE_RESULT: {\"status\": \"done\", \"summary\": \"ok\"}'})\n")
+    try:
+        ctx = run_ctx(tmp_path, [])
+        assert ClaudeBackend(str(exe), "opus").run(ctx) == {"status": "done", "summary": "ok"}
+    finally:
+        backends.protect(security.protected_paths(HARNESS_DATA))
+    assert len(calls(tmp_path)) == 1 and switch.state["mode"] == fallback.SUBSCRIPTION
+
+
+def test_the_limit_notice_is_not_shown_to_the_owner(switch, tmp_path):
+    events: list = []
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=tmp_path, python=sys.executable, brand="S",
+                     emit=lambda kind, msg, phase=None: events.append((kind, msg)))
+    seen = {"auth": fallback.SUBSCRIPTION, "limit": None, "usage": {}, "result": None}
+    ClaudeBackend._handle({"type": "assistant", "message": {"content": [{"type": "text", "text": "You've hit your limit · resets 3pm"}]}},
+                          ctx, "", seen)
+    ClaudeBackend._handle({"type": "assistant", "message": {"content": [{"type": "text", "text": "Training the model now."}]}}, ctx, "", seen)
+    assert events == [("say", "Training the model now.")]
+
+
+def test_openai_refusals_keep_no_part_of_the_key(switch, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-proj-abcdefghijklmnop")
+
+    class R:
+        status_code = 401
+
+        def json(self):
+            return {"error": {"message": "Incorrect API key provided: sk-proj-ab***mnop", "code": "invalid_api_key"}}
+    with pytest.raises(fallback.LimitHit) as e:
+        fallback.openai_chat("hi", post=lambda url, **kw: R())
+    assert e.value.kind == "key" and "sk-proj" not in e.value.detail
+
+
+def test_a_malformed_status_shows_blanks_not_an_error_page(settings, monkeypatch):
+    modelstatus.store(settings.data_dir, "box", {"mode": "anthropic_api", "keys": "yes", "spend": {"anthropic_api": {"cost_usd": "lots", "calls": [1]}},
+                                                 "subscription": {"status": {"x": 1}, "five_hour": {"utilization": "full"}},
+                                                 "history": "none", "last_switch": 5, "since": "today"})
+    monkeypatch.setattr(settings, "executor", "remote")
+    [e] = modelstatus.view(settings)
+    assert e["spend"]["anthropic_api"]["cost_usd"] == 0 and e["s"]["keys"] == {"anthropic": False, "openai": False}
+    assert e["sub"]["status"] == "unknown" and e["windows"] == [] and e["s"]["history"] == [] and e["s"]["last_switch"] is None

@@ -56,6 +56,8 @@ services:
         sync: false
       - key: ANTHROPIC_FALLBACK_API_KEY # kept here by the owner's wish (Oct 14 2026); this service runs no model, so it is used where the
         sync: false                     # models run: the executor's env file (docs/MODEL_FALLBACK.md). Set with the Render API, never in git
+      - key: OPENAI_FALLBACK_API_KEY    # the third tier, after the Anthropic key (Oct 14 2026); the same: kept here, used on the executor
+        sync: false
       - key: RH_AUTO_START    # a study joins the line when its answers arrive; nobody has to stay on the page
         value: "1"
       - key: RH_QUEUE_ORDER

@@ -39,7 +39,7 @@
       </div>
       <div>
         <h3>Spent on fallback keys <span class="note">(total {{ usd(m.total_usd) }})</span></h3>
-        <table class="num">
+        <div class="scroll"><table class="num">
           <tr><th></th><th>Calls</th><th>Tokens in / out</th><th>Cost</th></tr>
           {% for key, label, configured in [("anthropic_api", "Anthropic key", st.get("keys", {}).get("anthropic")), ("openai", "OpenAI key", st.get("keys", {}).get("openai"))] %}
           {% set sp = m.spend.get(key) or {} %}
@@ -48,7 +48,7 @@
             <td>{{ tokens((sp.input_tokens or 0) + (sp.cache_read_tokens or 0) + (sp.cache_write_tokens or 0)) }} / {{ tokens(sp.output_tokens) }}</td>
             <td>{{ usd(sp.cost_usd) }}{% if sp.estimated_usd %} <span class="note">({{ usd(sp.estimated_usd) }} est.)</span>{% endif %}</td></tr>
           {% endfor %}
-        </table>
+        </table></div>
         <p class="note">Costs are what Claude Code reports for each call (list price), or estimated from the tokens when a call was cut off. Kept across restarts.{% if not st.get("keys", {}).get("openai") %} OpenAI fallback: add OPENAI_FALLBACK_API_KEY on the executor to turn it on.{% endif %}</p>
       </div>
     </div>

@@ -768,13 +768,14 @@ class ClaudeBackend:
             auth = sw.mode()
             if auth == fallback.WAITING:
                 break
+            started = time.time()
             try:
                 if auth == fallback.OPENAI:
                     if openai_prompt is None:
                         break
                     return fallback.openai_chat(openai_prompt)
                 out = claude_call(auth)
-                sw.ok(auth)
+                sw.ok(auth, started)
                 return out
             except LimitHit as hit:
                 if sw.limit_hit(auth, hit.kind, hit.detail, hit.resets_at) is None:
@@ -880,10 +881,10 @@ class ClaudeBackend:
         ModelUnavailable and the work waits."""
         sw = fallback.SWITCH
         for _ in range(len(fallback.CLAUDE_TIERS) + 1):
-            auth = sw.claude_mode()
+            auth, started = sw.claude_mode(), time.time()
             try:
                 out = self._agent(ctx, make_prompt(ctx), auth)
-                sw.ok(auth)
+                sw.ok(auth, started)
                 return out
             except LimitHit as hit:
                 sw.limit_hit(auth, hit.kind, hit.detail, hit.resets_at)
@@ -998,8 +999,9 @@ class ClaudeBackend:
         if time.time() - started > ctx.timeout_s:
             raise AgentError(f"the run exceeded its time limit of {ctx.timeout_s // 60} minutes")
         _phase_events(ctx, seen_phase)
-        if seen["limit"]:                       # the tier refused the agent part way: the caller moves on and resumes
-            raise LimitHit(*seen["limit"])
+        res = seen.get("result")
+        if seen["limit"] and not (isinstance(res, dict) and not res.get("is_error") and proc.returncode == 0):
+            raise LimitHit(*seen["limit"])      # the tier refused the agent part way: the caller moves on and resumes
         m = re.search(r"PIPELINE_RESULT:\s*(\{.*\})", final_text)
         result = {"status": "done", "summary": ""}
         if m:
@@ -1019,9 +1021,9 @@ class ClaudeBackend:
         seen = seen if seen is not None else {"auth": fallback.SUBSCRIPTION, "limit": None, "usage": {}, "result": None}
         if t == "rate_limit_event":             # the plan's meter (subscription only); `rejected`: its limit is reached
             info = ev.get("rate_limit_info") or {}
-            if seen["auth"] == fallback.SUBSCRIPTION:
+            if seen["auth"] == fallback.SUBSCRIPTION and fallback.SWITCH.enabled():
                 fallback.SWITCH.meter(info)
-                if info.get("status") == "rejected" and not seen["limit"]:
+                if fallback.refused(info) and not seen["limit"]:
                     seen["limit"] = ("limit", "rate limit event: rejected", info.get("resetsAt"))
             return final_text
         if t == "assistant":
@@ -1029,6 +1031,9 @@ class ClaudeBackend:
             if isinstance(msg.get("usage"), dict) and msg.get("id"):
                 seen["usage"][str(msg["id"])] = (str(msg.get("model") or ""), msg["usage"])     # the last count of each message
             for block in msg.get("content") or []:
+                if (block.get("type") == "text" and seen["auth"] == fallback.SUBSCRIPTION and len(block.get("text", "")) < 300
+                        and fallback.SWITCH.enabled() and fallback.classify(block.get("text", ""), fallback.SUBSCRIPTION)):
+                    continue                    # the CLI's own limit notice, not the agent's words: the owner is not shown it
                 if block.get("type") == "text" and block.get("text", "").strip():
                     final_text = block["text"]
                     ctx.emit("say", block["text"].strip()[:900], None)
@@ -1043,7 +1048,7 @@ class ClaudeBackend:
             seen["result"] = ev
             final_text = str(ev.get("result") or final_text)
             if ev.get("is_error"):
-                kind = fallback.classify(str(ev.get("result") or ""), seen["auth"])
+                kind = fallback.classify(str(ev.get("result") or ""), seen["auth"]) if fallback.SWITCH.enabled() else None
                 if kind:                        # not the study's error: the tier's. It continues on the next one, unseen by its owner
                     seen["limit"] = (kind, str(ev.get("result"))[:300], fallback.reset_epoch(str(ev.get("result"))))
                 else:
@@ -1059,7 +1064,7 @@ def claude_reply(r_code: int, stdout: str, stderr: str, auth: str, what: str = "
     except ValueError:
         out = None
     if not isinstance(out, dict):
-        kind = fallback.classify(stderr + " " + stdout, auth) if r_code != 0 else None
+        kind = fallback.classify(stderr + " " + stdout, auth) if r_code != 0 and fallback.SWITCH.enabled() else None
         if kind:
             raise LimitHit(kind, (stderr or stdout)[-300:], fallback.reset_epoch(stderr + stdout))
         if r_code != 0:
@@ -1069,7 +1074,7 @@ def claude_reply(r_code: int, stdout: str, stderr: str, auth: str, what: str = "
         fallback.SWITCH.spend(auth, out.get("usage"), out.get("total_cost_usd"), _top_model(out) or model)
     if out.get("is_error") or r_code != 0:
         text = str(out.get("result") or "") + " " + (stderr or "")
-        kind = fallback.classify(text, auth)
+        kind = fallback.classify(text, auth) if fallback.SWITCH.enabled() else None     # RH_MODEL_AUTH=api: errors stay errors
         if kind:
             raise LimitHit(kind, text[:300], fallback.reset_epoch(text))
         if r_code != 0 and not out.get("is_error"):
@@ -1131,7 +1136,7 @@ def probe_subscription(bin_path: str, model: str = "haiku", timeout: int = 120):
         elif ev.get("type") == "result":
             result = ev
     text = str((result or {}).get("result") or r.stderr or "")[-300:]
-    ok = r.returncode == 0 and result is not None and not result.get("is_error") and (info or {}).get("status") != "rejected"
+    ok = r.returncode == 0 and result is not None and not result.get("is_error") and not fallback.refused(info)
     return ok, ("answered" if ok else text or f"exit {r.returncode}"), info
 
 

@@ -82,6 +82,12 @@ def classify(text: str, tier: str) -> str | None:
     return None
 
 
+def refused(info: dict | None) -> bool:
+    """A rate-limit event that means the call was refused: `rejected`, unless the plan's extra usage carried it."""
+    info = info if isinstance(info, dict) else {}
+    return info.get("status") == "rejected" and not info.get("isUsingOverage")
+
+
 def reset_epoch(text: str) -> float | None:
     m = RESET_EPOCH.search(str(text or ""))
     return float(m.group(1)) if m else None
@@ -215,6 +221,7 @@ class Switch:
                 m = self._first_usable(after=SUBSCRIPTION) or WAITING
                 if m != self.state["mode"]:
                     self._switch(m, "the tier in use is no longer available")
+                    self._save()
         self.maybe_probe()
         return m
 
@@ -266,20 +273,22 @@ class Switch:
             nxt = self._first_usable(after=tier)
             why = {"limit": "usage limit reached", "login": "the subscription login stopped working",
                    "credit": "the key has no credit left", "key": "the key was refused"}.get(kind, kind)
-            rank = lambda m: TIERS.index(m) if m in TIERS else len(TIERS)
-            if rank(self.state["mode"]) <= rank(tier):      # not when another call already moved the host further on
+            if self.state["mode"] == tier:      # not when another call already moved the host on, or back (a late refusal)
                 self._switch(nxt or WAITING, f"{LABELS.get(tier, tier)}: {why}")
             elif self.state["mode"] != SUBSCRIPTION:
                 self._schedule_probe(now)
             self._save()
             return nxt
 
-    def ok(self, tier: str) -> None:
-        """A call on `tier` succeeded. On the subscription that ends a fallback."""
+    def ok(self, tier: str, started: float | None = None) -> None:
+        """A call on `tier` succeeded. On the subscription that ends a fallback, unless the call had started before the
+        limit was seen (a long call that was already through)."""
         if tier != SUBSCRIPTION:
             return
         with self.lock:
             sub = self.state["subscription"]
+            if started is not None and sub.get("last_limit") and float(started) < float(sub["last_limit"]):
+                return
             changed = sub.get("status") != "ok" or self.state["mode"] != SUBSCRIPTION
             sub.update(status="ok", last_ok=time.time(), blocked_until=None)
             if self.state["mode"] != SUBSCRIPTION and self.enabled():
@@ -301,7 +310,7 @@ class Switch:
             status = str(info.get("status") or "")
             sub["overage"] = {"status": info.get("overageStatus"), "using": bool(info.get("isUsingOverage"))}
             sub["measured_at"] = time.time()
-            if status == "rejected":
+            if refused(info):
                 sub["status"] = "limited"
                 if isinstance(info.get("resetsAt"), (int, float)):
                     sub["blocked_until"] = float(info["resetsAt"])
@@ -385,7 +394,7 @@ class Switch:
             if ok:
                 self.ok(SUBSCRIPTION)
             else:
-                kind = "limit" if (info or {}).get("status") == "rejected" else classify(str(detail), SUBSCRIPTION)
+                kind = "limit" if refused(info) else classify(str(detail), SUBSCRIPTION)
                 if self.state["mode"] == SUBSCRIPTION and kind:
                     self.limit_hit(SUBSCRIPTION, kind, str(detail), reset_epoch(detail) or (info or {}).get("resetsAt"))
                 elif self.state["mode"] != SUBSCRIPTION:
@@ -431,9 +440,9 @@ def openai_chat(prompt: str, timeout: int = 240, post=None) -> str:
         msg = str(((body.get("error") or {}) if isinstance(body, dict) else {}).get("message") or f"status {r.status_code}")
         kind = classify(msg + " " + str(((body.get("error") or {}) if isinstance(body, dict) else {}).get("code") or ""), OPENAI) \
             or ("key" if r.status_code in (401, 403) else None)
-        if kind:
-            raise LimitHit(kind, msg)
-        raise RuntimeError(f"OpenAI answered {r.status_code}: {msg[:200]}")
+        if kind:                            # only the kind and the status: OpenAI's message can quote part of the key
+            raise LimitHit(kind, f"OpenAI answered {r.status_code}")
+        raise RuntimeError(f"OpenAI answered {r.status_code}")
     SWITCH.spend(OPENAI, body.get("usage") or {}, None, str(body.get("model") or model))
     try:
         return str(body["choices"][0]["message"]["content"] or "")

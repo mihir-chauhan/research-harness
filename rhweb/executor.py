@@ -433,6 +433,7 @@ class Executor:
     def _do_run(self, job: Job, stage: Path):
         from .pipeline import commit_all, discard_half_made, fresh_scaffold, scaffold_workspace
         a = job.args
+        fallback.SWITCH.claude_mode()           # no Claude login now: the study waits, before its folder is fetched
         ws, resumed = self._workspace(job, stage)
         if discard_half_made(ws):               # this machine died while it was making the folder: made again whole
             resumed = False
@@ -449,6 +450,7 @@ class Executor:
         return {"result": result or {}, "checks": self._checks(job, ws), "usage": ctx.usage or {}}, ws
 
     def _do_revise(self, job: Job, stage: Path):
+        fallback.SWITCH.claude_mode()
         ws, resumed = self._workspace(job, stage)
         if not ws.is_dir():
             raise AgentError("the study's folder did not arrive: the revision cannot run")

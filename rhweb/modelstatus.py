@@ -75,10 +75,31 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
+SPEND_FIELDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "estimated_usd")
+
+
+def _shape(st: dict) -> dict:
+    """The status with every field the template reads in the type it expects: a malformed report shows blanks and
+    zeros, never an error page."""
+    d = lambda v: v if isinstance(v, dict) else {}
+    out = dict(st)
+    out["keys"] = {k: bool(d(st.get("keys")).get(k)) for k in ("anthropic", "openai")}
+    out["blocked"] = {k: d(v) for k, v in d(st.get("blocked")).items()}
+    out["last_switch"] = d(st.get("last_switch")) or None
+    out["last_probe"] = d(st.get("last_probe")) or None
+    out["history"] = [h for h in st.get("history") or [] if isinstance(h, dict)] if isinstance(st.get("history"), list) else []
+    for k in ("since", "next_probe"):
+        out[k] = _num(st.get(k))
+    out["spend"] = {tier: {f: _num(d(v).get(f)) or 0 for f in SPEND_FIELDS} for tier, v in d(st.get("spend")).items()}
+    return out
+
+
 def _entry(name: str, st: dict, received: float | None, local: bool) -> dict:
     """One machine's panel: the status as sent, plus what the template needs worked out."""
-    st = st if isinstance(st, dict) else {}
+    st = _shape(st if isinstance(st, dict) else {})
     sub = st.get("subscription") if isinstance(st.get("subscription"), dict) else {}
+    sub = {**sub, "status": str(sub.get("status") or "unknown") if isinstance(sub.get("status"), (str, type(None))) else "unknown",
+           "measured_at": _num(sub.get("measured_at")), "blocked_until": _num(sub.get("blocked_until"))}
     windows = []
     for key, label in (("five_hour", "5-hour window"), ("seven_day", "Weekly limit")):
         w = sub.get(key) if isinstance(sub.get(key), dict) else None

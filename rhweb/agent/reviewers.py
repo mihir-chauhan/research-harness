@@ -289,7 +289,7 @@ class ClaudeReviewer(_Base):
         # (rhweb/agent/fallback.py). With no Claude login left, ModelUnavailable: the review waits for one.
         sw, spent = fallback.SWITCH, 0.0
         for _ in range(len(fallback.CLAUDE_TIERS) + 1):
-            auth = sw.claude_mode()
+            auth, started = sw.claude_mode(), time.time()
             rc, out, err, seconds = run_cli(cmd, cwd=cwd, timeout_s=self.timeout_s, what="the reviewer",
                                             stdin=prompt if prompt_on_stdin() else None, seat_key="ANTHROPIC_API_KEY", auth=auth)
             spent += seconds
@@ -302,7 +302,7 @@ class ClaudeReviewer(_Base):
                 raise ReviewError(str(e)) from None
             if reply.get("is_error"):
                 raise ReviewError(str(reply.get("result"))[:300])
-            sw.ok(auth)
+            sw.ok(auth, started)
             return str(reply.get("result") or ""), _claude_model(reply), spent
         raise ReviewError("the Claude seat could not be filled: no Claude login is available right now")
 
