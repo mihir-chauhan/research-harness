@@ -677,10 +677,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/q/{code}", include_in_schema=False)
     def qr_redirect(request: Request, code: str):
         """The address inside a printed QR code (and any link that should be counted): the scan is recorded
-        (rhweb/track.py) and the visitor goes on to the start page. An unknown shape goes on too, uncounted.
-        The phone keeps a random number in a cookie, so that two phones behind one campus address count as two."""
-        r = RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        (rhweb/track.py) and the visitor goes on to the page where an invitation is asked for. An unknown shape
+        goes on too, uncounted. The phone keeps a random number in a cookie, so that two phones behind one campus
+        address count as two. A flyer's number is the same code however many zeros it is written with: 1 is 001."""
+        r = RedirectResponse("/access", status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         if track.CODE.fullmatch(code):
+            code = code.zfill(3) if code.isdigit() and code.isascii() else code
             token = request.cookies.get(track.QV_COOKIE, "")
             if not track.QV_TOKEN.fullmatch(token):
                 token = secrets.token_urlsafe(18)
