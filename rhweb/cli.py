@@ -22,6 +22,9 @@
   rhweb panel                                         the review panel's seats and which are available on this host
   rhweb requests                                      people who asked for an invitation on the site (newest first)
   rhweb admin-setup [--totp]                          make the owner's dashboard password and its hash (docs/ADMIN.md)
+  rhweb qr-styles <start> <count> --style S [--style S ...] [--campaign C]
+                                                      write down which poster each code of a numbered run (001, 002, ...) is
+                                                      printed on, the styles in turn; a code not yet on the list is added
   rhweb invite <email>                                send that address an invitation code (docs/DEPLOY.md, "Invitations")
   rhweb mirror [project_id]                           check every study repository against the platform's copy; a change made
                                                       there from outside is rejected and overwritten (docs/GITHUB.md)
@@ -73,6 +76,10 @@ def main(argv=None) -> None:
     s.add_argument("email")
     s = sp.add_parser("admin-setup", help="make a password for the owner's dashboard and print it once with its hash (docs/ADMIN.md)")
     s.add_argument("--totp", action="store_true", help="also make an authenticator secret: signing in then takes its six digits too")
+    s = sp.add_parser("qr-styles", help="write down which poster each code of a numbered print run is printed on (docs/ADMIN.md)")
+    s.add_argument("start", type=int); s.add_argument("count", type=int)
+    s.add_argument("--style", action="append", required=True, help="a poster style; give it once per style, in page order")
+    s.add_argument("--campaign", default="", help="the print run's name, for codes this adds to the list")
     sp.add_parser("panel", help="the configured review panel and which seats this host can use")
     sp.add_parser("executor", help="take model work from a site elsewhere and do it here (RH_SITE_URL, RH_EXECUTOR_TOKEN; docs/EXECUTOR.md)")
     s = sp.add_parser("agents", help="where model-written code runs on this host and whether Claude and Codex are signed in")
@@ -250,6 +257,18 @@ def main(argv=None) -> None:
                            user={"login": a.login, "name": a.name or a.login}, venue=a.venue, repo_url=a.repo_url, origin=a.origin)
         commit_all(ws, "scaffold: project, brief and paper template")
         print(json.dumps({"workspace": str(ws), "rh": str(ensure_rh_shim(settings.data_dir / "bin", default_python(settings)))}))
+    elif a.cmd == "qr-styles":
+        from . import admin, track
+        track.Tracker(db, settings.token_key, admin.zone(settings.admin_tz))      # the tables, and the style column on an older list
+        styles = [t for t in (security.plain_text(x).strip()[:track.STYLE_MAX] for x in a.style) if t]
+        if not 1 <= a.count <= 2000 or a.start < 0 or not 1 <= len(styles) <= track.STYLES_MOST:
+            raise SystemExit(f"qr-styles: a start of 0 or more, a count of 1 to 2000, and 1 to {track.STYLES_MOST} styles")
+        codes = track.numbered(a.start, a.count)
+        new = track.add_codes(db, codes, security.plain_text(a.campaign).strip())
+        n = track.set_styles(db, codes, styles)
+        print(f"{codes[0]}..{codes[-1]}: poster style written on {n} codes ({new} new on the list)")
+        for r in db.all("SELECT style, COUNT(*) AS n, MIN(code) AS first, MAX(code) AS last FROM qr_codes WHERE style<>'' GROUP BY style ORDER BY first"):
+            print(f"  {r['n']:>4}  {r['first']}..{r['last']}  {r['style']}")
     elif a.cmd == "admin-setup":
         from . import admin
         password = admin.new_passphrase(4, 5)

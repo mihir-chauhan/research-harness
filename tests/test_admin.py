@@ -184,7 +184,7 @@ def test_codes_are_made_placed_and_shown_with_their_scans(owner):
     detail = owner.call("get", "/placements/017?r=7d")
     assert detail.status_code == 200 and f"https://{GO}/q/017" in detail.text and '"values":[0,0,0,0,0,0,4]' in detail.text
     csv = owner.call("get", "/placements.csv?r=7d").text
-    assert f"017,https://{GO}/q/017,campus flyers,\"WALC, 1st floor board\",by the stairs,40.4274,-86.9131," in csv
+    assert f"017,https://{GO}/q/017,,campus flyers,\"WALC, 1st floor board\",by the stairs,40.4274,-86.9131," in csv
 
     png = owner.call("get", "/placements/017/qr.png?dl=1")
     assert png.content[:8] == b"\x89PNG\r\n\x1a\n" and 'filename="stemma-qr-017.png"' in png.headers["content-disposition"]
@@ -195,7 +195,7 @@ def test_codes_are_made_placed_and_shown_with_their_scans(owner):
     import io
     import zipfile
     names = zipfile.ZipFile(io.BytesIO(zipped.content)).namelist()
-    assert len(names) == 250 and names[0] == "qr-001.png"
+    assert len(names) == 251 and names[0] == "qr-001.png" and names[-1] == "codes.csv"
 
     listed = owner.call("post", "/placements/unlisted", data={"csrf": owner.csrf(), "register": "1", "place": "Union"})
     assert listed.status_code == 200 and db_of(owner).one("SELECT place FROM qr_codes WHERE code='unlisted'")["place"] == "Union"
@@ -283,3 +283,92 @@ def test_the_password_command_prints_a_password_and_its_hash(settings, monkeypat
     password = re.search(r"password \(shown once, stored nowhere\): (\S+)", out).group(1)
     stored = re.search(r"RH_ADMIN_PASS_HASH=(\S+)", out).group(1)
     assert len(password) == 23 and admin.verify_passphrase(stored, password) and not admin.verify_passphrase(stored, password + "x")
+
+
+FIVE = ["Research has changed.", "Agents work. You publish.", "You bring the idea. Agents write the paper.", "Idea in. Paper out.", "Don't guess. Test it."]
+
+
+def test_each_code_carries_the_poster_it_is_printed_on(owner):
+    """A print run cycles through its posters page by page; the dashboard says which one a code is on:
+    in the list, on the code's page, per style, and in every export."""
+    import io
+    import zipfile
+    owner.admin_sign_in()
+    db = db_of(owner)
+    owner.call("post", "/placements/add", data={"csrf": owner.csrf(), "start": "1", "count": "250", "campaign": "campus flyers"})
+    assert db.one("SELECT COUNT(*) AS n FROM qr_codes WHERE style<>''")["n"] == 0
+    # the run is written down afterwards: the codes exist, the styles are dealt out in turn
+    done = owner.call("post", "/placements/add", data={"csrf": owner.csrf(), "start": "1", "count": "250", "styles": "\r\n".join(FIVE) + "\r\n\r\n"})
+    assert done.status_code == 200 and "0 new codes added (250 were there already). Poster style written on 250 codes, 5 styles in turn." in done.text
+    for n in range(1, 251):
+        assert db.one("SELECT style FROM qr_codes WHERE code=?", (f"{n:03d}",))["style"] == FIVE[(n - 1) % 5]
+    assert {r["style"]: r["n"] for r in db.all("SELECT style, COUNT(*) AS n FROM qr_codes GROUP BY style")} == {s: 50 for s in FIVE}
+    assert db.one("SELECT campaign FROM qr_codes WHERE code='005'")["campaign"] == "campus flyers"       # nothing else was touched
+    assert "codes_styled" in [r["event"] for r in db.all("SELECT event FROM admin_audit")]
+    too_many = owner.call("post", "/placements/add", data={"csrf": owner.csrf(), "start": "1", "count": "5", "styles": "\n".join(f"s{i}" for i in range(21))})
+    assert too_many.status_code == 400
+
+    for code in ("005", "005", "010", "001"):
+        owner.cookies.clear()
+        owner.get(f"/q/{code}", headers=PHONE, follow_redirects=False)
+    owner.cookies.clear()
+    owner.admin_sign_in()
+    page = owner.call("get", "/placements?r=7d").text
+    assert "<th>Poster style</th>" in page and "By poster style" in page
+    row = re.search(r'href="/placements/005\?r=7d">005</a>.*?</tr>', page, re.S).group(0)
+    assert "Don&#39;t guess. Test it." in row
+    per = re.search(r"By poster style.*?</table>", page, re.S).group(0)
+    first = re.search(r"<tbody><tr>(.*?)</tr>", per, re.S).group(1)                     # the style with the most scans leads
+    assert "Don&#39;t guess. Test it." in first and re.findall(r'<td class="r">(?:<b>)?(\d+)', first) == ["50", "0", "3", "3", "0", "0"]
+
+    detail = owner.call("get", "/placements/005").text
+    assert "Poster: <b>Don&#39;t guess. Test it.</b>" in detail and 'name="style" maxlength="80" value="Don&#39;t guess. Test it."' in detail
+    csv = owner.call("get", "/placements.csv?r=7d").text
+    assert csv.splitlines()[0].lstrip("\ufeff").startswith("code,link,poster_style,campaign,")
+    assert f"005,https://{GO}/q/005,Don't guess. Test it.,campus flyers," in csv and f"004,https://{GO}/q/004,Idea in. Paper out.,campus flyers," in csv
+    scans = owner.call("get", "/scans.csv?r=7d").text
+    assert scans.splitlines()[0].lstrip("\ufeff").startswith("time_utc,code,poster_style,city,") and ",010,Don't guess. Test it.," in scans and ",001,Research has changed.," in scans
+    z = zipfile.ZipFile(io.BytesIO(owner.call("get", "/placements/qr.zip").content))
+    listing = z.read("codes.csv").decode("utf-8-sig").splitlines()
+    assert listing[0] == "file,code,poster_style,link,campaign,place" and len(listing) == 251
+    assert listing[5] == f"qr-005.png,005,Don't guess. Test it.,https://{GO}/q/005,campus flyers,"
+
+    # one code's poster is a field on its page; a form without the field leaves it as it is
+    owner.call("post", "/placements/005", data={"csrf": owner.csrf(), "place": "WALC", "style": "  Hand-drawn one-off  "})
+    assert db.one("SELECT style, place FROM qr_codes WHERE code='005'") == {"style": "Hand-drawn one-off", "place": "WALC"}
+    owner.call("post", "/placements/005", data={"csrf": owner.csrf(), "place": "Union"})
+    assert db.one("SELECT style, place FROM qr_codes WHERE code='005'") == {"style": "Hand-drawn one-off", "place": "Union"}
+    owner.call("post", "/placements/006", data={"csrf": owner.csrf(), "place": "", "style": "=cmd()"})
+    assert "006,https://go.example.org/q/006,'=cmd()," in owner.call("get", "/placements.csv").text      # a formula is not handed to a spreadsheet
+
+
+def test_a_list_made_before_posters_differed_gets_the_column(tmp_path):
+    """The live database has `qr_codes` without `style`: opening it adds the column and keeps the rows."""
+    from rhweb.db import DB
+    db = DB(tmp_path / "old.sqlite3")
+    with db.conn() as c:
+        c.execute("CREATE TABLE qr_codes (code TEXT PRIMARY KEY, campaign TEXT NOT NULL DEFAULT '', created REAL NOT NULL, place TEXT NOT NULL DEFAULT '', "
+                  "notes TEXT NOT NULL DEFAULT '', lat REAL, lon REAL, placed_ts REAL)")
+        c.execute("INSERT INTO qr_codes(code, campaign, created, place) VALUES ('017', 'campus flyers', 1.0, 'WALC')")
+    track.Tracker(db, "k")
+    track.Tracker(db, "k")                              # and a second start changes nothing
+    assert db.one("SELECT code, place, style FROM qr_codes") == {"code": "017", "place": "WALC", "style": ""}
+    assert track.set_styles(db, ["017", "018"], FIVE) == 1 and track.set_styles(db, ["017"], []) == 0      # a code that is not on the list is left out
+    assert db.one("SELECT style FROM qr_codes WHERE code='017'")["style"] == FIVE[0]
+
+
+def test_the_shell_writes_a_run_down(tmp_path, monkeypatch, capsys):
+    from rhweb import cli
+    from rhweb.db import DB
+    monkeypatch.setenv("RH_DATA_DIR", str(tmp_path))
+    args = ["qr-styles", "1", "250", "--campaign", "campus flyers"] + [x for s in FIVE for x in ("--style", s)]
+    cli.main(args)
+    cli.main(args)                                     # again: the same list
+    out = capsys.readouterr().out
+    assert "001..250: poster style written on 250 codes (250 new on the list)" in out and "001..250: poster style written on 250 codes (0 new on the list)" in out
+    from rhweb.config import load_settings
+    db = DB(load_settings().db_path)
+    assert [r["style"] for r in db.all("SELECT style FROM qr_codes WHERE code IN ('001','005','250','246') ORDER BY code")] == [FIVE[0], FIVE[4], FIVE[0], FIVE[4]]
+    assert db.one("SELECT COUNT(*) AS n FROM qr_codes")["n"] == 250
+    with pytest.raises(SystemExit):
+        cli.main(["qr-styles", "1", "0", "--style", "x"])

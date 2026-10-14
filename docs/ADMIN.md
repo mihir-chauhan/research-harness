@@ -42,9 +42,15 @@ from the dashboard are listed under **Security**.
   phone keeps a random number in a cookie on `/q/` so that two phones behind one campus address count as two.
 - The visit remembers the code: an account made, an invitation asked for or an idea typed after it carries the
   code as its source. Those are the "accounts" and "requests" columns.
-- **QR codes** tab: every code with its place, scans and phones in the chosen range, scans ever, accounts and
-  requests, last scan; the same by place; CSV export. Add one code by name or a numbered run (001, 002, ...).
-  A code that was scanned but never added shows as "not on the list".
+- **QR codes** tab: every code with its poster style, its place, scans and phones in the chosen range, scans
+  ever, accounts and requests, last scan; the same by poster style and by place; CSV export. Add one code by
+  name or a numbered run (001, 002, ...). A code that was scanned but never added shows as "not on the list".
+- **Poster style** (`qr_codes.style`): which poster a code is printed on, when a print run has several (the
+  flyers cycle through five headlines page by page). "Add a numbered run" takes the styles one per line in page
+  order and deals them out in turn (code 1 the first, code 2 the second, starting again when they run out), on
+  every code of the run, also on codes that exist: that is how a run is written down afterwards. One code's
+  style is a field on its page. From a shell: `rhweb qr-styles 1 250 --style "..." --style "..."`. The style is
+  a column of both CSV exports and of `codes.csv` inside the zip of QR images.
 - A code's own page: its link, the QR image (PNG and SVG downloads), scans per day, where it hangs (place,
   notes, print run, and the phone's position with "Use my location"), who came through it, its latest scans.
   All images of a print run: "Download all QR images (zip)".

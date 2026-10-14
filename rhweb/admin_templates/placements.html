@@ -16,15 +16,24 @@
   <p class="note">Scans and phones are for {{ rng.label }}; "ever" is all time. Link previews and crawlers are not counted.
     {% if everything %}<a href="/placements?{{ rng.query }}">Only codes that are placed or were scanned</a>{% else %}<a href="/placements?{{ rng.query }}&amp;show=all">Show all {{ d.rows|length }} codes</a>{% endif %}</p>
   <div class="scroll"><table>
-    <thead><tr><th>Code</th><th>Where</th><th class="r">Scans</th><th class="r">Phones</th><th class="r">Ever</th><th class="r">Accounts</th><th class="r">Requests</th><th>Last scan</th></tr></thead>
+    <thead><tr><th>Code</th><th>Poster style</th><th>Where</th><th class="r">Scans</th><th class="r">Phones</th><th class="r">Ever</th><th class="r">Accounts</th><th class="r">Requests</th><th>Last scan</th></tr></thead>
     <tbody>{% for r in shown %}
     <tr><td><a class="codelink" href="/placements/{{ r.code|urlencode }}?{{ rng.query }}">{{ r.code }}</a>{% if not r.registered %} <span class="tag">not on the list</span>{% endif %}</td>
+      <td>{{ r.style }}</td>
       <td>{% if r.place %}{{ r.place }}{% else %}<span class="note">not placed</span>{% endif %}</td>
       <td class="r"><b>{{ r.scans }}</b></td><td class="r">{{ r.phones }}</td><td class="r">{{ r.scans_all }}</td><td class="r">{{ r.signups }}</td><td class="r">{{ r.requests }}</td>
       <td class="nw">{{ r.last|when if r.last else '' }}</td></tr>
-    {% else %}<tr><td colspan="8" class="note">{% if d.rows %}No code has been scanned or placed yet.{% else %}No codes yet. Add some below.{% endif %}</td></tr>{% endfor %}</tbody>
+    {% else %}<tr><td colspan="9" class="note">{% if d.rows %}No code has been scanned or placed yet.{% else %}No codes yet. Add some below.{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>
+
+{% if d.styles %}
+<section class="card">
+  <h2>By poster style</h2>
+  <div class="scroll"><table><thead><tr><th>Poster style</th><th class="r">Codes</th><th class="r">Placed</th><th class="r">Scans</th><th class="r">Ever</th><th class="r">Accounts</th><th class="r">Requests</th></tr></thead>
+  <tbody>{% for p in d.styles %}<tr><td>{{ p.style }}</td><td class="r">{{ p.codes }}</td><td class="r">{{ p.placed }}</td><td class="r"><b>{{ p.scans }}</b></td><td class="r">{{ p.scans_all }}</td><td class="r">{{ p.signups }}</td><td class="r">{{ p.requests }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endif %}
 
 {% if d.places %}
 <section class="card">
@@ -52,9 +61,12 @@
     <div class="pair"><label>First number <input type="number" name="start" min="0" max="999999" inputmode="numeric" placeholder="1" required></label>
     <label>How many <input type="number" name="count" min="1" max="2000" inputmode="numeric" placeholder="250" required></label></div>
     <label>Print run <input type="text" name="campaign" maxlength="80" placeholder="e.g. campus flyers, October"></label>
+    <label>Poster styles <textarea name="styles" rows="3" maxlength="2000" placeholder="optional: one per line, in page order"></textarea></label>
     <button class="btn small" type="submit">Add the run</button>
   </form>
-  <p class="note">Numbers are written with three digits (001, 002, ...), as on the flyers. Codes that exist are left alone.</p>
+  <p class="note">Numbers are written with three digits (001, 002, ...), as on the flyers. Codes that exist are left alone.
+    With poster styles, the first code gets the first line, the next the second, and they start again when they run out;
+    that is written on every code of the run, also on those that exist.</p>
   {% if d.registered %}<p><a class="btn ghost small" href="/placements/qr.zip">Download all QR images (zip)</a></p>{% endif %}
 </section>
 </div>

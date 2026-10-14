@@ -7,6 +7,7 @@
   <div>
     <h1 class="codename">{{ c.code }}</h1>
     <p>{% if c.place %}{{ c.place }}{% else %}<span class="note">Not placed yet</span>{% endif %}{% if c.campaign %} <span class="tag">{{ c.campaign }}</span>{% endif %}</p>
+    <p>{% if c.style %}Poster: <b>{{ c.style }}</b>{% else %}<span class="note">Poster style not written down</span>{% endif %}</p>
     <p class="mono link">{{ link }}</p>
   </div>
   {% if c.registered %}
@@ -34,6 +35,7 @@
     <label>Place <input type="text" name="place" maxlength="120" value="{{ c.place }}" placeholder="Building and spot, e.g. WALC, 1st floor board"></label>
     <label>Notes <input type="text" name="notes" maxlength="500" value="{{ c.notes }}" placeholder="optional"></label>
     <label>Print run <input type="text" name="campaign" maxlength="80" value="{{ c.campaign }}"></label>
+    <label>Poster style <input type="text" name="style" maxlength="80" value="{{ c.style }}" placeholder="the poster this code is printed on, e.g. its headline"></label>
     <div class="pair"><label>Latitude <input type="text" name="lat" inputmode="decimal" maxlength="12" value="{{ c.lat if c.lat is not none else '' }}"></label>
     <label>Longitude <input type="text" name="lon" inputmode="decimal" maxlength="12" value="{{ c.lon if c.lon is not none else '' }}"></label></div>
     <div class="row"><button class="btn small" type="submit">Save</button>

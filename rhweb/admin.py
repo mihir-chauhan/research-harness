@@ -463,7 +463,7 @@ class Data:
         """Every code that was made or scanned: where it hangs, its scans in the range and ever, the different
         phones, and what came of them (accounts, invitation requests and ideas that arrived through it)."""
         codes = {r["code"]: {**r, "registered": True} for r in self.db.all("SELECT * FROM qr_codes" + (" WHERE code=?" if code else ""), (code,) if code else ())}
-        blank = {"campaign": "", "created": None, "place": "", "notes": "", "lat": None, "lon": None, "placed_ts": None, "registered": False}
+        blank = {"campaign": "", "created": None, "place": "", "notes": "", "lat": None, "lon": None, "placed_ts": None, "style": "", "registered": False}
         only = (" AND code=?", (code,)) if code else ("", ())
 
         def fill(sql: str, args: tuple, *names: str) -> None:
@@ -488,16 +488,22 @@ class Data:
             r["placed"] = bool(r["placed_ts"])
             r["rate"] = round(100 * r["signups"] / r["phones_all"]) if r["phones_all"] else None
         rows.sort(key=lambda r: (-r["scans"], -r["scans_all"], not r["placed"], r["code"]))
-        places = {}
+        places, styles = {}, {}
         for r in rows:
             if r["place"]:
                 p = places.setdefault(r["place"], {"place": r["place"], "codes": 0, "scans": 0, "scans_all": 0, "signups": 0})
                 p["codes"], p["scans"], p["scans_all"], p["signups"] = p["codes"] + 1, p["scans"] + r["scans"], p["scans_all"] + r["scans_all"], p["signups"] + r["signups"]
+            if r["style"]:                             # which poster draws the scans: the same sums per poster style
+                p = styles.setdefault(r["style"], {"style": r["style"], "codes": 0, "placed": 0, "scans": 0, "scans_all": 0, "signups": 0, "requests": 0})
+                for n, more in (("codes", 1), ("placed", int(r["placed"])), ("scans", r["scans"]), ("scans_all", r["scans_all"]), ("signups", r["signups"]),
+                                ("requests", r["requests"])):
+                    p[n] += more
         return {"rows": rows, "registered": sum(1 for r in rows if r["registered"]), "placed": sum(1 for r in rows if r["placed"]),
                 "scans": sum(r["scans"] for r in rows), "scans_all": sum(r["scans_all"] for r in rows), "signups": sum(r["signups"] for r in rows),
                 "requests": sum(r["requests"] for r in rows), "scanned": sum(1 for r in rows if r["scans_all"]),
                 "busy": [r for r in rows if r["scans_all"] or r["placed"] or r["signups"] or r["requests"]],
                 "places": sorted(places.values(), key=lambda p: (-p["scans"], -p["scans_all"], p["place"])),
+                "styles": sorted(styles.values(), key=lambda p: (-p["scans"], -p["scans_all"], p["style"])),
                 "campaigns": sorted({r["campaign"] for r in rows if r["campaign"]})}
 
     def placement(self, rng: Range, code: str) -> dict | None:
@@ -894,9 +900,11 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         need(request)
         rng = rng_of(request)
         d = data.scans(rng, *scans_args(request), limit=None)
-        return csv_response(f"stemma-scans-{rng.first}-{rng.last}.csv", ["time_utc", "code", "city", "region", "country", "lat", "lon", "device", "visitor", "bot", "user_agent"],
-                            ([epoch_iso(r["ts"]), r["code"], r["city"], r["region"], r["country"], r["lat"], r["lon"], r["device"], r["visitor"], r["bot"], r["ua"]]
-                             for r in d["rows"]))
+        style = {r["code"]: r["style"] for r in db.all("SELECT code, style FROM qr_codes WHERE style<>''")}
+        return csv_response(f"stemma-scans-{rng.first}-{rng.last}.csv",
+                            ["time_utc", "code", "poster_style", "city", "region", "country", "lat", "lon", "device", "visitor", "bot", "user_agent"],
+                            ([epoch_iso(r["ts"]), r["code"], style.get(r["code"], ""), r["city"], r["region"], r["country"], r["lat"], r["lon"], r["device"],
+                              r["visitor"], r["bot"], r["ua"]] for r in d["rows"]))
 
     @app.get("/invitations.csv")
     def invitations_csv(request: Request):
@@ -960,11 +968,20 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
             codes = track.numbered(start, count)
         else:
             return placements_view(request, row, {"error": "Give a code, or a start number and a count (1 to 2000)."}, 400)
+        # the posters of the run, one per line in page order: the first code gets the first, and they start again when they run out
+        styles = [t for t in (security.plain_text(line).strip()[:track.STYLE_MAX] for line in str(form.get("styles", "")).splitlines()) if t]
+        if len(styles) > track.STYLES_MOST:
+            return placements_view(request, row, {"error": f"At most {track.STYLES_MOST} poster styles, one per line."}, 400)
         new = track.add_codes(db, codes, campaign)
         audit("codes_added", request, f"{codes[0]}..{codes[-1]} ({new} new)" if len(codes) > 1 else codes[0])
+        told = ""
+        if styles:                                     # written to every code of the run, also to those that were there already
+            n = track.set_styles(db, codes, styles)
+            audit("codes_styled", request, f"{codes[0]}..{codes[-1]}: {len(styles)} poster style{'s' if len(styles) != 1 else ''} on {n} codes")
+            told = f" Poster style written on {n} code{'s' if n != 1 else ''}" + (f", {len(styles)} styles in turn." if len(styles) > 1 else ".")
         if len(codes) == 1 and new:
             return RedirectResponse(f"/placements/{codes[0]}?{rng_of(request).query}", status_code=303)
-        return placements_view(request, row, {"ok": f"{new} new code{'s' if new != 1 else ''} added" + (f" ({len(codes) - new} were there already)." if new < len(codes) else ".")})
+        return placements_view(request, row, {"ok": f"{new} new code{'s' if new != 1 else ''} added" + (f" ({len(codes) - new} were there already)." if new < len(codes) else ".") + told})
 
     @app.get("/placements.csv")
     def placements_csv(request: Request):
@@ -972,25 +989,31 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         rng = rng_of(request)
         d = data.placements(rng)
         return csv_response(f"stemma-qr-codes-{rng.first}-{rng.last}.csv",
-                            ["code", "link", "campaign", "place", "notes", "lat", "lon", "placed_utc", "scans_in_range", "phones_in_range", "scans_all_time",
-                             "phones_all_time", "last_scan_utc", "accounts", "invitation_requests", "ideas"],
-                            ([r["code"], track.qr_link(qr_base, r["code"]), r["campaign"], r["place"], r["notes"], r["lat"], r["lon"],
+                            ["code", "link", "poster_style", "campaign", "place", "notes", "lat", "lon", "placed_utc", "scans_in_range", "phones_in_range",
+                             "scans_all_time", "phones_all_time", "last_scan_utc", "accounts", "invitation_requests", "ideas"],
+                            ([r["code"], track.qr_link(qr_base, r["code"]), r["style"], r["campaign"], r["place"], r["notes"], r["lat"], r["lon"],
                               epoch_iso(r["placed_ts"]) if r["placed_ts"] else "", r["scans"], r["phones"], r["scans_all"], r["phones_all"],
                               epoch_iso(r["last"]) if r["last"] else "", r["signups"], r["requests"], r["ideas"]] for r in d["rows"]))
 
     @app.get("/placements/qr.zip")
     def placements_zip(request: Request):
-        """The PNG of every registered code (of one print run, with ?campaign=), named by its code."""
+        """The PNG of every registered code (of one print run, with ?campaign=), named by its code, and a list
+        that says which poster each one is printed on."""
         need(request)
         import zipfile
         campaign = request.query_params.get("campaign", "")[:80]
-        codes = [r["code"] for r in db.all("SELECT code FROM qr_codes" + (" WHERE campaign=?" if campaign else "") + " ORDER BY code LIMIT 2000", (campaign,) if campaign else ())]
-        if not codes:
+        rows = db.all("SELECT code, style, campaign, place FROM qr_codes" + (" WHERE campaign=?" if campaign else "") + " ORDER BY code LIMIT 2000", (campaign,) if campaign else ())
+        if not rows:
             raise HTTPException(404, "Not found.")
-        out = io.BytesIO()
+        out, listing = io.BytesIO(), io.StringIO()
+        w = csv.writer(listing)
+        w.writerow(["file", "code", "poster_style", "link", "campaign", "place"])
         with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
-            for code in codes:
-                z.writestr(f"qr-{code}.png", track.qr_image(track.qr_link(qr_base, code)))
+            for r in rows:
+                link = track.qr_link(qr_base, r["code"])
+                z.writestr(f"qr-{r['code']}.png", track.qr_image(link))
+                w.writerow([csv_cell(v) for v in (f"qr-{r['code']}.png", r["code"], r["style"], link, r["campaign"], r["place"])])
+            z.writestr("codes.csv", "\ufeff" + listing.getvalue())
         return Response(out.getvalue(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="stemma-qr-codes.zip"'})
 
     @app.get("/placements/{code}", response_class=HTMLResponse)
@@ -1034,7 +1057,8 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         except ValueError:
             return placement_view(request, row, code, {"error": "Latitude and longitude are numbers (both or neither)."}, 400)
         clean = lambda name, n: security.plain_text(str(form.get(name, ""))).strip()[:n]      # noqa: E731
-        if not track.place_code(db, code, clean("place", 120), clean("notes", 500), lat, lon, clean("campaign", 80)):
+        style = clean("style", track.STYLE_MAX) if "style" in form else None       # a form without the field leaves the poster style as it is
+        if not track.place_code(db, code, clean("place", 120), clean("notes", 500), lat, lon, clean("campaign", 80), style=style):
             raise HTTPException(404, "Not found.")
         audit("code_placed", request, f"{code}: {clean('place', 80)}")
         return placement_view(request, row, code, {"ok": "Saved."})
