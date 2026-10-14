@@ -110,7 +110,7 @@ def choices(db: DB, user_id: int, given) -> dict[str, str]:
 
 def busy(db: DB, user_id: int, working: set | None = None) -> list[str]:
     """What of the account is still being worked on, in words for the page (empty: it can be deleted now)."""
-    out = []
+    out, working = [], set(working or ())         # a copy: the live set of every account's submissions changes meanwhile
     for p in db.all("SELECT id, title, seed, status FROM projects WHERE user_id=? AND status IN (%s)" % ",".join("?" * len(ACTIVE)),
                     (user_id, *ACTIVE)):
         out.append(f"The study “{(p['title'] or p['seed'] or '')[:80]}” is {p['status']}.")
@@ -146,17 +146,29 @@ def expire_open_checkouts(db: DB, user_id: int, secret_key: str, post=None) -> i
     return n
 
 
-def delete_stripe_customers(db: DB, user_id: int, secret_key: str, delete=None) -> int:
-    """The Stripe customer that keeps an account's saved cards (`stripe_customers`, where the site keeps one): deleted
-    at Stripe, which removes the saved cards. Stripe keeps its own payment records as the law asks of it."""
-    if not secret_key or not _has_table(db, "stripe_customers"):
+def stripe_customers(db: DB, user_id: int) -> list[str]:
+    """The Stripe customers that keep an account's saved cards (`stripe_customers`, where the site keeps them)."""
+    if not _has_table(db, "stripe_customers"):
+        return []
+    try:
+        rows = db.all("SELECT customer FROM stripe_customers WHERE user_id=?", (user_id,))
+    except Exception as e:                      # a table of another shape: the deletion goes on without it
+        log.warning("account delete: stripe_customers could not be read (%s)", type(e).__name__)
+        return []
+    return [r["customer"] for r in rows if re.fullmatch(r"cus_[A-Za-z0-9]{1,250}", str(r.get("customer") or ""))]
+
+
+def delete_stripe_customers(customers: list[str], secret_key: str, delete=None) -> int:
+    """Delete those customers at Stripe, which removes the saved cards. Stripe keeps its own payment records as the law
+    asks of it. Called once the account's rows are gone, so a deletion that stops before that leaves the cards alone."""
+    if not secret_key:
         return 0
     n = 0
-    for row in db.all("SELECT customer FROM stripe_customers WHERE user_id=?", (user_id,)):
-        if not re.fullmatch(r"cus_[A-Za-z0-9]{1,250}", row["customer"] or ""):
+    for customer in customers:
+        if not re.fullmatch(r"cus_[A-Za-z0-9]{1,250}", str(customer or "")):
             continue
         try:
-            status = (delete or _delete)(f"{STRIPE}/customers/{row['customer']}", secret_key)
+            status = (delete or _delete)(f"{STRIPE}/customers/{customer}", secret_key)
         except Exception as e:
             log.warning("account delete: a Stripe customer could not be deleted (%s)", type(e).__name__)
             continue
@@ -215,7 +227,8 @@ def purge_rows(db: DB, key: str, user: dict, chosen: dict[str, str], working=())
         try:
             going = c.execute("SELECT id FROM projects WHERE user_id=? AND status IN (%s)" % ",".join("?" * len(ACTIVE)), (uid, *ACTIVE)).fetchall()
             pending = c.execute("SELECT 1 FROM papers WHERE user_id=? AND json_extract(decision, '$.pending') = 1", (uid,)).fetchall()
-            submitting = [r for r in c.execute("SELECT id FROM projects WHERE user_id=?", (uid,)).fetchall() if r["id"] in set(working or ())]
+            working = set(working or ())
+            submitting = [r for r in c.execute("SELECT id FROM projects WHERE user_id=?", (uid,)).fetchall() if r["id"] in working]
             if going or pending or submitting:
                 raise DeleteError("Something of your account started running again. Try once more.", 409)
             mine = {r["id"] for r in c.execute("SELECT id FROM papers WHERE user_id=?", (uid,)).fetchall()}
@@ -235,10 +248,11 @@ def purge_rows(db: DB, key: str, user: dict, chosen: dict[str, str], working=())
             for pid in pids:
                 c.execute("DELETE FROM events WHERE project_id=?", (pid,))
                 c.execute("DELETE FROM messages WHERE project_id=?", (pid,))
-            if _has_table(c, "remote_jobs"):    # the executor's copies of the work (rhweb/remote.py): its runs, and the deleted papers' reviews
-                for name in pids + gone:
-                    jobs |= {j["id"] for j in c.execute("SELECT id FROM remote_jobs WHERE key LIKE ? OR args LIKE ?",
-                                                        (f"%:{name}%", f"%{name}%")).fetchall()}
+            if _has_table(c, "remote_jobs"):    # the executor's jobs for the account's own studies (rhweb/remote.py): `<kind>:<study id>`
+                for pid in pids:
+                    for j in c.execute("SELECT id, key FROM remote_jobs WHERE key LIKE ? AND state NOT IN ('queued','claimed')", (f"%:{pid}",)).fetchall():
+                        if j["key"].split(":", 1)[1] == pid:        # exactly this study's: never a job of anyone else's that mentions it
+                            jobs.add(j["id"])
                 for j in jobs:
                     c.execute("DELETE FROM remote_events WHERE job_id=?", (j,))
                     c.execute("DELETE FROM remote_jobs WHERE id=?", (j,))
@@ -250,7 +264,7 @@ def purge_rows(db: DB, key: str, user: dict, chosen: dict[str, str], working=())
             kept_payments = c.execute("SELECT changes() AS n").fetchone()["n"]
             c.execute("DELETE FROM payments WHERE user_id=?", (uid,))
             for table in ("stripe_customers", "sessions", "quota_events", "activity"):
-                if _has_table(c, table):
+                if _has_table(c, table) and "user_id" in {r["name"] for r in c.execute(f"PRAGMA table_info({table})").fetchall()}:
                     c.execute(f"DELETE FROM {table} WHERE user_id=?", (uid,))
             c.execute("DELETE FROM projects WHERE user_id=?", (uid,))
             emails = [r["email"] for r in c.execute("SELECT email FROM access_requests WHERE lower(login)=lower(?)", (login,)).fetchall()]
@@ -312,7 +326,7 @@ def purge_files(settings, user: dict, done: dict) -> list[str]:
                 ws = None
         targets = [data / "logs" / f"{p['id']}.agent.jsonl"]
         if ws is not None:
-            targets += [ws, data / "push" / (hashlib.sha256(str(ws).encode()).hexdigest()[:24] + ".git")]
+            targets += [ws, data / "push" / (hashlib.sha256(os.path.realpath(ws).encode()).hexdigest()[:24] + ".git")]     # as rhweb/github.py names it
         plain = mirror.plain_url(settings, user["login"], p.get("slug") or "", p["id"])
         if plain and mirror.is_local(plain):
             targets.append(Path(os.path.expanduser(plain)))

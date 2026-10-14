@@ -305,3 +305,38 @@ def test_a_whole_study_published_then_the_account_deleted_with_the_paper_kept_or
             assert db.one("SELECT user_id FROM papers WHERE id=?", (paper,))["user_id"] is None
         else:
             assert c.get(f"/papers/{paper}").status_code == 404 and not (Path(settings.library_dir) / paper).exists()
+
+
+def test_only_the_accounts_own_executor_jobs_go_never_another_accounts_that_mentions_its_ids(client, settings):
+    from rhweb import remote
+    sign_in(client)
+    db = client.app_ref.state.db
+    with db.conn() as c:
+        c.executescript(remote.SCHEMA)
+    pid = to_approval(client)
+    paper = own_paper(db, 1, me(client)["id"])
+    rdir = Path(settings.data_dir) / "remote"
+    rdir.mkdir(parents=True, exist_ok=True)
+
+    def job(jid, key, state, args):
+        db.run("INSERT INTO remote_jobs(id, key, kind, state, args, created) VALUES (?,?,?,?,?,?)", (jid, key, "run", state, json.dumps(args), time.time()))
+        db.run("INSERT INTO remote_events(job_id, kind, message) VALUES (?, 'log', 'x')", (jid,))
+        (rdir / f"{jid}.in.tar.gz").write_bytes(b"x")
+    mine, theirs, theirs2 = "1" * 32, "2" * 32, "3" * 32
+    job(mine, f"run:{pid}", "done", {"project_id": pid, "seed": "mine"})
+    job(theirs, "run:abcdefabcdef", "claimed", {"project_id": "abcdefabcdef", "seed": f"extend {paper} and {pid}"})
+    job(theirs2, f"chat:{'f' * 32}", "done", {"history": f"about {pid}"})
+    assert delete(client, {paper: "delete"}).status_code == 200
+    left = {r["id"] for r in db.all("SELECT id FROM remote_jobs")}
+    assert left == {theirs, theirs2} and not (rdir / f"{mine}.in.tar.gz").exists()
+    assert (rdir / f"{theirs}.in.tar.gz").exists() and (rdir / f"{theirs2}.in.tar.gz").exists()
+    assert {r["job_id"] for r in db.all("SELECT job_id FROM remote_events")} == {theirs, theirs2}
+
+
+def test_a_stripe_customers_table_of_another_shape_does_not_stop_a_deletion(client, settings, monkeypatch):
+    monkeypatch.setattr(account, "_delete", lambda url, key: pytest.fail("no customer to delete"))
+    sign_in(client)
+    db = client.app_ref.state.db
+    db.run("CREATE TABLE stripe_customers (account INTEGER, cus TEXT)")
+    db.run("INSERT INTO stripe_customers VALUES (1, 'cus_x')")
+    assert delete(client).status_code == 200 and not me(client)

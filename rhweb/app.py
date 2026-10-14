@@ -942,7 +942,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(e.code, str(e))
         for p in db.all("SELECT id FROM projects WHERE user_id=? AND status IN ('clarifying','briefing','queued','running')", (u["id"],)):
             runner.cancel(p["id"])              # a queued run leaves the line at once; a running one stops at its next step
-        left = account.busy(db, u["id"], publishing)
+        left = account.busy(db, u["id"], set(publishing))
         if left:
             return JSONResponse({"busy": True, "error": "Your account is deleted as soon as this has stopped.", "items": left}, status_code=409)
         token = None
@@ -952,15 +952,20 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             except InvalidToken:
                 token = None
 
-        def outside() -> None:                  # each one best effort: a service that does not answer does not keep the account
-            account.expire_open_checkouts(db, u["id"], stripe.secret_key)
-            account.delete_stripe_customers(db, u["id"], stripe.secret_key)
-            account.revoke_github(s.github_client_id, s.github_client_secret, token)
-        await run_in_threadpool(outside)
+        # each outside step is best effort: a service that does not answer does not keep the account. Payment pages are
+        # closed before the rows go (nothing can be paid for the account after); saved cards and the GitHub access
+        # are taken away only once the rows are gone, so a deletion that stops at the last check leaves them as they were
+        customers = account.stripe_customers(db, u["id"])
+        await run_in_threadpool(account.expire_open_checkouts, db, u["id"], stripe.secret_key)
         try:
-            done = await run_in_threadpool(account.purge_rows, db, s.token_key, u, chosen, publishing)
+            done = await run_in_threadpool(account.purge_rows, db, s.token_key, u, chosen, set(publishing))
         except account.DeleteError as e:
             raise HTTPException(e.code, str(e))
+
+        def outside() -> None:
+            account.delete_stripe_customers(customers, stripe.secret_key)
+            account.revoke_github(s.github_client_id, s.github_client_secret, token)
+        await run_in_threadpool(outside)
         request.session.clear()                 # its server-side sessions went with the rows: every browser is signed out
         try:
             runner.queue.forget(u["id"])

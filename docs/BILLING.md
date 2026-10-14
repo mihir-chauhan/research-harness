@@ -251,3 +251,9 @@ going are stopped first (409 `busy` until they have; the page asks again), then:
 
 A payment completed after the deletion (an old Checkout tab) finds no account: no credits, and the log line
 `PAID BUT NOT FULFILLED` asks the owner to refund it.
+
+Order, and what a failure leaves: open payment pages are closed first; the rows go in one transaction (a run that
+started meanwhile stops it with a 409 and nothing is changed); only then are the saved cards and the GitHub access
+taken away, and the files removed. A crash after the commit can leave files that nothing points at (the log says
+`file(s) could not be removed`); remove them by hand. An invitation request a signed-in person filed for another
+address carries their login and goes with their account.
