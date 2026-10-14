@@ -21,6 +21,7 @@ def _split(s: str | None) -> set[str]:
 @dataclass
 class Settings:
     brand: str = "Stemma"
+    pen_names: bool = False                # bylines of autonomous studies are realistic pen names, not codenames (RH_PEN_NAMES=1; rhweb/pennames.py)
     tagline: str = "Research has changed."
     data_dir: Path = HARNESS_ROOT / "data"
     agent_backend: str = "mock"            # mock | claude
@@ -197,6 +198,7 @@ def load_settings(env: dict | None = None) -> Settings:
         raise ValueError(f"RH_RUN_GITHUB must be platform or token (it is {run_github!r})")
     s = Settings(
         brand=e.get("RH_BRAND", "Stemma"),
+        pen_names=(e.get("RH_PEN_NAMES") or "0").strip().lower() in ("1", "true", "yes"),
         tagline=e.get("RH_TAGLINE", "Research has changed."),
         data_dir=data_dir,
         agent_backend=e.get("RH_AGENT", "mock"),

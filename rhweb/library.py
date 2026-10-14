@@ -27,7 +27,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 from rh import knowledge
 
-from . import blind, security
+from . import blind, pennames, security
 from .db import DB, now
 from .github import git, study_git
 from .pipeline import PROVENANCE_PHRASE, TRANSCRIPT, byline, codename, commit_all, head_sha, require_pages, results_summary, verify_workspace
@@ -264,7 +264,13 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
     name = " ".join(security.plain_text(user.get("name")).split()) or user["login"]      # a display name is whatever its owner typed
     repo_url = security.http_url(repo_url) or None
     pipeline_note = f"{settings.brand} {PROVENANCE_PHRASE}"
-    if origin == "seed-corpus":
+    pen = pennames.unique_name(pid, pennames.taken_names(db.all("SELECT authors FROM papers"))) \
+        if origin == "seed-corpus" and settings.pen_names else None
+    if pen:
+        # an autonomous study under a pen name (rhweb/pennames.py): a realistic name, the same for the same paper id
+        authors = [pennames.author(pen, pipeline_note)]
+        human_role = "none: the topic was chosen to cover the field and the study ran autonomously"
+    elif origin == "seed-corpus":
         # an autonomous study: the byline is the study's codename (what the PDF shows), never a person
         shown = byline(ws)                    # the codename the platform wrote into author.tex when it set the study up
         authors = [{"name": shown if CODENAME.fullmatch(shown) else codename(ws.name), "codename": True,
@@ -424,7 +430,7 @@ def jsonld(p: dict, base: str) -> dict:
             "headline": p["title"], "name": p["title"], "abstract": p["abstract"], "datePublished": p["published_at"],
             "dateModified": p["updated_at"], "inLanguage": "en", "license": "https://creativecommons.org/licenses/by/4.0/",
             "keywords": ", ".join(p["keywords"] or []), "isAccessibleForFree": True,
-            "author": [{"@type": "SoftwareApplication" if (a.get("ai") or a.get("codename")) else "Person", "name": a["name"],
+            "author": [{"@type": "SoftwareApplication" if (a.get("ai") or a.get("codename") or a.get("pen_name")) else "Person", "name": a["name"],
                         **({"url": f"https://github.com/{a['github']}"} if a.get("github") else {})} for a in p["authors"]],
             "encoding": [{"@type": "MediaObject", "encodingFormat": "application/pdf", "contentUrl": f"{u}/pdf"},
                          {"@type": "MediaObject", "encodingFormat": "application/json", "contentUrl": f"{u}.json"}],
