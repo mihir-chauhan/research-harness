@@ -45,6 +45,8 @@ services:
         value: "500"
       - key: RH_RATE_READ
         value: "1500"
+      - key: RH_HIDDEN_PAPERS   # the owner's own two papers, kept out of public view (Oct 13 2026); their rows and files stay
+        value: lib-2610-00042,lib-2610-00043
       # ---- the queue and the executor
       - key: RH_EXECUTOR      # remote: model work is done by the executor box; this service refuses to run any itself
         value: remote

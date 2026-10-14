@@ -53,6 +53,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_PENDING_GRANTS` | the owner's grants for a host without a shell: `login=credits,...`, each applied once at start (docs/BILLING.md) | empty |
 | `RH_GPU_BACKEND` | the GPU host GPU studies run on. Empty, or a name with no dispatcher in `rhweb/compute.py`, keeps GPU studies closed; they also need the Pro plan, which is not sold yet (docs/BILLING.md) | empty |
 | `RH_RATE_READ`, `RH_RATE_WRITE` | requests per minute one address may make: page and API reads, and form posts and other changes. `0` turns a limit off. Requests from this machine itself (the watchdog, study agents searching the library) are not counted | `300`, `40` |
+| `RH_HIDDEN_PAPERS` | comma list of paper ids (`lib-YYMM-NNNNN`) kept out of every public view: library, search, fields, feeds, sitemap, `llms.txt`, the API, and the paper's own pages and files (404). Nothing is deleted; taking an id off the list shows the paper again | empty |
 | `RH_MIN_PAGES` | shortest paper that can be submitted; there is no maximum | `4` |
 | `RH_REEXEC_RUNS` | how many logged runs the platform executes again and compares before a paper passes (0 turns it off) | `2` |
 | `RH_REVIEW_PANEL` | the review panel: comma list of `family:model`, one seat per model family; seats that are not available on this host are left out (docs/REVIEW.md) | `anthropic:opus,openai:codex` |

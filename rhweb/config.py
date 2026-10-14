@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 from dataclasses import dataclass, field
@@ -63,6 +64,7 @@ class Settings:
     pending_grants: str = ""               # "login=credits,..." the owner's grants applied once at start (RH_PENDING_GRANTS; docs/BILLING.md)
     gpu_backend: str = ""                  # the GPU host GPU studies run on; empty = GPU studies are closed (rhweb/compute.py)
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
+    hidden_papers: frozenset = frozenset() # paper ids kept out of every public view; nothing of them is deleted (RH_HIDDEN_PAPERS)
     min_pages: int = 4                     # a paper shorter than this is not publishable; there is no maximum
     # ---- the venue's review (rhweb/review.py); docs/REVIEW.md
     accept_threshold: float = 7.0          # mean overall score of the panel needed to accept
@@ -233,6 +235,7 @@ def load_settings(env: dict | None = None) -> Settings:
         stripe_live=e.get("RH_STRIPE_LIVE", "0") in ("1", "true", "yes"),
         stripe_tax=e.get("RH_STRIPE_TAX", "0") in ("1", "true", "yes"),
         show_demo_papers=e.get("RH_SHOW_DEMO", "0") in ("1", "true", "yes"),
+        hidden_papers=frozenset(i for i in _split(e.get("RH_HIDDEN_PAPERS")) if re.fullmatch(r"lib-\d{4}-\d{5}", i)),
         # an https address means https cookies and HSTS, whatever RH_COOKIE_SECURE says: forgetting the switch must not weaken the site
         cookie_secure=e.get("RH_COOKIE_SECURE", "0") in ("1", "true", "yes") or (e.get("RH_PUBLIC_URL") or "").strip().lower().startswith("https://"),
         cache_ttl=max(0, int(e.get("RH_CACHE_TTL", "30"))),
