@@ -180,7 +180,7 @@ def _index(db: DB, settings) -> dict[str, list[dict]]:
     """node id -> the visible papers on that node or below it, newest first. Reading every paper and matching
     it against every topic is the costly part of each view of the graph, and none of them needs it fresher
     than a few seconds: it is built once per `cache_ttl` and shared (read, never changed, by its callers)."""
-    return _KEPT.get((str(db.path), bool(settings.show_demo_papers)), lambda: _build_index(db, settings),
+    return _KEPT.get((str(db.path), bool(settings.show_demo_papers), tuple(sorted(getattr(settings, "hidden_papers", None) or ()))), lambda: _build_index(db, settings),
                      ttl=getattr(settings, "cache_ttl", 0))
 
 

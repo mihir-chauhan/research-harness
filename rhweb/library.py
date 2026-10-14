@@ -447,6 +447,8 @@ def is_listed(paper: dict, settings) -> bool:
             ai = json.loads(ai)
         except ValueError:
             ai = {}
+    if paper.get("id") in _hidden(settings):
+        return False
     return bool(settings.show_demo_papers) or ai.get("backend") != "mock"
 
 
@@ -455,9 +457,17 @@ def script_json(obj) -> str:
     return json.dumps(obj).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
+def _hidden(settings) -> list[str]:
+    """The paper ids the owner keeps out of every public view (RH_HIDDEN_PAPERS). Only well-formed ids count."""
+    return sorted(i for i in (getattr(settings, "hidden_papers", None) or ()) if PAPER_ID.fullmatch(str(i)))
+
+
 def _visible(settings) -> str:
-    """Every paper is public whatever its status; only the demo backend's papers can be kept out."""
-    return "1=1" if settings.show_demo_papers else "COALESCE(json_extract(ai, '$.backend'), '') != 'mock'"
+    """Every paper is public whatever its status; only the demo backend's papers and the ones the owner hid
+    (RH_HIDDEN_PAPERS: the row and the files stay, no public page, list, feed or file shows them) are kept out."""
+    demo = "1=1" if settings.show_demo_papers else "COALESCE(json_extract(ai, '$.backend'), '') != 'mock'"
+    hidden = _hidden(settings)              # ids match PAPER_ID, so they are safe inside the statement
+    return demo if not hidden else f"{demo} AND id NOT IN ({', '.join(repr(i) for i in hidden)})"
 
 
 def _status_clause(status: str) -> str:
