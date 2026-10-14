@@ -38,7 +38,7 @@ SOURCE = {
 
 @pytest.fixture(autouse=True)
 def _no_review_env(monkeypatch):
-    for k in ("RH_REVIEW_PANEL", "RH_REVIEW_CHAIR", "RH_MOCK_REVIEW", "RH_MAX_ROUNDS", "RH_ACCEPT_THRESHOLD", "RH_REVISE_FLOOR",
+    for k in ("RH_REVIEW_PANEL", "RH_REVIEW_CHAIR", "RH_MOCK_REVIEW", "RH_MAX_ROUNDS", "RH_ACCEPT_THRESHOLD", "RH_REVISE_FLOOR", "RH_ACCEPT_RULE", "RH_REDECIDE",
               "RH_CRITERION_FLOOR", "RH_SOUNDNESS_FLOOR", "RH_MIN_REVIEWS"):
         monkeypatch.delenv(k, raising=False)
 
@@ -199,7 +199,7 @@ def test_round_one_accept_is_stored_and_public(settings, make_client):
     assert out["status"] == "accepted" and out["round"] == 1 and out["decision"]["decision"] == "accept" and out["reviews"] == 3
     p = venue.get(db, pid)
     assert p["status"] == "accepted" and p["score"] == 7.33 and p["decision"]["decision"] == "accept" and not library.pending(p)
-    assert library.status_label(p) == "Accepted, score 7.3 of 10, 3 reviewers"
+    assert library.status_label(p) == "Accepted, score 7.33 of 10, 3 reviewers"
     kinds = [r["kind"] for r in db.review_rows(pid)]
     assert kinds == ["integrity", "review", "review", "review", "meta_review", "decision"]
     assert not list(settings.review_copies_dir.iterdir())                         # the reviewers' copy is gone
@@ -224,9 +224,9 @@ def test_round_one_accept_is_stored_and_public(settings, make_client):
     assert json.loads((settings.library_dir / pid / "metadata.json").read_text())["review"]["status"] == "accepted"
 
     page = c.get(f"/papers/{pid}").text
-    for needle in ("Accepted, score 7.3 of 10, 3 reviewers", "Decision: accepted", "Mean overall score 7.33 of 10 from 3 reviews",
+    for needle in ("Accepted, score 7.33 of 10, 3 reviewers", "Decision: accepted", "Mean overall score 7.33 of 10 from 3 reviews",
                    "Meta-review by the area chair", "Reviewer 2", "Number check", "no model read this paper",
-                   '"creativeWorkStatus": "Accepted, score 7.3 of 10, 3 reviewers"', f"/papers/{pid}/reviews.json", f"/papers/{pid}/v1/pdf"):
+                   '"creativeWorkStatus": "Accepted, score 7.33 of 10, 3 reviewers"', f"/papers/{pid}/reviews.json", f"/papers/{pid}/v1/pdf"):
         assert needle in page, needle
     assert c.get(f"/papers/{pid}/v1/pdf").content[:4] == b"%PDF" and c.get(f"/papers/{pid}/v2/pdf").status_code == 404
     assert c.get(f"/papers/{pid}/v0/pdf").status_code == 404 and c.get(f"/papers/{pid}/v1/metadata.json").status_code == 404
@@ -277,7 +277,7 @@ def test_library_listing_and_status_filters(settings, make_client):
 
     page = c.get("/library").text
     assert "Paper accepted" in page and "Paper waiting" in page and "Paper rejected" not in page and "Paper withdrawn" not in page
-    for label in ("Accepted, score 7.3 of 10, 3 reviewers", "Revision requested, score 6.0 of 10", "Awaiting review"):
+    for label in ("Accepted, score 7.33 of 10, 3 reviewers", "Revision requested, score 6.0 of 10", "Awaiting review"):
         assert label in page, label
     everything = c.get("/library", params={"status": "all"}).text
     assert "Paper rejected" in everything and "Rejected in round 1" in everything and "Withdrawn" in everything
@@ -871,7 +871,7 @@ def test_submit_revise_direction_revision_and_final_accept_over_the_web(make_cli
     assert state["charged_credits"] > before["charged_credits"] and state["balance"] < before["balance"]      # the revision was a run
     assert state["checks"]["passed"] is True
     rec = c.get(f"/papers/{pid}/reviews.json").json()
-    assert rec["status"] == "accepted" and rec["label"] == "Accepted, score 7.3 of 10, 3 reviewers" and rec["version"] == 2
+    assert rec["status"] == "accepted" and rec["label"] == "Accepted, score 7.33 of 10, 3 reviewers" and rec["version"] == 2
     first, second = rec["rounds"]
     assert first["decision"]["decision"] == "revise" and first["direction"]["text"] == DIRECTION
     assert first["direction"]["author"] == {"login": "tester", "name": "Test Researcher"} and "> " + DIRECTION in first["response"]["text"]
@@ -904,7 +904,7 @@ def test_submit_revise_direction_revision_and_final_accept_over_the_web(make_cli
 
     page = c.get(f"/papers/{pid}").text
     for needle in (DIRECTION, "The author's direction for the revision: Test Researcher", "The author's response to round 1", "Round 2 (final), version 2",
-                   "Accepted, score 7.3 of 10, 3 reviewers", f"/papers/{pid}/v1/pdf", "Number trace (JSON)"):
+                   "Accepted, score 7.33 of 10, 3 reviewers", f"/papers/{pid}/v1/pdf", "Number trace (JSON)"):
         assert needle in page, needle
     assert pid in c.get("/library", params={"status": "accepted"}).text
 
@@ -1030,3 +1030,74 @@ def test_the_public_review_page_says_which_run_records_were_waived(settings, mak
     assert "Not checked: the platform's owner (tester) waived the run-record check for 2 run records" in page.replace("&#39;", "'")
     assert "0a1c9ebd19 (superseded)" in page and "c9bbde6e00 (ok)" in page and "Reason given: log file race" in page
     assert "Not checked" not in c.get(f"/papers/{plain['id']}").text
+
+
+# ============================================================================= the rule changed: stored rounds are decided again
+def test_stored_rounds_are_decided_again_under_a_changed_rule_without_running_a_review(settings, make_client):
+    c = make_client(accept_threshold=9.0)                       # the panel's 7.33 is under this bar
+    db = c.app_ref.state.db
+    pid = fabricate(settings, db)["id"]
+    resting = fabricate(settings, db, title="Still Waiting For Its Review")["id"]
+    assert venue.run_review(db, settings, pid)["status"] == "revise"
+    first = db.review_rows(pid, kind="decision")
+    assert len(first) == 1 and first[0]["body"]["thresholds"]["accept"] == 9.0 and "Revision requested, score 7.33 of 10" in c.get("/library?status=all").text
+    assert venue.redecide(db, settings) == []                   # the same rule: nothing to do
+
+    settings.accept_threshold, settings.accept_rule = 7.0, "overall"
+    reviews_before = db.review_rows(pid, kind="review")
+    moved = venue.redecide(db, settings)
+    assert moved == [{"paper": pid, "from": "revise", "to": "accepted", "score": 7.33}]
+    assert db.review_rows(pid, kind="review") == reviews_before                 # the reviews are the stored ones
+    rows = db.review_rows(pid, kind="decision")
+    assert len(rows) == 2 and rows[0]["body"] == first[0]["body"]               # the earlier decision is still in the table
+    d = rows[1]["body"]
+    assert d["decision"] == "accept" and d["thresholds"]["accept"] == 7.0 and d["accept_rule"] == "overall" and d["mean_overall"] == 7.33
+    assert d["redecided"]["was"] == {"decision": "revise", "accept": 9.0, "accept_rule": "full", "status": "revise"}
+    assert "with 9 needed to accept, was revise" in d["reasons"][-1]
+    p = venue.get(db, pid)
+    assert p["status"] == "accepted" and p["decision"]["decision"] == "accept" and library.status_label(p) == "Accepted, score 7.33 of 10, 3 reviewers"
+    assert venue.get(db, resting)["status"] == "submitted" and not db.review_rows(resting, kind="decision")       # a paper with no decision is not touched
+    assert venue.redecide(db, settings) == [] and len(db.review_rows(pid, kind="decision")) == 2  # twice changes nothing
+
+    page = c.get(f"/papers/{pid}").text
+    for needle in ("Decision: accepted", "7 is needed to accept", "The mean overall score decides", "Decided again on ",
+                   "which were not run again", "with 9 needed to accept, the decision was \"revise\""):
+        assert needle in page, needle
+    assert "<th>Needed</th>" not in page and "9 is needed to accept" not in page
+    rec = c.get(f"/papers/{pid}/reviews.json").json()
+    assert rec["status"] == "accepted" and len(rec["rounds"]) == 1 and rec["rounds"][0]["decision"]["decision"] == "accept"
+    assert "Accepted, score 7.33 of 10" in c.get("/library?status=accepted").text
+
+    settings.accept_threshold, settings.accept_rule = 9.0, "full"                # and back: the rule is applied, whichever way it moved
+    assert venue.redecide(db, settings) == [{"paper": pid, "from": "accepted", "to": "revise", "score": 7.33}]
+    assert venue.get(db, pid)["status"] == "revise" and "<th>Needed</th>" in c.get(f"/papers/{pid}").text
+
+
+def test_redecide_runs_at_start_only_when_asked_and_leaves_running_and_withdrawn_papers(settings, make_client):
+    c = make_client(accept_threshold=9.0)
+    db = c.app_ref.state.db
+    pid, running = fabricate(settings, db)["id"], fabricate(settings, db, title="A Round Is Running")["id"]
+    venue.run_review(db, settings, pid)
+    venue.run_review(db, settings, running)
+    db.run("UPDATE papers SET status='revising' WHERE id=?", (running,))        # its revision is being written
+    make_client(accept_threshold=7.0, accept_rule="overall")                    # a start without RH_REDECIDE decides nothing again
+    assert venue.get(db, pid)["status"] == "revise" and len(db.review_rows(pid, kind="decision")) == 1
+    make_client(redecide=True)
+    assert venue.get(db, pid)["status"] == "accepted"
+    assert venue.get(db, running)["status"] == "revising" and len(db.review_rows(running, kind="decision")) == 1
+
+
+def test_the_how_page_states_the_bar_and_promises_only_what_the_rule_asks_for(make_client):
+    how = make_client().get("/how").text
+    assert "A paper whose results do not reproduce is not accepted." in how and "needs a mean overall score of at least 7 of 10" in how
+    how = make_client(accept_threshold=4.5, accept_rule="overall").get("/how").text
+    assert "accepted when the mean of its reviewers' overall scores is at least 4.5 of 10" in how
+    assert "do not reproduce is not accepted" not in how and "What it found is published with its review" in how
+    with pytest.raises(venue.rv.ReviewError, match="RH_ACCEPT_RULE|accept_rule"):
+        make_client(accept_rule="anything")
+
+
+def test_a_score_just_under_the_bar_is_not_shown_rounded_up_to_it():
+    label = lambda score, status="rejected_final": library.status_label({"status": status, "score": score, "decision": {"n_reviews": 2}})
+    assert label(4.45) == "Rejected, score 4.45 of 10" and label(4.75) == "Rejected, score 4.75 of 10"
+    assert label(4.5, "accepted") == "Accepted, score 4.5 of 10, 2 reviewers" and label(5.0) == "Rejected, score 5.0 of 10"

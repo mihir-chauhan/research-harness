@@ -142,6 +142,24 @@ Otherwise, in round 1: `revise` when the mean overall is at least 5.0 (`RH_REVIS
 above the acceptance threshold: a lower `RH_ACCEPT_THRESHOLD` takes it down with it), `rejected` below it. Both lead to the same next step (the owner's direction); the label tells the
 owner and the reader how far the paper is from the bar. In the final round: rejected.
 
+That is the rule `full`, the default. `RH_ACCEPT_RULE` chooses what acceptance asks for besides enough reviews:
+
+| `RH_ACCEPT_RULE` | Asks for | The area chair |
+|---|---|---|
+| `full` | the score, the criterion floors and every check above | can make the outcome stricter, never more lenient |
+| `checks` | the score and every check; the criterion floors are noted, not asked for | recommendation is published, and does not change the outcome |
+| `overall` | the mean overall score alone; floors and checks are noted, not asked for | recommendation is published, and does not change the outcome |
+
+What a looser rule does not ask for is still found, and is written into the decision's reasons as "noted, and not part of this
+venue's acceptance rule". stemma.pub runs with `RH_ACCEPT_THRESHOLD=4.5` and `RH_ACCEPT_RULE=overall`.
+
+When the rule changes, the rounds already decided keep the decision they were given, with the thresholds of that day. A start
+with `RH_REDECIDE=1` decides them again (`venue.redecide`): the rule as it is now, on the stored reviews, the stored chair's
+recommendation and the stored integrity result. No review is run. Only a paper resting on a decision is touched (not one whose
+round is running or whose revision is being written, not a withdrawn one). The earlier decision row stays in the `reviews`
+table and the new one names it, and the paper's page says the round was decided again and what it was before. A second start
+changes nothing.
+
 "The paper reports numbers" is the platform's count of traced numbers
 (`checks["integrity"]["traced"]`). A paper with no reported numbers is exempt from the
 "compared some of them" condition.

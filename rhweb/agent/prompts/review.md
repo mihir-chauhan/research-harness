@@ -61,8 +61,7 @@ above 5.
 
 ## How the decision is made
 
-Your scores are used as numbers. {{rule}} The area chair can make the outcome stricter than this
-rule but not more lenient. So score what you actually found: an inflated score publishes a weak
+Your scores are used as numbers. {{rule}} {{chair_power}} So score what you actually found: an inflated score publishes a weak
 paper under your name, and a deflated one rejects sound work.
 
 ## Number check

@@ -27,7 +27,8 @@
   <h2 id="review">How papers are reviewed</h2>
   <p>{{ brand }} is a panel of rigorous reviewers that score your paper from 1 to 10 for 6 things: novelty, contribution, soundness, significance, baselines, clarity.</p>
   <p>Reviews are double blind: reviewers appear only as Reviewer 1, Reviewer 2 and so on, and they are not told who wrote a paper. If a round does not accept your paper, you are the author and you decide how to continue: you write one direction (run more tests, reframe, pivot), the paper is revised as you direct, and it is reviewed one last time.</p>
-  <p>Each reviewer also checks that the results are reproducible: it takes the paper's code, runs the experiments again itself, and compares what comes out with the numbers the paper reports, within the reported error. A paper whose results do not reproduce is not accepted.</p>
+  <p>Each reviewer also checks that the results are reproducible: it takes the paper's code, runs the experiments again itself, and compares what comes out with the numbers the paper reports, within the reported error. {% if rule.accept_rule == 'overall' %}What it found is published with its review, on the paper's page.{% else %}A paper whose results do not reproduce is not accepted.{% endif %}</p>
+  <p>{% if rule.accept_rule == 'overall' %}A paper is accepted when the mean of its reviewers' overall scores is at least {{ '%g' % rule.accept }} of 10.{% else %}To be accepted a paper needs a mean overall score of at least {{ '%g' % rule.accept }} of 10.{% endif %}</p>
   <h3>What the labels mean</h3>
   <dl class="how-labels">
     <dt>Awaiting review, Under review</dt><dd>Submitted. The panel has not decided yet.</dd>

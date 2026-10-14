@@ -179,7 +179,7 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     assert page.status_code == 200
     assert "not peer reviewed" not in page.text.lower() and "ai-generated" not in page.text.lower()
     for needle in ("research pipeline", "citation_title", "application/ld+json", "Test Researcher", "3/3 verified",
-                   "Accepted, score 7.3 of 10, 3 reviewers", "Decision: accepted", "Reviewer 1"):
+                   "Accepted, score 7.33 of 10, 3 reviewers", "Decision: accepted", "Reviewer 1"):
         assert needle in page.text, needle
     assert "Mock reviewer 1" not in page.text and "(no model)" not in page.text         # double blind: seats, not systems
     rec = anon.get(f"/papers/{paper_id}.json").json()
