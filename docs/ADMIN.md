@@ -63,7 +63,8 @@ from the dashboard are listed under **Security**.
   Each flyer is first kept on the phone (IndexedDB) and sent from there: with no connection, or after the
   session ended, nothing is lost and it goes out later by itself. A photo that could not be read, a number that
   is not on the list, a flyer logged before, or a photo that shows another number than the one typed waits under
-  "Needs you" (type the number, replace, or discard). Photos are kept smaller and re-encoded under
+  "Needs you" (type the number, replace, or discard). The go. host's `/campus` redirect names the dashboard's host to whoever opens it; the dashboard
+  still needs the password. Photos are kept smaller and re-encoded under
   `<data>/flyer-photos/` (table `qr_photos`); Undo takes a placement back, its scans stay. Code: `rhweb/flyers.py`.
 - **QR scans** tab: the same scans on a map and one by one, with a CSV of everything.
 

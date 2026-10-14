@@ -9,6 +9,7 @@
   let state = JSON.parse($('#log-state').textContent);
   let csrf = $('meta[name=csrf]').content;
   let fix = null, photo = null, photoFix = null, busy = false, signedOut = false, preparing = false;
+  let touched = false;                                  // the number was typed or stepped (not only the guess "last + 1")
   const result = $('[data-result]'), codeIn = $('[data-code]'), building = $('[data-building]'), gps = $('[data-gps]');
 
   // ---- small helpers
@@ -43,7 +44,9 @@
   // ---- the number: steps, and the next one remembered
   const last = localStorage.getItem('flyer-last');
   if (last) codeIn.value = pad(+last + 1);
+  codeIn.addEventListener('input', () => { touched = true; });
   form.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => {
+    touched = true;
     const n = Math.max(1, (+(num(codeIn.value) || 0)) + (+b.dataset.step));
     codeIn.value = pad(n);
   }));
@@ -54,6 +57,7 @@
     const file = photoIn.files && photoIn.files[0];
     if (!file) return;
     photoFix = fix;                                     // where the phone was when the photo was taken
+    if (!touched) { codeIn.value = ''; codeIn.placeholder = 'read from the photo'; }   // a guessed number never labels a photo
     say('Preparing the photo...');
     preparing = true;
     try {
@@ -70,7 +74,7 @@
       try {
         const found = await new BarcodeDetector({formats: ['qr_code']}).detect(photo.canvas);
         const hit = found.map(f => (f.rawValue.match(/\/q\/0*(\d{1,6})\/?$/) || [])[1]).filter(Boolean);
-        if (hit.length === 1) { codeIn.value = pad(+hit[0]); $('[data-photo-note]').textContent = 'Photo ready: flyer ' + pad(+hit[0]) + '.'; }
+        if (hit.length === 1 && !touched) { codeIn.value = pad(+hit[0]); $('[data-photo-note]').textContent = 'Photo ready: flyer ' + pad(+hit[0]) + '.'; }
       } catch (e) { /* the server reads it */ }
     }
   });
@@ -135,7 +139,7 @@
     ev.preventDefault();
     if (busy) return;
     if (preparing) { say('One moment: the photo is still being prepared.'); return; }
-    const code = num(codeIn.value);
+    const code = photo && !touched ? null : num(codeIn.value);     // with a photo, only a number the owner typed goes with it
     if (!code && !photo) { say('Type the flyer number, or take a photo of it.', 'bad'); codeIn.focus(); return; }
     const where = photo ? photoFix || fix : fix;
     if (!building.value && !where && !photo) { say('No location yet: pick the building, or allow location for this page.', 'bad'); return; }
@@ -150,7 +154,9 @@
     clearPhoto();
     $('[data-notes]').value = '';
     if (fix) building.value = '';                         // with a position the nearest building is found again; without one the pick stays
-    if (code) codeIn.value = pad(+code + 1);
+    touched = false;
+    codeIn.placeholder = 'e.g. 042';
+    codeIn.value = code ? pad(+code + 1) : '';
     await flush();
   });
 
@@ -173,6 +179,9 @@
           const pend = ['unreadable', 'unknown', 'duplicate', 'mismatch'].includes(body.status);
           say(body.message || ('Flyer ' + item.code + ' logged.'), pend ? 'bad' : 'good');
           if (body.progress) setProgress(body.progress);
+          if (body.status === 'logged' && body.code && !item.code && !touched && !codeIn.value) {     // read from a photo: guess the next one
+            localStorage.setItem('flyer-last', +body.code); codeIn.value = pad(+body.code + 1);
+          }
         } else {
           item.state = 'needs'; item.status = body.status || r.status; item.message = body.error || body.message || ('Not logged (' + r.status + ').');
           await qPut(item);

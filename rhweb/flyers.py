@@ -13,6 +13,7 @@ import json
 import math
 import re
 import secrets
+import sqlite3
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -25,7 +26,6 @@ BUILDINGS: list[dict] = json.loads((HERE / "buildings.json").read_text())
 BY_NAME = {b["name"]: b for b in BUILDINGS}
 OFF_CAMPUS_M = 1500                # further than this from every listed building: not filed under one
 NOWHERE, OFF_CAMPUS = "Location missing", "Off campus"
-MAX_PHOTO = 25 * 1024 * 1024       # what one upload may be; the page sends a copy of about half a megabyte
 MAX_PIXELS = 80_000_000            # refused before a single pixel is decoded
 PHOTO_SIDE, THUMB_SIDE = 1600, 360  # what is kept of a photo: longest side, in pixels
 DEFAULT_TOTAL = 250                # the print run, when no numbered codes are registered yet
@@ -161,8 +161,12 @@ def said(row: dict) -> str:
     return "off campus" if row["place"] == OFF_CAMPUS else f"at {row['place']}"
 
 
+TZ = None                                          # the dashboard's time zone (set by rhweb/admin.py); None: the server's
+
+
 def when(t: float | None) -> str:
-    return time.strftime("%b %-d", time.localtime(t)) if t else ""
+    from datetime import datetime
+    return datetime.fromtimestamp(t, TZ).strftime("%b %-d") if t else ""
 
 
 # ---------------------------------------------------------------------- photos
@@ -262,8 +266,16 @@ def save_photo(db: DB, folder: Path, raw: bytes, hosts: tuple[str, ...], typed: 
             f = folder / (name + suffix)
             f.touch(mode=0o600)
             f.write_bytes(data)
-        pid = db.run("INSERT INTO qr_photos(ts, file, code, status, read_code, lat, lon, accuracy, loc, building, note, ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                     (time.time(), name, code, status, read if status == "mismatch" else None, lat, lon, acc, loc, building, note, ref))
+        try:
+            pid = db.run("INSERT INTO qr_photos(ts, file, code, status, read_code, lat, lon, accuracy, loc, building, note, ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (time.time(), name, code, status, read if status == "mismatch" else None, lat, lon, acc, loc, building, note, ref))
+        except sqlite3.IntegrityError:             # the same upload, sent twice at once: the other one is the answer
+            old = db.one("SELECT * FROM qr_photos WHERE ref=?", (ref,)) if ref else None
+            if not old:
+                raise
+            for suffix in (".jpg", ".t.jpg"):
+                (folder / (name + suffix)).unlink(missing_ok=True)
+            return answer_for(db, old)
     except Exception:                              # nothing half-saved: no files without a row
         for suffix in (".jpg", ".t.jpg"):
             (folder / (name + suffix)).unlink(missing_ok=True)

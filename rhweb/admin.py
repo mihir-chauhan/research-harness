@@ -579,6 +579,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         c.executescript(SCHEMA)
     flyers.setup(db)
     tz = zone(s.admin_tz)
+    flyers.TZ = tz
     data = Data(db, tz)
     app = FastAPI(title="admin", docs_url=None, redoc_url=None, openapi_url=None)
     tpl = Jinja2Templates(directory=str(HERE / "admin_templates"))
@@ -1259,7 +1260,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
     @app.get("/log/photo/{pid}")
     def log_photo_file(request: Request, pid: int, t: str = ""):
         need(request)
-        p = db.one("SELECT file FROM qr_photos WHERE id=?", (pid,))
+        p = db.one("SELECT file FROM qr_photos WHERE id=?", (pid,)) if 0 < pid < 2 ** 62 else None
         f = photo_dir / (p["file"] + (".t.jpg" if t else ".jpg")) if p else None
         if not f or not f.is_file():
             raise HTTPException(404, "Not found.")
