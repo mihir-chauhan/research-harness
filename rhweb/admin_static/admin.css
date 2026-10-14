@@ -126,6 +126,10 @@ tr:last-child td { border-bottom: 0; }
 td.long { min-width: 14rem; max-width: 34rem; overflow-wrap: anywhere; }
 td.ua { color: var(--graphite); font-size: 0.78rem; min-width: 12rem; max-width: 26rem; overflow-wrap: anywhere; }
 td.acts form { display: flex; gap: 0.35rem; justify-content: flex-end; }
+th.tick, td.tick { width: 1.6rem; padding-right: 0.3rem; }
+td.tick input, th.tick input { width: 1.05rem; height: 1.05rem; margin: 0.1rem 0 0; accent-color: var(--ink); }
+form.pick { margin: 0 0 0.6rem; align-items: center; }
+ul.names { margin: 0.2rem 0 0.6rem; padding-left: 1.1rem; font-size: 0.9rem; }
 .err { color: var(--red-ink); }
 .count { font: 700 0.78rem/1 var(--sans); background: var(--wash); border-radius: 999px; padding: 0.25rem 0.55rem; }
 .tag { display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 0.12rem 0.45rem; border-radius: 6px; background: var(--wash); white-space: nowrap; }
@@ -180,3 +184,35 @@ td.acts form { display: flex; gap: 0.35rem; justify-content: flex-end; }
 .qr { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
 .qr img { background: #fff; border-radius: 10px; border: 1px solid var(--rule); display: block; }
 .codelink { font: 700 0.95rem/1 var(--mono); display: inline-block; padding: 0.3rem 0; }
+
+/* "Log a flyer": the phone page (log.html, log.js) */
+.logpage main { max-width: 34rem; margin-inline: auto; }
+.logpage .top { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }
+.logcard .progress-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
+.logcard h1 { font: 400 1.7rem/1.1 var(--serif); }
+.logcard .tally { margin: 0; font-size: 1.05rem; }
+.logcard .tally b { font-size: 1.5rem; }
+.logcard progress { width: 100%; height: 10px; margin: 0.5rem 0 1rem; accent-color: var(--red); }
+.logcard .stack { display: flex; flex-direction: column; gap: 0.7rem; }
+.logcard label { display: flex; flex-direction: column; gap: 0.3rem; font-weight: 700; }
+.logcard label .note { font-weight: 400; }
+.logcard input, .logcard select { font-size: 1.05rem; padding: 0.7rem; width: 100%; }
+.logcard .numrow { display: grid; grid-template-columns: 3.2rem 1fr 3.2rem; gap: 0.5rem; }
+.logcard .numrow input { text-align: center; font: 700 1.5rem/1 var(--mono); letter-spacing: 0.08em; }
+.logcard .numrow .btn { font-size: 1.4rem; padding: 0; }
+.logcard .btn.go { background: var(--red); border-color: var(--red); color: var(--on-red); font-size: 1.1rem; padding: 1rem; }
+.logcard .photo-pick { cursor: pointer; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.photo-ready { display: flex; gap: 0.8rem; align-items: center; }
+.photo-ready img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; border: 1px solid var(--rule); }
+.linkish { background: none; border: 0; padding: 0; color: var(--red-ink); font: inherit; text-decoration: underline; cursor: pointer; }
+.result { min-height: 1.4em; font-weight: 700; }
+.result.good { color: var(--good); }
+.result.bad { color: var(--red-ink); }
+.warnbox { border-color: var(--red); }
+ul.plain { list-style: none; margin: 0; padding: 0; }
+ul.plain li { padding: 0.6rem 0; border-top: 1px solid var(--rule); display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+ul.plain li:first-child { border-top: 0; }
+ul.plain li br { flex-basis: 100%; content: ""; }
+img.thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; border: 1px solid var(--rule); }
+.map.small { height: 300px; margin-top: 0.8rem; }

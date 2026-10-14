@@ -99,7 +99,7 @@ def test_projects_are_private_to_their_owner(make_client):
 def test_credits_hold_paywall_and_test_checkout(make_client):
     c = make_client(signup_credits=50)
     sign_in(c)
-    assert "50 compute credits" in c.get("/").text
+    assert "50 credits" in c.get("/").text.split('class="who-link"')[1].split("</a>")[0]
     pid = start_project(c)
     s = to_approval(c, pid)
     assert s["est_credits"] > 50 and s["estimate"]["total"] == s["est_credits"]

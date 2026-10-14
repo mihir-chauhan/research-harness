@@ -121,6 +121,14 @@ class PgQueue:
             pass
         self._conn = None
 
+    def forget(self, user_id: int) -> None:
+        """An account was deleted: its finished rows go (the rows of runs still going are left; there are none by then)."""
+        with self.lock:
+            try:
+                self._db().execute("DELETE FROM rh_jobs WHERE site=%s AND user_id=%s AND state NOT IN ('queued','running')", (self.site, int(user_id)))
+            except Exception as e:
+                self._lost(e)
+
     def _close_row(self, job_id: int | None, state: str, outcome: str) -> None:
         """The row leaves the line or gives its place back (called with the lock held). A failure is retried by `_tidy`."""
         if job_id is None:

@@ -255,3 +255,30 @@ environment is an allow-list and drops every name with SECRET in it, so a study 
 - Invoices with a buyer's company details (Stripe can make them; it charges for it).
 - A page for the owner listing payments: use the Stripe dashboard and `rhweb balance <login>`.
 - Per-account spending limits and a low-balance warning before long GPU runs.
+
+## A deleted account (`rhweb/account.py`)
+
+A person deletes their own account at `/account/delete` (linked from the foot of `/credits`): the account name
+typed again, and for each public paper a choice, keep it public (it stays as it is, byline included, with no
+owner and no study) or delete it. `POST /api/account/delete` acts for the signed-in account only. Runs still
+going are stopped first (409 `busy` until they have; the page asks again), then:
+
+- Stripe: payment pages still open are expired, and a Stripe customer kept for the account (saved cards) is
+  deleted. GitHub: the site's authorization is removed (`DELETE /applications/{client_id}/grant`). Each is best
+  effort; a service that does not answer does not keep the account.
+- One transaction removes the account's rows: studies, chat, activity, the papers chosen for deletion and their
+  reviews, the ledger (credits are lost, purchased ones too), sessions, daily counters, activity days, the
+  invitation and its request. Card payments that got past `open` are copied to `payments_kept` first, with
+  no user id: the books keep the amount, the pack and Stripe's ids.
+- `deleted_accounts` keeps an HMAC of the login (keyed with the token key), not the login: an account made again
+  under that name gets no welcome credits, and `RH_PENDING_GRANTS` does not make it again.
+- Then the files: workspaces, transcripts, push copies, local mirrors, executor copies, deleted papers' folders.
+
+A payment completed after the deletion (an old Checkout tab) finds no account: no credits, and the log line
+`PAID BUT NOT FULFILLED` asks the owner to refund it.
+
+Order, and what a failure leaves: open payment pages are closed first; the rows go in one transaction (a run that
+started meanwhile stops it with a 409 and nothing is changed); only then are the saved cards and the GitHub access
+taken away, and the files removed. A crash after the commit can leave files that nothing points at (the log says
+`file(s) could not be removed`); remove them by hand. An invitation request a signed-in person filed for another
+address carries their login and goes with their account.

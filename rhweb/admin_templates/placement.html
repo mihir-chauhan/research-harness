@@ -42,6 +42,7 @@
     <button class="btn ghost small" type="button" data-locate hidden>Use my location</button><span class="note" data-locate-note></span></div>
   </form>
   {% if c.placed %}<p class="note">Written down {{ c.placed_ts|when }}.{% if c.lat is not none %} <a href="https://www.openstreetmap.org/?mlat={{ c.lat }}&amp;mlon={{ c.lon }}#map=18/{{ c.lat }}/{{ c.lon }}" rel="noopener noreferrer" target="_blank">Open on a map</a>{% endif %}</p>{% endif %}
+  {% if c.photo %}<p><a href="/log/photo/{{ c.photo }}" target="_blank" rel="noopener"><img class="thumb" src="/log/photo/{{ c.photo }}?t=1" alt="Photo of flyer {{ c.code }} where it hangs"></a> <span class="note">the photo it was logged with</span></p>{% endif %}
 </section>
 
 <div class="cols">

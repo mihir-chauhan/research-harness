@@ -148,6 +148,9 @@ class RunQueue:
         with self.lock:
             return self.waiting.pop(pid, None) is not None
 
+    def forget(self, user_id: int) -> None:
+        """An account was deleted. This line keeps nothing once a run has left it."""
+
     def leave(self, pid: str, token: object) -> None:
         """The attempt is over: its place, or its spot in the line, is free. Another attempt's is not touched."""
         with self.lock:
