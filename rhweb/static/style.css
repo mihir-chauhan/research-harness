@@ -248,11 +248,46 @@ pre.block { background: var(--wash); padding: 0.8rem; border-radius: 10px; overf
 .rows li:last-child { border-bottom: 1px solid var(--rule); }
 .row-title { text-decoration: none; font-family: var(--serif); font-size: 1.3rem; line-height: 1.2; }
 .row-title:hover { text-decoration: underline; text-decoration-color: var(--red); }
-.packs { list-style: none; margin: 0; }
-.page .packs { padding-left: 0; }
-.packs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1.2rem; padding: 0.8rem 0; border-top: 1px solid var(--rule); }
-.packs li:last-child { border-bottom: 1px solid var(--rule); }
-.packs p { margin: 0; }
+/* the credits page: the balance, the plans side by side, the packs as cards (templates/credits.html) */
+.pricing h2 { font-family: var(--serif); font-weight: 400; font-size: 1.7rem; line-height: 1.1; margin: 2.6rem 0 0.9rem; scroll-margin-top: calc(var(--top-h) + 1rem); }
+.pricing > p, .pricing > .alert { max-width: var(--measure); }
+.bal-card { max-width: 30rem; margin: 0 auto 1.4rem; padding: 1.2rem 1.3rem; text-align: center; background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; box-shadow: var(--lift); }
+.bal-card p { margin: 0; }
+.bal-n strong { font-size: 2.6rem; line-height: 1; font-weight: 700; letter-spacing: -0.02em; }
+.bal-n span { color: var(--graphite); }
+.bal-split { margin: 0.35rem 0 0.8rem !important; font-size: 0.93rem; }
+.alert.ok { border-color: var(--ink); }
+.plans + .note { margin-top: 0.9rem; }
+.plans { list-style: none; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: stretch; }
+.page .plans { padding-left: 0; }
+.plans.packs3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.plan { display: flex; flex-direction: column; gap: 0.7rem; padding: 1.3rem 1.3rem 1.4rem; background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; box-shadow: var(--lift); }
+.plan.mine { border-color: var(--ink); }
+.plan.soon { box-shadow: none; background: transparent; border-style: dashed; }
+.plan.soon .price, .plan.soon .feats { color: var(--graphite); }
+.plan-head { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; min-height: 1.6rem; }
+.plan-head h3 { margin: 0; font-size: 1.05rem; }
+.plan-head .stamp { margin-right: 0; white-space: nowrap; }
+.plan p { margin: 0; }
+.price .amount { font-family: var(--serif); font-size: 3rem; line-height: 1; }
+.price .per { color: var(--graphite); font-size: 0.9rem; }
+.plan-what { font-size: 0.93rem; }
+.plan.pack .plan-what { font-size: 1rem; }
+.page .feats { list-style: none; margin: 0; padding: 0.8rem 0 0; border-top: 1px solid var(--rule); display: grid; gap: 0.45rem; font-size: 0.92rem; flex: 1; align-content: start; }
+.feats li { position: relative; padding-left: 1.3rem; }
+.feats li::before { content: ""; position: absolute; left: 0.1rem; top: 0.5em; width: 0.6rem; height: 0.32rem; border-left: 2px solid var(--red); border-bottom: 2px solid var(--red); transform: rotate(-45deg); }
+.plan.soon .feats li::before { border-color: var(--graphite); }
+.plan > .btn { width: 100%; margin-top: 0.3rem; padding: 0.85rem 1.1rem; }
+@media (max-width: 760px) { .plans.packs3 { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .plans { grid-template-columns: minmax(0, 1fr); } .price .amount { font-size: 2.6rem; } }
+/* a study that cannot start for lack of credits: its cost and the two ways to pay for it (static/project.js) */
+.paywall { margin: 1rem 0; padding: 1rem 1.1rem 1.1rem; max-width: var(--measure); background: var(--surface); border: 1px solid color-mix(in srgb, var(--red) 55%, transparent); border-radius: 12px; }
+.paywall p { margin: 0; }
+.paywall .pw-cost { font-weight: 700; }
+.paywall .pw-cost .mono { font-size: 1.05em; }
+.paywall .note { margin-top: 0.3rem; }
+.paywall .actions { margin-top: 0.85rem; }
+@media (max-width: 480px) { .paywall .actions .btn { flex: 1 1 100%; } }
 .row-meta { margin: 0.45rem 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.9rem; color: var(--graphite); font-size: 0.86rem; }
 
 /* ------------------------------------------------------------ study workspace: a header, tabs, a conversation */

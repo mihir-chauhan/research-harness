@@ -1083,8 +1083,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             elif gpu and not compute.gpu_allowed(s, billing.plan_of(db, u["id"])):
                 out["start_blocked"] = {"reason": "gpu_closed", "message": str(compute.GpuUnavailable())}
             elif (bal["paid"] if gpu else bal["total"]) < (p["est_credits"] or 0):
-                out["start_blocked"] = {"reason": "credits", "message":
-                                        billing.InsufficientCredits(bal["paid"] if gpu else bal["total"], p["est_credits"] or 0, gpu).message()}
+                have = bal["paid"] if gpu else bal["total"]
+                out["start_blocked"] = {"reason": "credits", "needed": p["est_credits"] or 0, "balance": have,
+                                        "message": billing.InsufficientCredits(have, p["est_credits"] or 0, gpu).message()}
+        elif p["status"] == "awaiting_answers" and s.auto_start:
+            # the study joins the line with its answers: an account that cannot pay the smallest study is told before it types them
+            need, have = billing.estimate("quick", "cpu", 30)["total"], out["balance"]
+            if have < need:
+                out["start_blocked"] = {"reason": "credits", "needed": need, "balance": have,
+                                        "message": f"A study needs at least {need} credits and you have {have}."}
+        # what the page offers next to a refusal for lack of credits: the packs, and this one study's cost by card
+        out["pay"] = study_pay(u, p) if (out.get("start_blocked") or {}).get("reason") == "credits" or (p["paper_id"] and p["brief"]) else None
         paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
         if paper:
             out["review"] = review_state(p, paper)
@@ -1131,6 +1140,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 "meta_review": {"recommendation": this["meta_review"]["recommendation"],
                                 "text": this["meta_review"]["text"][:4000]} if this.get("meta_review") else None,
                 "direction_limits": {"min": venue.DIRECTION_MIN, "max": venue.DIRECTION_MAX}}
+
+    def study_cost(p: dict) -> int:
+        """What a run of this study holds: its brief's estimate, or the smallest study's before there is a brief."""
+        return int(p["est_credits"] or 0) if p["brief"] else billing.estimate("quick", "cpu", 30)["total"]
+
+    def study_pay(u: dict, p: dict) -> dict | None:
+        """This study's cost as a card payment (billing.study_payment), where card payments are on for the account."""
+        if not (stripe.ready and can_run(u)):
+            return None
+        pay = billing.study_payment(study_cost(p))
+        return {k: pay[k] for k in ("credits", "usd", "cost", "extra")} if pay else None
 
     @app.get("/api/projects/{pid}")
     def api_project(request: Request, pid: str, after: int = 0):
@@ -1256,6 +1276,33 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             quotas.give_back(u, "start")
             raise
         return {"ok": True}
+
+    @app.post("/api/projects/{pid}/pay")
+    async def api_pay_study(request: Request, pid: str):
+        """A card payment for this one study's cost, for an account that has not the credits to start it. The
+        credits come by the webhook like a pack's; the browser comes back to the study, which then starts."""
+        await json_body(request)
+        u, p = own_project(request, pid)
+        if not can_run(u):
+            raise HTTPException(403, "Compute is invite-only during the preview.")
+        if not stripe.ready:
+            raise HTTPException(403, "Card payments are not open yet.")
+        waiting = p["status"] == "awaiting_answers" or (p["brief"] and (p["status"] in ("awaiting_approval", "failed", "cancelled") or p["paper_id"]))
+        if not waiting or p["status"] in ("queued", "running"):
+            raise HTTPException(409, "This study is not waiting to be started.")
+        gpu = bool(p["brief"]) and billing.study_class(p["brief"].get("hardware")) == "gpu"
+        if gpu and not compute.gpu_allowed(s, billing.plan_of(db, u["id"])):
+            raise HTTPException(409, str(compute.GpuUnavailable()))     # no payment opens a GPU study
+        cost, bal = study_cost(p), ledger.balances(u["id"])
+        if (bal["paid"] if gpu else bal["total"]) >= cost:
+            raise HTTPException(409, "You have enough credits for this study. Nothing was charged.")
+        spend(request, u, "card")
+        try:
+            url = await run_in_threadpool(stripe.start_study, u["id"], pid, cost, base_url(request))
+        except billing.PaymentError as e:
+            quotas.give_back(u, "card")             # no page was opened
+            raise HTTPException(502, f"{e} Nothing was charged.")
+        return {"ok": True, "url": url}
 
     @app.post("/api/projects/{pid}/cancel")
     async def api_cancel(request: Request, pid: str):
@@ -1429,6 +1476,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                     can_buy=card or (not stripe.ready and (test_checkout_open() or u.get("session_auth") == "dev")), packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
                     history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30),
                     balances=ledger.balances(u["id"]), plans=billing.PLANS, plan=billing.plan_of(db, u["id"]),
+                    welcome_credits=s.signup_credits if can_run(u) else 0,
                     gpu_open=compute.gpu_allowed(s, billing.plan_of(db, u["id"])))
 
     @app.post("/api/credits/checkout")
@@ -1458,6 +1506,15 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(400, r.message)
         return {"ok": True, "credits": r.credits, "balance": ledger.balance(u["id"]), "balances": ledger.balances(u["id"]),
                 "message": r.message, "test_mode": r.test_mode}
+
+    @app.get("/api/credits/payments/{pay}")
+    def api_payment(request: Request, pay: str):
+        """How one of the account's own card payments stands: what a page asks while it waits for the webhook."""
+        u = require_user(request)
+        row = stripe.payment_of(u["id"], pay)
+        if not row:
+            raise HTTPException(404, "No such payment.")
+        return {"status": row["status"], "credits": row["credits"], "balance": ledger.balance(u["id"])}
 
     @app.post("/stripe/webhook")
     async def stripe_webhook(request: Request):

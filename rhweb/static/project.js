@@ -47,6 +47,37 @@
     p.textContent = message;
   }
 
+  // ------------------------------------------------------------------ not enough credits: the cost, and two ways to pay
+  const keep = {                                    // what was typed before leaving for the payment page, for the way back
+    key: name => `stemma:${pid}:${name}`,
+    set(name, value) { try { sessionStorage.setItem(this.key(name), JSON.stringify(value)); } catch (e) {} },
+    get(name) { try { return JSON.parse(sessionStorage.getItem(this.key(name)) || 'null'); } catch (e) { return null; } },
+    drop(name) { try { sessionStorage.removeItem(this.key(name)); } catch (e) {} },
+  };
+
+  // `needed` and `balance` in credits; `pay` is the study's cost as a card payment, when cards are on (the server says).
+  // `before` runs before the browser leaves for the payment page: it keeps what the person has typed.
+  function paywall(s, needed, balance, before) {
+    const pay = s.pay;
+    const usd = n => '$' + (n / 100).toFixed(2);
+    const payBtn = pay ? h('button', {class: 'btn ghost', type: 'button', onclick: async () => {
+      payBtn.disabled = true;
+      if (before) before();
+      const r = await post('/pay').catch(() => ({ok: false, body: {}}));
+      if (r.ok && r.body.url) { keep.set('paying', true); location.href = r.body.url; return; }   // the card is typed on the processor's page
+      problem(payBtn, r.body.error || 'The payment page could not be opened. Nothing was charged.');
+      payBtn.disabled = false;
+      if (r.status === 409) { signature = ''; tick(); }       // the balance changed meanwhile: draw the page again
+    }}, `Pay $${pay.usd} for this study`) : null;
+    return h('div', {class: 'paywall', role: 'status'},
+      h('p', {class: 'pw-cost'}, 'This study costs ', h('span', {class: 'mono'}, String(needed)), ` credits (${usd(needed)}). You have `, h('span', {class: 'mono'}, String(balance)), '.'),
+      h('p', {class: 'note'}, pay
+        ? (pay.extra ? `Add credits to your balance, or pay for this study alone. Card payments start at $${pay.usd}: you pay that, and the ${pay.extra} credits the study does not use stay in your balance.`
+                     : 'Add credits to your balance, or pay for this study alone by card. It starts as soon as the payment arrives.')
+        : 'Add credits to start it.'),
+      h('div', {class: 'actions'}, h('a', {class: 'btn', href: '/credits#packs', onclick: () => { if (before) before(); }}, 'Add credits'), payBtn));
+  }
+
   // ------------------------------------------------------------------ tabs
   const tabs = Array.from(thread.querySelectorAll('[role="tab"]'));
   function inView(tab) {                            // on a phone the row of tabs scrolls sideways: keep the chosen one in view
@@ -115,12 +146,23 @@
       }
       const notes = form.querySelector('[name="notes"]').value.trim();
       if (notes) answers.notes = notes;
-      const btn = form.querySelector('button');
+      const btn = form.querySelector('button[type="submit"]');
       btn.disabled = true;
       const r = await post('/answers', {answers});
+      if (r.status === 402) { keep.set('answers', collect()); signature = ''; tick(); btn.disabled = false; return; }   // the page draws the cost and the ways to pay
       if (!r.ok) { problem(btn, r.body.error || 'Could not send the answers.'); btn.disabled = false; return; }
+      keep.drop('answers');
       signature = ''; tick();
     }});
+    const collect = () => {                         // everything in the form as it stands, so a trip to the payment page loses nothing
+      const out = {picked: {}, typed: {}, notes: form.querySelector('[name="notes"]').value};
+      for (const q of s.questions.questions) {
+        const picked = form.querySelector(`[name="${q.id}"]:checked`);
+        if (picked) out.picked[q.id] = picked.value;
+        out.typed[q.id] = form.querySelector(`[name="${q.id}_text"]`).value;
+      }
+      return out;
+    };
     for (const q of s.questions.questions) {
       form.append(h('fieldset', {class: 'q'},
         h('legend', {}, q.question),
@@ -130,7 +172,18 @@
     }
     form.append(h('div', {class: 'q'}, h('label', {for: 'notes'}, 'Anything else worth knowing?'),
       h('textarea', {class: 'plain', id: 'notes', name: 'notes', rows: 3, placeholder: 'Constraints, prior results, a paper to compare against (optional)'})));
+    const blocked = s.start_blocked && s.start_blocked.reason === 'credits' ? s.start_blocked : null;
+    if (blocked) form.append(paywall(s, blocked.needed, blocked.balance, () => keep.set('answers', collect())));
     form.append(h('div', {class: 'actions'}, h('button', {class: 'btn', type: 'submit'}, 'Send answers')));
+    const kept = keep.get('answers');
+    if (kept) {                                     // back from adding credits: the form as it was left
+      for (const q of s.questions.questions) {
+        const radio = Array.from(form.querySelectorAll(`[name="${q.id}"]`)).find(x => x.value === (kept.picked || {})[q.id]);
+        if (radio) radio.checked = true;
+        form.querySelector(`[name="${q.id}_text"]`).value = (kept.typed || {})[q.id] || '';
+      }
+      form.querySelector('[name="notes"]').value = kept.notes || '';
+    }
     return h('section', {class: 'card'}, h('h2', {}, 'A few questions before your study starts'),
       s.questions.understanding ? h('p', {}, s.questions.understanding) : null, form);
   }
@@ -145,20 +198,21 @@
   function approval(s) {                            // the cost, and the button that starts (or restarts) the run
     const b = s.brief;
     const e = s.estimate || {total: s.est_credits, usd: s.est_credits / 100, research_fee: 0, compute: 0, minutes: b.est_minutes};
-    const blocked = s.start_blocked || (s.balance >= e.total ? null : {reason: 'credits', message: ''});   // the server says why a start would be refused
+    const blocked = s.start_blocked || (s.balance >= e.total ? null : {reason: 'credits', message: '', needed: e.total, balance: s.balance});   // the server says why a start would be refused
     const enough = !blocked;
     const btn = h('button', {class: 'btn', type: 'button', disabled: !enough, onclick: async () => {
       btn.disabled = true;
       const r = await post('/start');
+      if (r.status === 402) { signature = ''; tick(); return; }       // the balance fell meanwhile: the page draws the cost and the ways to pay
       if (!r.ok) { problem(btn, r.body.error || 'Could not start the study.'); btn.disabled = false; return; }
       signature = ''; tick();
     }}, s.status === 'awaiting_approval' ? 'Approve and start the study' : 'Run the study again');
     return [
       h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.research_fee} for the research run and ${e.compute} for about ${e.minutes} minutes of ${e.hardware_label || 'CPU'}. You have ${s.balance} credits${s.balances && e.study_class === 'gpu' ? `, ${s.balances.paid} of them purchased` : ''}. You are charged for what the run uses.`),
-      blocked && blocked.message ? h('p', {class: 'alert', role: 'status'}, blocked.message) : null,
+      blocked && blocked.reason === 'credits' ? paywall(s, blocked.needed === undefined ? e.total : blocked.needed, blocked.balance === undefined ? s.balance : blocked.balance)
+        : blocked && blocked.message ? h('p', {class: 'alert', role: 'status'}, blocked.message) : null,
       h('div', {class: 'actions'}, btn,
-        s.status === 'awaiting_approval' ? h('button', {class: 'btn ghost', type: 'button', onclick: () => { show('setup'); $('revise-note').focus(); }}, 'Change the setup') : null,
-        blocked && blocked.reason === 'credits' ? h('a', {href: '/credits'}, 'Add credits to start') : null),
+        s.status === 'awaiting_approval' ? h('button', {class: 'btn ghost', type: 'button', onclick: () => { show('setup'); $('revise-note').focus(); }}, 'Change the setup') : null),
     ];
   }
 
@@ -269,14 +323,23 @@
       if (!confirm('Send this direction? Your paper is revised as you direct, then reviewed one last time.')) return;
       send.disabled = true;
       const r = await post('/direction', {direction: text}).catch(() => ({ok: false, body: {}}));
+      if (r.status === 402) {                       // not the credits for the revision: its cost and the ways to pay, under the form
+        const row = send.closest('.actions');
+        if (row.nextElementSibling) row.nextElementSibling.remove();
+        row.after(paywall(s, e.total, s.balance, () => keep.set('direction', area.value)));
+        send.disabled = false; return;
+      }
       if (!r.ok) { problem(send, r.body.error || 'The direction could not be sent. Try again.'); send.disabled = false; return; }
+      keep.drop('direction');
       reviewsKey = ''; signature = ''; tick(); show('conversation');
     }}, 'Send direction and revise');
-    area.addEventListener('input', () => {
+    const count_ = () => {
       const n = area.value.trim().length;
       count.textContent = `${n} of ${lim.max} characters` + (n < lim.min ? `; at least ${lim.min}` : '');
       send.disabled = n < lim.min;
-    });
+    };
+    area.addEventListener('input', count_);
+    if (keep.get('direction')) { area.value = String(keep.get('direction')).slice(0, lim.max); count_(); }   // back from the payment page
     const withdraw = h('button', {class: 'btn ghost', type: 'button', onclick: async () => {
       if (!confirm('Withdraw this paper? It stays public with its reviews, marked as withdrawn, and cannot be revised afterwards.')) return;
       withdraw.disabled = true;
@@ -468,11 +531,69 @@
     head(s);
     const rv = s.review || {};
     const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, JSON.stringify(s.brief || '').length,
-      JSON.stringify(s.answers || '').length, !!s.checks, s.balance, (s.queue || {}).position, (s.queue || {}).capacity,
+      JSON.stringify(s.answers || '').length, !!s.checks, s.balance, (s.start_blocked || {}).reason, (s.pay || {}).usd, (s.queue || {}).position, (s.queue || {}).capacity,
       rv.status, rv.round, rv.version, rv.in_progress, rv.error, rv.waiting_for_direction, rv.can_start_review, (rv.reviews || []).length].join('|');
     if (sig !== signature) { signature = sig; render(s); }
     appendEvents(s.events || [], s.status);
     timer = setTimeout(tick, (ACTIVE.includes(s.status) || rv.in_progress) ? 2500 : 15000);
+  }
+
+  // ------------------------------------------------------------------ back from the payment page
+  // Stripe sends the browser back to this page with ?paid=1&payment=<ours> or ?paid=0. The credits are added by the
+  // processor's own message to the server, a moment before or after: the page asks until they are there, then the
+  // study goes on by itself (the answers that were typed are sent, or the run is started).
+  async function returned() {
+    const q = new URLSearchParams(location.search);
+    const paid = q.get('paid'), payment = q.get('payment') || '';
+    if (paid === null) return;
+    history.replaceState(null, '', location.pathname + location.hash);       // a reload does not say it twice
+    const mine = keep.get('paying');
+    keep.drop('paying');
+    const note = h('p', {class: 'alert', role: 'status'});
+    dyn.before(note);
+    if (paid !== '1' || !/^[0-9a-f]{32}$/.test(payment)) {
+      note.textContent = 'The payment was not completed. Nothing was charged.';
+      return;
+    }
+    note.textContent = 'Thank you. Confirming your payment';
+    note.classList.add('working');
+    let st = {};
+    for (let i = 0; i < 45; i++) {
+      try { st = await (await fetch('/api/credits/payments/' + payment, {headers: {Accept: 'application/json'}})).json(); } catch (e) { st = {}; }
+      if (st.error || (st.status && st.status !== 'open')) break;
+      await new Promise(done => setTimeout(done, 2000));
+    }
+    note.classList.remove('working');
+    if (st.status !== 'paid') {
+      note.textContent = st.status === 'unfulfilled' ? 'Your payment was received, but the credits could not be added automatically. They will be added by hand; you do not need to pay again.'
+        : (st.status === 'failed' || st.status === 'expired') ? 'The payment did not go through. Nothing was added, and nothing is owed.'
+        : 'Your payment is not confirmed yet. The credits are added as soon as it is; then start the study from this page.';
+      signature = ''; tick();
+      return;
+    }
+    note.classList.add('ok');
+    note.textContent = `Payment received. ${st.credits} credits were added.`;
+    if (!mine) { signature = ''; tick(); return; }            // not the browser that left to pay: nothing starts by itself
+    // carry on with what the person was doing when they left to pay
+    let s;
+    try { s = await (await fetch(`/api/projects/${pid}`, {headers: {Accept: 'application/json'}})).json(); } catch (e) { return; }
+    let r = null;
+    if (s.status === 'awaiting_answers' && keep.get('answers')) {
+      const kept = keep.get('answers'), answers = {};
+      for (const qn of (s.questions || {}).questions || []) {
+        const v = ((kept.typed || {})[qn.id] || '').trim() || (kept.picked || {})[qn.id];
+        if (v) answers[qn.id] = v;
+      }
+      if ((kept.notes || '').trim()) answers.notes = kept.notes.trim();
+      r = await post('/answers', {answers}).catch(() => ({ok: false, body: {}}));
+      if (r.ok) keep.drop('answers');
+    } else if (['awaiting_approval', 'failed', 'cancelled'].includes(s.status) && s.brief && !s.paper_id && !s.start_blocked) {
+      r = await post('/start').catch(() => ({ok: false, body: {}}));
+    }
+    if (r && r.ok) note.textContent += ' Your study is starting.';
+    else if (r) note.textContent += ' ' + (r.body.error || 'Start the study from this page.');
+    else if (s.paper_id) { note.textContent += ' Send your direction to start the revision.'; show('reviews'); }
+    signature = ''; tick();
   }
 
   // ------------------------------------------------------------------ changing the setup before approval
@@ -565,5 +686,6 @@
   });
   loadChat().then(msgs => { chatMessages = msgs; drawChat(false); }).catch(() => {});
 
+  returned();
   tick();
 })();

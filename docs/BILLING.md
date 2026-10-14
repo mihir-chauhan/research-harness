@@ -141,6 +141,24 @@ What has been taken back for a payment is read from the ledger inside one transa
 arrive in does not matter (a refund after a dispute, a dispute after a part refund, a refund reported before the
 payment itself): the account never loses more than the pack gave and never keeps credits whose money went back.
 
+### Paying for one study (the study's own page)
+
+A study that cannot start for lack of credits says so where the person is: its cost, the balance, and two buttons.
+"Add credits" goes to the packs on `/credits`. "Pay $X for this study" (`POST /api/projects/{id}/pay`, shown only when
+card payments are on) opens a Checkout page for that study's cost: one credit per cent, the brief's estimate, or the
+smallest study's estimate when the study is still at its questions. It is the same payment as a pack's in every other
+way: the credits (paid pool) come by the webhook, once, under `stripe:<session>`; a refund or dispute takes them back;
+the `payments` row says `study` where a pack has its name and keeps the study's id.
+
+- **Stripe's minimum.** Stripe takes no card payment under 50 cents. A study that costs less is paid for with 50 cents,
+  and the credits it does not use stay in the balance; the button and the note beside it say so (`billing.study_payment`).
+- **Coming back.** Stripe returns the browser to `/p/<id>?paid=1&payment=<ours>` (or `?paid=0`). The page asks
+  `GET /api/credits/payments/<ours>` until the webhook has been heard, then carries on by itself in the browser that
+  left to pay: the answers that were typed are sent (they are kept in the tab while it is away), or the run is started.
+  Any other browser, or a payment confirmed late, finds the credits in the balance and the start button enabled.
+- No payment page opens for a GPU study (it needs Pro, not credits), for a run in progress, or for an account that
+  already has the credits (409, nothing charged).
+
 Only accounts that may start studies can buy (`RH_DAILY_CARD_CHECKOUTS`, 20 payment pages a day per account). With Stripe on, the no-card test top-up is closed for everyone.
 
 | Setting | What | Default |
