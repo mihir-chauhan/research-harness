@@ -84,6 +84,16 @@ def test_sessions_end_by_themselves_and_all_at_once(owner):
     assert db.one("SELECT COUNT(*) AS n FROM admin_sessions")["n"] == 0 and owner.call("get", "/").status_code == 303
 
 
+def test_the_header_says_when_the_sign_in_ends_by_itself(owner):
+    """Not a bare "441 min left": the clock time of the automatic sign-out, the time to it, and the idle rule."""
+    owner.admin_sign_in()
+    db_of(owner).run("UPDATE admin_sessions SET created=created-?", (39 * 60 + 30,))      # signed in 39 minutes ago
+    page = owner.call("get", "/").text
+    assert "min left" not in page
+    m = re.search(r'title="([^"]+)">Auto sign-out by (\d{1,2}:\d\d [AP]M) \(in (7h 20m)\)</span>', page)
+    assert m and "8 hours at most" in m.group(1) and "30 minutes without a click" in m.group(1)
+
+
 def test_the_dashboards_forms_are_small(owner):
     """The dashboard sits beside the site, not inside it: it has the site's limit on what a request may send."""
     page = owner.call("get", "/login")

@@ -14,7 +14,7 @@
   <a class="wordmark" href="/?{{ rng.query }}">{{ brand }}<i>.</i> <span>admin</span></a>
   <form class="out" method="post" action="/logout">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <span class="left" title="This session ends by itself">{{ session_left }} min left</span>
+    <span class="left" title="A sign-in to this dashboard lasts {{ session_most }} hours at most; {{ session_idle }} minutes without a click also signs you out.">Auto sign-out by {{ session_ends }} (in {{ session_left }})</span>
     <button class="btn ghost small" type="submit">Sign out</button>
   </form>
 </header>
