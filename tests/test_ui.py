@@ -50,7 +50,7 @@ def test_sidebar_lists_the_signed_in_persons_studies_and_nobody_elses(client, ma
     side = sidebar(home)
     assert "Does heavy-ball momentum help" in side                                # no title yet: the start of the seed
     assert 'aria-label="Main"' in side and 'href="/"' in side and 'href="/library"' in side and 'href="/fields"' in side
-    assert "Test Researcher" in side and 'href="/logout"' in side and 'aria-label="500 compute credits"' in side
+    assert "Test Researcher" in side and 'href="/logout"' in side and '<a class="who-link" href="/credits"' in side and "500 credits" in side
     assert '<body class="has-side home">' in home and 'href="/login"' not in home
     assert f'href="/p/{mine}" aria-current="page"' not in side                    # not on that study now
     assert f'href="/p/{mine}" aria-current="page"' in sidebar(client.get(f"/p/{mine}").text)

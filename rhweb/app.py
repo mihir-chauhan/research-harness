@@ -37,7 +37,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from rh import knowledge, venues
 
 from . import admin, agents, billing, blind, compute, gate, github, invitejob, invites, library, mail, mirror, security, track, venue
-from . import ontology, pennames
+from . import account, ontology, pennames
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
@@ -158,7 +158,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     if rem is not None and s.agent_backend != "mock":           # (the demo panel is fixed scores: nothing to hand over)
         runner.make_panel = lambda: remote_panel(rem, s)
     ledger = billing.Ledger(db)
-    ledger.apply_pending_grants(s.pending_grants)       # the owner's grants from the settings: each once, ever
+    account.ensure(db)
+    ledger.apply_pending_grants(account.without_deleted(db, s.token_key, s.pending_grants))   # the owner's grants from the settings: each once, ever (none for a deleted account)
     venue.rv.review_settings(s)                         # a threshold or rule that cannot be read stops the start, not a later review
     if s.redecide:                                      # the rule changed: stored rounds are decided again from their stored reviews
         moved = venue.redecide(db, s)
@@ -233,7 +234,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
     code_lock_log = security.Budget(1, 60)               # and one a minute while the access code is locked for everyone
     invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
-    PRIVATE = ("/p/", "/projects", "/credits", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login", "/access", "/invite", "/i/",
+    PRIVATE = ("/p/", "/projects", "/credits", "/account", "/api/account", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login", "/access", "/invite", "/i/",
                "/internal/")
     mailer = mail.Mailer(s)
     runner.mailer = mailer                               # a mail when a study ends (rhweb/notify.py)
@@ -482,7 +483,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         an account that cannot run anything has no use for them (nor should a crowd of fresh sign-ins hold a
         balance each, should the allow-list ever be lifted). An account invited later gets them when it next
         signs in or starts its first study."""
-        if can_run(user):
+        if can_run(user) and not account.was_deleted(db, s.token_key, user["login"]):     # an account made again gets no second welcome
             ledger.grant_signup(user["id"], s.signup_credits)
 
     def finish_login(request: Request, user: dict) -> str:
@@ -916,6 +917,66 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         sessions.close(request.session.get("sid"))             # over on the server too: a copy of the cookie is worth nothing now
         request.session.clear()
         return RedirectResponse("/", status_code=303)
+
+    # ------------------------------------------------------------------ deleting one's own account (rhweb/account.py)
+    @app.get("/account/delete", response_class=HTMLResponse)
+    def account_delete_page(request: Request, done: int = 0):
+        u = current_user(request)
+        if not u and done:                      # the page the browser lands on afterwards: signed out, nothing of the account left
+            return page(request, "account_delete.html", done=True)
+        u = require_user(request)
+        return page(request, "account_delete.html", done=False, info=account.summary(db, u["id"]), contact=parseaddr(s.mail_from)[1] or "")
+
+    @app.post("/api/account/delete")
+    async def api_account_delete(request: Request):
+        """Delete the signed-in account, and only it: the account name typed again, a choice (keep or delete) for each
+        of its public papers. Runs still going are stopped first; while they are stopping the answer is 409 with
+        `busy`, and the page asks again. Then the outside services, then the rows in one transaction, then the files."""
+        body = await json_body(request)
+        u = require_user(request)
+        if str(body.get("confirm") or "").strip().lower() != u["login"].lower():
+            raise HTTPException(400, "Type your account name exactly as shown to confirm.")
+        try:
+            chosen = account.choices(db, u["id"], body.get("papers"))
+        except account.DeleteError as e:
+            raise HTTPException(e.code, str(e))
+        for p in db.all("SELECT id FROM projects WHERE user_id=? AND status IN ('clarifying','briefing','queued','running')", (u["id"],)):
+            runner.cancel(p["id"])              # a queued run leaves the line at once; a running one stops at its next step
+        left = account.busy(db, u["id"], set(publishing))
+        if left:
+            return JSONResponse({"busy": True, "error": "Your account is deleted as soon as this has stopped.", "items": left}, status_code=409)
+        token = None
+        if u.get("token_enc"):
+            try:
+                token = fernet.decrypt(u["token_enc"].encode()).decode()
+            except InvalidToken:
+                token = None
+
+        # each outside step is best effort: a service that does not answer does not keep the account. Payment pages are
+        # closed before the rows go (nothing can be paid for the account after); saved cards and the GitHub access
+        # are taken away only once the rows are gone, so a deletion that stops at the last check leaves them as they were
+        customers = account.stripe_customers(db, u["id"])
+        await run_in_threadpool(account.expire_open_checkouts, db, u["id"], stripe.secret_key)
+        try:
+            done = await run_in_threadpool(account.purge_rows, db, s.token_key, u, chosen, set(publishing))
+        except account.DeleteError as e:
+            raise HTTPException(e.code, str(e))
+
+        def outside() -> None:
+            account.delete_stripe_customers(customers, stripe.secret_key)
+            account.revoke_github(s.github_client_id, s.github_client_secret, token)
+        await run_in_threadpool(outside)
+        request.session.clear()                 # its server-side sessions went with the rows: every browser is signed out
+        try:
+            runner.queue.forget(u["id"])
+        except Exception:
+            log.exception("account delete: the queue's rows were not removed")
+        left_files = await run_in_threadpool(account.purge_files, s, u, done)
+        with kept.lock:                         # the library, the feeds and the field graph are built again without the deleted papers
+            kept.items.clear()
+        security.audit("account_deleted", request, user_id=u["id"], studies=done["studies"], papers_deleted=len(done["deleted_papers"]),
+                       papers_kept=len(done["kept_papers"]), files_left=len(left_files))
+        return {"ok": True, "studies": done["studies"], "papers_deleted": len(done["deleted_papers"]), "papers_kept": len(done["kept_papers"])}
 
     @app.get("/auth/github")
     def auth_github(request: Request):
