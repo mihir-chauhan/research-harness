@@ -23,16 +23,16 @@ import threading
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import invitejob, invites, security, track
+from . import flyers, invitejob, invites, security, track
 from .config import Settings
 from .db import DB
 
@@ -45,6 +45,8 @@ IDLE_S = 30 * 60                                   # a session nobody used for h
 MAX_S = 8 * 3600                                   # and none lasts longer than a working day
 FREE_TRIES = 3                                     # wrong sign-ins an address gets before it has to wait
 WAIT_S, WAIT_MOST_S = 30, 3600                     # then 30 s, 1 min, 2 min ... up to an hour between tries
+PHOTO_BODY = 12 * 1024 * 1024                      # one flyer photo (the page sends a smaller copy, about half a megabyte)
+NEXT = ("/log",)                                   # pages a sign-in may go on to, besides the overview
 SECOND_STEP = (5, 3600)                            # right passphrase, wrong code: this many an hour from anywhere, then the door is shut
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS admin_sessions (        -- the cookie holds the id, the table its hash
@@ -141,16 +143,19 @@ class HostSplit:
 
 class Forward:
     """What the short host name of the printed codes answers: /q/<code> goes to the same path on the site,
-    anything else to the site's start page. Nothing is counted or stored here."""
+    /campus (and anything under it: the old address of the page that logs where flyers hang) to that page on
+    the dashboard, anything else to the site's start page. Nothing is counted or stored here."""
 
-    def __init__(self, site: str):
-        self.site = site.rstrip("/")
+    def __init__(self, site: str, campus: str = ""):
+        self.site, self.campus = site.rstrip("/"), campus
 
     async def __call__(self, scope, receive, send):
         from .track import CODE
         path = scope.get("path", "")
         code = path[3:] if path.startswith("/q/") else ""
         target = f"{self.site}/q/{code}" if CODE.fullmatch(code) else self.site + "/"
+        if self.campus and (path == "/campus" or path.startswith("/campus/")):
+            target = self.campus
         await send({"type": "http.response.start", "status": 302,
                     "headers": [(b"location", target.encode()), (b"cache-control", b"no-store"), (b"referrer-policy", b"no-referrer"),
                                 (b"x-robots-tag", b"noindex"), (b"content-length", b"0")]})
@@ -572,6 +577,7 @@ class Data:
 def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastAPI:
     with db.conn() as c:
         c.executescript(SCHEMA)
+    flyers.setup(db)
     tz = zone(s.admin_tz)
     data = Data(db, tz)
     app = FastAPI(title="admin", docs_url=None, redoc_url=None, openapi_url=None)
@@ -686,7 +692,9 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         if exc.status_code == 401:
             if request.url.path.startswith("/api/"):
                 return JSONResponse({"error": "signed out"}, status_code=401)
-            return RedirectResponse("/login", status_code=303)
+            return RedirectResponse("/login?next=" + request.url.path if request.url.path in NEXT else "/login", status_code=303)
+        if request.url.path.startswith("/api/log/"):
+            return JSONResponse({"error": str(exc.detail)}, status_code=exc.status_code)
         return PlainTextResponse("Not found.\n" if exc.status_code == 404 else f"{exc.detail}\n", status_code=exc.status_code)
 
     @app.exception_handler(Exception)
@@ -697,9 +705,10 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
     def set_cookie(response, name: str, value: str, age: int) -> None:
         response.set_cookie(name, value, max_age=age, path="/", secure=secure, httponly=True, samesite="strict")
 
-    def login_page(request: Request, error: str = "", status: int = 200) -> HTMLResponse:
+    def login_page(request: Request, error: str = "", status: int = 200, after: str = "") -> HTMLResponse:
         token = secrets.token_urlsafe(24)
-        r = tpl.TemplateResponse(request, "login.html", {"brand": s.brand, "v": ver, "error": error, "token": token, "two_step": two_step}, status_code=status)
+        r = tpl.TemplateResponse(request, "login.html", {"brand": s.brand, "v": ver, "error": error, "token": token, "two_step": two_step,
+                                                         "next": after if after in NEXT else ""}, status_code=status)
         set_cookie(r, pre_cookie, token, 900)
         return r
 
@@ -713,9 +722,10 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
 
     @app.get("/login", response_class=HTMLResponse)
     def login(request: Request):
+        after = request.query_params.get("next", "")
         if session(request):
-            return RedirectResponse("/", status_code=303)
-        return login_page(request)
+            return RedirectResponse(after if after in NEXT else "/", status_code=303)
+        return login_page(request, after=after)
 
     FAILED = "That did not work. Check the password" + (" and the six digits" if two_step else "") + ", and try again."
 
@@ -725,14 +735,16 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         form = await request.form()
         t, v = time.time(), visitor(request)
         sent, kept_token = str(form.get("csrf", "")), request.cookies.get(pre_cookie, "")
+        after = str(form.get("next", ""))
+        after = after if after in NEXT else ""
         if not kept_token or not hmac.compare_digest(sent.encode(), kept_token.encode()):
-            return login_page(request, "The form had expired. Try again.", 400)
+            return login_page(request, "The form had expired. Try again.", 400, after)
         wait = wait_for(v, t)
         if wait or shut(t) or not doors.allow("everyone"):
             if locked_log.allow(v):
                 audit("sign_in_locked", request, f"wait {wait}s" if wait else "second step shut" if shut(t) else "busy")
             minutes = max(1, -(-wait // 60)) if wait else 15
-            return login_page(request, f"Too many tries. Wait {minutes} minute{'s' if minutes != 1 else ''} and try again.", 429)
+            return login_page(request, f"Too many tries. Wait {minutes} minute{'s' if minutes != 1 else ''} and try again.", 429, after)
 
         def check() -> tuple[bool, int | None]:
             with work:
@@ -752,7 +764,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
                 await run_in_threadpool(mailer.send, mailer.owner, f"{s.brand} admin: right passphrase, wrong code",
                                         f"Someone typed the right admin passphrase with a wrong authenticator code ({place(request) or 'place unknown'}).\n\n"
                                         "If that was not you, change the passphrase now (docs/ADMIN.md).\n")
-            return login_page(request, FAILED, 401)
+            return login_page(request, FAILED, 401, after)
         if two_step:
             db.run("DELETE FROM admin_codes WHERE counter < ?", (step - 20,))
         db.run("DELETE FROM admin_attempts WHERE visitor=?", (v,))
@@ -761,7 +773,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         db.run("INSERT INTO admin_sessions(sid, csrf, created, seen, visitor, ua) VALUES (?,?,?,?,?,?)",
                (digest(sid), secrets.token_urlsafe(24), t, t, v, security.plain_text(request.headers.get("user-agent", ""))[:200]))
         audit("sign_in", request)
-        r = RedirectResponse("/", status_code=303)
+        r = RedirectResponse(after or "/", status_code=303)
         set_cookie(r, cookie, sid, MAX_S)
         r.delete_cookie(pre_cookie, path="/", secure=secure, httponly=True, samesite="strict")
         return r
@@ -781,7 +793,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         return r
 
     # ------------------------------------------------------------------ pages
-    TABS = (("", "Overview"), ("invitations", "Invitations"), ("users", "Users"), ("research", "Research"), ("placements", "QR codes"), ("scans", "QR scans"),
+    TABS = (("", "Overview"), ("invitations", "Invitations"), ("users", "Users"), ("research", "Research"), ("log", "Log a flyer"), ("placements", "QR codes"), ("scans", "QR scans"),
             ("revenue", "Credits"), ("errors", "Errors"), ("security", "Security"))
 
     def rng_of(request: Request) -> Range:
@@ -1106,6 +1118,152 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
             raise HTTPException(404, "Not found.")
         audit("code_placed", request, f"{code}: {clean('place', 80)}")
         return placement_view(request, row, code, {"ok": "Saved."})
+
+    # ------------------------------------------------------------------ logging where a flyer hangs, from the phone (rhweb/flyers.py)
+    photo_dir = s.data_dir / "flyer-photos"
+    hosts = tuple(h for h in {s.qr_host.lower(), urlsplit(s.public_url).netloc.lower() if s.public_url else ""} if h)
+
+    def need_json(request: Request) -> dict:
+        """A change from the logging page: signed in, from this host, and the session's token in a header."""
+        row = need(request)
+        from_here(request)
+        if not hmac.compare_digest(request.headers.get("x-csrf", "").encode(), row["csrf"].encode()):
+            audit("csrf_refused", request)
+            raise HTTPException(403, "Refused.")
+        return row
+
+    async def body_of(request: Request) -> dict:
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            raise HTTPException(415, "Send JSON.")
+        try:
+            b = json.loads(await request.body())
+        except ValueError:
+            raise HTTPException(400, "That was not JSON.") from None
+        if not isinstance(b, dict):
+            raise HTTPException(400, "That was not JSON.")
+        return b
+
+    def text(value, most: int) -> str:
+        return security.plain_text(str(value or "")).strip()[:most]
+
+    def building_of(value) -> str:
+        name = str(value or "").strip()
+        if name and name not in flyers.BY_NAME:
+            raise HTTPException(400, "That building is not on the list.")
+        return name
+
+    def real(value) -> float | None:
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            return None
+        return v if flyers.is_number(v) else None
+
+    def ref_of(value) -> str | None:
+        value = str(value or "")
+        return value if flyers.REF.fullmatch(value) else None
+
+    def state() -> dict:
+        return {"progress": flyers.progress(db), "pending": flyers.pending(db), "recent": flyers.recent(db), "ranking": flyers.ranking(db)}
+
+    @app.get("/log", response_class=HTMLResponse)
+    def log_page(request: Request):
+        row = need(request)
+        return tpl.TemplateResponse(request, "log.html", {"brand": s.brand, "v": ver, "csrf": row["csrf"], "tabs": TABS, "tab": "log",
+                                                          "buildings": [{"name": b["name"], "lat": b["lat"], "lon": b["lon"]} for b in flyers.BUILDINGS],
+                                                          "state": state(), "rng": rng_of(request)})
+
+    @app.get("/api/log/state")
+    def log_state(request: Request):
+        row = need(request)
+        return {**state(), "csrf": row["csrf"]}         # the page's token, fresh: a page left open across a new sign-in keeps working
+
+    @app.post("/api/log/place")
+    async def log_place(request: Request):
+        """Log a flyer by its number, with the building picked or the phone's position (no photo)."""
+        need_json(request)
+        b = await body_of(request)
+        code = flyers.number_of(b.get("code"))
+        if not code:
+            raise HTTPException(400, "Type the flyer's number (printed under the code: No. 001 to 250).")
+        building, lat, lon = building_of(b.get("building")), real(b.get("lat")), real(b.get("lon"))
+        if not building and not flyers.a_fix(lat, lon):
+            raise HTTPException(400, "No building and no location: pick the building, or allow location for this page.")
+        ref = ref_of(b.get("ref"))
+        done, row = flyers.place(db, code, building, lat, lon, real(b.get("accuracy")), text(b.get("notes"), 500), ref=ref, replace=b.get("replace") is True)
+        if done == "unknown":
+            return JSONResponse({"status": "unknown", "code": code, "message": f"{code} is not one of the printed flyers."}, status_code=404)
+        if done == "duplicate":
+            return JSONResponse({"status": "duplicate", "code": code, "message": f"Flyer {code} was already logged {flyers.said(row)} on "
+                                 f"{flyers.when(row['placed_ts'])}. Replace it?"}, status_code=409)
+        audit("flyer_logged", request, f"{code}: {row['place']}")
+        return {"status": "logged", "code": code, "building": row["place"], "message": f"Flyer {code} logged {flyers.said(row)}.", "progress": flyers.progress(db)}
+
+    @app.post("/api/log/photo")
+    async def log_photo(request: Request):
+        """A photo of a hung flyer as the request body; the number typed, the building and the position as query values."""
+        need_json(request)
+        kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if not kind.startswith("image/"):
+            raise HTTPException(415, "Send the photo itself.")
+        raw = await request.body()
+        if not raw:
+            raise HTTPException(400, "The photo was empty.")
+        q = request.query_params
+        lat, lon, acc = real(q.get("lat")), real(q.get("lon")), real(q.get("accuracy"))
+        fix = (lat, lon, acc if acc is not None and 0 <= acc < 1e6 else None) if flyers.a_fix(lat, lon) else None
+        try:
+            out = await run_in_threadpool(flyers.save_photo, db, photo_dir, raw, hosts, flyers.number_of(q.get("code")) if q.get("code") else None,
+                                          building_of(q.get("building")), fix, text(q.get("notes"), 500), ref_of(q.get("ref")))
+        except flyers.NotAPhoto as e:
+            raise HTTPException(400, str(e)) from None
+        if out["status"] == "logged":
+            audit("flyer_logged", request, f"{out['code']}: {out.get('building', '')} (photo)")
+        out["progress"] = flyers.progress(db)
+        return out
+
+    @app.post("/api/log/assign")
+    async def log_assign(request: Request):
+        """Give a waiting photo its number, or let it replace the flyer's earlier placement."""
+        need_json(request)
+        b = await body_of(request)
+        code = flyers.number_of(b.get("code"))
+        if not code or not isinstance(b.get("id"), int):
+            raise HTTPException(400, "Which photo, and which flyer number?")
+        out = flyers.assign(db, b["id"], code, b.get("replace") is True)
+        if out is None:
+            raise HTTPException(404, "That photo is not waiting for anything.")
+        if out["status"] == "logged":
+            audit("flyer_logged", request, f"{code}: {out.get('building', '')} (photo, by hand)")
+        out["progress"] = flyers.progress(db)
+        return out
+
+    @app.post("/api/log/discard")
+    async def log_discard(request: Request):
+        need_json(request)
+        b = await body_of(request)
+        if not isinstance(b.get("id"), int) or not flyers.discard(db, photo_dir, b["id"]):
+            raise HTTPException(404, "That photo is not waiting for anything.")
+        return {"ok": True}
+
+    @app.post("/api/log/undo")
+    async def log_undo(request: Request):
+        """Take a logged flyer back off (logged by mistake). Its scans stay."""
+        need_json(request)
+        code = flyers.number_of((await body_of(request)).get("code"))
+        if not code or not flyers.unplace(db, code):
+            raise HTTPException(404, "That flyer is not logged.")
+        audit("flyer_unlogged", request, code)
+        return {"ok": True, "progress": flyers.progress(db)}
+
+    @app.get("/log/photo/{pid}")
+    def log_photo_file(request: Request, pid: int, t: str = ""):
+        need(request)
+        p = db.one("SELECT file FROM qr_photos WHERE id=?", (pid,))
+        f = photo_dir / (p["file"] + (".t.jpg" if t else ".jpg")) if p else None
+        if not f or not f.is_file():
+            raise HTTPException(404, "Not found.")
+        return FileResponse(f, media_type="image/jpeg")
 
     @app.get("/revenue", response_class=HTMLResponse)
     def revenue_page(request: Request):

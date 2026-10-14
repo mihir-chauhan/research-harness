@@ -19,7 +19,7 @@ the dashboard's host never enters the site, and the other way round. Route the h
 | `RH_ADMIN_PASS_HASH` | scrypt hash of the password. Never the password itself. `rhweb admin-setup` prints a new password once, with its hash. |
 | `RH_ADMIN_TOTP_SECRET` | Optional. With it, signing in also takes the six digits of an authenticator app (`rhweb admin-setup --totp`). |
 | `RH_ADMIN_TZ` | The time zone days are cut in (default `America/New_York`). |
-| `RH_QR_HOST` | Optional short host name printed in the QR codes (e.g. `go.stemma.pub`). It answers nothing but a forward: `/q/<code>` to the same path on the site, anything else to the start page. |
+| `RH_QR_HOST` | Optional short host name printed in the QR codes (e.g. `go.stemma.pub`). It answers nothing but a forward: `/q/<code>` to the same path on the site, `/campus...` to the dashboard's Log a flyer page, anything else to the start page. |
 | `RH_SIGNUP_CODE` | `1`/`0`: whether a new account needs an access code at the log-in page. Empty: whenever studies are by invitation. |
 
 Changing the password: run `rhweb admin-setup`, put the new hash in `RH_ADMIN_PASS_HASH`, restart. Every
@@ -55,6 +55,16 @@ from the dashboard are listed under **Security**.
 - A code's own page: its link, the QR image (PNG and SVG downloads), scans per day, where it hangs (place,
   notes, print run, and the phone's position with "Use my location"), who came through it, its latest scans.
   All images of a print run: "Download all QR images (zip)".
+- **Log a flyer** (`/log`, made for the phone; `go.stemma.pub/campus` leads there): one flyer at a time. Take a
+  photo of the hung flyer (the server reads its QR code, which holds the same number as the "No. NNN" under it),
+  or type the number; the building is the nearest one to the phone's position (rhweb/buildings.json, Purdue)
+  unless one is picked. It writes the code's place, position and notes, so the QR codes tab and the ranking by
+  building on the page count each flyer's scans where it hangs. "N of 250" counts the numbered codes on the list.
+  Each flyer is first kept on the phone (IndexedDB) and sent from there: with no connection, or after the
+  session ended, nothing is lost and it goes out later by itself. A photo that could not be read, a number that
+  is not on the list, a flyer logged before, or a photo that shows another number than the one typed waits under
+  "Needs you" (type the number, replace, or discard). Photos are kept smaller and re-encoded under
+  `<data>/flyer-photos/` (table `qr_photos`); Undo takes a placement back, its scans stay. Code: `rhweb/flyers.py`.
 - **QR scans** tab: the same scans on a map and one by one, with a CSV of everything.
 
 ## Invitations

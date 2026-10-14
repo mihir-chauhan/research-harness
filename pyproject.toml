@@ -22,6 +22,8 @@ web = [
     "python-multipart>=0.0.9",
     "cryptography>=42",
     "segno>=1.6",                         # the QR images of the owner's dashboard (pure Python, no dependencies)
+    "pillow>=10.1",                       # the photo of a hung flyer: opened, turned upright, made smaller
+    "zxing-cpp>=2.2",                     # and the QR code in it read, so the photo says which flyer it is
 ]
 queue = ["psycopg[binary]>=3.1"]        # only for RH_QUEUE_URL (the line kept in Postgres, rhweb/pgqueue.py)
 dev = ["pytest>=8.0", "ruff>=0.4", "httpx>=0.27"]
