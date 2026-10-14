@@ -169,10 +169,10 @@ card form (the Payment Element, in Stripe's frames on js.stripe.com: no card num
 ### Paying for one study (the study's own page)
 
 A study that cannot start for lack of credits says so where the person is: its cost, the balance, and two buttons.
-"Add credits" goes to the packs on `/credits`. "Pay $X for this study" (`POST /api/credits/pay` with `project`, shown only when
+"Add credits" opens the same window as on `/credits`. "Pay $X for this study" (`POST /api/credits/pay` with `project`, shown only when
 card payments are on) opens the same window for that study's cost: one credit per cent, the brief's estimate, or the
 smallest study's estimate when the study is still at its questions. It is the same payment as a pack's in every other
-way: the credits (paid pool) come by the webhook, once, under `stripe:<session>`; a refund or dispute takes them back;
+way: the credits (paid pool) come on Stripe's word, once, under `stripe:pi:<intent>`; a refund or dispute takes them back;
 the `payments` row says `study` where a pack has its name and keeps the study's id.
 
 - **Stripe's minimum.** Stripe takes no card payment under 50 cents. A study that costs less is paid for with 50 cents,

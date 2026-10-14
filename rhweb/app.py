@@ -1625,7 +1625,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if pid:
             _, p = own_project(request, pid)
             item = study_charge(u, p)
-            if "cents" in body and body.get("cents") != item["cents"]:     # the page showed another amount: never charge one not shown
+            if body.get("cents") != item["cents"]:       # the amount the page showed, always: never charge one not shown
                 raise HTTPException(409, f"This study now costs ${item['usd']}. Look at the new amount, then pay. Nothing was charged.")
         else:
             raw = body.get("cents")

@@ -1203,7 +1203,8 @@ def test_a_study_short_of_credits_is_paid_for_in_the_page_at_its_cost(shop):
     need = s["est_credits"]
     assert s["start_blocked"]["reason"] == "credits" and s["start_blocked"]["needed"] == need and s["start_blocked"]["balance"] == 100
     assert s["pay"] == {"credits": need, "usd": f"{need / 100:.2f}", "cost": need, "extra": 0}
-    r = c.post("/api/credits/pay", json={"project": pid})
+    assert c.post("/api/credits/pay", json={"project": pid}).status_code == 409                # the amount shown must come with it
+    r = c.post("/api/credits/pay", json={"project": pid, "cents": need})
     assert r.status_code == 200 and r.json()["credits"] == need
     form = [f for m, p, f in c.api.calls if p == "payment_intents"][-1]
     assert form["amount"] == str(need) and form["metadata[pack]"] == "study" and form["metadata[project]"] == pid
@@ -1240,7 +1241,7 @@ def test_a_study_cheaper_than_the_card_minimum_is_paid_with_the_minimum(shop):
     c.app_ref.state.db.run("UPDATE projects SET est_credits=20 WHERE id=?", (pid,))
     c.app_ref.state.ledger.grant(uid, -195)
     assert c.get(f"/api/projects/{pid}").json()["pay"] == {"credits": 50, "usd": "0.50", "cost": 20, "extra": 30}
-    assert c.post("/api/credits/pay", json={"project": pid}).json()["credits"] == 50
+    assert c.post("/api/credits/pay", json={"project": pid, "cents": 50}).json()["credits"] == 50
     assert [f for m, p, f in c.api.calls if p == "payment_intents"][-1]["amount"] == "50"
 
 
@@ -1269,7 +1270,7 @@ def test_a_study_that_joins_the_line_with_its_answers_says_its_cost_before_they_
     assert s["pay"]["credits"] == need
     answers = {q["id"]: q["options"][0] for q in s["questions"]["questions"]}
     assert c.post(f"/api/projects/{pid}/answers", json={"answers": answers}).status_code == 402
-    assert c.post("/api/credits/pay", json={"project": pid}).json()["credits"] == need
+    assert c.post("/api/credits/pay", json={"project": pid, "cents": need}).json()["credits"] == need
 
 
 def test_the_credits_page_is_the_balance_one_button_and_the_tables(shop, client):

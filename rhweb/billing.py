@@ -507,6 +507,8 @@ class StripeCheckout:
         t = time.time()
         if t - self._synced.get(row["id"], 0) < 2:
             return row
+        if len(self._synced) > 1000:                # forget old entries: only the last few seconds matter
+            self._synced = {k: v for k, v in self._synced.items() if t - v < 10}
         self._synced[row["id"]] = t
         try:
             pi = self._api("GET", f"payment_intents/{row['payment_intent']}")

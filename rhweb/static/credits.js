@@ -107,7 +107,10 @@
       pick = h('select', {id: 'addc-card', class: 'addc-select'},
         wal.cards.map(c => h('option', {value: c.id}, `${c.brand.charAt(0).toUpperCase() + c.brand.slice(1)} •••• ${c.last4}  (expires ${c.exp})`)),
         h('option', {value: 'new'}, 'Use a new card'));
-      pick.addEventListener('change', () => { method = pick.value; draw(); });
+      pick.addEventListener('change', () => {
+        method = pick.value; draw();
+        if (method === 'new' && !element) say('The card form could not be loaded. Check the connection and open this window again.', 'bad');
+      });
     }
     const buy = h('button', {class: 'btn addc-buy', type: 'button'}, '');
     const said = h('p', {class: 'addc-said', role: 'status'});
