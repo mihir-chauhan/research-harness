@@ -104,8 +104,7 @@ main { flex: 1; min-width: 0; padding: 0 var(--gutter) 4rem; }
 .top nav { margin-left: auto; display: flex; align-items: center; gap: clamp(0.9rem, 3vw, 1.5rem); font-size: 0.88rem; }
 .top nav a, .top-link { text-decoration: none; color: var(--graphite); }
 .top nav a:hover, .top nav a[aria-current="page"], .top-link:hover { color: var(--ink); }
-.top nav a.btn, .top nav a.btn:hover { color: var(--paper); }
-.top nav a.btn:hover { color: var(--on-red); }
+.top .top-login { flex: none; margin-left: clamp(0.4rem, 2vw, 1rem); padding: 0.42rem 0.8rem; }
 .top-link { margin-left: auto; font-size: 0.88rem; }
 .wordmark { font-family: var(--display); font-size: 1.22rem; letter-spacing: 0.01em; text-transform: uppercase; text-decoration: none; line-height: 1; padding: 0.3rem 0.25rem; border-radius: 6px; }
 .wordmark:hover { color: var(--ink); }
@@ -564,6 +563,18 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
   .how-labels { grid-template-columns: 1fr; gap: 0.1rem; }
   .how-labels dt { margin-top: 0.6rem; }
   .top nav { gap: 0.9rem; font-size: 0.84rem; white-space: nowrap; }
+  .top .top-login { margin-left: 0.3rem; padding: 0.38rem 0.7rem; font-size: 0.8rem; }
+}
+@media (max-width: 380px) {          /* the smallest phones: the wordmark, three links and the way in still share one line */
+  .top { gap: 0.3rem; }
+  .top nav { gap: 0.6rem; font-size: 0.8rem; }
+  .top .top-login { margin-left: 0.15rem; padding: 0.36rem 0.55rem; }
+}
+@media (max-width: 345px) {
+  .top { padding: 0 8px; }
+  .top .wordmark { font-size: 1.08rem; padding-left: 0; padding-right: 0; }
+  .top nav { gap: 0.45rem; font-size: 0.76rem; }
+  .top .top-login { margin-left: 0; padding: 0.34rem 0.5rem; font-size: 0.76rem; }
 }
 
 .scroll-x:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

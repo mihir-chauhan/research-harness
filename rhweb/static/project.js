@@ -145,7 +145,8 @@
   function approval(s) {                            // the cost, and the button that starts (or restarts) the run
     const b = s.brief;
     const e = s.estimate || {total: s.est_credits, usd: s.est_credits / 100, research_fee: 0, compute: 0, minutes: b.est_minutes};
-    const enough = s.balance >= e.total;
+    const blocked = s.start_blocked || (s.balance >= e.total ? null : {reason: 'credits', message: ''});   // the server says why a start would be refused
+    const enough = !blocked;
     const btn = h('button', {class: 'btn', type: 'button', disabled: !enough, onclick: async () => {
       btn.disabled = true;
       const r = await post('/start');
@@ -153,10 +154,11 @@
       signature = ''; tick();
     }}, s.status === 'awaiting_approval' ? 'Approve and start the study' : 'Run the study again');
     return [
-      h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.research_fee} for the research run and ${e.compute} for about ${e.minutes} minutes of CPU. You have ${s.balance} credits. You are charged for what the run uses.`),
+      h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.research_fee} for the research run and ${e.compute} for about ${e.minutes} minutes of ${e.hardware_label || 'CPU'}. You have ${s.balance} credits${s.balances && e.study_class === 'gpu' ? `, ${s.balances.paid} of them purchased` : ''}. You are charged for what the run uses.`),
+      blocked && blocked.message ? h('p', {class: 'alert', role: 'status'}, blocked.message) : null,
       h('div', {class: 'actions'}, btn,
         s.status === 'awaiting_approval' ? h('button', {class: 'btn ghost', type: 'button', onclick: () => { show('setup'); $('revise-note').focus(); }}, 'Change the setup') : null,
-        enough ? null : h('a', {href: '/credits'}, 'Add credits to start')),
+        blocked && blocked.reason === 'credits' ? h('a', {href: '/credits'}, 'Add credits to start') : null),
     ];
   }
 
@@ -351,8 +353,10 @@
   function queueLine(q) {
     if (!q || !q.position) return 'Waiting for a free place';
     const ahead = q.position - 1;
+    const eta = q.eta_minutes ? ' It should start in about ' + (q.eta_minutes < 90 ? Math.max(1, Math.round(q.eta_minutes)) + ' minutes' : Math.round(q.eta_minutes / 60) + ' hours') + '.' : '';
     return (ahead ? 'Number ' + q.position + ' in line: ' + ahead + (ahead === 1 ? ' run is' : ' runs are') + ' ahead of yours. '
-                  : 'Next in line. ') + 'The site runs ' + q.capacity + (q.capacity === 1 ? ' study' : ' studies') + ' at once. You can close this page';
+                  : 'Next in line. ') + 'The site runs ' + q.capacity + (q.capacity === 1 ? ' study' : ' studies') + ' at once, first come, first served.' + eta
+           + ' You can close this page: the study starts by itself';
   }
 
   function render(s) {

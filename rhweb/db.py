@@ -46,10 +46,31 @@ CREATE TABLE IF NOT EXISTS ledger (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id),
   ts TEXT NOT NULL, delta INTEGER NOT NULL,
-  kind TEXT NOT NULL,              -- grant | purchase_test | hold | release | charge
+  kind TEXT NOT NULL,              -- grant | grant_paid | purchase | purchase_test | refund | dispute | dispute_won | hold | release | charge
   project_id TEXT, note TEXT
 );
 CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id);
+CREATE TABLE IF NOT EXISTS payments (              -- one row per card payment page we opened (rhweb/billing.py: StripeCheckout)
+  id TEXT PRIMARY KEY,             -- our own name for the payment (also in the processor's metadata)
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  pack TEXT NOT NULL, credits INTEGER NOT NULL, amount INTEGER NOT NULL,     -- amount in cents, before tax
+  session_id TEXT UNIQUE, payment_intent TEXT,
+  status TEXT NOT NULL,            -- open | paid | failed | expired | unfulfilled | refunded | disputed | dispute_lost
+  refunded INTEGER NOT NULL DEFAULT 0,             -- the share of the pack's credits that refunds have reached (it only grows)
+  receipt_url TEXT, livemode INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL, updated TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS payments_user ON payments(user_id, created);
+CREATE INDEX IF NOT EXISTS payments_intent ON payments(payment_intent);
+CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT, ts TEXT NOT NULL);   -- webhook events already acted on
+CREATE TABLE IF NOT EXISTS stripe_parked (         -- a refund or dispute for a payment not known here yet, kept until it is
+  id INTEGER PRIMARY KEY AUTOINCREMENT, payment_intent TEXT NOT NULL, kind TEXT NOT NULL, obj TEXT NOT NULL, ts TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stripe_parked_intent ON stripe_parked(payment_intent);
+CREATE TABLE IF NOT EXISTS stripe_disputes (       -- what Stripe has said about each dispute of a payment (event times, its clock)
+  id TEXT PRIMARY KEY, pay TEXT NOT NULL, opened_at INTEGER, closed_at INTEGER, lost INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS stripe_disputes_pay ON stripe_disputes(pay);
 CREATE TABLE IF NOT EXISTS papers (
   id TEXT PRIMARY KEY,             -- lib-YYMM-NNNNN
   project_id TEXT, user_id INTEGER,
@@ -90,6 +111,10 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
   idea TEXT, login TEXT,
   ip TEXT, ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS invited_users (         -- accounts that used an invitation code (rhweb/invites.py)
+  login TEXT PRIMARY KEY,                          -- GitHub login, lower case
+  ts REAL NOT NULL
+);
 """
 JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
              "decision", "author", "body", "mirror_state"}
@@ -100,7 +125,15 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("papers", "decision", "TEXT"),       # JSON: the latest decision ({"pending": true, ...} while a round is running)
                  ("papers", "score", "REAL"),          # the latest mean overall score of the panel
                  ("projects", "queued_at", "REAL"),    # when the run joined the line (epoch seconds); kept across restarts (rhweb/queue.py)
-                 ("projects", "mirror_state", "TEXT")] # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
+                 ("projects", "started_at", "REAL"),   # when it first got a place, this time in line (epoch seconds); a restart keeps it
+                 ("access_requests", "status", "TEXT"),        # NULL or pending | sending | invited | redeemed (rhweb/invites.py)
+                 ("access_requests", "approve_hash", "TEXT"),  # SHA-256 of the token in the owner's approval link
+                 ("access_requests", "code_hash", "TEXT"),     # SHA-256 of the invitation code that was mailed
+                 ("access_requests", "invited_ts", "REAL"),    # when the code was sent
+                 ("projects", "mirror_state", "TEXT"), # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
+                 ("ledger", "pool", "TEXT")]           # free | paid: which kind of credit the row moves (rhweb/billing.py); older rows have none
+ADDED_COLUMNS.append(("users", "plan", "TEXT"))         # basic (or none) | pro: what the account may run (rhweb/billing.py: PLANS)
+ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))        # the payment a purchase row stands for ("stripe:<session id>"); unique, so one payment is counted once
 
 
 def now() -> str:
@@ -124,6 +157,7 @@ class DB:
                 except sqlite3.OperationalError as e:      # two processes opening the database at once: the other one added it
                     if "duplicate column" not in str(e).lower():
                         raise
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ledger_ref ON ledger(ref) WHERE ref IS NOT NULL")
         # Papers published before the venue had reviews carry status 'published'. They are submissions that no panel
         # has read yet: the same rows, now 'submitted' in round 1 with no reviews (shown as "Awaiting review").
         c.execute("UPDATE papers SET status='submitted' WHERE status='published'")

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Use your invitation: {{ brand }}{% endblock %}
+{% block main %}
+<div class="page auth">
+  <h1>Use your invitation</h1>
+  {% if already %}
+  <section class="card" role="status">
+    <h2>You are in</h2>
+    <p>Your account can start studies. <a href="/">Type your research idea</a> to begin.</p>
+  </section>
+  {% elif not user %}
+  <p class="note">Log in first, then enter the code from your invitation.</p>
+  <section class="card">
+    {% if github_enabled %}
+    <p>{{ brand }} creates a repository in your GitHub account for each study, so studies need a GitHub login.</p>
+    <p><a class="btn" href="/login">Log in</a></p>
+    {% else %}
+    <p>Log-in for invited accounts is not open yet. Your code keeps working until it runs out; try again soon.</p>
+    {% endif %}
+  </section>
+  {% else %}
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  <section class="card">
+  <form class="stack" method="post" action="/invite">
+    <label for="code">Invitation code</label>
+    <input id="code" name="code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" required placeholder="xxxx-xxxx-xxxx">
+    <div class="actions"><button class="btn" type="submit">Use the code</button></div>
+    <p class="note">The code is in the mail that invited you. It works once.</p>
+  </form>
+  </section>
+  <p class="note">No code yet? <a href="/access">Ask for an invitation</a>.</p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -35,7 +35,7 @@ and a final round decides.
 | Job pipeline | `rhweb/pipeline.py` | state machine in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (with flowchart) |
 | Agent backends | `rhweb/agent/backends.py`, `rhweb/agent/prompts/` | `claude` = headless Claude Code; `mock` = fixed numpy experiment, no model |
 | Sign-in and repositories | `rhweb/github.py` | GitHub OAuth (web + device flow) or the owner's access code; one private repo per study |
-| Credits (paywall stub) | `rhweb/billing.py`, [docs/BILLING.md](docs/BILLING.md) | hold on approval, settle on finish; payments are test mode only |
+| Credits (paywall stub) | `rhweb/billing.py`, [docs/BILLING.md](docs/BILLING.md) | Basic plan: free credits and credit packs for CPU studies; GPU studies wait for the Pro plan (coming soon) and a GPU host; hold on approval, settle on finish; packs by card through Stripe Checkout once its keys are set (test mode by default) |
 | Library | `rhweb/library.py`, [docs/LIBRARY_API.md](docs/LIBRARY_API.md) | JSON API, JSON-LD, BibTeX, llms.txt, sitemap, feeds, source snapshots, every version of a revised paper |
 | Review | `rhweb/review.py`, `rhweb/venue.py`, `rhweb/agent/reviewers.py`, [docs/REVIEW.md](docs/REVIEW.md) | rubric, decision rule in code, panel of one reviewer per model family plus an area chair, human-written revision direction, public record |
 | Knowledge registry | `rh/knowledge/fields/*.yaml`, `rh know` | standard benchmarks, datasets, simulators, baselines per field, each with a checked reference |
@@ -45,6 +45,8 @@ and a final round decides.
 | Venue templates | `rh/venues.py`, `templates/paper/` | `ieee-icra` (default), `preprint`; ICLR / ICML / NeurIPS / CoRL are slots |
 | GitHub and git as a mirror | [docs/GITHUB.md](docs/GITHUB.md), `rhweb/mirror.py` | the platform's copy is the source; an outside change to a repository is rejected and overwritten |
 | Deployment and GitHub OAuth setup | [docs/DEPLOY.md](docs/DEPLOY.md), `scripts/serve.sh` | settings, tunnel, who may start compute |
+| The run queue | `rhweb/queue.py`, `rhweb/pgqueue.py`, [docs/QUEUE.md](docs/QUEUE.md) | first come, first served; a study joins the line when its answers arrive and needs nobody's browser; survives restarts; `loadtest/queue_load.py` |
+| Model work on another machine | `rhweb/remote.py`, `rhweb/executor.py`, [docs/EXECUTOR.md](docs/EXECUTOR.md), `deploy/box/` | the site keeps accounts, queue and library; an executor with the model logins calls it for work and needs no open port |
 
 Honesty rules the platform enforces rather than trusts: a study only reaches "done" when the PDF
 builds, the method and at least one baseline have three or more seeds in the run registry, and

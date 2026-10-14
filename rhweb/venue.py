@@ -24,10 +24,11 @@ from rh import checks as rh_checks
 
 from . import blind, library
 from . import review as rv
+from .agent import jail
 from .agent.backends import RunContext
 from .agent.reviewers import build_panel
 from .db import DB, now
-from .pipeline import commit_all, integrity_waiver, require_pages, results_summary, verify_workspace
+from .pipeline import commit_all, integrity_waiver, platform_checks, results_summary
 
 DIRECTION_MIN, DIRECTION_MAX = 20, 4000
 ROUND_KINDS = ("review", "meta_review", "decision")        # what a round writes (and what running it again replaces)
@@ -321,6 +322,11 @@ def revision_failed(db: DB, settings, paper_id: str) -> None:
 def write_review_files(ws: Path, ctx: dict) -> None:
     """The round's reviews and the person's direction, as files of the study repository, so the
     repository carries the record the revision answers."""
+    with jail.as_owner(ws):                     # written into the study's directory as the study's user (rhweb/agent/jail.py)
+        _write_review_files(ws, ctx)
+
+
+def _write_review_files(ws: Path, ctx: dict) -> None:
     d = ws / "reviews"
     d.mkdir(exist_ok=True)
     n = ctx["round"]
@@ -360,9 +366,10 @@ def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python
                      brief=(project or {}).get("brief") or {}, workspace=ws, python=python, brand=settings.brand, emit=emit,
                      cancel=cancel or threading.Event(), timeout_s=timeout_s or settings.job_timeout_s, env=env or {}, resume=resume,
                      transcript=transcript, revision=ctx_rev, credential=credential)
+    ctx.waiver = waiver                             # an executor makes the checks where it runs the revision (rhweb/remote_backend.py)
     result = backend.revise(ctx)
     emit("phase", "Checking the revised paper: build, run registry, citations", "paper")
-    checks = require_pages(verify_workspace(ws, resolver, waiver), settings.min_pages)
+    checks = platform_checks(backend, ws, resolver, settings.min_pages, waiver)
     checks["agent_summary"] = blind.scrub_prose(str((result or {}).get("summary", ""))[:1000])
     checks["results"] = results_summary(ws)
     letter = ws / "reviews" / f"response_round{n}.md"
@@ -372,7 +379,8 @@ def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python
         checks["passed"] = False
         reasons.insert(0, f"the revision produced no response letter (reviews/response_round{n}.md)")
         checks["reasons"] = reasons
-    (ws / "results" / "platform_check.json").write_text(json.dumps(checks, indent=2) + "\n")
+    with jail.as_owner(ws):
+        (ws / "results" / "platform_check.json").write_text(json.dumps(checks, indent=2) + "\n")
     commit_all(ws, f"checks: verification of the revision after round {n}")
     if not checks["passed"]:
         raise RevisionFailed(reasons or ["the revised study did not pass the platform's checks"], checks)

@@ -20,7 +20,7 @@ from rhweb.queue import QueueFull, RunQueue
 
 # ---------------------------------------------------------------------- the order
 def test_places_go_to_the_account_with_fewest_runs_going_then_to_the_longest_wait():
-    q = RunQueue(capacity=1)
+    q = RunQueue(capacity=1, order="fair")
     q.acquire()                                 # the machine is busy
     for i, (pid, user) in enumerate([("a1", 1), ("a2", 1), ("a3", 1), ("b1", 2), ("c1", 3)]):
         q.enter(pid, user, queued_at=100 + i)
@@ -37,7 +37,7 @@ def test_places_go_to_the_account_with_fewest_runs_going_then_to_the_longest_wai
 
 
 def test_an_account_with_a_run_going_waits_behind_accounts_with_none():
-    q = RunQueue(capacity=2)
+    q = RunQueue(capacity=2, order="fair")
     q.enter("a1", 1, 1)
     q.enter("a2", 1, 2)                         # both places are a's
     q.enter("a3", 1, 3)
@@ -167,7 +167,7 @@ def test_an_earlier_attempts_thread_cannot_touch_the_next_attempts_entry():
 
 
 def test_after_a_restart_places_are_handed_out_by_turn_not_by_who_is_read_first():
-    q = RunQueue(capacity=2)
+    q = RunQueue(capacity=2, order="fair")
     with q.refilling():
         for i, (pid, user) in enumerate([("a1", 1), ("a2", 1), ("a3", 1), ("b1", 2)]):
             q.enter(pid, user, i, pid)
@@ -239,7 +239,7 @@ def test_the_study_page_is_told_its_number_in_line_and_moves_up(client, monkeypa
     assert until(lambda: gate.started == [pids[0]])            # one place (RH_MAX_JOBS=1): the first runs
     s1, s2, s3 = (client.get(f"/api/projects/{p}").json() for p in pids)
     assert s1["status"] == "running" and "queue" not in s1
-    assert s2["status"] == "queued" and s2["queue"] == {"position": 1, "running": 1, "waiting": 2, "capacity": 1}
+    assert s2["status"] == "queued" and s2["queue"] == {"position": 1, "ahead": 0, "running": 1, "waiting": 2, "capacity": 1}
     assert s3["queue"]["position"] == 2
     assert db.project(pids[1])["queued_at"] <= db.project(pids[2])["queued_at"]
     # the one ahead is stopped while it waits: the one behind moves up, and nothing is charged for the wait
@@ -327,7 +327,7 @@ def test_an_error_while_joining_the_line_leaves_nothing_behind(client, monkeypat
 
 
 def test_several_run_at_once_up_to_the_cap_and_accounts_take_turns(site, github_users, monkeypatch):
-    c = site(max_concurrent_jobs=2, max_active_studies=0, daily_studies=0, daily_starts=0, signup_credits=5000)
+    c = site(max_concurrent_jobs=2, queue_order="fair", max_active_studies=0, daily_studies=0, daily_starts=0, signup_credits=5000)
     runner = c.app_ref.state.runner
     gate = Gate()
     monkeypatch.setattr(runner.backend, "run", gate)
@@ -339,7 +339,7 @@ def test_several_run_at_once_up_to_the_cap_and_accounts_take_turns(site, github_
     github_users(c, "bob")
     bob = to_approval(c)
     assert c.post(f"/api/projects/{bob}/start", json={}).status_code == 200
-    assert c.get(f"/api/projects/{bob}").json()["queue"] == {"position": 1, "running": 2, "waiting": 3, "capacity": 2}   # ahead of alice's third and fourth
+    assert c.get(f"/api/projects/{bob}").json()["queue"] == {"position": 1, "ahead": 0, "running": 2, "waiting": 3, "capacity": 2}   # ahead of alice's third and fourth
     runner.cancel(alice[0])
     assert until(lambda: bob in gate.started) and len(runner.queue.running) == 2
     gate.go.set()
