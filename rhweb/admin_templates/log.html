@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="color-scheme" content="light dark">
+<meta name="csrf" content="{{ csrf }}">
+<title>Log a flyer: {{ brand }} admin</title>
+<link rel="stylesheet" href="/assets/admin.css?v={{ v }}">
+<link rel="stylesheet" href="/assets/vendor/leaflet.css?v=1.9.4">
+</head>
+<body class="logpage">
+<header class="top">
+  <a class="wordmark" href="/">{{ brand }}<i>.</i> <span>admin</span></a>
+  <a class="btn ghost small" href="/placements?r=all">All QR codes</a>
+</header>
+
+<main>
+<section class="card logcard" data-log>
+  <div class="progress-head">
+    <h1>Log a flyer</h1>
+    <p class="tally"><b data-logged>{{ state.progress.logged }}</b> of <span data-total>{{ state.progress.total }}</span> logged</p>
+  </div>
+  <progress data-bar max="{{ state.progress.total }}" value="{{ state.progress.logged }}"></progress>
+
+  <form class="stack" data-form autocomplete="off" novalidate>
+    <label class="photo-pick">
+      <span class="btn wide" data-photo-label>Take a photo of the flyer</span>
+      <input type="file" accept="image/*" capture="environment" data-photo class="visually-hidden">
+    </label>
+    <div class="photo-ready" data-photo-ready hidden>
+      <img data-photo-thumb alt="The photo that will be sent">
+      <div><b data-photo-note>Photo ready.</b><br><button type="button" class="linkish" data-photo-clear>Remove photo</button></div>
+    </div>
+    <p class="note">The photo is optional. With the whole code in it, the number is read for you (leave the number empty).</p>
+
+    <label>Flyer number <span class="note">(printed under the code: No. 001 to {{ '%03d' % state.progress.total }})</span>
+      <span class="numrow">
+        <button type="button" class="btn ghost" data-step="-1" aria-label="One lower">&minus;</button>
+        <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" name="code" data-code placeholder="e.g. 042">
+        <button type="button" class="btn ghost" data-step="1" aria-label="One higher">+</button>
+      </span>
+    </label>
+
+    <label>Building
+      <select name="building" data-building>
+        <option value="">Nearest to my location</option>
+        {% for b in buildings %}<option>{{ b.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <p class="note" data-gps>Location: asking the phone...</p>
+    <button type="button" class="btn ghost small" data-locate>Use my location again</button>
+
+    <label>Notes <span class="note">(optional)</span>
+      <input type="text" name="notes" maxlength="500" data-notes placeholder="e.g. 2nd floor board by the elevators">
+    </label>
+
+    <button type="submit" class="btn wide go" data-go>Log flyer</button>
+    <div class="result" role="status" aria-live="polite" data-result></div>
+  </form>
+</section>
+
+<section class="card warnbox" data-signin hidden>
+  <p><b>Signed out.</b> Your unsent flyers are kept on this phone. <a class="btn small" href="/login?next=/log">Sign in again</a></p>
+</section>
+
+<section class="card" data-queue-box hidden>
+  <h2>Waiting to send <span class="count" data-queue-n>0</span></h2>
+  <p class="note" data-queue-why>No connection. They go out by themselves when the phone is back online.</p>
+  <ul class="plain" data-queue></ul>
+</section>
+
+<section class="card" data-needs-box hidden>
+  <h2>Needs you <span class="count" data-needs-n>0</span></h2>
+  <ul class="plain" data-needs></ul>
+</section>
+
+<section class="card">
+  <h2>Latest logged</h2>
+  <ul class="plain" data-recent></ul>
+</section>
+
+<section class="card">
+  <h2>By building <span class="note">scans of the flyers hung there; ranked by different phones</span></h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Building</th><th class="r">Flyers</th><th class="r">Scans</th><th class="r">Phones</th></tr></thead>
+    <tbody data-rank></tbody>
+  </table></div>
+  <div id="flyer-map" class="map small" role="img" aria-label="Map of logged flyers"></div>
+</section>
+</main>
+<script type="application/json" id="log-buildings">{{ buildings|tojson_block|safe }}</script>
+<script type="application/json" id="log-state">{{ state|tojson_block|safe }}</script>
+<script src="/assets/vendor/leaflet.js?v=1.9.4"></script>
+<script src="/assets/log.js?v={{ v }}"></script>
+</body>
+</html>

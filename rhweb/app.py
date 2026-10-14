@@ -1811,10 +1811,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     # The owner's dashboard is a separate application that answers only on its own host name; nothing of it is
     # routed, linked or named on the public site. Added last, so it is outermost: such a request never enters the site.
     if admin.configured(s):
-        app.add_middleware(admin.HostSplit, host=s.admin_host, other=BodyLimit(admin.create_admin(s, db, mailer, secure)))     # its forms are small too
-    # The short host name inside the printed codes forwards to the site, where the scan is counted (and nowhere else).
+        app.add_middleware(admin.HostSplit, host=s.admin_host, other=BodyLimit(admin.create_admin(s, db, mailer, secure),       # its forms are small too; a flyer's photo is not
+                                                                         larger=[(re.compile(r"/api/log/photo"), admin.PHOTO_BODY)]))
+    # The short host name inside the printed codes forwards to the site, where the scan is counted (and nowhere else);
+    # /campus (the old address of the page that logs where flyers hang) goes to that page on the dashboard.
     if s.qr_host and s.public_url:
-        app.add_middleware(admin.HostSplit, host=s.qr_host, other=admin.Forward(s.public_url))
+        app.add_middleware(admin.HostSplit, host=s.qr_host, other=admin.Forward(s.public_url, f"https://{s.admin_host}/log" if admin.configured(s) else ""))
     return app
 
 
