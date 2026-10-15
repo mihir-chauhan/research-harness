@@ -131,6 +131,29 @@ class InsufficientCredits(Exception):
         return f"{what} needs {self.needed} credits and you have {self.balance}. Add credits to start it."
 
 
+HOLD_NOTE = "We'll place a hold on your credits and return any that go unused."
+
+
+class NotConfirmed(Exception):
+    """A run was asked for without its owner confirming its estimate as it stands: nothing is held."""
+
+    def __init__(self, credits: int):
+        self.credits = int(credits)
+        super().__init__(f"The estimated cost is {self.credits} credits. {HOLD_NOTE} Confirm it to start.")
+
+
+def confirm(estimate, confirmed) -> None:
+    """The owner was shown `estimate` and agreed to it: `confirmed` is the number of credits they confirmed. Raises
+    NotConfirmed when it is missing or is not the estimate (it changed since they saw it)."""
+    want = int(estimate or 0)
+    try:
+        got = int(confirmed) if confirmed is not None and not isinstance(confirmed, bool) else None
+    except (TypeError, ValueError):
+        got = None
+    if got != want:
+        raise NotConfirmed(want)
+
+
 FREE, PAID = "free", "paid"
 OWNER_GRANT_NOTE = "manual grant by Mihir"      # the note of a grant the owner makes by hand or through the settings
 WELCOME = "welcome credits"     # the note of the welcome grant's ledger row: how it is told from the owner's grants

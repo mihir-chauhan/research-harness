@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from conftest import sign_in, wait_for
+from conftest import confirmed, sign_in, wait_for
 from test_redteam2 import github_users, site, to_approval  # noqa: F401  (fixtures)
 
 from rhweb import billing, compute
@@ -152,9 +152,11 @@ def make_pro(client):
 
 
 @pytest.fixture
-def gpu_host(monkeypatch):
-    """A GPU host is connected (the dispatcher itself is not what these tests are about)."""
+def gpu_host(monkeypatch, settings):
+    """A GPU host is connected and GPU studies are on the capability list (the dispatcher itself is not what these
+    tests are about)."""
     monkeypatch.setitem(compute.GPU_BACKENDS, "testgpu", object())
+    monkeypatch.setattr(settings, "study_classes", ("cpu-mac", "gpu"))
     return "testgpu"
 
 
@@ -163,7 +165,7 @@ def test_a_cpu_study_runs_on_the_free_allowance(client):
     pid = to_approval(client)
     s = client.get(f"/api/projects/{pid}").json()
     assert s["estimate"]["study_class"] == "cpu-basic" and s["balances"] == {"free": 500, "paid": 0, "total": 500} and "start_blocked" not in s
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     ledger, db = client.app_ref.state.ledger, client.app_ref.state.db
     assert rows(ledger, pid)[0] == ("hold", "free", -db.project(pid)["est_credits"])
     client.post(f"/api/projects/{pid}/cancel", json={})
@@ -182,7 +184,7 @@ def test_a_gpu_study_cannot_start_while_no_gpu_host_is_connected_whatever_the_ba
         assert not compute.gpu_ready(s)
         state = client.get(f"/api/projects/{pid}").json()
         assert state["start_blocked"]["reason"] == "gpu_closed"
-        r = client.post(f"/api/projects/{pid}/start", json={})
+        r = client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid))
         assert r.status_code == 409 and "GPU studies are not open yet" in r.json()["error"]
     assert db.project(pid)["status"] == "awaiting_approval" and rows(ledger, pid) == []
     assert ledger.balances(uid)["paid"] == 100000
@@ -200,12 +202,12 @@ def test_with_a_gpu_host_a_gpu_study_needs_paid_credits_and_is_charged_to_them(c
     ledger.grant(uid, 5000)                                 # plenty of free credits
     state = client.get(f"/api/projects/{pid}").json()
     assert state["estimate"]["study_class"] == "gpu" and state["start_blocked"]["reason"] == "credits"
-    r = client.post(f"/api/projects/{pid}/start", json={})
+    r = client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid))
     assert r.status_code == 402 and "purchased credits" in r.json()["error"] and f"needs {est}" in r.json()["error"]
     assert db.project(pid)["status"] == "awaiting_approval" and rows(ledger, pid) == []        # refused: nothing held, nothing queued
     ledger.grant(uid, est, paid=True)
     assert "start_blocked" not in client.get(f"/api/projects/{pid}").json()
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert rows(ledger, pid)[0] == ("hold", "paid", -est)
     done = wait_for(client, pid, {"done", "failed", "cancelled"})
     assert runner.wait_idle(60)
@@ -227,7 +229,7 @@ def test_buying_credits_does_not_unlock_gpu_studies(client, gpu_host):
     assert billing.plan_of(db, uid) == "basic" and ledger.balances(uid)["paid"] == 124000
     state = client.get(f"/api/projects/{pid}").json()
     assert state["start_blocked"]["reason"] == "gpu_closed" and "Buying credits does not unlock" in state["start_blocked"]["message"]
-    r = client.post(f"/api/projects/{pid}/start", json={})
+    r = client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid))
     assert r.status_code == 409 and "Pro plan" in r.json()["error"] and "coming soon" in r.json()["error"]
     assert db.project(pid)["status"] == "awaiting_approval" and rows(ledger, pid) == [] and ledger.balances(uid)["paid"] == 124000
 
@@ -254,7 +256,7 @@ def test_a_refused_start_does_not_use_up_the_days_starts(make_client, gpu_host):
     pid = to_approval(client)
     make_gpu(client, pid)
     for _ in range(3):                                      # were each refusal counted, the second would be a 429
-        assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 402
+        assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 402
 
 
 def test_the_revision_of_a_gpu_study_passes_the_same_gate(client):
@@ -265,6 +267,7 @@ def test_the_revision_of_a_gpu_study_passes_the_same_gate(client):
     with pytest.raises(compute.GpuUnavailable):
         runner._hold(db.project(pid))
     client.app_ref.state.settings.gpu_backend = "testgpu"
+    client.app_ref.state.settings.study_classes = ("cpu-mac", "gpu")
     compute.GPU_BACKENDS["testgpu"] = object()
     try:
         with pytest.raises(compute.GpuUnavailable):         # a GPU host alone opens nothing: the account is on Basic
@@ -283,11 +286,11 @@ def gpu_briefs(monkeypatch, runner, hardware="one A100"):
     monkeypatch.setattr(runner.backend, "brief", lambda *a, **k: {**real(*a, **k), "hardware": hardware})
 
 
-def test_a_gpu_brief_of_a_study_that_starts_by_itself_passes_the_same_gate(site, github_users, monkeypatch, gpu_host):
-    """RH_AUTO_START: the brief is written when the study's turn comes, and the estimate is held there
-    (`Runner._admit`). That hold is the gate too: no Pro plan, no GPU run, whatever was bought."""
+def test_a_gpu_brief_waits_for_its_owner_and_its_confirmed_start_is_refused_with_nothing_held(site, github_users, monkeypatch, gpu_host):
+    """A brief that asks for a GPU, in the agent's own words, is priced as a GPU and waits for its owner like any
+    brief. Its start, confirmed, meets the gate of every run: no Pro plan, no GPU run, whatever was bought."""
     from test_autostart import answer
-    c = site(auto_start=True, gpu_backend=gpu_host, signup_credits=5000, max_active_studies=0, daily_studies=0, daily_starts=0)
+    c = site(gpu_backend=gpu_host, signup_credits=5000, max_active_studies=0, daily_studies=0, daily_starts=0)
     runner, db, ledger = c.app_ref.state.runner, c.app_ref.state.db, c.app_ref.state.ledger
     gpu_briefs(monkeypatch, runner)
     ran = []
@@ -296,22 +299,19 @@ def test_a_gpu_brief_of_a_study_that_starts_by_itself_passes_the_same_gate(site,
     uid = db.one("SELECT id FROM users WHERE login='gina'")["id"]
     ledger.grant(uid, 100000, paid=True)                    # bought credits and a connected host: still Basic
     pid, r = answer(c)
-    assert r.status_code == 200
-    state = wait_for(c, pid, {"failed", "done", "cancelled", "awaiting_approval"})
-    assert runner.wait_idle(60)
-    assert state["status"] == "failed" and "GPU studies are not open yet" in state["error"] and "Pro plan" in state["error"]
+    assert r.status_code == 409 and "GPU studies are not open yet" in r.json()["error"] and "Pro plan" in r.json()["error"]
+    state = c.get(f"/api/projects/{pid}").json()
+    assert state["status"] == "awaiting_approval" and state["start_blocked"]["reason"] == "gpu_closed"
     p = db.project(pid)
     hw = billing.hardware_key("one A100")                  # the price row the agent's words mean: a GPU, never the CPU's
     assert p["brief"]["hardware"] == hw != "cpu" and p["est_credits"] == billing.estimate("quick", hw, p["brief"].get("est_minutes", 30))["total"]
     assert rows(ledger, pid) == [] and not ran and not p["charged_credits"]        # nothing held, nothing run, nothing charged
     assert ledger.balances(uid) == {"free": 5000, "paid": 100000, "total": 105000}
-    assert state["start_blocked"]["reason"] == "gpu_closed"                        # and starting it by hand is the same refusal
-    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 409 and rows(ledger, pid) == []
 
 
-def test_with_pro_and_a_gpu_host_a_study_that_starts_by_itself_is_held_against_paid_credits_alone(site, github_users, monkeypatch, gpu_host):
+def test_with_pro_and_a_gpu_host_a_confirmed_gpu_study_is_held_against_paid_credits_alone(site, github_users, monkeypatch, gpu_host):
     from test_autostart import answer
-    c = site(auto_start=True, gpu_backend=gpu_host, signup_credits=5000, max_active_studies=0, daily_studies=0, daily_starts=0)
+    c = site(gpu_backend=gpu_host, signup_credits=5000, max_active_studies=0, daily_studies=0, daily_starts=0)
     runner, db, ledger = c.app_ref.state.runner, c.app_ref.state.db, c.app_ref.state.ledger
     gpu_briefs(monkeypatch, runner, "gpu-t4")
     from rhweb.agent.backends import AgentError
@@ -322,13 +322,12 @@ def test_with_pro_and_a_gpu_host_a_study_that_starts_by_itself_is_held_against_p
     github_users(c, "hank")
     make_pro(c)
     uid = db.one("SELECT id FROM users WHERE login='hank'")["id"]
-    first, _ = answer(c)                                    # 5000 free credits rent no GPU
-    state = wait_for(c, first, {"failed", "done", "cancelled"})
-    assert runner.wait_idle(60)
-    assert state["status"] == "failed" and "purchased credits" in state["error"] and rows(ledger, first) == []
+    first, r = answer(c)                                    # 5000 free credits rent no GPU
+    assert r.status_code == 402 and "purchased credits" in r.json()["error"] and rows(ledger, first) == []
     est = db.project(first)["est_credits"]
     ledger.grant(uid, est, paid=True)
-    second, _ = answer(c)
+    second, r = answer(c)
+    assert r.status_code == 200
     state = wait_for(c, second, {"failed", "done", "cancelled"})
     assert runner.wait_idle(60)
     assert state["error"].startswith("the test ends the run here")
@@ -337,9 +336,23 @@ def test_with_pro_and_a_gpu_host_a_study_that_starts_by_itself_is_held_against_p
     assert ledger.balances(uid)["free"] == 5000
 
 
-def test_a_cpu_study_that_starts_by_itself_spends_free_credits_first(site, github_users, monkeypatch):
+def test_with_pro_and_a_gpu_host_gpu_studies_stay_closed_until_the_capability_list_names_them(site, github_users, monkeypatch, gpu_host):
+    c = site(gpu_backend=gpu_host, signup_credits=5000, study_classes=("cpu-mac",))
+    runner, db, ledger = c.app_ref.state.runner, c.app_ref.state.db, c.app_ref.state.ledger
+    gpu_briefs(monkeypatch, runner, "gpu-t4")
+    github_users(c, "hal")
+    make_pro(c)
+    uid = db.one("SELECT id FROM users WHERE login='hal'")["id"]
+    ledger.grant(uid, 100000, paid=True)
+    pid = to_approval(c)
+    assert c.get(f"/api/projects/{pid}").json()["start_blocked"]["reason"] == "gpu_closed"
+    assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 409 and rows(ledger, pid) == []
+    assert compute.open_classes(c.app_ref.state.settings, "pro") == ("cpu-mac",)
+
+
+def test_a_confirmed_cpu_study_spends_free_credits_first(site, github_users, monkeypatch):
     from test_autostart import answer
-    c = site(auto_start=True, signup_credits=100, max_active_studies=0, daily_studies=0, daily_starts=0)
+    c = site(signup_credits=100, max_active_studies=0, daily_studies=0, daily_starts=0)
     runner, db, ledger = c.app_ref.state.runner, c.app_ref.state.db, c.app_ref.state.ledger
     monkeypatch.setattr(runner.backend, "brief", (lambda real: lambda *a, **k: {**real(*a, **k), "hardware": "a laptop"})(runner.backend.brief))
     from rhweb.agent.backends import AgentError
@@ -1216,7 +1229,7 @@ def test_a_study_short_of_credits_is_paid_for_in_the_page_at_its_cost(shop):
     assert c.post("/api/credits/pay", json={"project": pid}).status_code == 409          # enough credits now: nothing to pay
     page = c.get("/credits").text
     assert "One study" in page and f'href="/p/{pid}"' in page
-    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     assert c.post("/api/credits/pay", json={"project": pid}).status_code == 409          # running: nothing to pay for
     assert c.post("/api/credits/pay", json={"project": "0" * 12}).status_code == 404
 
@@ -1261,16 +1274,20 @@ def test_no_study_payment_for_a_gpu_study_or_without_card_payments(shop, client)
     assert c.post("/api/credits/pay", json={"project": pid}).status_code == 409 and not c.api.calls
 
 
-def test_a_study_that_joins_the_line_with_its_answers_says_its_cost_before_they_are_typed(shop):
-    c = shop(auto_start=True, signup_credits=100, max_active_studies=0, daily_studies=0, daily_starts=0)
+def test_an_account_short_of_the_smallest_study_is_told_its_cost_before_it_types_its_answers(shop):
+    c = shop(signup_credits=100, max_active_studies=0, daily_studies=0, daily_starts=0)
     pid = c.post("/api/projects", json={"seed": "Does momentum help small transformers on modular arithmetic?"}).json()["id"]
     s = wait_for(c, pid, {"awaiting_answers"})
     need = billing.estimate("quick", "cpu", 30)["total"]
     assert s["start_blocked"] == {"reason": "credits", "needed": need, "balance": 100, "message": f"A study needs at least {need} credits and you have 100."}
     assert s["pay"]["credits"] == need
-    answers = {q["id"]: q["options"][0] for q in s["questions"]["questions"]}
-    assert c.post(f"/api/projects/{pid}/answers", json={"answers": answers}).status_code == 402
     assert c.post("/api/credits/pay", json={"project": pid, "cents": need}).json()["credits"] == need
+    # the answers still go in: the brief's real estimate is what the account is then shown, with the ways to pay it
+    answers = {q["id"]: q["options"][0] for q in s["questions"]["questions"]}
+    assert c.post(f"/api/projects/{pid}/answers", json={"answers": answers}).status_code == 200
+    s = wait_for(c, pid, {"awaiting_approval"})
+    assert s["start_blocked"]["reason"] == "credits" and s["start_blocked"]["needed"] == s["est_credits"] == s["confirm"]["credits"]
+    assert c.app_ref.state.db.all("SELECT * FROM ledger WHERE project_id=? AND kind='hold'", (pid,)) == []
 
 
 def test_the_credits_page_is_the_balance_one_button_and_the_tables(shop, client):

@@ -42,10 +42,11 @@ listed is refused with HTTP 409 or ignored; nothing changes.
 | 5 | clarifying | model error | - | failed | error shown; user starts again from the home page |
 | 6 | clarifying or briefing | server restart | - | failed | "interrupted, start again" (no compute was held) |
 | 7 | awaiting_answers | answers sent | - | briefing | answers stored (known question ids only); `backend.brief` starts |
-| 8 | briefing | brief returned | - | awaiting_approval | brief stored; credit estimate computed |
+| 8 | briefing | brief returned | - | awaiting_approval | brief stored (written once more if it plans a closed class); credit estimate computed and put to the owner: Confirm / Cancel |
 | 9 | briefing | model error | - | failed | error shown |
-| 10 | awaiting_approval | approve | balance >= estimate | queued | estimate held on the ledger |
-| 11 | awaiting_approval | approve | balance < estimate | awaiting_approval | 402 "add credits"; nothing held (a GPU study is refused with 409: it needs the Pro plan, which is coming soon, and a GPU host) |
+| 10 | awaiting_approval | owner confirms the estimate (`confirm_credits`) | balance >= estimate, class open | queued | estimate held on the ledger |
+| 11 | awaiting_approval | approve | estimate not confirmed (`confirm_credits` missing or not the estimate) | awaiting_approval | 409 "The estimated cost is N credits..."; nothing held |
+| 11b | awaiting_approval | approve | balance < estimate | awaiting_approval | 402 "add credits"; nothing held (a closed class is refused with 409: a GPU study needs the Pro plan, which is coming soon, and a GPU host; a Linux-only one a Linux worker) |
 | 12 | queued | worker slot free | not cancelled | running | GitHub repo created (private), workspace scaffolded, first commit pushed, agent started |
 | 13 | queued | stop | - | cancelled | hold released |
 | 14 | running | agent finished | platform checks pass | done | verification report committed and pushed; hold released, usage charged |

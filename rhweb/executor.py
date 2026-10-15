@@ -28,7 +28,7 @@ from pathlib import Path
 
 import requests
 
-from . import remote
+from . import compute, remote
 from .agent import fallback
 from .agent.backends import AgentError, Cancelled, ModelUnavailable, RunContext, default_python, make_backend
 
@@ -42,6 +42,13 @@ STATUS_S = 15.0                                 # how often the model-access sta
 STATUS_EVERY_S = 300.0                          # sent to the site at least this often, and at once when it changed
 HOLD_S = (60.0, 600.0)                          # a lane with no model waits this long (at least, at most) before it asks for work again
 SAFE_REL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+
+
+def _classes(args: dict) -> tuple:
+    """The study classes the site says are open for this study's owner. A site that does not say (an older one) means
+    the default: a CPU study on a Mac, never more."""
+    got = tuple(c for c in (args.get("classes") or ()) if c in compute.CLASSES)
+    return got or compute.DEFAULT_CLASSES
 
 
 class Lost(Exception):
@@ -400,11 +407,11 @@ class Executor:
 
     # ------------------------------------------------------------ the kinds of work
     def _do_clarify(self, job: Job, stage: Path):
-        return {"questions": self.backend.clarify(str(job.args.get("seed") or ""))}, None
+        return {"questions": self.backend.clarify(str(job.args.get("seed") or ""), classes=_classes(job.args))}, None
 
     def _do_brief(self, job: Job, stage: Path):
         a = job.args
-        return {"brief": self.backend.brief(str(a.get("seed") or ""), a.get("answers") or {}, a.get("questions"))}, None
+        return {"brief": self.backend.brief(str(a.get("seed") or ""), a.get("answers") or {}, a.get("questions"), classes=_classes(a))}, None
 
     def _do_chat(self, job: Job, stage: Path):
         a, ws = job.args, None

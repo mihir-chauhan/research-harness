@@ -287,6 +287,10 @@ pre.block { background: var(--wash); padding: 0.8rem; border-radius: 10px; overf
 dialog.addc { width: min(30rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); padding: 0; border: 1px solid var(--rule); border-radius: 16px;
   background: var(--surface); color: var(--ink); box-shadow: var(--lift); overflow: auto; }
 dialog.addc::backdrop { background: var(--scrim); }
+/* the cost, confirmed before anything is held (static/project.js: confirmHold) */
+.hold .hold-cost { font-size: 1.05rem; line-height: 1.5; }
+.hold .hold-cost strong { font-size: 1.15rem; }
+.hold .actions { margin-top: 0.3rem; }
 .addc-head { display: flex; align-items: center; justify-content: space-between; padding: 1.1rem 1.2rem 0.4rem; }
 .addc-head h2 { margin: 0; font-family: var(--serif); font-weight: 400; font-size: 1.7rem; }
 .addc-x { all: unset; cursor: pointer; font-size: 1.6rem; line-height: 1; width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: 50%; color: var(--graphite); }

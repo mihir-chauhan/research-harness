@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import needs_tex, sign_in, wait_for
+from conftest import confirmed, needs_tex, sign_in, wait_for
 from test_redteam2 import add_paper, github_users, site, to_approval  # noqa: F401  (fixtures)
 
 from rhweb import account
@@ -285,7 +285,7 @@ def test_a_whole_study_published_then_the_account_deleted_with_the_paper_kept_or
         sign_in(c)
         db = c.app_ref.state.db
         pid = to_approval(c)
-        assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+        assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
         state = wait_for(c, pid, {"done", "failed"}, timeout=600)
         assert state["status"] == "done", state.get("error")
         ws = Path(db.project(pid)["workspace"])

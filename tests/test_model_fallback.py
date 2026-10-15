@@ -318,7 +318,7 @@ def test_the_executor_gives_work_back_untouched_when_no_model_is_there(switch, t
     from rhweb.executor import Executor
 
     class NoModel:
-        def clarify(self, seed):
+        def clarify(self, seed, classes=None):
             raise ModelUnavailable("no model")
     s = load_settings({"RH_DATA_DIR": str(tmp_path / "box"), "RH_AGENT": "mock"})
     site = FakeSite()

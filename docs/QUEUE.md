@@ -14,12 +14,19 @@ seed -> questions -> answers ──► queued ──► running ──► done |
 
 1. The person types an idea. The questions are written by a model call. At most `RH_MAX_INTAKE` of those
    run at once; the rest wait their turn. A restart starts them again from the stored idea.
-2. The person answers. With `RH_AUTO_START=1` the answers are stored and the study joins the line **in the
-   same request**: by the time the browser gets its answer, the job exists on the server. Closing the page,
-   losing the connection or switching the phone off changes nothing.
-   With `RH_AUTO_START=0` (the default off Render) the brief is written first and the person presses Start.
+2. The person answers. The brief is written, and with it the real estimate, in credits. The page puts it to them:
+   "The estimated cost is N credits. We'll place a hold on your credits and return any that go unused."
+   Confirm / Cancel. **Nothing is held and nothing joins the line before Confirm**; Cancel leaves the credits
+   untouched and the study waiting, with its brief, to be started (or changed) later. `POST /api/projects/<id>/start`
+   must carry `confirm_credits`, the number confirmed, and it must be the estimate as it stands (a brief rewritten
+   in another tab has a new one): otherwise 409 and nothing is held. On Confirm the estimate is held and the
+   study joins the line **in the same request**: closing the page, losing the connection or switching the phone
+   off changes nothing from then on.
+   (`RH_AUTO_START=1`, which put a study in line with its answers and held its estimate when its turn came, was
+   retired on Oct 15 2026 and is ignored. Studies that joined the line that way before then keep their place:
+   their brief and hold are made when their turn comes, as their owners were told.)
 3. The study waits. Its page, and `GET /api/queue/<id>`, say "Number 7 in line".
-4. A place comes free. The brief is written (if step 2 skipped it), the estimate is held, the study runs.
+4. A place comes free. The study runs.
 5. It ends. The result stays on the study page for as long as the account exists. If mail is configured
    (docs/DEPLOY.md, "Invitations") and the account has an address, one mail says how it ended.
 

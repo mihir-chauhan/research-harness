@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import FakeResolver, needs_tex, sign_in, wait_for
+from conftest import confirmed, FakeResolver, needs_tex, sign_in, wait_for
 from rh import citations
 from rhweb import library, pipeline
 from rhweb.agent import backends
@@ -66,7 +66,7 @@ def test_a_hand_edited_citation_report_is_resolved_again(tmp_path):
 def test_publish_refuses_a_study_whose_citation_report_was_forged(client, settings, monkeypatch):
     sign_in(client)
     pid = start_to_approval(client)
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
     ws = next((settings.workspaces_dir / "tester").iterdir())
     paper = ws / "paper"
@@ -244,12 +244,12 @@ def test_a_second_start_is_a_no_op_and_cancel_still_reaches_the_run(client):
     uid = client.app_ref.state.db.one("SELECT id FROM users WHERE login='tester'")["id"]
     before = ledger.balance(uid)
     runner.backend = b = Blocking()
-    runner.start(pid)
-    runner.start(pid)                                                        # the double click
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])                                                        # the double click
     assert b.entered.wait(20)
     est = client.get(f"/api/projects/{pid}").json()["est_credits"]
     assert ledger.balance(uid) == before - est, "the estimate must be held once"
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 409
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 409
     assert client.post(f"/api/projects/{pid}/cancel", json={}).status_code == 200
     assert wait_for(client, pid, {"cancelled"}, timeout=30)["status"] == "cancelled"
     runner.wait_idle(30)
@@ -264,7 +264,7 @@ def test_server_shutdown_stops_the_run_and_restart_resumes_it(client):
     pid = start_to_approval(client)
     uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
     runner.backend = b = Blocking()
-    runner.start(pid)
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
     assert b.entered.wait(20)
     held = ledger.balance(uid)
     runner.shutdown(timeout=20)
@@ -289,7 +289,7 @@ def test_json_for_script_elements_cannot_close_or_open_markup():
 def test_publish_uses_the_platforms_own_build_and_keeps_a_tainted_repo_private(client, settings, fake_github):
     sign_in(client)
     pid = start_to_approval(client)
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
     ws = next((settings.workspaces_dir / "tester").iterdir())
     paper = ws / "paper"
@@ -362,7 +362,7 @@ def test_a_person_pressing_stop_wins_over_a_server_stop(client):
     runner, db = client.app_ref.state.runner, client.app_ref.state.db
     pid = start_to_approval(client)
     runner.backend = b = Blocking()
-    runner.start(pid)
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
     assert b.entered.wait(20)
     runner.stopping = True                                                       # the server is going down at the same moment
     runner.cancel(pid)
@@ -386,9 +386,9 @@ def test_a_rerun_is_told_why_the_last_attempt_ended(client):
             raise AgentError("the run exceeded its time limit of 90 minutes")
 
     runner.backend = Failing()
-    runner.start(pid)
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
     runner.wait_idle(30)
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     runner.wait_idle(30)
     assert Failing.notes == ["", "the run exceeded its time limit of 90 minutes"]
 
@@ -535,7 +535,7 @@ def test_a_failed_push_keeps_the_repository_private(client, settings, fake_githu
     from rhweb.github import GitHubError
     sign_in(client)
     pid = start_to_approval(client)
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
 
     def broken_push(workspace, clone_url, branch="main"):
@@ -704,7 +704,7 @@ def test_a_metric_that_is_not_a_number_does_not_break_the_library(client, settin
     assert "diverged_metric" in backends.MOCK_TRAIN
     sign_in(client)
     pid = start_to_approval(client)
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert wait_for(client, pid, {"done", "failed"}, timeout=420)["status"] == "done"
     ws = next((settings.workspaces_dir / "tester").iterdir())
     summary = pipeline.results_summary(ws)
@@ -793,7 +793,7 @@ def test_a_paper_under_four_pages_does_not_pass_the_final_check(make_client):
     c = make_client(min_pages=4)                                             # the real default; the demo paper is shorter
     sign_in(c)
     pid = start_to_approval(c)
-    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     s = wait_for(c, pid, {"done", "failed"}, timeout=420)
     assert s["status"] == "failed" and "minimum is 4" in s["error"]
     assert c.post(f"/api/projects/{pid}/publish", json={}).status_code == 409

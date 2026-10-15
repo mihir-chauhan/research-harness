@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import sign_in, wait_for
+from conftest import confirmed, sign_in, wait_for
 from test_redteam2 import github_users, ledger_rows, site, to_approval  # noqa: F401  (fixtures)
 
 from rhweb.agent import limits
@@ -235,7 +235,7 @@ def test_the_study_page_is_told_its_number_in_line_and_moves_up(client, monkeypa
     monkeypatch.setattr(runner.backend, "run", gate)
     pids = [to_approval(client) for _ in range(3)]
     for pid in pids:
-        assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+        assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert until(lambda: gate.started == [pids[0]])            # one place (RH_MAX_JOBS=1): the first runs
     s1, s2, s3 = (client.get(f"/api/projects/{p}").json() for p in pids)
     assert s1["status"] == "running" and "queue" not in s1
@@ -263,10 +263,10 @@ def test_stop_then_start_of_a_queued_run_keeps_it_in_line_and_the_machine_within
     uid, est = db.project(pid)["user_id"], db.project(pid)["est_credits"]
     before = ledger.balance(uid)
     runner.slots.acquire()                      # the machine is busy
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert client.post(f"/api/projects/{pid}/cancel", json={}).status_code == 200
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200       # at once: within the old thread's 0.2 s nap
-    assert client.post(f"/api/projects/{other}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200       # at once: within the old thread's 0.2 s nap
+    assert client.post(f"/api/projects/{other}/start", json=confirmed(client, other)).status_code == 200
     time.sleep(0.6)                             # the first attempt's thread has woken and gone
     assert client.get(f"/api/projects/{pid}").json()["queue"]["position"] == 1          # still in the line, with a number
     assert db.project(pid)["status"] == "queued" and ledger.balance(uid) == before - est - db.project(other)["est_credits"]
@@ -303,9 +303,9 @@ def test_a_run_stopped_between_getting_its_place_and_starting_gives_the_place_ba
         assert runner.queue.snapshot() == {"running": 0, "waiting": 0, "capacity": 1} and gate.started == []
         assert ledger.balance(db.project(pid)["user_id"]) == before
     # the place is usable, and the study can be started again
-    assert client.post(f"/api/projects/{other}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{other}/start", json=confirmed(client, other)).status_code == 200
     assert until(lambda: gate.started == [other])
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert client.get(f"/api/projects/{pid}").json()["queue"]["position"] == 1
     for p in (pid, other):
         runner.cancel(p)
@@ -334,11 +334,11 @@ def test_several_run_at_once_up_to_the_cap_and_accounts_take_turns(site, github_
     github_users(c, "alice")
     alice = [to_approval(c) for _ in range(4)]
     for pid in alice:
-        assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+        assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     assert until(lambda: sorted(gate.started) == sorted(alice[:2]))      # two places, both taken
     github_users(c, "bob")
     bob = to_approval(c)
-    assert c.post(f"/api/projects/{bob}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{bob}/start", json=confirmed(c, bob)).status_code == 200
     assert c.get(f"/api/projects/{bob}").json()["queue"] == {"position": 1, "ahead": 0, "running": 2, "waiting": 3, "capacity": 2}   # ahead of alice's third and fourth
     runner.cancel(alice[0])
     assert until(lambda: bob in gate.started) and len(runner.queue.running) == 2
@@ -356,13 +356,13 @@ def test_a_full_queue_refuses_the_start_and_takes_nothing(site, github_users):
     uid = db.project(first)["user_id"]
     runner.slots.acquire()                      # the machine is busy
     try:
-        assert c.post(f"/api/projects/{first}/start", json={}).status_code == 200
+        assert c.post(f"/api/projects/{first}/start", json=confirmed(c, first)).status_code == 200
         before = ledger.balance(uid)
-        r = c.post(f"/api/projects/{second}/start", json={})
+        r = c.post(f"/api/projects/{second}/start", json=confirmed(c, second))
         assert r.status_code == 503 and "queue is full" in r.json()["error"]
         assert db.project(second)["status"] == "awaiting_approval" and ledger.balance(uid) == before      # no hold
         c.post(f"/api/projects/{first}/cancel", json={})
-        assert c.post(f"/api/projects/{second}/start", json={}).status_code == 200      # the refused start did not use up the day's starts
+        assert c.post(f"/api/projects/{second}/start", json=confirmed(c, second)).status_code == 200      # the refused start did not use up the day's starts
         c.post(f"/api/projects/{second}/cancel", json={})
     finally:
         runner.slots.release()
@@ -377,7 +377,7 @@ def test_a_run_that_waits_too_long_fails_uncharged(site, github_users):
     before = ledger.balance(db.project(pid)["user_id"])
     runner.slots.acquire()
     try:
-        assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+        assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
         state = wait_for(c, pid, {"failed"}, timeout=30)
     finally:
         runner.slots.release()
@@ -393,7 +393,7 @@ def test_after_a_restart_the_line_is_in_the_same_order(make_client, monkeypatch)
     pids = [to_approval(c) for _ in range(3)]
     runner.slots.acquire()
     for pid in pids:
-        assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+        assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     runner.shutdown(timeout=10)                 # the server stops: the three stay queued in the database
     assert [db.project(p)["status"] for p in pids] == ["queued"] * 3
     c2 = make_client()                          # the next server on the same data

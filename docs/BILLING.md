@@ -27,14 +27,26 @@ Users pay for the compute a study uses. Reading the library, the registry and th
   - A CPU study spends free credits first, then paid ones. The split matters for refunds (a refund takes back
     paid credits) and for later: when Pro and a GPU host exist, a GPU study is held against paid credits alone,
     so the free allowance never rents a GPU.
+- **Study classes** (`rhweb/compute.py`, capability list `RH_STUDY_CLASSES`, default `cpu-mac`). Only a CPU study
+  that runs on a Mac is open. A study that needs NVIDIA's software or Linux (Isaac Sim, Isaac Lab, Isaac Gym,
+  Omniverse, ManiSkill, RLBench, Habitat, ROS/Gazebo, CARLA: class `cpu-linux`) waits for a Linux worker; a GPU
+  study (class `gpu`) for the list, the Pro plan and a GPU host. Neither is ever offered: the questions and the
+  brief are written for the open classes (the model is told, and reads a registry without `scale: gpu|cluster`
+  entries), the server takes any GPU or Linux-only option out of the questions, and a brief that still plans a
+  closed class is written once more, then waits with the reason (`start_blocked.reason = class_closed`).
+- **Nothing is held before the owner confirms the estimate.** After the answers the brief and its estimate are
+  written; the page says "The estimated cost is N credits. We'll place a hold on your credits and return any that
+  go unused." with Confirm / Cancel. The start (`/start`) and a revision (`/direction`) carry `confirm_credits`;
+  without it, or with a number that is not the estimate as it stands, the answer is 409 and nothing is held
+  (`billing.confirm`).
 - **The gate is at run start** (`Pipeline._hold`, used by a first run, a restart and a revision), before the run
-  joins the queue: a GPU study without Pro and a GPU host -> 409; not enough credits -> 402 with the numbers; in
+  joins the queue: a closed class -> 409 (a GPU study: "GPU studies are not open yet..."); not enough credits -> 402 with the numbers; in
   both cases nothing is held, nothing is queued and the day's start count is given back. The study page shows the
   same sentence before the button is pressed (`start_blocked` in `GET /api/projects/{id}`).
-  With `RH_AUTO_START=1` a study joins the line with its answers, before it has a brief: the same gate is passed
-  when its turn comes and the brief is written (`Runner._admit`). A study refused there ends as failed with the
+  A study that joined the line with its answers before Oct 15 2026 (the retired `RH_AUTO_START`) passes the same
+  gate when its turn comes and its brief is written (`Runner._admit`). A study refused there ends as failed with the
   same sentence, with nothing held and nothing charged.
-- **Hold, then settle.** Approving a brief puts the estimate on hold. When the run ends (finished,
+- **Hold, then settle.** Confirming the estimate puts it on hold. When the run ends (finished,
   failed, stopped) the hold is released and the actual usage is charged, never more than the hold.
   A run that cannot start for lack of credits returns HTTP 402 and holds nothing.
 - **Welcome credits.** An account that can start studies gets `RH_SIGNUP_CREDITS` (default 500 = $5) once: at

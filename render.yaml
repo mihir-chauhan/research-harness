@@ -58,8 +58,8 @@ services:
         sync: false                     # models run: the executor's env file (docs/MODEL_FALLBACK.md). Set with the Render API, never in git
       - key: OPENAI_FALLBACK_API_KEY    # the third tier, after the Anthropic key (Oct 14 2026); the same: kept here, used on the executor
         sync: false
-      - key: RH_AUTO_START    # a study joins the line when its answers arrive; nobody has to stay on the page
-        value: "1"
+      - key: RH_STUDY_CLASSES # the capability list: CPU studies on a Mac only (Oct 15 2026); cpu-linux and gpu stay closed
+        value: cpu-mac
       - key: RH_QUEUE_ORDER
         value: fifo
       - key: RH_MAX_JOBS      # places the line hands out at once: the same number as RH_MAX_JOBS on the executor
