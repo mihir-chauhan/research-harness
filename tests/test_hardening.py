@@ -813,7 +813,7 @@ class SkewedClock:
         return getattr(time, name)
 
 
-_real_time = time.time
+_real_time, _real_sleep = time.time, time.sleep
 HOURS = 3600.0
 
 
@@ -827,14 +827,23 @@ def test_a_run_has_no_time_limit(tmp_path, monkeypatch):
     ws = tmp_path / "data" / "workspaces" / "u" / "study"
     ws.mkdir(parents=True)
     fake = tmp_path / "claude"
-    fake.write_text("#!/bin/sh\nsleep 3\n"
+    marker = tmp_path / "working"
+    fake.write_text(f"#!/bin/sh\nsleep 0.5\ntouch '{marker}'\nsleep 2\n"
                     """echo '{"type": "result", "result": "PIPELINE_RESULT: {\\"status\\": \\"done\\", \\"summary\\": \\"long\\"}"}'\n""")
     fake.chmod(0o755)
     ctx = backends.RunContext(project_id="p1", seed="s", brief={}, workspace=ws, python=sys.executable, brand="T",
                               emit=lambda *a: None, transcript=tmp_path / "data" / "logs" / "p1.agent.jsonl")
     assert not hasattr(ctx, "timeout_s")
-    threading.Timer(1.0, lambda: setattr(clock, "skew", 10 * HOURS)).start()     # while the agent is at work
+
+    def ten_hours_later():                                                  # while the agent is at work
+        for _ in range(300):
+            if marker.exists():
+                clock.skew = 10 * HOURS
+                return
+            _real_sleep(0.05)
+    threading.Thread(target=ten_hours_later, daemon=True).start()
     assert backends.ClaudeBackend(str(fake)).run(ctx) == {"status": "done", "summary": "long"}
+    assert clock.skew == 10 * HOURS                                         # the clock did move on during the run
 
 
 def test_a_run_longer_than_the_old_limit_still_settles_its_hold(client, monkeypatch):
