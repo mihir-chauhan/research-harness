@@ -34,7 +34,8 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_PUBLIC_URL` | canonical base URL once there is a real domain | derived from each request |
 | `RH_HOST_CHECK` | with `RH_PUBLIC_URL` set, a proxied request for any other host name gets 421 (only `/healthz` answers). `0` switches that off, for a proxy that rewrites the Host header | `1` |
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
-| `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
+| `RH_MAX_JOBS` | concurrent runs | `1` |
+| `RH_JOB_TIMEOUT` | retired (Oct 15 2026), ignored: a study run or revision has no time limit. It ends when it finishes, fails, or its owner stops it; an executor that stops sending heartbeats is still caught (docs/EXECUTOR.md), and the credit hold still caps what a run costs | |
 | `RH_QUEUE_ORDER` | `fifo`: first come, first served. `fair`: accounts take turns (docs/QUEUE.md) | `fifo` |
 | `RH_AUTO_START` | retired (Oct 15 2026), ignored: the brief and its estimate are written after the answers, and nothing is held until the owner confirms the estimate (docs/QUEUE.md) | |
 | `RH_STUDY_CLASSES` | the capability list: which study classes are ever offered or started (`rhweb/compute.py`). `cpu-mac` (a CPU study that runs on a Mac), `cpu-linux` (a CPU worker with NVIDIA's software on Linux, for Isaac Sim and the like; no such worker exists), `gpu` (also needs the Pro plan and `RH_GPU_BACKEND`). Keep `cpu-mac` in the list: without it an account that is not on Pro can start nothing | `cpu-mac` |
@@ -67,7 +68,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_MIN_REVIEWS` | valid reviews a round needs to decide anything | `2` |
 | `RH_MAX_ROUNDS` | review rounds per paper; the last is final | `2` |
 | `RH_MAX_REVIEWS` | review rounds running at once (model calls, separate from `RH_MAX_JOBS`) | `2` |
-| `RH_REVIEW_TIMEOUT` | seconds per review (reading, and running the code again) and per meta-review | `3600` |
+| `RH_REVIEW_TIMEOUT` | seconds per review (reading, and running the code again) and per meta-review; `0` or unset: no time limit | `0` |
 | `RH_CODEX_BIN`, `RH_CODEX_EFFORT` | the `codex` CLI of the OpenAI seat and its reasoning effort | `codex`, `high` |
 | `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY` | keys of the families reached through a chat API; a family joins the panel when it is named in `RH_REVIEW_PANEL` and its key is set | unset |
 | `RH_MODEL_AUTH` | how the model CLIs sign in: `subscription` (their own login) or `api` (`ANTHROPIC_API_KEY`, `CODEX_API_KEY`); docs/AGENTS_CLOUD.md | `subscription` |
@@ -188,7 +189,7 @@ which is below `RH_MIN_REVIEWS`: the paper stays "Awaiting review" and the study
 ## Before opening compute to the public
 
 - Run each study in a container or VM with no access to the host (and a network egress policy),
-  one per run, with CPU, memory and time limits. `ClaudeBackend.run` is the only place to change.
+  one per run, with CPU and memory limits (runs have no time limit). `ClaudeBackend.run` is the only place to change.
 - Put real GPU capacity behind `COMPUTE_RATES` (a queue per hardware type).
 - Card payments: set the Stripe keys and the webhook (BILLING.md has the steps). Without them the site sells nothing.
 - Move SQLite to Postgres and the library directory to object storage if there is more than one server.

@@ -195,9 +195,9 @@ def spawn_agent_like(tmp_path):
 def test_stop_reaches_children_outside_the_agents_process_group(tmp_path):
     proc, child = spawn_agent_like(tmp_path)
     try:
-        ctx = type("Ctx", (), {"cancel": threading.Event(), "timeout_s": 3600})()
+        ctx = type("Ctx", (), {"cancel": threading.Event()})()
         ctx.cancel.set()
-        backends._watchdog(proc, ctx, time.time())                          # what Cancel and the time limit call
+        backends._watchdog(proc, ctx)                                       # what Cancel calls
         proc.wait(timeout=10)
         assert not alive(child), "a child in its own process group survived the cancel"
     finally:
@@ -383,14 +383,14 @@ def test_a_rerun_is_told_why_the_last_attempt_ended(client):
 
         def run(self, ctx):
             Failing.notes.append(ctx.note)
-            raise AgentError("the run exceeded its time limit of 90 minutes")
+            raise AgentError("the run stopped with code 1")
 
     runner.backend = Failing()
     runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
     runner.wait_idle(30)
     assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     runner.wait_idle(30)
-    assert Failing.notes == ["", "the run exceeded its time limit of 90 minutes"]
+    assert Failing.notes == ["", "the run stopped with code 1"]
 
 
 def test_a_long_seed_typed_before_sign_in_survives_the_login(client):
@@ -797,3 +797,85 @@ def test_a_paper_under_four_pages_does_not_pass_the_final_check(make_client):
     s = wait_for(c, pid, {"done", "failed"}, timeout=420)
     assert s["status"] == "failed" and "minimum is 4" in s["error"]
     assert c.post(f"/api/projects/{pid}/publish", json={}).status_code == 409
+
+
+# --------------------------------------------------------------------------- no time limit on a run
+class SkewedClock:
+    """`time` as one module sees it, with the wall clock moved on by `skew` seconds; everything else is the real module."""
+
+    def __init__(self):
+        self.skew = 0.0
+
+    def time(self) -> float:
+        return _real_time() + self.skew
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+_real_time = time.time
+HOURS = 3600.0
+
+
+def test_a_run_has_no_time_limit(tmp_path, monkeypatch):
+    """Ten hours pass on the clock while the agent works: the run is not stopped, and it ends as the agent says."""
+    monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")
+    from rhweb.config import load_settings
+    assert not hasattr(load_settings({"RH_DATA_DIR": str(tmp_path / "s"), "RH_JOB_TIMEOUT": "60"}), "job_timeout_s")   # retired, ignored
+    clock = SkewedClock()
+    monkeypatch.setattr(backends, "time", clock)
+    ws = tmp_path / "data" / "workspaces" / "u" / "study"
+    ws.mkdir(parents=True)
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\nsleep 3\n"
+                    """echo '{"type": "result", "result": "PIPELINE_RESULT: {\\"status\\": \\"done\\", \\"summary\\": \\"long\\"}"}'\n""")
+    fake.chmod(0o755)
+    ctx = backends.RunContext(project_id="p1", seed="s", brief={}, workspace=ws, python=sys.executable, brand="T",
+                              emit=lambda *a: None, transcript=tmp_path / "data" / "logs" / "p1.agent.jsonl")
+    assert not hasattr(ctx, "timeout_s")
+    threading.Timer(1.0, lambda: setattr(clock, "skew", 10 * HOURS)).start()     # while the agent is at work
+    assert backends.ClaudeBackend(str(fake)).run(ctx) == {"status": "done", "summary": "long"}
+
+
+def test_a_run_longer_than_the_old_limit_still_settles_its_hold(client, monkeypatch):
+    """A run that takes ten hours finishes, its hold is released and the charge is never more than was held."""
+    sign_in(client)
+    runner, ledger, db = client.app_ref.state.runner, client.app_ref.state.ledger, client.app_ref.state.db
+    pid = start_to_approval(client)
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    before = ledger.balance(uid)
+    clock = SkewedClock()
+    monkeypatch.setattr(pipeline, "time", clock)
+
+    class Long(MockBackend):
+        def run(self, ctx):
+            out = super().run(ctx)
+            clock.skew = 10 * HOURS                 # the agent took ten hours
+            return out
+
+    runner.backend = Long()
+    est = db.project(pid)["est_credits"]
+    runner.start(pid, est)
+    wait_for(client, pid, {"done", "failed"})              # (the test's own clock: the runner's has moved on ten hours)
+    runner.wait_idle(60)
+    p = db.project(pid)
+    assert p["status"] in ("done", "failed") and "time limit" not in str(p["error"] or "")
+    assert p["status"] == "done" or "final checks" in str(p["error"]), p["error"]
+    assert p["charged_credits"] == est and ledger.balance(uid) == before - est    # ten hours cost more: the hold caps it
+    left = db.one("SELECT COALESCE(SUM(delta), 0) AS h FROM ledger WHERE project_id=? AND kind IN ('hold','release')", (pid,))["h"]
+    assert left == 0, "the hold must be released"
+
+
+def test_a_review_has_no_time_limit_unless_one_is_set(tmp_path):
+    from rhweb.agent import reviewers as R
+    from rhweb.config import load_settings
+    from rhweb.review import ReviewError
+    assert load_settings({"RH_DATA_DIR": str(tmp_path / "s")}).review_timeout_s == 0 and R.DEFAULT_TIMEOUT_S == 0
+    rc, out, _, _ = R.run_cli([sys.executable, "-c", "import time; time.sleep(1.5); print('ok')"], cwd=tmp_path, timeout_s=0)
+    assert rc == 0 and out.strip() == "ok"
+    with pytest.raises(ReviewError, match="time limit"):          # an operator's own limit still applies
+        R.run_cli([sys.executable, "-c", "import time; time.sleep(30)"], cwd=tmp_path, timeout_s=1)
+    copy = tmp_path / "scratch" / "copy"
+    copy.mkdir(parents=True)
+    assert "no time limit on reruns" in R.rerun_access(copy, 0) and "minutes" not in R.rerun_access(copy, 0)
+    assert "about 24 minutes for reruns" in R.rerun_access(copy, 3600)

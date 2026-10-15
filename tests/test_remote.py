@@ -281,11 +281,11 @@ def test_a_failed_run_still_hands_its_folder_back(rem, tmp_path):
         box = make_ws(tmp_path / "box")
         (box / "paper" / "main.tex").write_text("half done")
         remote.pack(rem.out_file(job["id"]), box)
-        rem.finish(job["id"], job["lease"], False, None, "the run exceeded its time limit")
+        rem.finish(job["id"], job["lease"], False, None, "the run stopped with code 1")
 
     executor(rem, "box1", handle, stop)
     try:
-        with pytest.raises(remote.RemoteError, match="time limit"):
+        with pytest.raises(remote.RemoteError, match="stopped with code 1"):
             rem.call("run", {}, key="run:p9", back=ws)
     finally:
         stop.set()
@@ -346,3 +346,42 @@ def test_a_cut_off_archive_is_refused_like_any_other_and_a_failed_job_is_still_c
         stop.set()
     job = rem.db.one("SELECT id, taken FROM remote_jobs")
     assert job["taken"] == 1 and not rem.out_file(job["id"]).exists() and (ws / "paper" / "main.tex").read_text() == "hello"
+
+
+def test_a_run_on_an_executor_has_no_time_limit(rem, tmp_path):
+    """A run an executor took ten hours ago and still works on (its heartbeat is fresh) is waited for, not failed."""
+    stop = threading.Event()
+
+    def handle(job):
+        rem.db.run("UPDATE remote_jobs SET claimed=? WHERE id=?", (time.time() - 10 * 3600, job["id"]))
+        for _ in range(6):
+            rem.beat(job["id"], job["lease"], [])
+            time.sleep(0.25)
+        rem.finish(job["id"], job["lease"], True, {"summary": "long"})
+
+    executor(rem, "box1", handle, stop)
+    try:
+        assert rem.call("run", {}, key="run:long", timeout_s=0) == {"summary": "long"}
+    finally:
+        stop.set()
+
+
+def test_the_site_asks_an_executor_for_a_run_with_no_time_limit(tmp_path):
+    from rhweb.agent.backends import RunContext
+    from rhweb.remote_backend import RemoteBackend, remote_panel
+    asked = []
+
+    class Rem:
+        def call(self, kind, args, **kw):
+            asked.append((kind, args, kw))
+            return {"result": {"status": "done"}}
+
+    ws = tmp_path / "workspaces" / "u" / "s"
+    ws.mkdir(parents=True)
+    rb = RemoteBackend(Rem(), SimpleNamespace(workspaces_dir=tmp_path / "workspaces", min_pages=4, claude_model="opus"))
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python="python", brand="T", emit=lambda *a: None)
+    assert rb.run(ctx) == {"status": "done"}
+    kind, args, kw = asked[0]
+    assert kind == "run" and kw["timeout_s"] == 0 and "timeout_s" not in args
+    panel, chair = remote_panel(Rem(), SimpleNamespace(review_timeout_s=0, review_panel="anthropic:opus", review_chair="anthropic:opus"), env={})
+    assert panel[0].timeout_s == 0 and chair.timeout_s == 0

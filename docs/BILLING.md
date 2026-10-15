@@ -105,7 +105,7 @@ All of these cost nothing while no run is going. What opening GPU studies takes 
 how it is bought, and a way to put an account on it; none of that exists), and then for the host:
 1. A dispatcher in `rhweb/compute.py: GPU_BACKENDS` that starts a container on the provider for one run, runs
    the study's experiments there, streams the log, fetches the results and always stops the machine (also on
-   Stop, timeout and server restart). The agent itself stays on the main server.
+   Stop, a failure and server restart). The agent itself stays on the main server.
 2. A hard ceiling on spend at the provider (prepaid balance or spend limit), so a bug cannot run up a bill.
 3. `COMPUTE_RATES` set from the provider's real price plus a margin, and `RH_GPU_BACKEND=<name>`.
 4. Before switching it on, look at accounts holding `purchase_test` credits (`rhweb balance <login>`): credits

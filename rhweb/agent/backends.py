@@ -57,11 +57,11 @@ class RunContext:
     brand: str
     emit: Emit
     cancel: threading.Event = field(default_factory=threading.Event)
-    timeout_s: int = 5400
+    # no wall-clock limit: a run goes on until it finishes, fails, is stopped by its owner, or its machine is lost
     env: dict = field(default_factory=dict)
     resume: bool = False
     transcript: Path | None = None      # raw agent transcript; kept outside the workspace (it is never published)
-    note: str = ""                      # why the previous attempt ended (failed checks, time limit), for a rerun
+    note: str = ""                      # why the previous attempt ended (failed checks, an error), for a rerun
     # a revision after a review round: {"round", "direction" (written by a person), "direction_author", "reviews",
     # "meta_review", "decision"}. Only `revise` reads it; without a direction there is no revision.
     revision: dict = field(default_factory=dict)
@@ -957,14 +957,14 @@ class ClaudeBackend:
             if cage:
                 cage.close()
             raise
-        started, final_text, seen_phase = time.time(), "", {}
+        final_text, seen_phase = "", {}
         seen = {"auth": auth, "limit": None, "usage": {}, "result": None}      # what `_handle` saw of the tier and its cost
         meter = usage.Meter(proc.pid, ctx.workspace)        # what the run's processes take, sampled (rhweb/agent/usage.py)
         try:
             pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
             if proc.stdin is not None:          # the container: the prompt is the process's input, not an argument others could list
                 threading.Thread(target=_feed, args=(proc, prompt), daemon=True).start()
-            killer = threading.Thread(target=_watchdog, args=(proc, ctx, started), daemon=True)
+            killer = threading.Thread(target=_watchdog, args=(proc, ctx), daemon=True)
             killer.start()
             with log.open("a") as lf:
                 for line in proc.stdout:  # type: ignore[union-attr]
@@ -1001,8 +1001,6 @@ class ClaudeBackend:
                 pass
         if ctx.cancel.is_set():
             raise Cancelled("cancelled")
-        if time.time() - started > ctx.timeout_s:
-            raise AgentError(f"the run exceeded its time limit of {ctx.timeout_s // 60} minutes")
         _phase_events(ctx, seen_phase)
         res = seen.get("result")
         if seen["limit"] and not (isinstance(res, dict) and not res.get("is_error") and proc.returncode == 0):
@@ -1395,9 +1393,10 @@ def reap_previous(pidfile: Path) -> bool:
     return hit
 
 
-def _watchdog(proc: subprocess.Popen, ctx: RunContext, started: float) -> None:
+def _watchdog(proc: subprocess.Popen, ctx: RunContext) -> None:
+    """Stops the agent when its owner (or the server going down) cancels the run. There is no time limit."""
     while proc.poll() is None:
-        if ctx.cancel.is_set() or time.time() - started > ctx.timeout_s:
+        if ctx.cancel.is_set():
             stop_tree(proc.pid)
             return
         time.sleep(2)

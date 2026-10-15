@@ -128,7 +128,7 @@ class Job:
         self.lease = str(job.get("lease") or "")        # this taking of the job: the site refuses a worker whose lease is not the current one
         self.has_folder, self.attempt = bool(job.get("has_folder")), int(job.get("attempt") or 1)
         self.cancel, self.lost, self.over = threading.Event(), False, threading.Event()
-        self.asked = False                      # the site asked for the stop (a person's Stop, a time limit), not this machine
+        self.asked = False                      # the site asked for the stop (a person's Stop), not this machine
         self._events: list[dict] = []
         self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._beat, daemon=True, name=f"beat-{self.id[:8]}")
@@ -425,7 +425,7 @@ class Executor:
         pid = str(a.get("project_id") or job.id)[:40]
         return RunContext(project_id=pid, seed=str(a.get("seed") or ""), brief=a.get("brief") or {}, workspace=ws,
                           python=default_python(self.s), brand=str(a.get("brand") or self.s.brand), emit=job.emit, cancel=job.cancel,
-                          timeout_s=int(a.get("timeout_s") or self.s.job_timeout_s), env=dict(a.get("env") or {}),
+                          env=dict(a.get("env") or {}),       # no time limit, whatever an older site sends
                           resume=bool(a.get("resume")) or resumed, transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
                           note=str(a.get("note") or ""), revision=a.get("revision") or {})
 

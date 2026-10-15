@@ -36,8 +36,8 @@ from . import fallback, jail
 
 DEFAULT_PANEL = "anthropic:opus,openai:codex"       # one seat per model family
 DEFAULT_CHAIR = "anthropic:opus"
-DEFAULT_TIMEOUT_S = 3600               # a review includes running the study's code again
-RERUN_SHARE = 0.4                       # of the time limit: what a reviewer is told it may spend on reruns
+DEFAULT_TIMEOUT_S = 0                  # no time limit on a review (RH_REVIEW_TIMEOUT sets one, in seconds, where wanted)
+RERUN_SHARE = 0.4                       # of a time limit, where one is set: what a reviewer is told it may spend on reruns
 
 # Families reached through an OpenAI-style chat completions API: base URL, and the environment variable holding the key.
 # Another family can be added without code: RH_REVIEW_<FAMILY>_BASE_URL and RH_REVIEW_<FAMILY>_KEY_ENV.
@@ -65,7 +65,7 @@ command says `python`. Give each run the environment its registry row records: `
 writable copy, `RH_SEED` the run's seed, `RH_METRICS_FILE` the row's `provenance.metrics_file` (inside
 the copy; delete the old file first, so that you read what your run wrote), and the variables in
 `provenance.env`. Use `{tmp}` for temporary files. Do not use the network. {inputs}
-You have about {minutes} minutes for reruns in total; `provenance.duration_s` says how long each run
+{budget} `provenance.duration_s` says how long each run
 took. The copy is deleted when you have answered."""
 INPUTS_COPIED = ("The study's input data that is not part of the repository (`data/`) was copied into the writable copy "
                  "from the study's workspace.")
@@ -125,8 +125,9 @@ def backends_model_auth() -> str:
 
 def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = None, what: str = "the reviewer",
             env: dict | None = None, seat_key: str | None = None, auth: str | None = None) -> tuple[int, str, str, float]:
-    """Run a reviewer process in its own session, with a time limit. On the limit the whole process
-    tree is stopped; whatever it left running is stopped when it ends. -> (exit code, stdout, stderr, seconds)."""
+    """Run a reviewer process in its own session. `timeout_s` 0 (the default setting): no time limit; above 0, on the
+    limit the whole process tree is stopped. Whatever it left running is stopped when it ends. -> (exit code, stdout,
+    stderr, seconds)."""
     started = time.time()
     try:
         proc = subprocess.Popen(cmd, cwd=cwd, env=reviewer_env(env, seat_key, auth), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
@@ -137,7 +138,7 @@ def run_cli(cmd: list[str], *, cwd: Path, timeout_s: int, stdin: str | None = No
         _running.add(proc.pid)
     try:
         try:
-            out, err = proc.communicate(stdin, timeout=timeout_s)
+            out, err = proc.communicate(stdin, timeout=timeout_s if timeout_s and timeout_s > 0 else None)
         except subprocess.TimeoutExpired:
             stop_tree(proc.pid)
             proc.communicate()
@@ -233,7 +234,8 @@ def rerun_access(copy: Path, timeout_s: int) -> str:
     scratch = Path(copy).parent
     return RERUN_ACCESS.format(rerun=copy, python=experiment_python(), tmp=scratch / "tmp",
                                inputs=INPUTS_COPIED if (scratch / "inputs_copied").exists() else INPUTS_MISSING,
-                               minutes=max(5, int(timeout_s * RERUN_SHARE // 60)))
+                               budget=(f"You have about {max(5, int(timeout_s * RERUN_SHARE // 60))} minutes for reruns in total;" if timeout_s and timeout_s > 0
+                                       else "There is no time limit on reruns: rerun what the check needs, no more;"))
 
 
 class _Base:

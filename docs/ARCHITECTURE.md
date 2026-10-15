@@ -51,7 +51,7 @@ listed is refused with HTTP 409 or ignored; nothing changes.
 | 13 | queued | stop | - | cancelled | hold released |
 | 14 | running | agent finished | platform checks pass | done | verification report committed and pushed; hold released, usage charged |
 | 15 | running | agent finished | platform checks fail | failed | reasons stored and shown; usage charged; paper cannot be published |
-| 16 | running | agent error, timeout, or GitHub error | - | failed | agent process group killed on timeout; usage charged |
+| 16 | running | agent error or GitHub error (there is no time limit) | - | failed | agent process group stopped; usage charged |
 | 17 | running | stop | - | cancelled | agent process group killed; usage charged |
 | 18 | queued or running | server restart | attempts < 2 | queued | run resumes in the same workspace from the first unfinished phase |
 | 19 | queued or running | server restart | attempts >= 2 | failed | hold released |
@@ -82,7 +82,7 @@ the command line) and nothing changes. The process and the decision rule: [REVIE
 | P10 | revise or rejected | owner sends a direction | owner, 20-4000 characters, may run compute, balance >= estimate, workspace present | revising | direction stored under the person's name; estimate held; project queued (`_revise`) |
 | P11 | revise or rejected | owner withdraws | owner; no revision running | withdrawn | withdrawal stored; paper and reviews stay public |
 | P12 | revising | author finished | publish gate passes and the response letter exists | submitted (version + 1, round + 1) | previous version's files moved to `v<N>/`; response letter stored; next round starts (P4) |
-| P13 | revising | author finished, gate fails; author error; time limit; stop | - | revise or rejected (as decided) | nothing stored in the library; usage charged; the owner may direct again or withdraw |
+| P13 | revising | author finished, gate fails; author error; stop | - | revise or rejected (as decided) | nothing stored in the library; usage charged; the owner may direct again or withdraw |
 | P14 | revising | server restart | attempts < 3 | revising | the revision resumes in the same workspace |
 | P15 | revising | any start of the author without a stored direction | - | revise or rejected | refused before the backend is called |
 | P16 | any decided state | `rhweb review --force` | not revising, not withdrawn | as the new decision says | the current round runs again; its reviews, meta-review and decision are replaced |

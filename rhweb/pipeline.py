@@ -1355,7 +1355,7 @@ class Runner:
 
                 credential = self._credential(pid, gh, full, user)
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
-                                 emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume, credential=credential,
+                                 emit=emit_and_push, cancel=cancel, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 if remote_ws:
@@ -1547,7 +1547,7 @@ class Runner:
                 try:
                     new_paper, checks, _ = venue.execute_revision(
                         self.db, self.s, self.backend, paper, ws, python=python, emit=emit_and_push, cancel=cancel,
-                        timeout_s=self.s.job_timeout_s, resolver=self.resolver, resume=resume, project=p,
+                        resolver=self.resolver, resume=resume, project=p,
                         transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", credential=credential,
                         env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 except venue.RevisionFailed as e:

@@ -56,11 +56,11 @@ class RemoteBackend:
                     self._began.pop(ctx.project_id, None)
         try:
             out = self.rem.call(kind, {"project_id": ctx.project_id, "seed": ctx.seed, "brief": ctx.brief, "brand": ctx.brand,
-                                       "timeout_s": ctx.timeout_s, "env": dict(ctx.env or {}), "resume": bool(ctx.resume),
+                                       "env": dict(ctx.env or {}), "resume": bool(ctx.resume),
                                        "note": ctx.note, "workspace": self._rel(ws), "min_pages": int(self.s.min_pages), **args},
                                 key=f"{kind}:{ctx.project_id}", tree=tree, back=ws, emit=ctx.emit, cancel=ctx.cancel,
                                 detach=lambda: bool(self.detach(ctx.project_id)), on_claim=claimed,
-                                timeout_s=ctx.timeout_s + 1800)         # the agent's own limit, then the checks and the way back
+                                timeout_s=0)        # no time limit: a lost executor is caught by its lease, a Stop by `cancel`
         except (remote.RemoteCancelled, remote.Detached) as e:
             raise Cancelled(str(e)) from e
         except remote.RemoteError as e:
@@ -119,7 +119,7 @@ class RemoteSeat:
     runs_code = True
     access = "executor"
 
-    def __init__(self, rem: remote.Remote, spec: str, slot: int, timeout_s: int = 3600):
+    def __init__(self, rem: remote.Remote, spec: str, slot: int, timeout_s: int = 0):
         self.rem, self.spec, self.slot, self.timeout_s = rem, spec.strip(), int(slot), int(timeout_s)
         family, _, model = self.spec.partition(":")
         self.family, self.model, self.label = family.strip().lower(), model.strip(), f"seat {slot}"
@@ -138,7 +138,7 @@ class RemoteSeat:
             return self.rem.call(kind, {"seat": self.spec, "materials": meta, **args},
                                  key=f"{kind}:{materials.digest or uuid.uuid4().hex}:{args.get('round', 0)}:{self.slot}:{self.spec}",
                                  tree=Path(materials.root), extra={"inputs": Path(inputs)} if inputs else None,
-                                 timeout_s=self.timeout_s + 600)
+                                 timeout_s=self.timeout_s + 600 if self.timeout_s > 0 else 0)     # 0: no time limit
         except remote.RemoteError as e:
             raise ReviewError(str(e)) from e
 
@@ -155,7 +155,7 @@ def remote_panel(rem: remote.Remote, settings, env: dict | None = None) -> tuple
     can fill a seat is found out when the seat is asked: a seat it cannot fill fails like any failed reviewer."""
     import os
     e = os.environ if env is None else env
-    timeout = int(getattr(settings, "review_timeout_s", 3600) or 3600)
+    timeout = max(0, int(getattr(settings, "review_timeout_s", 0) or 0))       # 0: no time limit (the default)
     specs = [s.strip() for s in (e.get("RH_REVIEW_PANEL") or settings.review_panel).split(",") if s.strip()]
     panel = [RemoteSeat(rem, spec, i, timeout) for i, spec in enumerate(specs, 1)]
     chair_spec = (e.get("RH_REVIEW_CHAIR") or settings.review_chair).strip()

@@ -394,7 +394,7 @@ def _write_review_files(ws: Path, ctx: dict) -> None:
 
 
 def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python: str, emit, cancel: threading.Event | None = None,
-                     timeout_s: int | None = None, resolver=None, transcript: Path | None = None, env: dict | None = None,
+                     resolver=None, transcript: Path | None = None, env: dict | None = None,
                      resume: bool = False, project: dict | None = None, credential=None) -> tuple[dict, dict, dict]:
     """Carry out the stored direction: the author backend revises the study in `ws`, the platform checks
     the result with the same gate as a submission, and the revised study becomes the paper's next
@@ -417,7 +417,7 @@ def execute_revision(db: DB, settings, backend, paper: dict, ws: Path, *, python
                     "of this paper; every other check applies as before.", "paper")
     ctx = RunContext(project_id=(project or {}).get("id") or paper["id"], seed=(project or {}).get("seed") or "",
                      brief=(project or {}).get("brief") or {}, workspace=ws, python=python, brand=settings.brand, emit=emit,
-                     cancel=cancel or threading.Event(), timeout_s=timeout_s or settings.job_timeout_s, env=env or {}, resume=resume,
+                     cancel=cancel or threading.Event(), env=env or {}, resume=resume,
                      transcript=transcript, revision=ctx_rev, credential=credential)
     ctx.waiver = waiver                             # an executor makes the checks where it runs the revision (rhweb/remote_backend.py)
     result = backend.revise(ctx)

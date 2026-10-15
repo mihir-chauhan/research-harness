@@ -320,8 +320,8 @@ starts none: seed-corpus papers are reviewed when the operator runs `rhweb revie
 decision (directions and responses are kept).
 
 Settings are in docs/DEPLOY.md. Rounds run in their own slots (`RH_MAX_REVIEWS`, default 2),
-separate from study compute. A reviewer or meta-review call is stopped after `RH_REVIEW_TIMEOUT`
-seconds (default 3600); a reviewer is told it may spend about 40% of that on reruns. When the server stops, reviewer processes are stopped with it and the
+separate from study compute. A reviewer or meta-review call has no time limit by default; with
+`RH_REVIEW_TIMEOUT` set (seconds) it is stopped after that, and a reviewer is told it may spend about 40% of it on reruns. When the server stops, reviewer processes are stopped with it and the
 rounds in flight start again on restart; a revision in flight resumes like a study.
 
 ## Limits
