@@ -47,7 +47,8 @@ def test_what_names_a_gpu_or_a_linux_only_tool_and_what_rules_one_out():
                        ("MuJoCo via Gymnasium (Ant-v5)", set()), ("Quick CPU study (minutes, no GPU needed)", set()),
                        ("MuJoCo instead of Isaac Gym", set()), ("GPU-free tabular RL", set()), ("Isaac Gym is not needed", set()),
                        ("needs a GPU-heavy sweep", {"gpu"}),
-                       ("Not a quick study: a single-GPU study (hours)", {"gpu"}), ("H200 run", {"gpu"}), ("B200s", {"gpu"}), ("species habitat suitability", set()), ("prosthetic control", set()),
+                       ("Not a quick study: a single-GPU study (hours)", {"gpu"}), ("H200 run", {"gpu"}), ("Without changing the reward, train in Isaac Lab", {"cpu-linux"}),
+                       ("MuJoCo, not Isaac Gym", set()), ("No GPU is needed; Isaac Sim is out of scope", set()), ("B200s", {"gpu"}), ("species habitat suitability", set()), ("prosthetic control", set()),
                        ("PyBullet minitaur", set())]:
         assert compute.needs(text)[0] == want, text
 

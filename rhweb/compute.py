@@ -83,7 +83,7 @@ def open_classes(settings, plan: str) -> tuple[str, ...]:
 # "no GPU needed", "instead of Isaac Lab": a name that is ruled out is not asked for; so is one followed by
 # "-free", "is not needed", "not required" ("GPU-free", "Isaac Gym is not needed")
 _NOT = re.compile(r"(?<![a-z])(no|not|without|instead\s+of|rather\s+than|unlike|replac\w*|avoid\w*|never)(?![a-z])", re.I)
-_NOT_AFTER = re.compile(r"^\s*(?:-?\s*free\b|-?\s*less\b|(?:is|are)?\s*(?:not|never)\s+(?:needed|required|used)|(?:isn't|aren't)\s+(?:needed|required))", re.I)
+_NOT_AFTER = re.compile(r"^\s*(?:-?\s*free\b|-?\s*less\b|(?:is|are)?\s*(?:not|never)\s+(?:needed|required|used)|(?:is|are)\s+(?:out\s+of\s+scope|excluded)|(?:isn't|aren't)\s+(?:needed|required))", re.I)
 
 
 def needs(text) -> tuple[set[str], list[str]]:
@@ -93,8 +93,9 @@ def needs(text) -> tuple[set[str], list[str]]:
     out, names = set(), []
     for cls, rx in (("gpu", _GPU), ("cpu-linux", _LINUX)):
         for m in rx.finditer(t):
-            start = max(t.rfind(c, 0, m.start()) for c in ".;:\n") + 1     # ("Not a quick study: a GPU study" asks for one)
-            if _NOT.search(t[start:m.start()]) or _NOT_AFTER.match(t[m.end():m.end() + 40]):
+            start = max(t.rfind(c, 0, m.start()) for c in ".;:,\n") + 1    # ("Not a quick study: a GPU study" asks for one)
+            near = " ".join(t[start:m.start()].split()[-4:])                 # the few words just before the name
+            if _NOT.search(near) or _NOT_AFTER.match(t[m.end():m.end() + 40]):
                 continue
             out.add(cls)
             if m.group(0).strip() not in names:

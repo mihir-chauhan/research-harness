@@ -652,7 +652,8 @@
     } else if (['awaiting_approval', 'failed', 'cancelled'].includes(s.status) && s.brief && !s.paper_id && !s.start_blocked) {
       note.textContent += ' Confirm the estimated cost to start your study.';
       signature = ''; await tick();
-      startRun(s, approveBtn && approveBtn.isConnected ? approveBtn : null);     // nothing is held until the owner confirms
+      if (!document.querySelector('dialog[open]'))  // (the page may have put the cost to the owner already)
+        startRun(s, approveBtn && approveBtn.isConnected ? approveBtn : null);     // nothing is held until the owner confirms
       return;
     }
     if (r && r.ok) note.textContent += ' Your answers were sent.';

@@ -244,8 +244,8 @@ def test_a_second_start_is_a_no_op_and_cancel_still_reaches_the_run(client):
     uid = client.app_ref.state.db.one("SELECT id FROM users WHERE login='tester'")["id"]
     before = ledger.balance(uid)
     runner.backend = b = Blocking()
-    runner.start(pid)
-    runner.start(pid)                                                        # the double click
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])                                                        # the double click
     assert b.entered.wait(20)
     est = client.get(f"/api/projects/{pid}").json()["est_credits"]
     assert ledger.balance(uid) == before - est, "the estimate must be held once"
@@ -264,7 +264,7 @@ def test_server_shutdown_stops_the_run_and_restart_resumes_it(client):
     pid = start_to_approval(client)
     uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
     runner.backend = b = Blocking()
-    runner.start(pid)
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
     assert b.entered.wait(20)
     held = ledger.balance(uid)
     runner.shutdown(timeout=20)
@@ -362,7 +362,7 @@ def test_a_person_pressing_stop_wins_over_a_server_stop(client):
     runner, db = client.app_ref.state.runner, client.app_ref.state.db
     pid = start_to_approval(client)
     runner.backend = b = Blocking()
-    runner.start(pid)
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
     assert b.entered.wait(20)
     runner.stopping = True                                                       # the server is going down at the same moment
     runner.cancel(pid)
@@ -386,7 +386,7 @@ def test_a_rerun_is_told_why_the_last_attempt_ended(client):
             raise AgentError("the run exceeded its time limit of 90 minutes")
 
     runner.backend = Failing()
-    runner.start(pid)
+    runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
     runner.wait_idle(30)
     assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     runner.wait_idle(30)
