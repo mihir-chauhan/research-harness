@@ -92,12 +92,13 @@ def subfield(field_id: str, sub_id: str | None) -> dict | None:
     return None
 
 
-def context_for(seed: str, max_subfields: int = 3) -> str:
-    """Compact text block for an agent prompt: the registry entries most relevant to a seed."""
+def context_for(seed: str, max_subfields: int = 3, cpu_only: bool = False) -> str:
+    """Compact text block for an agent prompt: the registry entries most relevant to a seed. `cpu_only` leaves out
+    the simulators, benchmarks and datasets marked `scale: gpu` or `scale: cluster`, so a CPU study is not offered them."""
     ranked = route(seed)[:max_subfields]
     if not ranked:
         return "(no registry match; rely on the literature search)"
-    return "\n\n".join(render_field(fid, sid) for _, fid, sid in ranked)
+    return "\n\n".join(render_field(fid, sid, cpu_only=cpu_only) for _, fid, sid in ranked)
 
 
 def render_list() -> str:
@@ -113,7 +114,7 @@ def _ref(it: dict) -> str:
     return " | ".join(bits)
 
 
-def render_field(field_id: str, sub_id: str | None = None) -> str:
+def render_field(field_id: str, sub_id: str | None = None, cpu_only: bool = False) -> str:
     f = load_all().get(field_id)
     if not f:
         raise SystemExit(f"unknown field {field_id!r}; try `rh know list`")
@@ -126,7 +127,8 @@ def render_field(field_id: str, sub_id: str | None = None) -> str:
             continue
         lines.append(f"\n## {sf.get('name')} [{sf.get('id')}]")
         for lst in ("simulators", "benchmarks", "datasets", "baselines"):
-            items = sf.get(lst) or []
+            items = [it for it in sf.get(lst) or []
+                     if not (cpu_only and isinstance(it, dict) and str(it.get("scale", "")).lower() in ("gpu", "cluster"))]
             if items:
                 lines.append(f"{lst}:")
                 for it in items:

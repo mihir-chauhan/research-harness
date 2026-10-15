@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import sign_in, wait_for
+from conftest import confirmed, sign_in, wait_for
 
 SEED = "Does heavy-ball momentum help gradient descent on badly conditioned least squares?"
 BROWSER = {"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"}
@@ -175,7 +175,7 @@ def test_an_account_has_a_number_of_studies_at_work_and_stopping_one_frees_the_p
     r = c.post("/api/projects", json={"seed": SEED})
     assert r.status_code == 429 and "at work" in r.json()["error"]
     db.update_project(second.json()["id"], status="failed", brief={"hardware": "cpu", "est_minutes": 5})
-    assert c.post(f"/api/projects/{second.json()['id']}/start", json={}).status_code == 429      # a restart waits its turn too
+    assert c.post(f"/api/projects/{second.json()['id']}/start", json=confirmed(c, second.json()['id'])).status_code == 429      # a restart waits its turn too
     assert c.post(f"/api/projects/{first}/cancel", json={}).status_code == 200      # the owner stops it, through the site
     assert db.project(first)["status"] not in ("running", "queued")
     assert c.post("/api/projects", json={"seed": SEED}).status_code == 200
@@ -413,7 +413,7 @@ def test_a_paper_changed_while_it_is_checked_does_not_pass(client, settings, mon
     if state["status"] == "awaiting_answers":
         client.post(f"/api/projects/{pid}/answers", json={"answers": {}})
         wait_for(client, pid, {"awaiting_approval"})
-    client.post(f"/api/projects/{pid}/start", json={})
+    client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid))
     wait_for(client, pid, {"done"})
     ws = Path(client.app_ref.state.db.project(pid)["workspace"])
     assert pipeline.verify_workspace(ws, client.app_ref.state.runner.resolver)["unchanged_during_checks"] is True

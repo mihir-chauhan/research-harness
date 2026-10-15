@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from conftest import needs_tex, sign_in, wait_for
+from conftest import confirmed, needs_tex, sign_in, wait_for
 from rh import checks, cli, numbers, registry
 from rh.paths import ProjectPaths
 from rhweb import pipeline
@@ -519,7 +519,7 @@ def start_to_done(client):
     answers = {q["id"]: q["options"][0] for q in s["questions"]["questions"]}
     assert client.post(f"/api/projects/{pid}/answers", json={"answers": answers}).status_code == 200
     wait_for(client, pid, {"awaiting_approval"})
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     s = wait_for(client, pid, {"done", "failed"}, timeout=420)
     assert s["status"] == "done", s["error"]
     return pid

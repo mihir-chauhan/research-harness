@@ -128,7 +128,7 @@ def test_study_page_has_the_chat_composer_the_setup_form_and_a_place_for_reviews
     assert 'id="rail"' in html and html.count("data-station=") == 8 and 'id="ws-status"' in html
 
     js = client.get("/static/project.js").text
-    for call in ("`/api/projects/${pid}?after=${lastEvent}`", "post('/answers'", "post('/start')", "post('/cancel')", "post('/publish'",
+    for call in ("`/api/projects/${pid}?after=${lastEvent}`", "post('/answers'", "post('/start', {confirm_credits: credits})", "post('/cancel')", "post('/publish'",
                  "post('/brief/revise', {note: text})", "post('/chat', {message: text})", "`/api/projects/${pid}/chat`", "`/p/${pid}/paper.pdf`"):
         assert call in js, call
     for name in ("render", "results", "publish", "brief", "questions", "mdTable", "h", "appendEvents", "tick"):

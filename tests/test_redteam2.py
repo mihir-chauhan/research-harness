@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import needs_tex, sign_in, wait_for
+from conftest import confirmed, needs_tex, sign_in, wait_for
 
 SEED = "Does heavy-ball momentum help gradient descent on badly conditioned least squares?"
 ESC = "\x1b[31mRED\x1b[0m\x07"
@@ -89,7 +89,7 @@ def test_bl1_a_run_stopped_while_the_agent_works_pays_the_fee_and_one_stopped_in
     # --- stopped while it waits for the machine: nothing was done, nothing is charged
     runner.slots.acquire()
     try:
-        assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+        assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
         assert ledger.balance(uid) == before - est
         assert client.post(f"/api/projects/{pid}/cancel", json={}).status_code == 200
     finally:
@@ -109,7 +109,7 @@ def test_bl1_a_run_stopped_while_the_agent_works_pays_the_fee_and_one_stopped_in
 
     monkeypatch.setattr(runner.backend, "run", working)
     monkeypatch.setattr(billing, "FEE_GRACE_S", 0)
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert at_work.wait(120)
     assert client.post(f"/api/projects/{pid}/cancel", json={}).status_code == 200
     state = wait_for(client, pid, {"cancelled"})
@@ -135,7 +135,7 @@ def test_bl1_a_run_stopped_in_the_agents_first_minute_pays_compute_only(client, 
         raise Cancelled("cancelled")
 
     monkeypatch.setattr(runner.backend, "run", working)
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert at_work.wait(120)
     client.post(f"/api/projects/{pid}/cancel", json={})
     assert wait_for(client, pid, {"cancelled"})["charged_credits"] == 1 and runner.wait_idle(60)
@@ -151,7 +151,7 @@ def test_bl1_starts_and_restarts_are_counted_per_day(site, github_users):
     try:
         codes = []
         for _ in range(4):
-            r = c.post(f"/api/projects/{pid}/start", json={})
+            r = c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid))
             codes.append(r.status_code)
             c.post(f"/api/projects/{pid}/cancel", json={})
         assert codes == [200, 200, 429, 429] and "limit of 2" in r.json()["error"]
@@ -163,7 +163,7 @@ def test_bl1_starts_and_restarts_are_counted_per_day(site, github_users):
     c2 = site(daily_starts=1, daily_studies=0, max_active_studies=0, signup_credits=10)
     github_users(c2, "alice")
     pid2 = to_approval(c2)
-    assert [c2.post(f"/api/projects/{pid2}/start", json={}).status_code for _ in range(3)] == [402, 402, 402]
+    assert [c2.post(f"/api/projects/{pid2}/start", json=confirmed(c2, pid2)).status_code for _ in range(3)] == [402, 402, 402]
     assert c2.app_ref.state.db.one("SELECT COUNT(*) AS n FROM quota_events WHERE kind='start'")["n"] == 2      # mallory's two
 
 
@@ -497,7 +497,7 @@ def test_in4_a_study_whose_seed_starts_with_dashes_gets_its_workspace(client, mo
         raise AgentError("stopped by the test")
 
     monkeypatch.setattr(client.app_ref.state.runner.backend, "run", stop_here)
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     state = wait_for(client, pid, {"done", "failed", "cancelled"})
     assert state["error"] == "stopped by the test" and "--venue=ieee-icra-probe" in reached["direction"]
     assert not [e for e in state["events"] if "usage: rh" in e["message"] or "could not create" in e["message"]]
@@ -582,7 +582,7 @@ def test_in5_a_finished_study_still_publishes_its_trace_and_report(client, setti
     """The platform's own writes (new file, moved into place) leave files the strict rule accepts."""
     sign_in(client)
     pid = to_approval(client)
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     state = wait_for(client, pid, {"done", "failed"}, timeout=600)
     assert state["status"] == "done", state.get("error")
     ws = Path(client.app_ref.state.db.project(pid)["workspace"])

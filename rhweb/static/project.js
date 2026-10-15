@@ -10,6 +10,7 @@
   const logSec = $('logsec');
   const rail = $('rail');
   let lastEvent = 0, signature = '', logBox = null, logFold = null, logFor = '', timer = null, paperKey = '', publishNote = '', reviewsKey = '';
+  let askWhenReady = false, approveBtn = null, seenStatus = '';   // the cost is put to the owner as soon as the brief that has it is ready
   const ACTIVE = ['clarifying', 'briefing', 'queued', 'running'];
   const STATUS = {                                   // what the badge says, and who the study is waiting on
     clarifying: ['Preparing questions', 'working'], awaiting_answers: ['Waiting for your answers', 'you'],
@@ -76,6 +77,52 @@
       h('div', {class: 'actions'},
         cards ? h('button', {class: 'btn', type: 'button', onclick: opened({})}, 'Add credits') : h('a', {class: 'btn', href: '/credits'}, 'Add credits'),
         cards ? h('button', {class: 'btn ghost', type: 'button', onclick: opened({project: pid, cents: pay.credits, credits: pay.cost, extra: pay.extra})}, `Pay $${pay.usd} for this study`) : null));
+  }
+
+  // ------------------------------------------------------------------ the cost, confirmed before anything is held
+  // Nothing is held until the owner presses Confirm here; the server refuses a start that does not carry the credits
+  // confirmed (`confirm_credits`). Resolves true for Confirm; Cancel, Escape and the close button resolve false.
+  const HOLD_NOTE = "We'll place a hold on your credits and return any that go unused.";
+  function confirmHold(credits, balance, opts) {
+    opts = opts || {};
+    return new Promise(done => {
+      let answered = false;
+      const finish = yes => { if (answered) return; answered = true; if (dlg.open) dlg.close(); dlg.remove(); done(yes); };
+      const yes = h('button', {class: 'btn', type: 'button', onclick: () => finish(true)}, opts.confirm || 'Confirm');
+      const no = h('button', {class: 'btn ghost', type: 'button', onclick: () => finish(false)}, 'Cancel');
+      const dlg = h('dialog', {class: 'addc hold', 'aria-labelledby': 'hold-title', 'aria-describedby': 'hold-text'},
+        h('div', {class: 'addc-head'}, h('h2', {id: 'hold-title'}, opts.title || 'Confirm the cost'),
+          h('button', {class: 'addc-x', type: 'button', 'aria-label': 'Cancel', onclick: () => finish(false)}, '×')),
+        h('div', {class: 'addc-body'},
+          opts.lead ? h('p', {}, opts.lead) : null,
+          h('p', {id: 'hold-text', class: 'hold-cost'}, 'The estimated cost is ', h('strong', {class: 'mono'}, String(credits)), ' credits. ', opts.note || HOLD_NOTE),
+          h('p', {class: 'addc-bal'}, 'You have ', h('strong', {}, String(balance)), ' credits. Cancel leaves them untouched, and nothing starts.'),
+          h('div', {class: 'actions'}, yes, no)));
+      dlg.addEventListener('cancel', e => { e.preventDefault(); finish(false); });     // Escape
+      document.body.append(dlg);
+      dlg.showModal();
+      yes.focus();
+    });
+  }
+
+  // the owner is asked to confirm the estimate; only then is the run started (and the estimate held)
+  async function startRun(s, btn) {
+    const credits = s.confirm ? s.confirm.credits : s.est_credits;
+    if (btn) btn.disabled = true;
+    const yes = await confirmHold(credits, s.balance, {note: s.confirm && s.confirm.note});
+    if (!yes) {
+      if (btn && btn.isConnected) { btn.disabled = false; problem(btn, 'Not started. Nothing was held, and your credits are untouched.'); }
+      return;
+    }
+    const r = await post('/start', {confirm_credits: credits});
+    if (r.status === 402) { signature = ''; tick(); return; }       // the balance fell meanwhile: the page draws the cost and the ways to pay
+    if (!r.ok) {
+      signature = ''; await tick();                 // (the estimate may have changed: the page shows the one that stands)
+      const b = approveBtn && approveBtn.isConnected ? approveBtn : btn;
+      if (b && b.isConnected) problem(b, r.body.error || 'Could not start the study.');
+      return;
+    }
+    signature = ''; tick();
   }
 
   // ------------------------------------------------------------------ tabs
@@ -152,6 +199,7 @@
       if (r.status === 402) { keep.set('answers', collect()); signature = ''; tick(); btn.disabled = false; return; }   // the page draws the cost and the ways to pay
       if (!r.ok) { problem(btn, r.body.error || 'Could not send the answers.'); btn.disabled = false; return; }
       keep.drop('answers');
+      askWhenReady = true;                          // the estimate comes with the brief: it is put to the owner then
       signature = ''; tick();
     }});
     const collect = () => {                         // everything in the form as it stands, so a trip to the payment page loses nothing
@@ -200,15 +248,12 @@
     const e = s.estimate || {total: s.est_credits, usd: s.est_credits / 100, research_fee: 0, compute: 0, minutes: b.est_minutes};
     const blocked = s.start_blocked || (s.balance >= e.total ? null : {reason: 'credits', message: '', needed: e.total, balance: s.balance});   // the server says why a start would be refused
     const enough = !blocked;
-    const btn = h('button', {class: 'btn', type: 'button', disabled: !enough, onclick: async () => {
-      btn.disabled = true;
-      const r = await post('/start');
-      if (r.status === 402) { signature = ''; tick(); return; }       // the balance fell meanwhile: the page draws the cost and the ways to pay
-      if (!r.ok) { problem(btn, r.body.error || 'Could not start the study.'); btn.disabled = false; return; }
-      signature = ''; tick();
-    }}, s.status === 'awaiting_approval' ? 'Approve and start the study' : 'Run the study again');
+    const btn = h('button', {class: 'btn', type: 'button', disabled: !enough, onclick: () => startRun(s, btn)},
+      s.status === 'awaiting_approval' ? 'Approve and start the study' : 'Run the study again');
+    approveBtn = btn;
+    const held = s.confirm ? s.confirm.credits : e.total;
     return [
-      h('p', {class: 'cost'}, `Estimated cost: ${e.total} credits ($${e.usd.toFixed(2)}): ${e.research_fee} for the research run and ${e.compute} for about ${e.minutes} minutes of ${e.hardware_label || 'CPU'}. You have ${s.balance} credits${s.balances && e.study_class === 'gpu' ? `, ${s.balances.paid} of them purchased` : ''}. You are charged for what the run uses.`),
+      h('p', {class: 'cost'}, `Estimated cost: ${held} credits ($${(held / 100).toFixed(2)}): ${e.research_fee} for the research run and ${e.compute} for about ${e.minutes} minutes of ${e.hardware_label || 'CPU'}. You have ${s.balance} credits${s.balances && e.study_class === 'gpu' ? `, ${s.balances.paid} of them purchased` : ''}. Nothing is held until you confirm; then the estimate is held and what the run does not use is returned.`),
       blocked && blocked.reason === 'credits' ? paywall(s, blocked.needed === undefined ? e.total : blocked.needed, blocked.balance === undefined ? s.balance : blocked.balance)
         : blocked && blocked.message ? h('p', {class: 'alert', role: 'status'}, blocked.message) : null,
       h('div', {class: 'actions'}, btn,
@@ -232,7 +277,7 @@
       h('dl', {class: 'brief'}, row('Question', b.question), row('Hypotheses', b.hypotheses), row('Method', b.method),
         row('Baselines', b.baselines), row('Tasks', b.tasks), row('Metrics', b.metrics), row('Ablations', b.ablations),
         row('Plan', b.plan), row('Out of scope', b.out_of_scope)));
-    if (withStart) sec.append(...approval(s));
+    if (withStart) sec.append(...approval(s).filter(Boolean));     // (append would write a null as the word)
     return sec;
   }
 
@@ -320,9 +365,12 @@
     const send = h('button', {class: 'btn', type: 'button', disabled: true, onclick: async () => {
       const text = area.value.trim();
       if (text.length < lim.min) return;
-      if (!confirm('Send this direction? Your paper is revised as you direct, then reviewed one last time.')) return;
+      const credits = s.est_credits || 0;
       send.disabled = true;
-      const r = await post('/direction', {direction: text}).catch(() => ({ok: false, body: {}}));
+      const yes = await confirmHold(credits, s.balance, {title: 'Send this direction?', confirm: 'Confirm and revise',
+        lead: 'Your paper is revised as you direct, then reviewed one last time.'});
+      if (!yes) { send.disabled = false; problem(send, 'Not sent. Nothing was held, and your credits are untouched.'); return; }
+      const r = await post('/direction', {direction: text, confirm_credits: credits}).catch(() => ({ok: false, body: {}}));
       if (r.status === 402) {                       // not the credits for the revision: its cost and the ways to pay, under the form
         const row = send.closest('.actions');
         if (row.nextElementSibling) row.nextElementSibling.remove();
@@ -531,10 +579,17 @@
     head(s);
     const rv = s.review || {};
     const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, JSON.stringify(s.brief || '').length,
-      JSON.stringify(s.answers || '').length, !!s.checks, s.balance, (s.start_blocked || {}).reason, (s.pay || {}).usd, (s.queue || {}).position, (s.queue || {}).capacity,
+      JSON.stringify(s.answers || '').length, !!s.checks, s.balance, (s.start_blocked || {}).reason, (s.confirm || {}).credits, (s.pay || {}).usd, (s.queue || {}).position, (s.queue || {}).capacity,
       rv.status, rv.round, rv.version, rv.in_progress, rv.error, rv.waiting_for_direction, rv.can_start_review, (rv.reviews || []).length].join('|');
     if (sig !== signature) { signature = sig; render(s); }
     appendEvents(s.events || [], s.status);
+    if (!seenStatus && s.status === 'briefing') askWhenReady = true;      // (a reload while the brief was being written)
+    seenStatus = s.status;
+    if (askWhenReady && s.status === 'awaiting_approval' && s.confirm && !s.start_blocked && !s.paper_id && approveBtn && approveBtn.isConnected
+        && !document.querySelector('dialog[open]')) {
+      askWhenReady = false;
+      startRun(s, approveBtn);
+    } else if (s.status === 'awaiting_approval' || s.status === 'failed') askWhenReady = false;
     timer = setTimeout(tick, (ACTIVE.includes(s.status) || rv.in_progress) ? 2500 : 15000);
   }
 
@@ -593,10 +648,14 @@
       if ((kept.notes || '').trim()) answers.notes = kept.notes.trim();
       r = await post('/answers', {answers}).catch(() => ({ok: false, body: {}}));
       if (r.ok) keep.drop('answers');
+      if (r.ok) askWhenReady = true;               // its estimate is put to the owner when the brief is ready
     } else if (['awaiting_approval', 'failed', 'cancelled'].includes(s.status) && s.brief && !s.paper_id && !s.start_blocked) {
-      r = await post('/start').catch(() => ({ok: false, body: {}}));
+      note.textContent += ' Confirm the estimated cost to start your study.';
+      signature = ''; await tick();
+      startRun(s, approveBtn && approveBtn.isConnected ? approveBtn : null);     // nothing is held until the owner confirms
+      return;
     }
-    if (r && r.ok) note.textContent += ' Your study is starting.';
+    if (r && r.ok) note.textContent += ' Your answers were sent.';
     else if (r && r.status !== 402) note.textContent += ' ' + (r.body.error || 'Start the study from this page.');
     else if (s.paper_id) { note.textContent += ' Send your direction to start the revision.'; show('reviews'); }
     signature = ''; tick();
@@ -616,6 +675,7 @@
     const said = revise.querySelector('.said');
     if (said) said.remove();
     note.value = '';
+    askWhenReady = true;                            // the rewritten brief has its own estimate: it is put to the owner then
     signature = ''; tick();                         // the brief is rewritten; polling picks it up
   });
 

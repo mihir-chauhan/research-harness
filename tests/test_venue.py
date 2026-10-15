@@ -13,7 +13,7 @@ import tarfile
 import uuid
 
 import pytest
-from conftest import FakeResolver, needs_tex, sign_in, wait_for
+from conftest import confirmed, FakeResolver, needs_tex, sign_in, wait_for
 
 from rhweb import library, venue
 from rhweb import review as rv
@@ -488,14 +488,14 @@ def test_the_direction_is_written_by_the_owner_or_not_at_all(settings, make_clie
 
     # this study's workspace is not on the server, so even a good direction starts nothing, and nothing is stored or held
     balance = c.get(f"/api/projects/{study}").json()["balance"]
-    r = c.post(url, json={"direction": DIRECTION})
+    r = c.post(url, json={"direction": DIRECTION, **confirmed(c, study)})
     assert r.status_code == 409 and "workspace" in r.json()["error"]
     assert c.get(f"/api/projects/{study}").json()["balance"] == balance
 
     assert runner.wait_idle(30)
     assert spy.revisions == []                                                     # nothing reached the author agent
     assert db.review_rows(pid, kind="direction") == [] and venue.get(db, pid)["status"] == "revise"
-    assert c.post(f"/api/projects/{study}/start", json={}).status_code == 409      # a submitted study is not run again
+    assert c.post(f"/api/projects/{study}/start", json=confirmed(c, study)).status_code == 409      # a submitted study is not run again
 
     # withdraw: the paper and its reviews stay public, marked withdrawn; nothing more can be done to it
     r = c.post(f"/api/projects/{study}/withdraw", json={})
@@ -798,7 +798,7 @@ def start_to_done(client):
     answers = {q["id"]: q["options"][0] for q in s["questions"]["questions"]}
     assert client.post(f"/api/projects/{study}/answers", json={"answers": answers}).status_code == 200
     wait_for(client, study, {"awaiting_approval"})
-    assert client.post(f"/api/projects/{study}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{study}/start", json=confirmed(client, study)).status_code == 200
     s = wait_for(client, study, {"done", "failed"}, timeout=420)
     assert s["status"] == "done", s["error"]
     return study
@@ -844,7 +844,7 @@ def test_submit_revise_direction_revision_and_final_accept_over_the_web(make_cli
     assert spy.revisions == [] and c.get(f"/api/projects/{study}").json()["status"] == "done"
     before = c.get(f"/api/projects/{study}").json()
 
-    r = c.post(f"/api/projects/{study}/direction", json={"direction": f"  {DIRECTION}  "})
+    r = c.post(f"/api/projects/{study}/direction", json={"direction": f"  {DIRECTION}  ", **confirmed(c, study)})
     assert r.status_code == 200 and r.json()["status"] == "revising"
     assert c.post(f"/api/projects/{study}/direction", json={"direction": DIRECTION}).status_code == 409     # one at a time
     assert c.post(f"/api/projects/{study}/withdraw", json={}).status_code == 409
@@ -928,7 +928,7 @@ def test_final_rejection_and_the_command_line_on_a_real_study(make_client, setti
     review = c.get(f"/api/projects/{study}").json()["review"]
     assert review["status"] == "rejected" and review["waiting_for_direction"] is True       # round 1 is never the end
     assert "one revision is possible" in review["label"]
-    assert c.post(f"/api/projects/{study}/direction", json={"direction": DIRECTION}).status_code == 200
+    assert c.post(f"/api/projects/{study}/direction", json={"direction": DIRECTION, **confirmed(c, study)}).status_code == 200
     assert wait_for(c, study, {"done", "failed"}, timeout=420)["status"] == "done"
     idle(c)
     rec = c.get(f"/papers/{pid}/reviews.json").json()

@@ -1169,19 +1169,22 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             out["queue"] = runner.queue_state(p["id"])     # {"position", "waiting", "running", "capacity"}
         if p["brief"]:
             out["estimate"] = est = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
-            # why a start would be refused for lack of credits or of a GPU host, in the words the start itself would use
+            # why a start would be refused for lack of credits or of an open study class, in the words the start itself would use
             bal, gpu = ledger.balances(u["id"]), est["study_class"] == "gpu"
             out["balances"] = bal
+            closed = class_closed(u, p)
             if p["status"] not in ("awaiting_approval", "failed", "cancelled"):
                 pass                                # nothing to start: a run in progress has its hold already
-            elif gpu and not compute.gpu_allowed(s, billing.plan_of(db, u["id"])):
-                out["start_blocked"] = {"reason": "gpu_closed", "message": str(compute.GpuUnavailable())}
+            elif closed:
+                out["start_blocked"] = {"reason": "gpu_closed" if closed.cls == "gpu" else "class_closed", "message": str(closed)}
             elif (bal["paid"] if gpu else bal["total"]) < (p["est_credits"] or 0):
                 have = bal["paid"] if gpu else bal["total"]
                 out["start_blocked"] = {"reason": "credits", "needed": p["est_credits"] or 0, "balance": have,
                                         "message": billing.InsufficientCredits(have, p["est_credits"] or 0, gpu).message()}
-        elif p["status"] == "awaiting_answers" and s.auto_start:
-            # the study joins the line with its answers: an account that cannot pay the smallest study is told before it types them
+            # what the owner confirms before anything is held: this estimate, in credits (`start` takes it back)
+            out["confirm"] = {"credits": int(p["est_credits"] or 0), "note": billing.HOLD_NOTE}
+        elif p["status"] == "awaiting_answers":
+            # an account that cannot pay the smallest study is told before it types its answers
             need, have = billing.estimate("quick", "cpu", 30)["total"], out["balance"]
             if have < need:
                 out["start_blocked"] = {"reason": "credits", "needed": need, "balance": have,
@@ -1235,6 +1238,16 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                                 "text": this["meta_review"]["text"][:4000]} if this.get("meta_review") else None,
                 "direction_limits": {"min": venue.DIRECTION_MIN, "max": venue.DIRECTION_MAX}}
 
+    def class_closed(u: dict, p: dict):
+        """The refusal a start of this study would meet for its class (compute.ClassUnavailable), or None."""
+        b = p["brief"] or {}
+        cls = "gpu" if billing.study_class(b.get("hardware")) == "gpu" else (b.get("compute") if b.get("compute") in compute.CLASSES else "cpu-mac")
+        try:
+            compute.check(s, billing.plan_of(db, u["id"]), cls, b.get("compute_needs"))
+        except compute.ClassUnavailable as e:
+            return e
+        return None
+
     def study_cost(p: dict) -> int:
         """What a run of this study holds: its brief's estimate, or the smallest study's before there is a brief."""
         return int(p["est_credits"] or 0) if p["brief"] else billing.estimate("quick", "cpu", 30)["total"]
@@ -1260,33 +1273,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         raw = body.get("answers") if isinstance(body.get("answers"), dict) else {}
         ids = {q["id"] for q in (p["questions"] or {}).get("questions", [])} | {"notes"}
         answers = {k: str(v).strip()[:1500] for k, v in raw.items() if k in ids and str(v).strip()}
-        if not s.auto_start:
-            runner.submit_answers(pid, answers)
-            return {"ok": True}
-        # RH_AUTO_START: the study joins the line in this request. The rules of a start apply here.
         if not can_run(u):
             raise HTTPException(403, "Compute is invite-only during the preview.")
-        try:
-            quotas.room(u)
-        except security.QuotaExceeded as e:
-            raise HTTPException(429, str(e))
-        spend(request, u, "start")
-        try:
-            if not runner.submit_answers(pid, answers):
-                quotas.give_back(u, "start")        # a second copy of the same request: the first one put the study in line
-                raise HTTPException(409, "This project is not waiting for answers.")
-        except billing.InsufficientCredits as e:
-            quotas.give_back(u, "start")
-            raise HTTPException(402, f"A study needs at least {e.needed} credits and you have {e.balance}. Add credits, then answer again.")
-        except QueueFull as e:
-            quotas.give_back(u, "start")
-            raise HTTPException(503, str(e))
-        except HTTPException:
-            raise
-        except Exception:
-            quotas.give_back(u, "start")
-            raise
-        return {"ok": True, "queued": True, "queue": runner.queue_state(pid)}
+        # the brief and its real estimate are written now; nothing is held and nothing joins the line until the owner
+        # confirms that estimate (`/start`). An account short of it is shown the estimate and the ways to pay for it
+        # (and was told the smallest study's cost above the questions: `start_blocked`)
+        if not runner.submit_answers(pid, answers):
+            raise HTTPException(409, "This project is not waiting for answers.")
+        return {"ok": True}
 
     @app.post("/api/projects/{pid}/brief/revise")
     async def api_revise_brief(request: Request, pid: str):
@@ -1342,12 +1336,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.post("/api/projects/{pid}/start")
     async def api_start(request: Request, pid: str):
-        await json_body(request)
+        """The owner confirmed the estimated cost (`confirm_credits`, the number they were shown): hold it and queue the run."""
+        body = await json_body(request)
         u, p = own_project(request, pid)
         if not can_run(u):
             raise HTTPException(403, "Compute is invite-only during the preview.")
         if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"] or p["paper_id"]:
             raise HTTPException(409, "This project cannot be started now.")     # a submitted study changes only through a revision
+        try:                                        # nothing is held unless the owner confirmed this estimate, as it stands
+            billing.confirm(p["est_credits"], body.get("confirm_credits"))
+        except billing.NotConfirmed as e:
+            raise HTTPException(409, str(e))
         try:
             quotas.room(u)                          # as many at work as one account may have: this one waits its turn
         except security.QuotaExceeded as e:
@@ -1356,14 +1355,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         # an unlimited number of runs (each one sets the author agent to work)
         spend(request, u, "start")
         try:
-            runner.start(pid)
+            runner.start(pid, body.get("confirm_credits"))
+        except billing.NotConfirmed as e:
+            quotas.give_back(u, "start")            # the estimate changed meanwhile: nothing was held
+            raise HTTPException(409, str(e))
         except QueueFull as e:
             quotas.give_back(u, "start")            # nothing was started
             raise HTTPException(503, str(e))
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "start")            # nothing was started
             raise HTTPException(402, e.message("This run"))
-        except compute.GpuUnavailable as e:
+        except compute.ClassUnavailable as e:
             quotas.give_back(u, "start")            # nothing was started, nothing held
             raise HTTPException(409, str(e))
         except Exception:
@@ -1378,8 +1380,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not waiting or p["status"] in ("queued", "running"):
             raise HTTPException(409, "This study is not waiting to be started.")
         gpu = bool(p["brief"]) and billing.study_class(p["brief"].get("hardware")) == "gpu"
-        if gpu and not compute.gpu_allowed(s, billing.plan_of(db, u["id"])):
-            raise HTTPException(409, str(compute.GpuUnavailable()))     # no payment opens a GPU study
+        closed = class_closed(u, p) if p["brief"] else None
+        if closed:
+            raise HTTPException(409, str(closed))   # no payment opens a GPU study, or one that needs a machine there is none of
         cost, bal = study_cost(p), ledger.balances(u["id"])
         if (bal["paid"] if gpu else bal["total"]) >= cost:
             raise HTTPException(409, "You have enough credits for this study. Nothing was charged.")
@@ -1477,9 +1480,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         owned_paper(p)
         if not can_run(u):
             raise HTTPException(403, "Compute is invite-only during the preview.")
-        spend(request, u, "revision")
+        spend(request, u, "revision")              # (the revision holds the estimate only once the owner confirmed it: start_revision)
         try:
-            await run_in_threadpool(runner.start_revision, pid, u, body.get("direction"))
+            await run_in_threadpool(runner.start_revision, pid, u, body.get("direction"), body.get("confirm_credits"))
+        except billing.NotConfirmed as e:
+            quotas.give_back(u, "revision")
+            raise HTTPException(409, str(e))
         except venue.VenueError as e:
             quotas.give_back(u, "revision")         # nothing was started
             raise HTTPException(e.code, str(e))
@@ -1489,7 +1495,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         except billing.InsufficientCredits as e:
             quotas.give_back(u, "revision")
             raise HTTPException(402, e.message("The revision"))
-        except compute.GpuUnavailable as e:
+        except compute.ClassUnavailable as e:
             quotas.give_back(u, "revision")
             raise HTTPException(409, str(e))
         return {"ok": True, "status": "revising"}

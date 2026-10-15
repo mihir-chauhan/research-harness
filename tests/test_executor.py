@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from conftest import needs_tex, sign_in, wait_for
+from conftest import confirmed, needs_tex, sign_in, wait_for
 
 from rhweb import remote
 from rhweb.agent import backends
@@ -121,7 +121,7 @@ def test_a_site_with_an_executor_runs_no_model_written_command_itself(pair, make
 @needs_tex
 def test_a_study_runs_on_the_executor_and_comes_back_whole(pair):
     site, box = pair
-    c = site(auto_start=True)
+    c = site()
     sign_in(c)
     db, s = c.app_ref.state.db, c.app_ref.state.settings
     assert c.get("/api/queue").json()["machine"] == "away"
@@ -131,7 +131,9 @@ def test_a_study_runs_on_the_executor_and_comes_back_whole(pair):
     ex = box(c)
     st = wait_for(c, pid, {"awaiting_answers"})
     answers = {q["id"]: q["options"][0] for q in st["questions"]["questions"]}
-    assert c.post(f"/api/projects/{pid}/answers", json={"answers": answers}).json()["queued"] is True
+    assert c.post(f"/api/projects/{pid}/answers", json={"answers": answers}).json() == {"ok": True}
+    wait_for(c, pid, {"awaiting_approval"}, timeout=300)
+    assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     done = wait_for(c, pid, {"done", "failed"}, timeout=600)
     assert done["status"] == "done", done.get("error")
     assert c.get("/api/queue").json()["machine"] == "ready"
@@ -167,7 +169,7 @@ def test_a_study_runs_on_the_executor_and_comes_back_whole(pair):
 def test_a_stop_reaches_the_executor_and_a_lost_executor_gives_the_job_back(pair, monkeypatch):
     site, box = pair
     monkeypatch.setattr(remote, "LEASE_S", 6.0)             # (short, but longer than a loaded machine takes between two heartbeats)
-    c = site(auto_start=True, max_concurrent_jobs=2)
+    c = site(max_concurrent_jobs=2)
     sign_in(c)
     db = c.app_ref.state.db
     ex = box(c)
@@ -186,6 +188,8 @@ def test_a_stop_reaches_the_executor_and_a_lost_executor_gives_the_job_back(pair
         pid = c.post("/api/projects", json={"seed": SEED}).json()["id"]
         st = wait_for(c, pid, {"awaiting_answers"})
         assert c.post(f"/api/projects/{pid}/answers", json={"answers": {q["id"]: q["options"][0] for q in st["questions"]["questions"]}}).status_code == 200
+        wait_for(c, pid, {"awaiting_approval"}, timeout=300)
+        assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
         return pid
 
     a = submit()
@@ -225,7 +229,7 @@ def test_waiting_for_a_machine_costs_nothing(pair, monkeypatch):
     ex.stop(timeout=10)                         # the machine is away
     ex.thread.join(10)
     assert not ex.thread.is_alive()
-    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     assert until(lambda: db.one("SELECT state FROM remote_jobs WHERE kind='run'") == {"state": "queued"}, 60)
     time.sleep(1.2)
     assert db.project(pid)["status"] == "running" and c.get("/api/queue").json()["machine"] in ("away", "ready")

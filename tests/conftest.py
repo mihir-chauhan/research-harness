@@ -149,6 +149,11 @@ def sign_in(client, code="test-code-1234"):
     return client.post("/auth/dev", data={"code": code}, follow_redirects=False)
 
 
+def confirmed(client, pid):
+    """What the page sends once its owner confirmed the estimate it was shown: a start or a revision holds nothing without it."""
+    return {"confirm_credits": client.get(f"/api/projects/{pid}").json().get("est_credits") or 0}
+
+
 def wait_for(client, pid, statuses, timeout=240):
     end = time.time() + timeout * float(os.environ.get("RH_TEST_WAIT", "1"))       # a loaded machine: RH_TEST_WAIT=5 waits five times as long
     state = None

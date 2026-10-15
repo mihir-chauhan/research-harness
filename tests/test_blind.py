@@ -15,7 +15,7 @@ import pytest
 from rhweb import blind
 from rhweb import review as rv
 
-from conftest import sign_in, wait_for
+from conftest import confirmed, sign_in, wait_for
 
 ROOT = Path(__file__).resolve().parent.parent
 HINT = re.compile(r"claude|anthropic|openai|codex|chatgpt|\bgpt-\d|\bopus\b|sonnet|haiku|gemini|sandbox-exec|model famil|"
@@ -258,7 +258,7 @@ def test_a_whole_study_review_and_revision_leave_no_hint_anywhere(make_client):
     state = wait_for(c, pid, {"awaiting_answers"})
     c.post(f"/api/projects/{pid}/answers", json={"answers": {q["id"]: (q.get("options") or ["yes"])[0] for q in state["questions"]["questions"]}})
     wait_for(c, pid, {"awaiting_approval"})
-    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     wait_for(c, pid, {"done"})
     paper_id = c.post(f"/api/projects/{pid}/publish", json={}).json()["paper_id"]
 
@@ -273,7 +273,7 @@ def test_a_whole_study_review_and_revision_leave_no_hint_anywhere(make_client):
     slots = [r["slot"] for r in st["review"]["reviews"]]
     assert slots == list(range(1, len(slots) + 1)) and len(slots) >= 2 and "label" not in st["review"]["reviews"][0]
     assert "backend" not in st and "label" not in (st["review"]["meta_review"] or {})
-    r = c.post(f"/api/projects/{pid}/direction", json={"direction": "Run one more seed for every system and report whatever it shows."})
+    r = c.post(f"/api/projects/{pid}/direction", json={"direction": "Run one more seed for every system and report whatever it shows.", **confirmed(c, pid)})
     assert r.status_code == 200, r.text
     end = time.time() + 300
     while time.time() < end and (review_state().get("status") not in ("rejected_final", "accepted")):

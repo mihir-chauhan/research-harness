@@ -78,11 +78,12 @@ class RemoteBackend:
             return self._began.pop(project_id, None)
 
     # ------------------------------------------------------------ the backend interface
-    def clarify(self, seed: str) -> dict:
-        return normalize_questions(self._light("clarify", {"seed": seed}).get("questions") or {})
+    def clarify(self, seed: str, classes: tuple | None = None) -> dict:
+        return normalize_questions(self._light("clarify", {"seed": seed, "classes": list(classes or ())}).get("questions") or {})
 
-    def brief(self, seed: str, answers: dict, questions: dict | None = None) -> dict:
-        return normalize_brief(self._light("brief", {"seed": seed, "answers": answers, "questions": questions}).get("brief") or {}, seed)
+    def brief(self, seed: str, answers: dict, questions: dict | None = None, classes: tuple | None = None) -> dict:
+        return normalize_brief(self._light("brief", {"seed": seed, "answers": answers, "questions": questions,
+                                                     "classes": list(classes or ())}).get("brief") or {}, seed)
 
     def chat(self, workspace: Path | None, info: dict, history: list[dict], message: str) -> str:
         tree = Path(workspace) if workspace and Path(workspace).is_dir() else None

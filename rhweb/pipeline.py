@@ -936,8 +936,10 @@ class Runner:
             p = self.db.project(pid)
             if not p or p["status"] != "clarifying" or self.stopping:
                 return
+            open_ = self.open_classes(p["user_id"])
             try:
-                q = self.backend.clarify(p["seed"])
+                # the questions offer only what this account may run; whatever the model offered anyway is taken out here
+                q = compute.filter_questions(self.backend.clarify(p["seed"], classes=open_), open_)
             except AgentError as e:
                 q, problem = None, e
         if problem is not None:
@@ -947,28 +949,21 @@ class Runner:
         self.db.update_project(pid, questions=q, status="awaiting_answers", field=q.get("field"), subfield=q.get("subfield"))
         self.db.event(pid, "phase", "Questions ready", "clarify")
 
+    def open_classes(self, user_id: int) -> tuple[str, ...]:
+        """The study classes this account may be offered and may start (rhweb/compute.py)."""
+        return compute.open_classes(self.s, billing.plan_of(self.db, user_id))
+
     def submit_answers(self, pid: str, answers: dict) -> bool:
-        """The answers are in. With `auto_start` the study joins the line here, before this returns: from then on it
-        does not need its owner's browser (the brief is written when its turn comes). Raises billing.InsufficientCredits
-        and queue.QueueFull, with nothing stored. Without `auto_start` the brief is written now and waits for approval.
-        False when this call changed nothing (the same answers arrived twice and the first already put the study in line)."""
-        if not getattr(self.s, "auto_start", False):
-            self.db.update_project(pid, answers=answers, status="briefing", phase="brief")
-            self.db.event(pid, "phase", "Writing the research brief", "brief")
-            self._spawn(self._brief, pid)
-            return True
+        """The answers are in: the brief, and with it the real estimate, is written now. Nothing is held and nothing
+        joins the line until the owner has seen that estimate and confirmed it (`start`). False when this call changed
+        nothing (the same answers arrived twice and the first is already being turned into a brief)."""
         with self.lock:
             p = self.db.project(pid)
-            if p["status"] != "awaiting_answers":
+            if not p or p["status"] != "awaiting_answers":
                 return False
-            self.queue.check_room()
-            need, have = billing.estimate("quick", "cpu", 30)["total"], self.ledger.balance(p["user_id"])
-            if have < need:                     # the real estimate comes with the brief; an account that cannot pay the smallest one is told now
-                raise billing.InsufficientCredits(have, need)
-            self.user_cancelled.discard(pid)
-            cancel = self._enqueue(pid, p["user_id"], answers=answers, phase="brief", error=None, started_at=None)
-        self.db.event(pid, "phase", "Answers received. The study is in line and starts by itself; you can close this page", "brief")
-        self._spawn(self._run, pid, cancel)
+            self.db.update_project(pid, answers=answers, status="briefing", phase="brief")
+        self.db.event(pid, "phase", "Writing the research brief and its estimate", "brief")
+        self._spawn(self._brief, pid)
         return True
 
     def revise_brief(self, pid: str, note: str) -> None:
@@ -980,23 +975,39 @@ class Runner:
         self.db.event(pid, "phase", "Rewriting the research brief with your change", "brief")
         self._spawn(self._brief, pid)
 
+    def _write_brief(self, p: dict) -> tuple[dict, dict]:
+        """The brief for the classes this account may run, and its estimate. A brief that plans a closed class (a tool
+        that needs Linux or a GPU) is written once more, told what to leave out; if it still does, it is kept with its
+        class (`brief["compute"]`) and the start refuses it (`_hold`) until the setup is changed. Raises AgentError."""
+        open_ = self.open_classes(p["user_id"])
+        answers = p["answers"] or {}
+        b = self.backend.brief(p["seed"], answers, p["questions"], classes=open_)
+        cls, names = compute.brief_class(b)
+        if cls not in open_:
+            fix = (f"Note from the platform: the study must run on a Mac's CPU. Do not use {', '.join(names) or 'a GPU'}; "
+                   "choose tools that install with pip on macOS and run without a GPU.")
+            again = self.backend.brief(p["seed"], {**answers, "notes": (str(answers.get("notes", "")) + "\n" + fix).strip()},
+                                       p["questions"], classes=open_)
+            b, (cls, names) = again, compute.brief_class(again)
+        b["hardware"] = billing.hardware_key(b.get("hardware"))     # one of our price rows, whatever word the brief used
+        b["compute"], b["compute_needs"] = cls, names[:5]
+        return b, billing.estimate("quick", b["hardware"], b.get("est_minutes", 30))
+
     def _brief(self, pid: str) -> None:
         with self.intake:
             p = self.db.project(pid)
             if not p or p["status"] != "briefing" or self.stopping:
                 return
             try:
-                b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
+                b, est = self._write_brief(p)
             except AgentError as e:
                 self.db.update_project(pid, status="failed", error=f"Could not write the brief: {e}")
                 self.db.event(pid, "error", str(e), "brief")
                 return
-        b["hardware"] = billing.hardware_key(b.get("hardware"))     # one of our price rows, whatever word the brief used
-        est = billing.estimate("quick", b["hardware"], b.get("est_minutes", 30))
         self.db.update_project(pid, brief=b, status="awaiting_approval", title=b["title"], slug=b["slug"],
                                field=b.get("field") or p.get("field"), subfield=b.get("subfield") or p.get("subfield"),
                                est_credits=est["total"])
-        self.db.event(pid, "phase", "Brief ready for approval", "brief")
+        self.db.event(pid, "phase", f"Brief ready. Estimated cost: {est['total']} credits. Nothing is held until you confirm it", "brief")
 
     # ------------------------------------------------------------ run
     def _enqueue(self, pid: str, user_id: int, queued_at: float | None = None, **fields) -> threading.Event:
@@ -1075,28 +1086,28 @@ class Runner:
         return sorted({x.strip() for x in seats.split(",") if x.strip().lower().split(":")[0] == "openai"})
 
     def _admit(self, pid: str, p: dict, cancel: threading.Event) -> bool:
-        """A study that joined the line with its answers has its place: write its brief and hold its estimate. This is
-        the one place such a study is charged for, as `start` is for a study started by hand. False: it does not run
-        (it failed here, was stopped, or the server is stopping), and nothing stays held unless it will continue."""
+        """A study that joined the line with its answers has its place: write its brief and hold its estimate. Only
+        studies that joined the line before Oct 15 2026 (RH_AUTO_START, retired) come here: their owners agreed to that
+        rule when they answered. A new study is held only once its owner confirms the estimate (`start`).
+        False: it does not run (it failed here, was stopped, or the server is stopping), and nothing stays held unless
+        it will continue."""
         self.db.update_project(pid, status="running", phase="brief")
         self.db.event(pid, "phase", "A place came free. Writing the research brief", "brief")
         self.ledger.settle(p["user_id"], pid, 0)        # a hold an earlier, cut-short attempt at this step left: there is one hold, made below
         problem = ""
         try:
-            b = self.backend.brief(p["seed"], p["answers"] or {}, p["questions"])
+            b, est = self._write_brief(p)
         except Cancelled:
             b = None
         except AgentError as e:
             b, problem = None, f"Could not write the brief: {str(e)[:500]}"
         if b is not None:
-            b["hardware"] = billing.hardware_key(b.get("hardware"))     # one of our price rows, whatever word the brief used
-            est = billing.estimate("quick", b["hardware"], b.get("est_minutes", 30))
             # the hold first, the brief second: a study that has a brief has its hold (a kill between the two leaves a
             # hold and no brief, and this step is simply done again). The hold is the gate of every run (`_hold`):
             # a GPU brief written here is refused like one started by hand, and holds nothing.
             try:
                 self._hold({**p, "brief": b, "est_credits": est["total"]})
-            except compute.GpuUnavailable as e:
+            except compute.ClassUnavailable as e:
                 problem = str(e)
             except billing.InsufficientCredits as e:
                 problem = (e.message("This study") if e.paid_only else
@@ -1182,22 +1193,28 @@ class Runner:
         return out
 
     def _hold(self, p: dict) -> None:
-        """The gate of every run. A CPU study may use the free allowance. A GPU study starts only for an account
-        on the Pro plan and where a GPU host is connected (neither exists yet: buying credits does not open it),
-        and is then held against paid credits alone. Raises compute.GpuUnavailable and
-        billing.InsufficientCredits, and then holds nothing."""
-        gpu = billing.study_class((p["brief"] or {}).get("hardware")) == "gpu"
-        if gpu and not compute.gpu_allowed(self.s, billing.plan_of(self.db, p["user_id"])):
-            raise compute.GpuUnavailable()
+        """The gate of every run. Only a study class that is open for the account starts (rhweb/compute.py: today a CPU
+        study on a Mac). A CPU study may use the free allowance. A GPU study starts only where GPU studies are listed,
+        for an account on the Pro plan and where a GPU host is connected (none of it exists yet: buying credits does not
+        open it), and is then held against paid credits alone. Raises compute.ClassUnavailable (compute.GpuUnavailable
+        for a GPU study) and billing.InsufficientCredits, and then holds nothing. A brief written before the classes
+        existed has no `compute` and is a CPU study on a Mac unless its hardware names a GPU."""
+        b = p["brief"] or {}
+        gpu = billing.study_class(b.get("hardware")) == "gpu"
+        cls = "gpu" if gpu else (b.get("compute") if b.get("compute") in compute.CLASSES else "cpu-mac")
+        compute.check(self.s, billing.plan_of(self.db, p["user_id"]), cls, b.get("compute_needs"))
         self.ledger.hold(p["user_id"], p["id"], int(p["est_credits"] or 0), paid_only=gpu)
 
-    def start(self, pid: str) -> None:
-        """Hold the estimate and queue the run. Raises billing.InsufficientCredits, compute.GpuUnavailable
-        and queue.QueueFull."""
+    def start(self, pid: str, confirmed: int | None = None) -> None:
+        """The owner confirmed the estimate: hold it and queue the run. `confirmed` is the number of credits the owner
+        was shown and agreed to; it must be the study's estimate as it stands, or nothing is held (a brief rewritten
+        in another tab has a new estimate, which has to be confirmed in turn). Raises billing.NotConfirmed,
+        billing.InsufficientCredits, compute.ClassUnavailable and queue.QueueFull."""
         with self.lock:                     # two start requests for one project: the second is a no-op
             p = self.db.project(pid)
             if p["status"] in ("queued", "running"):
                 return
+            billing.confirm(p["est_credits"], confirmed)
             self.queue.check_room()             # a full line refuses before anything is held
             self._hold(p)
             self.notes[pid] = p["error"] or ""      # a rerun is told why the last attempt ended
@@ -1453,10 +1470,11 @@ class Runner:
                 say("phase", "The paper was not accepted in this round. Read the reviews, then write your direction for the "
                              "revision, or withdraw the paper.")
 
-    def start_revision(self, pid: str, user: dict, text) -> None:
-        """The owner sent a direction: store it (as the person wrote it), hold the estimate, queue the
-        revision. Raises venue.VenueError (state, empty or oversized text), billing.InsufficientCredits and compute.GpuUnavailable;
-        in both cases nothing is stored and nothing starts."""
+    def start_revision(self, pid: str, user: dict, text, confirmed: int | None = None) -> None:
+        """The owner sent a direction and confirmed the estimate (`confirmed`, as in `start`): store it (as the person
+        wrote it), hold the estimate, queue the revision. Raises venue.VenueError (state, empty or oversized text),
+        billing.NotConfirmed, billing.InsufficientCredits and compute.ClassUnavailable; in each case nothing is stored and
+        nothing starts."""
         from . import venue
         with self.lock:
             p = self.db.project(pid)
@@ -1468,6 +1486,7 @@ class Runner:
             venue.check_direction(paper, text)
             if not p["workspace"] or not Path(p["workspace"]).exists():
                 raise venue.VenueError("The study's workspace is not on this server: the revision cannot run here.")
+            billing.confirm(p["est_credits"], confirmed)
             self.queue.check_room()
             self._hold(p)
             try:

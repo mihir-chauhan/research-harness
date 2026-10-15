@@ -36,7 +36,7 @@ class Settings:
     queue_order: str = "fifo"              # fifo: first come, first served | fair: accounts take turns (docs/QUEUE.md)
     queue_url: str = ""                    # a Postgres address keeps the line there (rhweb/pgqueue.py); empty: this server's memory and database
     queue_site: str = "default"            # which deployment the rows of that database belong to
-    auto_start: bool = False               # a study joins the line when its answers arrive: the brief is written when its turn comes, nobody presses Start
+    auto_start: bool = False               # retired (Oct 15 2026): a study waits for its owner to confirm the estimate before anything is held; read, never used
     max_intake: int = 3                    # question, brief and chat calls to the model at once; the rest wait their turn
     run_threads: int = 2                   # threads a numeric library may use inside one run
     # ---- model work on another machine (rhweb/remote.py, rhweb/executor.py); docs/EXECUTOR.md
@@ -65,6 +65,7 @@ class Settings:
     stripe_live: bool = False              # a live key takes real money: it is ignored unless this is set (RH_STRIPE_LIVE=1)
     pending_grants: str = ""               # "login=credits,..." the owner's grants applied once at start (RH_PENDING_GRANTS; docs/BILLING.md)
     gpu_backend: str = ""                  # the GPU host GPU studies run on; empty = GPU studies are closed (rhweb/compute.py)
+    study_classes: tuple = ("cpu-mac",)    # the capability list (RH_STUDY_CLASSES): cpu-mac, cpu-linux, gpu; only these are ever offered
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
     hidden_papers: frozenset = frozenset() # paper ids kept out of every public view; nothing of them is deleted (RH_HIDDEN_PAPERS)
     min_pages: int = 4                     # a paper shorter than this is not publishable; there is no maximum
@@ -234,6 +235,7 @@ def load_settings(env: dict | None = None) -> Settings:
         public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),
         signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
         gpu_backend=(e.get("RH_GPU_BACKEND") or "").strip().lower(),
+        study_classes=tuple(c for c in ("cpu-mac", "cpu-linux", "gpu") if c in _split(e.get("RH_STUDY_CLASSES") or "cpu-mac")) or ("cpu-mac",),
         pending_grants=(e.get("RH_PENDING_GRANTS") or "").strip(),
         stripe_secret_key=(e.get("RH_STRIPE_SECRET_KEY") or "").strip(),
         stripe_publishable_key=(e.get("RH_STRIPE_PUBLISHABLE_KEY") or "").strip(),

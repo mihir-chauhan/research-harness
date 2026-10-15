@@ -13,9 +13,8 @@ Relevant entries from the platform's registry of standard benchmarks and baselin
 
 Ask the 3 to 5 clarifying questions whose answers would most change what gets built. Good questions
 pin down: the precise research question or hypothesis, the setting (task / environment / dataset;
-offer the registry's standard options), what "better" means (metric, baseline to beat), the scope
-and compute the user accepts (a quick CPU study in minutes vs a larger GPU study), and any constraint
-or prior result the user already has. Do not ask what the seed already states. Each question offers
+offer the registry's standard options), what "better" means (metric, baseline to beat), {compute},
+and any constraint or prior result the user already has. Do not ask what the seed already states. Each question offers
 2-4 concrete suggested answers the user can tap, phrased as full options; the user may also type
 their own.
 

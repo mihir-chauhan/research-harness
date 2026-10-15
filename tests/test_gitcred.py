@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import sign_in
+from conftest import confirmed, sign_in
 from test_queue import Gate, until
 from test_redteam2 import github_users, site, to_approval  # noqa: F401  (fixtures)
 
@@ -183,7 +183,7 @@ def signed_in_site(site, github_users, fake_github, monkeypatch, **overrides):
 
 def one_run(c, runner, watch):
     pid = to_approval(c)
-    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     assert until(lambda: len(watch.seen) >= 1)
     seen = watch.seen[-1]
     c.post(f"/api/projects/{pid}/cancel", json={})
@@ -230,7 +230,7 @@ def test_a_run_gets_its_owners_login_for_its_repository_and_it_is_gone_when_the_
     c, runner, watch = signed_in_site(site, github_users, fake_github, monkeypatch)
     db, s = c.app_ref.state.db, c.app_ref.state.settings
     pid = to_approval(c)
-    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     assert until(lambda: len(watch.seen) == 1)
     repo, d, password, other = watch.seen[0]
     assert repo == db.project(pid)["repo_full_name"] and d == gitcred.root(s) / pid and password == TOKEN and other is False
@@ -247,14 +247,14 @@ def test_a_run_gets_its_owners_login_for_its_repository_and_it_is_gone_when_the_
     monkeypatch.setattr(pipeline, "verify_workspace", lambda *a, **k: (checked.append(list(gitcred.root(s).iterdir())), real(*a, **k))[1])
     monkeypatch.setattr(runner.backend, "run", lambda ctx: (checked.append(ctx.credential.dir.is_dir()), {"status": "done", "summary": ""})[1])
     pid2 = to_approval(c)
-    assert c.post(f"/api/projects/{pid2}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{pid2}/start", json=confirmed(c, pid2)).status_code == 200
     assert runner.wait_idle(120) and checked[:2] == [True, []]
     # and one whose agent fails
     def broken(ctx):
         raise RuntimeError("the agent fell over")
     monkeypatch.setattr(runner.backend, "run", broken)
     pid3 = to_approval(c)
-    assert c.post(f"/api/projects/{pid3}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{pid3}/start", json=confirmed(c, pid3)).status_code == 200
     assert runner.wait_idle(60) and list(gitcred.root(s).iterdir()) == []
 
 
@@ -267,7 +267,7 @@ def test_by_default_a_run_gets_no_login_and_start_up_clears_leftovers(make_clien
     watch = Watching()
     monkeypatch.setattr(runner.backend, "run", watch)
     pid = to_approval(c)
-    assert c.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid)).status_code == 200
     assert until(lambda: len(watch.seen) == 1) and watch.seen == [None] and not gitcred.root(s).exists()
     c.post(f"/api/projects/{pid}/cancel", json={})
     assert runner.wait_idle(60)

@@ -4,7 +4,7 @@ import json
 import tarfile
 from pathlib import Path
 
-from conftest import FakeResolver, needs_tex, sign_in, wait_for
+from conftest import confirmed, FakeResolver, needs_tex, sign_in, wait_for
 
 SEED = "Does heavy-ball momentum help on badly conditioned least squares problems?"
 J = {"Content-Type": "application/json"}
@@ -103,7 +103,7 @@ def test_credits_hold_paywall_and_test_checkout(make_client):
     pid = start_project(c)
     s = to_approval(c, pid)
     assert s["est_credits"] > 50 and s["estimate"]["total"] == s["est_credits"]
-    r = c.post(f"/api/projects/{pid}/start", json={})
+    r = c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid))
     assert r.status_code == 402 and "Add credits" in r.json()["error"]
     assert c.get(f"/api/projects/{pid}").json()["status"] == "awaiting_approval"      # nothing started, nothing held
     assert c.post("/api/credits/checkout", json={"pack": "nope"}).status_code == 400
@@ -128,7 +128,7 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     assert client.post(f"/api/projects/{pid}/publish", json={}).status_code == 409      # nothing to publish yet
     before = s["balance"]
 
-    assert client.post(f"/api/projects/{pid}/start", json={}).status_code == 200
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     s = wait_for(client, pid, {"done", "failed"}, timeout=420)
     assert s["status"] == "done", s["error"]
     c = s["checks"]
@@ -247,7 +247,7 @@ def test_unverifiable_citations_block_the_study_and_publishing(make_client, sett
     sign_in(c)
     pid = start_project(c)
     to_approval(c, pid)
-    c.post(f"/api/projects/{pid}/start", json={})
+    c.post(f"/api/projects/{pid}/start", json=confirmed(c, pid))
     s = wait_for(c, pid, {"done", "failed"}, timeout=420)
     assert s["status"] == "failed" and "cited reference" in s["error"]
     assert s["checks"]["citations"]["cited_verified"] == 0 and s["checks"]["pdf"] is True

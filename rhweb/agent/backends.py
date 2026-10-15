@@ -26,7 +26,7 @@ from typing import Callable
 
 from rh import knowledge
 
-from .. import blind
+from .. import blind, compute
 from .. import review as rv
 from . import fallback, jail, limits, usage
 from .fallback import LimitHit
@@ -526,7 +526,7 @@ class MockBackend:
     name = "mock"
     model = "none (deterministic demo pipeline)"
 
-    def clarify(self, seed: str) -> dict:
+    def clarify(self, seed: str, classes: tuple | None = None) -> dict:
         ranked = knowledge.route(seed)
         fid, sid = (ranked[0][1], ranked[0][2] or "") if ranked else ("", "")
         return normalize_questions({"field": fid, "subfield": sid,
@@ -535,7 +535,8 @@ class MockBackend:
                 {"question": "What should the study measure?", "why": "Sets the primary metric.",
                  "options": ["Final accuracy or loss", "Sample efficiency (steps to a target)", "Robustness across conditions"]},
                 {"question": "How large should the first study be?", "why": "Sets the compute budget.",
-                 "options": ["Quick CPU study (minutes)", "Single-GPU study (hours)"]},
+                 "options": ["Quick CPU study (minutes)", "Single-GPU study (hours)" if "gpu" in (classes or ())
+                             else "Longer CPU study (up to 45 minutes)"]},
                 {"question": "Which baseline matters most to you?", "why": "Decides what the method is compared against.",
                  "options": ["The standard baseline for the field", "The most recent published method", "A simple heuristic"]},
             ]})
@@ -549,7 +550,7 @@ class MockBackend:
         return (f"(Demo assistant, no language model.) This study is {info.get('status', 'unknown')}; its registry holds {n} logged "
                 f"runs. With a model backend I would read the study's files and answer: {message[:200]}")
 
-    def brief(self, seed: str, answers: dict, questions: dict | None = None) -> dict:
+    def brief(self, seed: str, answers: dict, questions: dict | None = None, classes: tuple | None = None) -> dict:
         q = questions or {}
         return normalize_brief({
             "title": "A Pipeline Demonstration: Heavy-Ball Momentum on Ill-Conditioned Least Squares",
@@ -806,8 +807,11 @@ class ClaudeBackend:
         got = self._short(call, prompt)
         return got if isinstance(got, dict) else _json_from(str(got))
 
-    def clarify(self, seed: str) -> dict:
-        prompt = (PROMPTS / "clarify.md").read_text().format(brand=self.brand, seed=seed.strip()[:4000], registry=knowledge.context_for(seed)[:9000])
+    def clarify(self, seed: str, classes: tuple | None = None) -> dict:
+        """The questions, for the study classes that are open (rhweb/compute.py; the default: a CPU study on a Mac)."""
+        classes = tuple(classes or compute.DEFAULT_CLASSES)
+        prompt = (PROMPTS / "clarify.md").read_text().format(brand=self.brand, seed=seed.strip()[:4000], compute=compute.prompt_note(classes),
+                                                             registry=knowledge.context_for(seed, cpu_only="gpu" not in classes)[:9000])
         return normalize_questions(self._ask(prompt))
 
     def chat(self, workspace: Path | None, info: dict, history: list[dict], message: str, timeout: int = 240) -> str:
@@ -847,14 +851,16 @@ class ClaudeBackend:
         # the OpenAI tier has no file access: it answers from the conversation alone
         return str(self._short(call, prompt + "\n\n(You cannot open the study's files in this answer: say so if the question needs them.)")).strip()[:6000]
 
-    def brief(self, seed: str, answers: dict, questions: dict | None = None) -> dict:
+    def brief(self, seed: str, answers: dict, questions: dict | None = None, classes: tuple | None = None) -> dict:
+        classes = tuple(classes or compute.DEFAULT_CLASSES)
         qa = []
         for q in (questions or {}).get("questions", []):
             qa.append(f"Q: {q['question']}\nA: {str(answers.get(q['id'], '(no answer)'))[:600]}")
         if answers.get("notes"):
             qa.append(f"Extra notes from the researcher: {str(answers['notes'])[:1500]}")
         prompt = (PROMPTS / "brief.md").read_text().format(brand=self.brand, seed=seed.strip()[:4000], answers="\n\n".join(qa) or "(none)",
-                                                           registry=knowledge.context_for(seed)[:9000], max_total_minutes=45)
+                                                           registry=knowledge.context_for(seed, cpu_only="gpu" not in classes)[:9000],
+                                                           max_total_minutes=45, compute=compute.brief_note(classes))
         return normalize_brief(self._ask(prompt, timeout=300), seed)
 
     # ---- the research run
