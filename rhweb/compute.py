@@ -34,7 +34,7 @@ DEFAULT_CLASSES = ("cpu-mac",)
 GPU_BACKENDS: dict[str, object] = {}
 
 # what only a GPU gives: an option or a brief that asks for one of these is a GPU study
-_GPU = re.compile(r"(?<![a-z0-9])(multi-?gpus?|gpus?|cuda|tpus?|nvidia\s+(?:rtx|tesla)|[ahv]100s?|rtx\s*\d{4})(?![a-z0-9])", re.I)
+_GPU = re.compile(r"(?<![a-z0-9])(multi-?gpus?|gpus?|cuda|tpus?|nvidia\s+(?:rtx|tesla)|[abhv][1-3]00s?|rtx\s*\d{4})(?![a-z0-9])", re.I)
 # what needs NVIDIA's software or Linux and does not run on a Mac
 _LINUX = re.compile(r"(?<![a-z0-9])(isaac[\s_-]*(?:sim|lab|gym)\w*|isaacgymenvs|omniverse|omnigibson|behavior-1k|orbit\s+framework|"
                     r"legged[\s_-]gym|maniskill\d?|rlbench|coppeliasim|habitat[\s_-]?(?:sim|lab)\w*|ai\s+habitat|gazebo|ros\s?2?(?=\s|$|[,.;:)])|"
@@ -80,8 +80,10 @@ def open_classes(settings, plan: str) -> tuple[str, ...]:
     return tuple(c for c in CLASSES if c in listed(settings) and (c != "gpu" or gpu_allowed(settings, plan)))
 
 
-# "no GPU needed", "instead of Isaac Lab": a name that is ruled out is not asked for
+# "no GPU needed", "instead of Isaac Lab": a name that is ruled out is not asked for; so is one followed by
+# "-free", "is not needed", "not required" ("GPU-free", "Isaac Gym is not needed")
 _NOT = re.compile(r"(?<![a-z])(no|not|without|instead\s+of|rather\s+than|unlike|replac\w*|avoid\w*|never)(?![a-z])", re.I)
+_NOT_AFTER = re.compile(r"^\s*(?:-?\s*free\b|-?\s*less\b|(?:is|are)?\s*(?:not|never)\s+(?:needed|required|used)|(?:isn't|aren't)\s+(?:needed|required))", re.I)
 
 
 def needs(text) -> tuple[set[str], list[str]]:
@@ -91,8 +93,8 @@ def needs(text) -> tuple[set[str], list[str]]:
     out, names = set(), []
     for cls, rx in (("gpu", _GPU), ("cpu-linux", _LINUX)):
         for m in rx.finditer(t):
-            start = max(t.rfind(c, 0, m.start()) for c in ".;\n") + 1
-            if _NOT.search(t[start:m.start()]):
+            start = max(t.rfind(c, 0, m.start()) for c in ".;:\n") + 1     # ("Not a quick study: a GPU study" asks for one)
+            if _NOT.search(t[start:m.start()]) or _NOT_AFTER.match(t[m.end():m.end() + 40]):
                 continue
             out.add(cls)
             if m.group(0).strip() not in names:

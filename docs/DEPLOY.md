@@ -37,7 +37,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_JOB_TIMEOUT`, `RH_MAX_JOBS` | seconds per run, concurrent runs | `5400`, `1` |
 | `RH_QUEUE_ORDER` | `fifo`: first come, first served. `fair`: accounts take turns (docs/QUEUE.md) | `fifo` |
 | `RH_AUTO_START` | retired (Oct 15 2026), ignored: the brief and its estimate are written after the answers, and nothing is held until the owner confirms the estimate (docs/QUEUE.md) | |
-| `RH_STUDY_CLASSES` | the capability list: which study classes are ever offered or started (`rhweb/compute.py`). `cpu-mac` (a CPU study that runs on a Mac), `cpu-linux` (a CPU worker with NVIDIA's software on Linux, for Isaac Sim and the like; no such worker exists), `gpu` (also needs the Pro plan and `RH_GPU_BACKEND`) | `cpu-mac` |
+| `RH_STUDY_CLASSES` | the capability list: which study classes are ever offered or started (`rhweb/compute.py`). `cpu-mac` (a CPU study that runs on a Mac), `cpu-linux` (a CPU worker with NVIDIA's software on Linux, for Isaac Sim and the like; no such worker exists), `gpu` (also needs the Pro plan and `RH_GPU_BACKEND`). Keep `cpu-mac` in the list: without it an account that is not on Pro can start nothing | `cpu-mac` |
 | `RH_MAX_INTAKE` | question, brief and chat calls to the model at once; the rest wait | `3` |
 | `RH_RUN_THREADS` | threads a numeric library may use inside one run | `2` |
 | `RH_QUEUE_URL`, `RH_QUEUE_SITE` | a Postgres address keeps the line there instead of in memory (needs the `queue` extra); the name of this deployment in that database | empty, `default` |

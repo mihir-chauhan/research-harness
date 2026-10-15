@@ -688,7 +688,7 @@ def test_text_from_reviewers_the_person_and_the_author_is_rendered_escaped(setti
     js = c.get("/static/project.js").text
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js                 # the study page builds text nodes only
     assert "function reviews(" in js and "function directionForm(" in js
-    assert "post('/direction', {direction: text})" in js and "post('/withdraw')" in js and "post('/review')" in js
+    assert "post('/direction', {direction: text, confirm_credits: credits})" in js and "post('/withdraw')" in js and "post('/review')" in js
     assert "direction: text" in js and js.count("post('/direction'") == 1          # the only direction sent is the text the person typed
 
 

@@ -45,7 +45,9 @@ def test_what_names_a_gpu_or_a_linux_only_tool_and_what_rules_one_out():
                        ("Isaac Lab ANYmal-C", {"cpu-linux"}), ("Isaac Sim", {"cpu-linux"}), ("IsaacGymEnvs", {"cpu-linux"}),
                        ("legged_gym rough terrain", {"cpu-linux"}), ("Habitat-Sim PointNav", {"cpu-linux"}), ("ROS 2 nav stack", {"cpu-linux"}),
                        ("MuJoCo via Gymnasium (Ant-v5)", set()), ("Quick CPU study (minutes, no GPU needed)", set()),
-                       ("MuJoCo instead of Isaac Gym", set()), ("species habitat suitability", set()), ("prosthetic control", set()),
+                       ("MuJoCo instead of Isaac Gym", set()), ("GPU-free tabular RL", set()), ("Isaac Gym is not needed", set()),
+                       ("needs a GPU-heavy sweep", {"gpu"}),
+                       ("Not a quick study: a single-GPU study (hours)", {"gpu"}), ("H200 run", {"gpu"}), ("B200s", {"gpu"}), ("species habitat suitability", set()), ("prosthetic control", set()),
                        ("PyBullet minitaur", set())]:
         assert compute.needs(text)[0] == want, text
 
@@ -174,3 +176,15 @@ def test_the_page_puts_the_cost_to_the_owner_before_anything_is_held(client):
     assert "'Confirm'" in js and "'Cancel'" in js and "showModal()" in js
     assert "post('/start')" not in js                       # no start that skips the window
     assert "approval(s).filter(Boolean)" in js              # (no stray "null" under the cost)
+
+
+def test_a_start_that_meets_a_brief_being_rewritten_holds_nothing(client):
+    """Another tab asked for a change: the estimate is about to change, so a start confirmed at the old one waits."""
+    sign_in(client)
+    runner, db = client.app_ref.state.runner, client.app_ref.state.db
+    pid = to_approval(client)
+    est = db.project(pid)["est_credits"]
+    db.update_project(pid, status="briefing")
+    with pytest.raises(billing.NotConfirmed):
+        runner.start(pid, est)
+    assert db.all("SELECT * FROM ledger WHERE project_id=?", (pid,)) == [] and db.project(pid)["status"] == "briefing"

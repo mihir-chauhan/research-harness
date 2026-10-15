@@ -1214,6 +1214,8 @@ class Runner:
             p = self.db.project(pid)
             if p["status"] in ("queued", "running"):
                 return
+            if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"]:
+                raise billing.NotConfirmed(int(p["est_credits"] or 0))     # its brief is being rewritten: a new estimate is coming
             billing.confirm(p["est_credits"], confirmed)
             self.queue.check_room()             # a full line refuses before anything is held
             self._hold(p)

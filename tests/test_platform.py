@@ -272,9 +272,9 @@ def test_restart_resumes_or_fails_interrupted_work(client):
             Stub.ran.append((ctx.project_id, ctx.resume))
             raise AgentError("stub backend stops here")
 
-        def brief(self, seed, answers, questions=None):
+        def brief(self, seed, answers, questions=None, classes=None):
             from rhweb.agent.backends import MockBackend
-            return MockBackend().brief(seed, answers, questions)
+            return MockBackend().brief(seed, answers, questions, classes=classes)
 
     pids = [start_project(client) for _ in range(3)]
     for pid in pids:
