@@ -878,7 +878,8 @@ def test_a_run_longer_than_the_old_limit_is_charged_for_all_of_it(client, monkey
 
 
 def metered(cost_usd: float, wait_for_stop: bool = False):
-    """A stand-in author that reports `cost_usd` of model usage, then finishes (or works on until it is stopped)."""
+    """A stand-in author that reports `cost_usd` of model usage, then ends (the run fails: the charge does not depend
+    on how a run ends), or works on until it is stopped."""
     from rhweb.agent.backends import report_meter
 
     class Metered(MockBackend):
@@ -891,7 +892,7 @@ def metered(cost_usd: float, wait_for_stop: bool = False):
                 while not ctx.cancel.is_set():
                     time.sleep(0.02)
                 raise Cancelled("cancelled")
-            return super().run(ctx)
+            raise backends.AgentError("the stand-in author ends here")
     return Metered()
 
 
@@ -908,7 +909,7 @@ def test_a_longer_run_costs_more_and_a_shorter_one_less(client):
         est, before = db.project(pid)["est_credits"], ledger.balance(uid)
         runner.backend = metered(usd)
         runner.start(pid, est)
-        wait_for(client, pid, {"done", "failed"})
+        wait_for(client, pid, {"failed"})
         runner.wait_idle(60)
         c = db.project(pid)["charged_credits"]
         assert billing.model_credits(usd) <= c <= billing.model_credits(usd) + 2 and ledger.balance(uid) == before - c and ledger.held(pid) == 0
@@ -937,9 +938,10 @@ def test_a_run_whose_credits_run_out_stops_and_continues_when_run_again(client, 
     ledger.grant(uid, 2000)
     runner.backend = metered(0.5)
     assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
-    wait_for(client, pid, {"done", "failed"})
+    state = wait_for(client, pid, {"failed"})
     runner.wait_idle(60)
-    assert backend.seen == [False] and type(runner.backend).seen == [True]
+    assert backend.seen == [False] and type(runner.backend).seen == [True]                # resumed in the same folder
+    assert "stand-in author" in state["error"] and ledger.held(pid) == 0
 
 
 def test_a_review_has_no_time_limit_unless_one_is_set(tmp_path):
@@ -955,3 +957,114 @@ def test_a_review_has_no_time_limit_unless_one_is_set(tmp_path):
     copy.mkdir(parents=True)
     assert "no time limit on reruns" in R.rerun_access(copy, 0) and "minutes" not in R.rerun_access(copy, 0)
     assert "about 24 minutes for reruns" in R.rerun_access(copy, 3600)
+
+
+def test_a_revision_stopped_by_the_server_stays_revising_and_a_stopped_one_waits_for_a_direction(client, settings, monkeypatch):
+    """A server stop in the middle of a revision keeps the paper revising (it resumes on restart); a person's Stop
+    ends it, and the paper waits for a direction again. Both settle what was used, once."""
+    from test_venue import fabricate
+    from rhweb import venue
+    sign_in(client)
+    runner, db, ledger = client.app_ref.state.runner, client.app_ref.state.db, client.app_ref.state.ledger
+    paper = fabricate(settings, db, project=True)
+    pid, uid = paper["project_id"], db.project(paper["project_id"])["user_id"]
+    db.update_paper(paper["id"], status="revising")
+    entered = threading.Event()
+
+    def revising(*a, cancel=None, **k):
+        entered.set()
+        while not cancel.is_set():
+            time.sleep(0.02)
+        raise Cancelled("cancelled")
+
+    monkeypatch.setattr(venue, "execute_revision", revising)
+    ledger.hold(uid, pid, 60)
+    with runner.lock:
+        cancel = runner._enqueue(pid, uid)
+    runner._spawn(runner._revise, pid, cancel)
+    assert entered.wait(20)
+    runner.shutdown(timeout=20)
+    assert db.project(pid)["status"] == "queued" and venue.get(db, paper["id"])["status"] == "revising"
+    assert ledger.held(pid) == 60                                            # kept for the resumed revision
+    runner.stopping = False
+    entered.clear()
+    assert runner.resume_interrupted() == 1 and entered.wait(20)
+    runner.cancel(pid)
+    runner.wait_idle(30)
+    assert db.project(pid)["status"] == "cancelled" and venue.get(db, paper["id"])["status"] != "revising"
+    assert ledger.held(pid) == 0
+
+
+def test_an_unbelievable_usage_figure_is_ignored_and_the_run_still_settles(client):
+    """A usage line that is not a finite, sane number (a forged or broken one) is not believed: the run is charged
+    its compute and agent minutes, and its hold is released."""
+    from rhweb.agent.backends import report_meter
+    sign_in(client)
+    runner, ledger, db = client.app_ref.state.runner, client.app_ref.state.ledger, client.app_ref.state.db
+    pid = start_to_approval(client)
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    before = ledger.balance(uid)
+
+    class Forged(MockBackend):
+        def run(self, ctx):
+            report_meter(ctx, 0.2, final=True)
+            for bad in ('{"model_usd": Infinity}', '{"model_usd": NaN}', '{"model_usd": -5}', '{"model_usd": 1e12}', "{", '"x"'):
+                ctx.emit("meter", bad, None)
+            report_meter(ctx, float("inf"), final=True)
+            raise backends.AgentError("the test ends here")
+
+    runner.backend = Forged()
+    runner.start(pid, db.project(pid)["est_credits"])
+    state = wait_for(client, pid, {"failed"})
+    runner.wait_idle(60)
+    from rhweb import billing
+    assert billing.model_credits(0.2) <= state["charged_credits"] <= billing.model_credits(0.2) + 2
+    assert ledger.held(pid) == 0 and ledger.balance(uid) == before - state["charged_credits"]
+    assert not any(e["kind"] == "meter" for e in db.events(pid))
+
+
+def test_the_agents_tokens_are_metered_from_its_stream(tmp_path, monkeypatch):
+    """What the CLI reports, message by message and then in its last line, is the run's model usage; a session on the
+    next tier adds to the first."""
+    monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")
+    from rhweb.agent import fallback
+    ws = tmp_path / "data" / "workspaces" / "u" / "study"
+    ws.mkdir(parents=True)
+    usage = {"input_tokens": 1000, "output_tokens": 2000, "cache_read_input_tokens": 100000, "cache_creation_input_tokens": 5000}
+    line = lambda d: "echo '" + json.dumps(d) + "'\n"
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\n"
+                    + line({"type": "assistant", "message": {"id": "m1", "model": "claude-opus-5-5", "usage": {"output_tokens": 5},
+                                                             "content": [{"type": "text", "text": "working"}]}})
+                    + line({"type": "result", "usage": usage, "modelUsage": {"claude-opus-5-5": {}},
+                            "result": 'PIPELINE_RESULT: {"status": "done", "summary": "ok"}'}))
+    fake.chmod(0o755)
+    sent = []
+    ctx = backends.RunContext(project_id="p1", seed="s", brief={}, workspace=ws, python=sys.executable, brand="T",
+                              emit=lambda k, m, ph=None: sent.append((k, m)), transcript=tmp_path / "data" / "logs" / "p1.agent.jsonl")
+    ctx.meter["model_usd"] = 1.25                                           # an earlier session of this attempt
+    assert backends.ClaudeBackend(str(fake)).run(ctx)["status"] == "done"
+    want = 1.25 + fallback.estimate_usd("claude-opus-5-5", usage)
+    assert abs(ctx.meter["model_usd"] - want) < 1e-6 and abs(ctx.usage["model_usd"] - want) < 1e-6
+    meters = [json.loads(m)["model_usd"] for k, m in sent if k == "meter"]
+    assert meters and abs(meters[-1] - want) < 1e-6 and meters == sorted(meters)
+
+
+def test_the_site_charges_what_the_executor_measured(tmp_path):
+    from types import SimpleNamespace
+    from rhweb.remote_backend import RemoteBackend
+
+    class Rem:
+        def call(self, kind, args, **kw):
+            kw["on_claim"](123.0)
+            return {"result": {"status": "done"}, "usage": {"cpu_seconds": 5, "model_usd": 2.5}}
+
+    ws = tmp_path / "workspaces" / "u" / "s"
+    ws.mkdir(parents=True)
+    sent = []
+    rb = RemoteBackend(Rem(), SimpleNamespace(workspaces_dir=tmp_path / "workspaces", min_pages=4, claude_model="opus"))
+    ctx = backends.RunContext(project_id="p", seed="s", brief={}, workspace=ws, python="python", brand="T",
+                              emit=lambda k, m, ph=None: sent.append((k, json.loads(m))))
+    assert rb.run(ctx) == {"status": "done"}
+    assert sent[0] == ("meter", {"model_usd": 0.0, "reset": True}) and sent[-1] == ("meter", {"model_usd": 2.5})
+    assert rb.work_started("p") == 123.0 and rb.work_began("p") == 123.0 and rb.work_started("p") is None

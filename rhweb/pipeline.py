@@ -1157,6 +1157,17 @@ class Runner:
         return billing.actual((p["brief"] or {}).get("hardware", "cpu"), time.time() - started, model_usd,
                               agent_seconds=time.time() - agent_began if agent_began else 0.0)
 
+    def _used_safely(self, pid: str, p: dict, started: float, agent_began: float | None) -> int:
+        """`_used` for the settlement, which must happen whatever the meter said: on any error the run is charged its
+        compute and its agent minutes (billing.actual without tokens)."""
+        try:
+            return self._used(pid, p, started, agent_began)
+        except Exception:
+            log.exception("the usage of %s could not be worked out from its meter; charging its minutes", pid)
+            with self.meter_lock:
+                self.meters.pop(pid, None)
+            return self._used(pid, p, started, agent_began)
+
     def _keep_hold(self, pid: str, p: dict, started: float, agent_began, cancel: threading.Event, over: threading.Event) -> None:
         """While a run goes on (there is no time limit), keep its hold ahead of what it has used: when the usage comes
         within a margin of the hold, hold more from the balance. When the balance cannot cover what the run has already
@@ -1180,6 +1191,8 @@ class Runner:
                     self.db.event(pid, "log", f"The study has used {used} credits so far; {added} more are held from your balance")
                 if used >= held + added:            # the balance could not cover what the run has used: it stops here
                     with self.lock:
+                        if over.is_set():
+                            return
                         self.out_of_credits.add(pid)
                     self.db.event(pid, "error", billing.OUT_OF_CREDITS)
                     cancel.set()
@@ -1331,11 +1344,15 @@ class Runner:
         def emit(kind: str, message: str, phase: str | None = None) -> None:
             if kind == "meter":                 # the backend's count of the run's model usage: for the charge, never shown
                 try:
-                    usd = float(json.loads(message)["model_usd"])
-                except (ValueError, KeyError, TypeError):
+                    got = json.loads(message)
+                    usd = float(got["model_usd"])
+                except (ValueError, KeyError, TypeError, AttributeError):
                     return
-                with self.meter_lock:
-                    self.meters[pid] = max(usd, self.meters.get(pid, 0.0))
+                if not billing.usable_usd(usd):
+                    log.warning("study %s: an unusable model-usage line was ignored", pid)
+                    return
+                with self.meter_lock:           # the total of this attempt, so it only grows; a new executor attempt starts over
+                    self.meters[pid] = usd if got.get("reset") else max(usd, self.meters.get(pid, 0.0))
                 return
             station = PHASE_TO_STATION.get(phase or "", None)
             self.db.event(pid, kind, message, station)
@@ -1373,6 +1390,7 @@ class Runner:
             final_event: tuple | None = None
             with self.meter_lock:
                 self.meters.pop(pid, None)      # this attempt's model usage, counted from nothing
+            self.out_of_credits.discard(pid)
             over = threading.Event()            # the run has ended: the hold is no longer kept ahead of it
             threading.Thread(target=self._keep_hold, args=(pid, p, started, lambda: agent_began, cancel, over),
                              daemon=True, name=f"hold-{pid}").start()
@@ -1460,7 +1478,7 @@ class Runner:
                 gpu = billing.study_class((p["brief"] or {}).get("hardware")) == "gpu"
                 with self.lock:
                     if not interrupted:     # an interrupted run keeps its hold and is charged when it finishes
-                        used = self._used(pid, p, started, agent_began)
+                        used = self._used_safely(pid, p, started, agent_began)
                         charged = self.ledger.settle(p["user_id"], pid, used, paid_only=gpu)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                     self.out_of_credits.discard(pid)
@@ -1590,6 +1608,7 @@ class Runner:
             final_event: tuple | None = None
             with self.meter_lock:
                 self.meters.pop(pid, None)
+            self.out_of_credits.discard(pid)
             over = threading.Event()
             threading.Thread(target=self._keep_hold, args=(pid, p, started, lambda: agent_began, cancel, over),
                              daemon=True, name=f"hold-{pid}").start()
@@ -1644,14 +1663,14 @@ class Runner:
                 gpu = billing.study_class((p["brief"] or {}).get("hardware")) == "gpu"
                 with self.lock:
                     if not interrupted:
-                        used = self._used(pid, p, started, agent_began)
+                        used = self._used_safely(pid, p, started, agent_began)
                         charged = self.ledger.settle(p["user_id"], pid, used, paid_only=gpu)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
+                        if new_paper is None and paper:     # no new version: the paper waits for a direction again
+                            venue.revision_failed(self.db, self.s, paper["id"])
                     self.out_of_credits.discard(pid)
                     with self.meter_lock:
                         self.meters.pop(pid, None)
-                        if new_paper is None and paper:     # no new version: the paper waits for a direction again
-                            venue.revision_failed(self.db, self.s, paper["id"])
                     if self.cancels.get(pid) is cancel:
                         del self.cancels[pid]
                     self.user_cancelled.discard(pid)

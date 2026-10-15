@@ -29,6 +29,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import re
 import time
 import uuid
@@ -98,9 +99,23 @@ def plan_of(db: DB, user_id: int) -> str:
     return "pro" if row and row["plan"] == "pro" else "basic"
 
 
+MAX_RUN_USD = 100_000.0     # a model-usage figure above this (or not a finite number) is not believed
+
+
+def usable_usd(usd) -> bool:
+    """A model-usage figure that can be charged: a finite number from 0 to MAX_RUN_USD."""
+    try:
+        return math.isfinite(float(usd)) and 0 <= float(usd) <= MAX_RUN_USD
+    except (TypeError, ValueError):
+        return False
+
+
 def model_credits(usd: float, mult: float | None = None) -> int:
-    """Credits for model usage worth `usd` at list price."""
-    return max(0, round(float(usd or 0) * 100 * (MODEL_PRICE_MULT if mult is None else float(mult))))
+    """Credits for model usage worth `usd` at list price (0 for a figure that is not usable)."""
+    mult = MODEL_PRICE_MULT if mult is None else float(mult)
+    if not usable_usd(usd or 0) or not math.isfinite(mult):
+        return 0
+    return max(0, round(float(usd or 0) * 100 * max(0.0, mult)))
 
 
 def estimate(profile: str = "quick", hardware: str = "cpu", minutes: float = 30, mult: float | None = None) -> dict:
@@ -127,7 +142,7 @@ def actual(hardware: str, seconds: float, model_usd: float | None = None, agent_
     rate = COMPUTE_RATES[hardware_key(hardware)]["credits_per_hour"]
     seconds = max(0.0, float(seconds or 0))
     compute = max(1, round(rate * seconds / 3600)) if seconds > 0 else 0
-    if model_usd is None:
+    if model_usd is None or not usable_usd(model_usd):     # not reported, or not believable: the agent's minutes
         model_usd = AGENT_USD_PER_MINUTE * max(0.0, float(agent_seconds or 0)) / 60
     return compute + model_credits(model_usd, mult)
 

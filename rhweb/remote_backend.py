@@ -7,6 +7,7 @@ difference, with two exceptions the runner asks about: a remote backend makes th
 (`makes_workspace`), and it brings the platform's checks back with the folder (`checks`)."""
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from pathlib import Path
@@ -54,6 +55,12 @@ class RemoteBackend:
                     self._began[ctx.project_id] = when
                 else:                           # back in line: nothing is owed for a taking that did not last
                     self._began.pop(ctx.project_id, None)
+            if when:                            # a new taking counts its model usage from nothing, as its compute
+                ctx.meter.clear()
+                try:
+                    ctx.emit("meter", json.dumps({"model_usd": 0.0, "reset": True}), None)
+                except Exception:
+                    pass
         try:
             out = self.rem.call(kind, {"project_id": ctx.project_id, "seed": ctx.seed, "brief": ctx.brief, "brand": ctx.brand,
                                        "env": dict(ctx.env or {}), "resume": bool(ctx.resume),

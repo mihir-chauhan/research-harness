@@ -81,6 +81,10 @@ METER_EVERY_S = 15.0        # how often a running agent's model usage is sent to
 def report_meter(ctx: RunContext, model_usd: float, final: bool = False) -> None:
     """Record the attempt's model usage so far and send it as a "meter" line (at most every METER_EVERY_S, and always
     when `final`). The line is the platform's, never shown: it keeps the credit hold in step with what the run uses."""
+    from ..billing import usable_usd
+    if not usable_usd(model_usd):           # not a believable figure (a forged or broken usage line): the last one stands
+        logging.getLogger("rhweb.agent").warning("study %s: an unusable model-usage figure was ignored", ctx.project_id)
+        model_usd = 0.0
     ctx.meter["model_usd"] = round(max(float(model_usd or 0), float(ctx.meter.get("model_usd") or 0)), 6)
     now = time.monotonic()
     if final or now - float(ctx.meter.get("_sent", 0.0)) >= METER_EVERY_S:
@@ -91,12 +95,23 @@ def report_meter(ctx: RunContext, model_usd: float, final: bool = False) -> None
             logging.getLogger("rhweb.agent").exception("could not send the run's model usage")
 
 
-def session_usd(seen: dict, model: str) -> float:
-    """What one agent session's tokens come to at list price: its final usage line when it came, else the messages'."""
+def session_usd(seen: dict, model: str, ev: dict | None = None) -> float:
+    """What one agent session's tokens come to at list price: its final usage line when it came, else the messages'.
+    `ev`: the line just read; the messages' total is kept up to date one message at a time. A usage figure that cannot
+    be read counts as nothing (the caller keeps the last good total)."""
     res = seen.get("result")
-    if isinstance(res, dict) and isinstance(res.get("usage"), dict):
-        return fallback.estimate_usd(_top_model(res) or model, res["usage"])
-    return sum(fallback.estimate_usd(m or model, u) for m, u in (seen.get("usage") or {}).values())
+    try:
+        if isinstance(res, dict) and isinstance(res.get("usage"), dict):
+            return fallback.estimate_usd(_top_model(res) or model, res["usage"])
+        msg = (ev or {}).get("message") if (ev or {}).get("type") == "assistant" else None
+        if isinstance(msg, dict) and msg.get("id") and isinstance(msg.get("usage"), dict):
+            per = seen.setdefault("usd_by_message", {})
+            new = fallback.estimate_usd(str(msg.get("model") or model), msg["usage"])
+            seen["usd_total"] = float(seen.get("usd_total") or 0.0) + new - per.get(str(msg["id"]), 0.0)
+            per[str(msg["id"])] = new
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        return float(seen.get("usd_total") or 0.0)
+    return float(seen.get("usd_total") or 0.0)
 
 
 def revision_direction(ctx: RunContext) -> str:
@@ -1006,19 +1021,22 @@ class ClaudeBackend:
                     final_text = self._handle(ev, ctx, final_text, seen)
                     _phase_events(ctx, seen_phase)
                     if ev.get("type") in ("assistant", "result"):
-                        report_meter(ctx, before + session_usd(seen, self.model_name))
+                        report_meter(ctx, before + session_usd(seen, self.model_name, ev))
         except BaseException:
             stop_tree(proc.pid)                 # whatever went wrong on our side, the agent does not run on unwatched
             raise
         finally:
             proc.wait()
             _count_run(seen, self.model_name)
-            report_meter(ctx, before + session_usd(seen, self.model_name), final=True)
+            try:                                # the charge's last figure; never the reason the clean-up stops half way
+                report_meter(ctx, before + session_usd(seen, self.model_name), final=True)
+            except Exception:
+                logging.getLogger("rhweb.agent").exception("could not record the run's model usage")
             sampled = meter.stop()
             stop_group(proc.pid)                # background jobs the agent left running must not write during the checks
             used = cage.close() if cage else {}     # and whatever left the process group is killed with the control group
             used = {**sampled, **used}          # the kernel's own count, where there is one, over the samples
-            ctx.usage = {**used, "model_usd": ctx.meter["model_usd"]}      # what the run is charged for (rhweb/billing.py)
+            ctx.usage = {**used, "model_usd": float(ctx.meter.get("model_usd") or 0.0)}     # what the run is charged for (rhweb/billing.py)
             if used:
                 try:
                     ctx.emit("log", "Resources this run used: " + ", ".join(

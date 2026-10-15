@@ -180,6 +180,15 @@ def _load_secrets(data_dir: Path) -> dict:
     return cur
 
 
+def _price_mult(raw: str | None) -> float:
+    """RH_MODEL_PRICE_MULT: a finite number from 0 to 100; anything else is the default, 0.33."""
+    try:
+        v = float(raw) if raw not in (None, "") else 0.33
+    except ValueError:
+        return 0.33
+    return v if 0 <= v <= 100 and v == v else 0.33
+
+
 def load_settings(env: dict | None = None) -> Settings:
     e = os.environ if env is None else env
     data_dir = Path(e.get("RH_DATA_DIR") or (HARNESS_ROOT / "data")).expanduser().resolve()
@@ -208,7 +217,7 @@ def load_settings(env: dict | None = None) -> Settings:
         claude_bin=e.get("RH_CLAUDE_BIN") or shutil.which("claude") or "claude",
         claude_model=e.get("RH_CLAUDE_MODEL", "opus"),
         claude_fast_model=e.get("RH_CLAUDE_FAST_MODEL", "sonnet"),
-        model_price_mult=max(0.0, float(e.get("RH_MODEL_PRICE_MULT") or "0.33")),
+        model_price_mult=_price_mult(e.get("RH_MODEL_PRICE_MULT")),
         max_concurrent_jobs=max(1, int(e.get("RH_MAX_JOBS", "1"))),
         max_runs_per_user=max(0, int(e.get("RH_MAX_RUNS_PER_USER", "0"))),
         max_queue=max(0, int(e.get("RH_MAX_QUEUE", "200"))),
