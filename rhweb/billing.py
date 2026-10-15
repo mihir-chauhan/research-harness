@@ -1,10 +1,13 @@
 """Credits: the paywall model, with a stub in place of a payment processor.
 
-Users pay for compute. 1 credit = 1 US cent. A run is priced as
-    agent fee (the model tokens that plan, code and write)  +  compute time x rate for the hardware.
-Before a run starts the estimate is put on hold; when it ends the hold is released and the actual
-usage is charged: compute for the time used, and the agent fee once the author agent has been at
-work for more than a minute (see `actual`), whether the run then finishes, fails or is stopped.
+Users pay for what a run really uses. 1 credit = 1 US cent. A run is charged
+    model usage (the tokens the author agent really used, at list price x MODEL_PRICE_MULT)
+    +  compute (the time the run held the machine x the hardware's rate),
+both measured, so a longer run costs proportionally more and a shorter one less (`actual`). Runs have no time limit.
+Before a run starts its estimate is put on hold. While it runs, the hold is topped up from the balance whenever what
+the run has used comes close to it (`Ledger.top_up`); when the balance cannot cover it, the run is stopped and can be
+continued after credits are added. When it ends the hold is released and the measured usage is charged, past the
+estimate too (`Ledger.settle`), whether the run finishes, fails or is stopped.
 
 Two kinds of credits, kept apart in the ledger's `pool` column:
     free   the welcome allowance and the owner's grants. They pay for basic CPU studies only.
@@ -64,8 +67,12 @@ def study_class(hardware) -> str:
     return "cpu-basic" if hardware_key(hardware) == "cpu" else "gpu"
 
 
-# credits for the agent's model usage per run, by study size
-AGENT_FEE = {"quick": 150, "full": 2500}
+# Model usage: the run's tokens priced with the list prices in rhweb/agent/fallback.py (PRICES), in US dollars, then
+# turned into credits at 100 per dollar times MODEL_PRICE_MULT (RH_MODEL_PRICE_MULT; the app sets it from the settings).
+MODEL_PRICE_MULT = 0.33       # the owner's choice (Oct 15 2026): a third of list price
+# What the author agent's tokens come to per minute of work, at list price: measured on finished studies (Oct 2026: about
+# $5.4-6.0 for 60-73 minutes). Used for the estimate, and for a run whose tokens were not reported (an older executor).
+AGENT_USD_PER_MINUTE = 0.10
 
 PACKS = [
     {"id": "starter", "usd": 10, "credits": 1000, "note": "about 5 quick studies"},
@@ -91,29 +98,38 @@ def plan_of(db: DB, user_id: int) -> str:
     return "pro" if row and row["plan"] == "pro" else "basic"
 
 
-def estimate(profile: str = "quick", hardware: str = "cpu", minutes: float = 30) -> dict:
+def model_credits(usd: float, mult: float | None = None) -> int:
+    """Credits for model usage worth `usd` at list price."""
+    return max(0, round(float(usd or 0) * 100 * (MODEL_PRICE_MULT if mult is None else float(mult))))
+
+
+def estimate(profile: str = "quick", hardware: str = "cpu", minutes: float = 30, mult: float | None = None) -> dict:
+    """The expected cost of a run of `minutes`: the agent's usual token use and the machine time, both for that long.
+    It is what is held at the start; the charge is what the run really uses (`actual`)."""
     hardware = hardware_key(hardware)
     rate = COMPUTE_RATES[hardware]["credits_per_hour"]
+    minutes = max(1.0, float(minutes or 30))
     compute = max(1, round(rate * minutes / 60))
-    fee = AGENT_FEE.get(profile, AGENT_FEE["quick"])
+    fee = max(1, model_credits(AGENT_USD_PER_MINUTE * minutes, mult))
     return {"profile": profile, "hardware": hardware, "hardware_label": COMPUTE_RATES[hardware]["label"],
             "study_class": study_class(hardware), "minutes": minutes, "research_fee": fee, "compute": compute,
             "total": fee + compute, "usd": round((fee + compute) * CENTS_PER_CREDIT / 100, 2)}
 
 
-FEE_GRACE_S = 60       # the author agent's first minute is free: a run stopped (or broken) that early pays compute only
-
-
-def actual(profile: str, hardware: str, seconds: float, completed: bool = True, agent_seconds: float = 0.0) -> int:
-    """What a run costs: compute for the time it held the machine, plus the agent fee once the author
-    agent has really been at work, that is when it delivered a study (`completed`) or had worked for more
-    than FEE_GRACE_S seconds (`agent_seconds`) when the run was stopped, timed out or broke down. The
-    fee stands for model usage, and that is spent whether or not the run reaches its end: stopping a run
-    just before it finishes is not a way to have the work for the price of the machine time. A run
-    cancelled while queued, during repository set-up or in the agent's first minute pays no fee."""
+def actual(hardware: str, seconds: float, model_usd: float | None = None, agent_seconds: float = 0.0,
+           mult: float | None = None) -> int:
+    """What a run costs, in proportion to what it used: compute for the `seconds` it held the machine, plus the model
+    usage the agent really had (`model_usd`, its tokens at list price), whether the run finished, failed or was
+    stopped. Tokens are spent either way, so stopping a run just before it ends is not a way to have the work for the
+    price of the machine time; a run stopped before the agent did anything pays for nothing but its seconds. When the
+    tokens were not reported (`model_usd` None: an older executor), the agent's minutes stand in for them at the
+    measured rate (AGENT_USD_PER_MINUTE)."""
     rate = COMPUTE_RATES[hardware_key(hardware)]["credits_per_hour"]
-    fee_due = completed or float(agent_seconds or 0) > FEE_GRACE_S
-    return (AGENT_FEE.get(profile, AGENT_FEE["quick"]) if fee_due else 0) + max(1, round(rate * seconds / 3600))
+    seconds = max(0.0, float(seconds or 0))
+    compute = max(1, round(rate * seconds / 3600)) if seconds > 0 else 0
+    if model_usd is None:
+        model_usd = AGENT_USD_PER_MINUTE * max(0.0, float(agent_seconds or 0)) / 60
+    return compute + model_credits(model_usd, mult)
 
 
 class InsufficientCredits(Exception):
@@ -132,6 +148,11 @@ class InsufficientCredits(Exception):
 
 
 HOLD_NOTE = "We'll place a hold on your credits and return any that go unused."
+USAGE_NOTE = ("You pay for what the study really uses: its compute time and the model's work. If it needs more than the "
+              "estimate, the rest comes from your balance; if your credits run out it stops, and it continues from there "
+              "when you add credits and run it again.")
+OUT_OF_CREDITS = ("Your credits ran out while the study was running, so it was stopped. Its work is kept: add credits and "
+                  "run it again, and it continues from where it stopped.")
 
 
 class NotConfirmed(Exception):
@@ -277,9 +298,40 @@ class Ledger:
                     c.execute("ROLLBACK")
                 raise
 
-    def settle(self, user_id: int, project_id: str, used: int) -> int:
-        """Release this project's outstanding hold and charge what was used (never more than was held).
-        The charge comes out of the pools the hold was taken from, free credits first."""
+    def held(self, project_id: str) -> int:
+        """Credits this project holds right now (0 when it holds none)."""
+        row = self.db.one("SELECT COALESCE(SUM(delta), 0) AS h FROM ledger WHERE project_id=? AND kind IN ('hold','release')",
+                          (project_id,))
+        return max(0, -int(row["h"] if row else 0))
+
+    def top_up(self, user_id: int, project_id: str, credits: int, paid_only: bool = False) -> int:
+        """Hold up to `credits` more for a run in progress that has come close to what it holds: free credits first,
+        then paid ones (`paid_only`: paid alone). Holds what the balance allows when it is less. -> credits added."""
+        credits = max(0, int(credits))
+        if not credits:
+            return 0
+        with self.db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                bal = self._balances(c, user_id)
+                take = min(credits, max(0, bal["paid"] if paid_only else bal["total"]))
+                from_free = 0 if paid_only else min(max(0, bal["free"]), take)
+                note = "more held: the run has used close to what was held"
+                if from_free:
+                    c.execute(_INSERT, (user_id, now(), -from_free, "hold", project_id, note, FREE))
+                if take - from_free:
+                    c.execute(_INSERT, (user_id, now(), -(take - from_free), "hold", project_id, note, PAID))
+                c.execute("COMMIT")
+            except BaseException:
+                if c.in_transaction:
+                    c.execute("ROLLBACK")
+                raise
+        return take
+
+    def settle(self, user_id: int, project_id: str, used: int, paid_only: bool = False) -> int:
+        """Release this project's outstanding hold and charge what was used, all of it: past the hold, the rest comes
+        from the balance (free credits first, unless `paid_only`), and never more than the hold and the balance hold
+        together, so a balance does not go below zero. Settling a project that holds nothing charges nothing."""
         # one transaction: two settlements of one project at once (a Stop and the run's own end) cannot both
         # read the same outstanding hold and both release it
         with self.db.conn() as c:
@@ -292,8 +344,14 @@ class Ledger:
                 if total <= 0:
                     c.execute("COMMIT")
                     return 0
-                charge = min(max(0, int(used)), total)
-                from_free = min(charge, held.get(FREE, 0))
+                bal = self._balances(c, user_id)
+                free_av = held.get(FREE, 0) + (0 if paid_only else max(0, bal["free"]))
+                paid_av = held.get(PAID, 0) + max(0, bal["paid"])
+                want = max(0, int(used))
+                charge = min(want, free_av + paid_av)
+                if charge < want:
+                    log.warning("project %s used %d credits; the hold and the balance covered %d", project_id, want, charge)
+                from_free = min(charge, free_av)
                 for pool in (FREE, PAID):
                     if held.get(pool):
                         c.execute(_INSERT, (user_id, now(), held[pool], "release", project_id, "hold released", pool))

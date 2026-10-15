@@ -35,6 +35,7 @@ Settings live in `$RH_DATA_DIR/platform.env` (default `data/platform.env`), one 
 | `RH_HOST_CHECK` | with `RH_PUBLIC_URL` set, a proxied request for any other host name gets 421 (only `/healthz` answers). `0` switches that off, for a proxy that rewrites the Host header | `1` |
 | `RH_CLAUDE_MODEL`, `RH_CLAUDE_FAST_MODEL` | model for the research run / for questions and the brief | `opus`, `sonnet` |
 | `RH_MAX_JOBS` | concurrent runs | `1` |
+| `RH_MODEL_PRICE_MULT` | what a run's model usage costs: its tokens at list price (rhweb/agent/fallback.py) times this, at 100 credits per dollar (docs/BILLING.md) | `0.33` |
 | `RH_JOB_TIMEOUT` | retired (Oct 15 2026), ignored: a study run or revision has no time limit. It ends when it finishes, fails, or its owner stops it; an executor that stops sending heartbeats is still caught (docs/EXECUTOR.md), and the credit hold still caps what a run costs | |
 | `RH_QUEUE_ORDER` | `fifo`: first come, first served. `fair`: accounts take turns (docs/QUEUE.md) | `fifo` |
 | `RH_AUTO_START` | retired (Oct 15 2026), ignored: the brief and its estimate are written after the answers, and nothing is held until the owner confirms the estimate (docs/QUEUE.md) | |

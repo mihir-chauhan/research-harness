@@ -29,6 +29,7 @@ class Settings:
     claude_model: str = "opus"             # the research run
     claude_fast_model: str = "sonnet"      # clarifying questions and the brief
     # no job_timeout_s: a run has no time limit (RH_JOB_TIMEOUT retired Oct 15 2026, ignored when set)
+    model_price_mult: float = 0.33         # credits for a run's model usage: its tokens at list price x this (rhweb/billing.py)
     max_concurrent_jobs: int = 1           # studies and revisions running at once; the rest wait in line (rhweb/queue.py)
     max_runs_per_user: int = 0             # of those, how many may be one account's (0: no limit of its own)
     max_queue: int = 200                   # runs that may wait in line; a start beyond it is refused (0: no limit)
@@ -207,6 +208,7 @@ def load_settings(env: dict | None = None) -> Settings:
         claude_bin=e.get("RH_CLAUDE_BIN") or shutil.which("claude") or "claude",
         claude_model=e.get("RH_CLAUDE_MODEL", "opus"),
         claude_fast_model=e.get("RH_CLAUDE_FAST_MODEL", "sonnet"),
+        model_price_mult=max(0.0, float(e.get("RH_MODEL_PRICE_MULT") or "0.33")),
         max_concurrent_jobs=max(1, int(e.get("RH_MAX_JOBS", "1"))),
         max_runs_per_user=max(0, int(e.get("RH_MAX_RUNS_PER_USER", "0"))),
         max_queue=max(0, int(e.get("RH_MAX_QUEUE", "200"))),

@@ -37,7 +37,7 @@ def test_a_brief_that_names_a_gpu_is_never_priced_or_classed_as_cpu():
     assert billing.hardware_key("gpu") == billing.DEFAULT_GPU and billing.hardware_key("gpu-a100") == "gpu-a100"
     cpu, gpu = billing.estimate("quick", "cpu", 60), billing.estimate("quick", "a gpu please", 60)
     assert cpu["study_class"] == "cpu-basic" and gpu["study_class"] == "gpu" and gpu["compute"] > cpu["compute"]
-    assert billing.actual("quick", "gpu", 3600) == billing.actual("quick", billing.DEFAULT_GPU, 3600) > billing.actual("quick", "cpu", 3600)
+    assert billing.actual("gpu", 3600, 0) == billing.actual(billing.DEFAULT_GPU, 3600, 0) > billing.actual("cpu", 3600, 0)
 
 
 # ------------------------------------------------------------------ the two pools
@@ -80,8 +80,48 @@ def test_a_gpu_hold_takes_paid_credits_only_and_free_credits_cannot_cover_it(led
     ledger.grant(1, 1, paid=True)
     ledger.hold(1, "g1", 180, paid_only=True)
     assert rows(ledger, "g1") == [("hold", "paid", -180)]
-    assert ledger.settle(1, "g1", 9999) == 180              # never more than was held
+    assert ledger.settle(1, "g1", 9999, paid_only=True) == 180      # past the hold only paid credits pay, and none are left
     assert ledger.balances(1) == {"free": 5000, "paid": 0, "total": 5000}
+
+
+def test_a_run_pays_for_what_it_used_past_its_hold_and_never_below_zero(ledger):
+    ledger.grant(1, 100)
+    ledger.grant(1, 400, paid=True)
+    ledger.hold(1, "p1", 160)                               # 100 free, 60 paid
+    assert ledger.held("p1") == 160 and ledger.balances(1)["total"] == 340
+    assert ledger.settle(1, "p1", 300) == 300               # 140 more than the hold: from the balance
+    assert ledger.balances(1) == {"free": 0, "paid": 200, "total": 200} and ledger.held("p1") == 0
+    ledger.hold(1, "p2", 150)
+    assert ledger.settle(1, "p2", 10_000) == 200            # all there is, and not a credit more
+    assert ledger.balances(1) == {"free": 0, "paid": 0, "total": 0}
+
+
+def test_a_hold_is_topped_up_from_what_the_balance_has(ledger):
+    ledger.grant(1, 300)
+    ledger.hold(1, "p1", 200)
+    assert ledger.top_up(1, "p1", 80) == 80 and ledger.held("p1") == 280 and ledger.balance(1) == 20
+    assert ledger.top_up(1, "p1", 80) == 20 and ledger.held("p1") == 300 and ledger.balance(1) == 0      # what is left
+    assert ledger.top_up(1, "p1", 80) == 0
+    assert ledger.top_up(1, "g1", 50, paid_only=True) == 0  # free credits never top up a GPU run
+    assert ledger.settle(1, "p1", 120) == 120 and ledger.balance(1) == 180
+
+
+def test_the_charge_is_in_proportion_to_measured_use():
+    one = dict(mult=1.0)                                                        # list price
+    assert billing.actual("cpu", 0, 0, **one) == 0                              # never started: nothing
+    assert billing.actual("cpu", 3600, 0, **one) == 20                          # an hour of CPU, no model
+    assert billing.actual("cpu", 7200, 0, **one) == 2 * billing.actual("cpu", 3600, 0, **one)
+    assert billing.actual("cpu", 3600, 5.0, **one) == 20 + 500                  # $5 of tokens at list price
+    assert billing.actual("cpu", 7200, 10.0, **one) == 2 * billing.actual("cpu", 3600, 5.0, **one)   # twice the use, twice the cost
+    assert billing.actual("cpu", 1800, 2.5, **one) < billing.actual("cpu", 3600, 5.0, **one)
+    assert billing.actual("cpu", 3600, 5.0, mult=0.5) == 20 + 250               # RH_MODEL_PRICE_MULT
+    assert billing.actual("cpu", 600, None, agent_seconds=600, **one) == 3 + 100     # tokens not reported: the agent's minutes
+    est = billing.estimate("quick", "cpu", 60, **one)
+    assert est["research_fee"] == 600 and est["compute"] == 20 and est["total"] == 620
+    assert billing.estimate("quick", "cpu", 120, **one)["total"] == 2 * est["total"]
+    # the default: a third of list price, for the model's work only (the hardware rates are the platform's own)
+    assert billing.MODEL_PRICE_MULT == 0.33 and billing.actual("cpu", 3600, 6.0) == 20 + 198
+    assert billing.estimate("quick", "cpu", 60)["total"] == 198 + 20
 
 
 def test_a_gpu_hold_of_nothing_is_refused(ledger):

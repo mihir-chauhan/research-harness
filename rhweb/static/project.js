@@ -83,6 +83,7 @@
   // Nothing is held until the owner presses Confirm here; the server refuses a start that does not carry the credits
   // confirmed (`confirm_credits`). Resolves true for Confirm; Cancel, Escape and the close button resolve false.
   const HOLD_NOTE = "We'll place a hold on your credits and return any that go unused.";
+  const USAGE_NOTE = "You pay for what the study really uses: its compute time and the model's work. If it needs more than the estimate, the rest comes from your balance; if your credits run out it stops, and it continues from there when you add credits and run it again.";
   function confirmHold(credits, balance, opts) {
     opts = opts || {};
     return new Promise(done => {
@@ -96,6 +97,7 @@
         h('div', {class: 'addc-body'},
           opts.lead ? h('p', {}, opts.lead) : null,
           h('p', {id: 'hold-text', class: 'hold-cost'}, 'The estimated cost is ', h('strong', {class: 'mono'}, String(credits)), ' credits. ', opts.note || HOLD_NOTE),
+          h('p', {class: 'hold-usage'}, opts.usage || USAGE_NOTE),
           h('p', {class: 'addc-bal'}, 'You have ', h('strong', {}, String(balance)), ' credits. Cancel leaves them untouched, and nothing starts.'),
           h('div', {class: 'actions'}, yes, no)));
       dlg.addEventListener('cancel', e => { e.preventDefault(); finish(false); });     // Escape
@@ -253,7 +255,7 @@
     approveBtn = btn;
     const held = s.confirm ? s.confirm.credits : e.total;
     return [
-      h('p', {class: 'cost'}, `Estimated cost: ${held} credits ($${(held / 100).toFixed(2)}): ${e.research_fee} for the research run and ${e.compute} for about ${e.minutes} minutes of ${e.hardware_label || 'CPU'}. You have ${s.balance} credits${s.balances && e.study_class === 'gpu' ? `, ${s.balances.paid} of them purchased` : ''}. Nothing is held until you confirm; then the estimate is held and what the run does not use is returned.`),
+      h('p', {class: 'cost'}, `Estimated cost: ${held} credits ($${(held / 100).toFixed(2)}): ${e.research_fee} for the model's work and ${e.compute} for about ${e.minutes} minutes of ${e.hardware_label || 'CPU'}. You have ${s.balance} credits${s.balances && e.study_class === 'gpu' ? `, ${s.balances.paid} of them purchased` : ''}. Nothing is held until you confirm; then the estimate is held and what the run does not use is returned. You pay for what it really uses: a longer run costs more, a shorter one less.`),
       blocked && blocked.reason === 'credits' ? paywall(s, blocked.needed === undefined ? e.total : blocked.needed, blocked.balance === undefined ? s.balance : blocked.balance)
         : blocked && blocked.message ? h('p', {class: 'alert', role: 'status'}, blocked.message) : null,
       h('div', {class: 'actions'}, btn,

@@ -68,16 +68,16 @@ def ledger_rows(db, pid):
 
 
 # ====================================================================== BL-1: a stopped run is not a free ride
-def test_bl1_the_fee_is_owed_once_the_agent_has_worked_and_not_before():
+def test_bl1_the_model_work_is_paid_for_once_it_was_done_and_not_before():
     from rhweb import billing
-    fee = billing.AGENT_FEE["quick"]
-    assert billing.actual("quick", "cpu", 30, completed=False) == 1                                   # never reached the agent
-    assert billing.actual("quick", "cpu", 30, completed=False, agent_seconds=billing.FEE_GRACE_S - 1) == 1      # its first minute
-    assert billing.actual("quick", "cpu", 3000, completed=False, agent_seconds=2900) == fee + 17      # stopped late: the work is paid for
-    assert billing.actual("quick", "cpu", 30, completed=True) == fee + 1
+    assert billing.actual("cpu", 30) == 1                                           # never reached the agent
+    assert billing.actual("cpu", 30, 0.0) == 1                                      # reached it, no tokens yet
+    assert billing.actual("cpu", 3000, 1.5, mult=1.0) == 150 + 17                   # stopped late: the work is paid for
+    assert billing.actual("cpu", 30, 1.5, mult=1.0) == 150 + 1
+    assert billing.actual("cpu", 30, 1.5) == billing.model_credits(1.5) + 1 == 50 + 1      # (at the default third of list)
 
 
-def test_bl1_a_run_stopped_while_the_agent_works_pays_the_fee_and_one_stopped_in_the_queue_pays_nothing(client, monkeypatch):
+def test_bl1_a_run_stopped_while_the_agent_works_pays_its_tokens_and_one_stopped_in_the_queue_pays_nothing(client, monkeypatch):
     from rhweb import billing
     from rhweb.agent.backends import Cancelled
     sign_in(client)
@@ -98,30 +98,31 @@ def test_bl1_a_run_stopped_while_the_agent_works_pays_the_fee_and_one_stopped_in
     assert db.project(pid)["status"] == "cancelled" and ledger.balance(uid) == before
     assert ledger_rows(db, pid) == [("hold", -est), ("release", est)]
 
-    # --- stopped while the author agent is at work, past its free first minute (shortened here): the fee is owed
+    # --- stopped while the author agent is at work, after it used $1.50 of tokens: those are owed
     at_work = threading.Event()
 
     def working(ctx):
+        from rhweb.agent.backends import report_meter
+        report_meter(ctx, 1.5, final=True)
         at_work.set()
         while not ctx.cancel.is_set():
             time.sleep(0.02)
         raise Cancelled("cancelled")
 
     monkeypatch.setattr(runner.backend, "run", working)
-    monkeypatch.setattr(billing, "FEE_GRACE_S", 0)
     assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     assert at_work.wait(120)
     assert client.post(f"/api/projects/{pid}/cancel", json={}).status_code == 200
     state = wait_for(client, pid, {"cancelled"})
     assert runner.wait_idle(60)
-    fee = billing.AGENT_FEE["quick"]
+    fee = billing.model_credits(1.5)            # $1.50 of tokens at list price, at the configured share
     assert state["charged_credits"] == fee + 1 == db.project(pid)["charged_credits"]
     assert ledger_rows(db, pid)[2:] == [("hold", -est), ("release", est), ("charge", -(fee + 1))]
     assert ledger.balance(uid) == before - fee - 1 >= 0
     assert ledger.settle(uid, pid, 999) == 0 and ledger.balance(uid) == before - fee - 1       # settling twice changes nothing
 
 
-def test_bl1_a_run_stopped_in_the_agents_first_minute_pays_compute_only(client, monkeypatch):
+def test_bl1_a_run_stopped_before_the_agent_used_tokens_pays_compute_only(client, monkeypatch):
     from rhweb.agent.backends import Cancelled
     sign_in(client)
     runner, db = client.app_ref.state.runner, client.app_ref.state.db
@@ -129,6 +130,8 @@ def test_bl1_a_run_stopped_in_the_agents_first_minute_pays_compute_only(client, 
     at_work = threading.Event()
 
     def working(ctx):
+        from rhweb.agent.backends import report_meter
+        report_meter(ctx, 0.0, final=True)
         at_work.set()
         while not ctx.cancel.is_set():
             time.sleep(0.02)

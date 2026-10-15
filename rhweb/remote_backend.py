@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 
 from . import remote
-from .agent.backends import AgentError, Cancelled, RunContext, normalize_brief, normalize_questions
+from .agent.backends import AgentError, Cancelled, RunContext, normalize_brief, normalize_questions, report_meter
 from .review import ReviewError
 
 
@@ -70,7 +70,14 @@ class RemoteBackend:
                 self._checks[str(ws.resolve())] = out["checks"]
         if isinstance(out.get("usage"), dict):          # what the run took, measured where it ran
             ctx.usage = out["usage"]
+            if isinstance(out["usage"].get("model_usd"), (int, float)):     # its model usage, for the charge
+                report_meter(ctx, float(out["usage"]["model_usd"]), final=True)
         return out.get("result") if isinstance(out.get("result"), dict) else {}
+
+    def work_started(self, project_id: str) -> float | None:
+        """When an executor took the study's current run or revision, while it goes on (None: not taken yet)."""
+        with self._lock:
+            return self._began.get(project_id)
 
     def work_began(self, project_id: str) -> float | None:
         """When an executor took the study's last run or revision; None when none ever did (nothing is owed for it)."""

@@ -126,6 +126,7 @@ class RateLimit:
 
 def create_app(settings: Settings | None = None, backend=None, github_for=None, resolver=None, dev_identity=None) -> FastAPI:
     s = settings or load_settings()
+    billing.MODEL_PRICE_MULT = float(getattr(s, "model_price_mult", 0.33))      # what a run's model usage costs, in credits
     db = DB(s.db_path)
     if s.pen_names:                                     # a stored byline that names no person gets its pen name (once; the same each time)
         renamed = pennames.apply(db, s)
@@ -1182,7 +1183,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 out["start_blocked"] = {"reason": "credits", "needed": p["est_credits"] or 0, "balance": have,
                                         "message": billing.InsufficientCredits(have, p["est_credits"] or 0, gpu).message()}
             # what the owner confirms before anything is held: this estimate, in credits (`start` takes it back)
-            out["confirm"] = {"credits": int(p["est_credits"] or 0), "note": billing.HOLD_NOTE}
+            out["confirm"] = {"credits": int(p["est_credits"] or 0), "note": billing.HOLD_NOTE, "usage": billing.USAGE_NOTE}
         elif p["status"] == "awaiting_answers":
             # an account that cannot pay the smallest study is told before it types its answers
             need, have = billing.estimate("quick", "cpu", 30)["total"], out["balance"]
@@ -1564,7 +1565,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return page(request, "credits.html", card=card, card_test=card and not stripe.live, payment=mine, payments=stripe.payments(u["id"]),
                     # back from the payment page: said only for a payment of this account's (or the plain "not completed")
                     paid_return=request.query_params.get("paid") if mine or request.query_params.get("paid") == "0" else None,
-                    can_buy=card or (not stripe.ready and (test_checkout_open() or u.get("session_auth") == "dev")), packs=billing.PACKS, rates=billing.COMPUTE_RATES, fee=billing.AGENT_FEE,
+                    can_buy=card or (not stripe.ready and (test_checkout_open() or u.get("session_auth") == "dev")), packs=billing.PACKS, rates=billing.COMPUTE_RATES, model_per_min=billing.model_credits(billing.AGENT_USD_PER_MINUTE),
                     history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30),
                     balances=ledger.balances(u["id"]), plans=billing.PLANS, plan=billing.plan_of(db, u["id"]),
                     welcome_credits=s.signup_credits if can_run(u) else 0,

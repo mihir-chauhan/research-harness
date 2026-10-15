@@ -846,8 +846,10 @@ def test_a_run_has_no_time_limit(tmp_path, monkeypatch):
     assert clock.skew == 10 * HOURS                                         # the clock did move on during the run
 
 
-def test_a_run_longer_than_the_old_limit_still_settles_its_hold(client, monkeypatch):
-    """A run that takes ten hours finishes, its hold is released and the charge is never more than was held."""
+def test_a_run_longer_than_the_old_limit_is_charged_for_all_of_it(client, monkeypatch):
+    """A run that takes ten hours finishes; it pays for its ten hours of compute (no cap at the estimate) and its hold
+    is released."""
+    from rhweb import billing
     sign_in(client)
     runner, ledger, db = client.app_ref.state.runner, client.app_ref.state.ledger, client.app_ref.state.db
     pid = start_to_approval(client)
@@ -868,11 +870,76 @@ def test_a_run_longer_than_the_old_limit_still_settles_its_hold(client, monkeypa
     wait_for(client, pid, {"done", "failed"})              # (the test's own clock: the runner's has moved on ten hours)
     runner.wait_idle(60)
     p = db.project(pid)
-    assert p["status"] in ("done", "failed") and "time limit" not in str(p["error"] or "")
+    assert "time limit" not in str(p["error"] or "")
     assert p["status"] == "done" or "final checks" in str(p["error"]), p["error"]
-    assert p["charged_credits"] == est and ledger.balance(uid) == before - est    # ten hours cost more: the hold caps it
-    left = db.one("SELECT COALESCE(SUM(delta), 0) AS h FROM ledger WHERE project_id=? AND kind IN ('hold','release')", (pid,))["h"]
-    assert left == 0, "the hold must be released"
+    ten_hours = billing.actual("cpu", 10 * HOURS, 0.0)
+    assert ten_hours == 200 and ten_hours <= p["charged_credits"] <= ten_hours + 1     # 20 credits an hour, no model
+    assert ledger.balance(uid) == before - p["charged_credits"] and ledger.held(pid) == 0
+
+
+def metered(cost_usd: float, wait_for_stop: bool = False):
+    """A stand-in author that reports `cost_usd` of model usage, then finishes (or works on until it is stopped)."""
+    from rhweb.agent.backends import report_meter
+
+    class Metered(MockBackend):
+        seen: list = []
+
+        def run(self, ctx):
+            Metered.seen.append(ctx.resume)
+            report_meter(ctx, cost_usd, final=True)
+            if wait_for_stop:
+                while not ctx.cancel.is_set():
+                    time.sleep(0.02)
+                raise Cancelled("cancelled")
+            return super().run(ctx)
+    return Metered()
+
+
+def test_a_longer_run_costs_more_and_a_shorter_one_less(client):
+    """The charge follows the model usage measured, below and above the estimate; the hold is released either way."""
+    from rhweb import billing
+    sign_in(client)
+    runner, ledger, db = client.app_ref.state.runner, client.app_ref.state.ledger, client.app_ref.state.db
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    ledger.grant(uid, 2000)
+    charged = []
+    for usd in (0.4, 8.0):                          # 13 and 264 credits of tokens; the estimate of this brief lies between
+        pid = start_to_approval(client)
+        est, before = db.project(pid)["est_credits"], ledger.balance(uid)
+        runner.backend = metered(usd)
+        runner.start(pid, est)
+        wait_for(client, pid, {"done", "failed"})
+        runner.wait_idle(60)
+        c = db.project(pid)["charged_credits"]
+        assert billing.model_credits(usd) <= c <= billing.model_credits(usd) + 2 and ledger.balance(uid) == before - c and ledger.held(pid) == 0
+        charged.append((c, est))
+    (short, est1), (long, est2) = charged
+    assert short < est1 and long > est2 and long > 9 * short          # under the estimate: less; over it: more, from the balance
+
+
+def test_a_run_whose_credits_run_out_stops_and_continues_when_run_again(client, monkeypatch):
+    sign_in(client)
+    runner, ledger, db = client.app_ref.state.runner, client.app_ref.state.ledger, client.app_ref.state.db
+    monkeypatch.setattr(pipeline, "HOLD_CHECK_S", 0.05)
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    pid = start_to_approval(client)
+    have = ledger.balance(uid)
+    from rhweb import billing
+    runner.backend = backend = metered((have + 300) / 100 / billing.MODEL_PRICE_MULT, wait_for_stop=True)   # more than the whole balance
+    runner.start(pid, db.project(pid)["est_credits"])
+    state = wait_for(client, pid, {"failed"})
+    runner.wait_idle(60)
+    assert "credits ran out" in state["error"] and "continues from where it stopped" in state["error"]
+    assert ledger.balance(uid) == 0 and state["charged_credits"] == have and ledger.held(pid) == 0   # all it had, not below zero
+    msgs = [e["message"] for e in db.events(pid)]
+    assert any("credits ran out" in m for m in msgs) and not any(e["kind"] == "meter" for e in db.events(pid))
+    # credits added, run again: it resumes in the same folder
+    ledger.grant(uid, 2000)
+    runner.backend = metered(0.5)
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
+    wait_for(client, pid, {"done", "failed"})
+    runner.wait_idle(60)
+    assert backend.seen == [False] and type(runner.backend).seen == [True]
 
 
 def test_a_review_has_no_time_limit_unless_one_is_set(tmp_path):
