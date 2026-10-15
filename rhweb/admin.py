@@ -1203,7 +1203,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         b = await body_of(request)
         code = flyers.number_of(b.get("code"))
         if not code:
-            raise HTTPException(400, "Type the flyer's number (printed under the code: No. 001 to 250).")
+            raise HTTPException(400, f"Type the flyer's number (printed under the code: No. 001 to {flyers.progress(db)['total']:03d}).")
         building, lat, lon = building_of(b.get("building")), real(b.get("lat")), real(b.get("lon"))
         if not building and not flyers.a_fix(lat, lon):
             raise HTTPException(400, "No building and no location: pick the building, or allow location for this page.")

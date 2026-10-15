@@ -90,6 +90,17 @@ def test_a_flyer_is_logged_by_number_and_its_scans_are_counted_where_it_hangs(ow
     assert api("/api/log/undo", {"code": "017"}).status_code == 404
 
 
+def test_a_second_print_run_is_logged_and_counted_with_the_first(owner):
+    api = ready(owner)
+    owner.call("post", "/placements/add", data={"csrf": owner.csrf(), "start": "251", "count": "250", "campaign": "campus flyers"})
+    r = api("/api/log/place", {"code": "No. 500", "building": LAWSON["name"]})
+    assert r.status_code == 200 and r.json()["code"] == "500" and r.json()["progress"] == {"logged": 1, "total": 500}
+    assert api("/api/log/place", {"code": "501", "building": LAWSON["name"]}).status_code == 404
+    blank = api("/api/log/place", {"code": "", "building": LAWSON["name"]})
+    assert blank.status_code == 400 and "No. 001 to 500" in blank.text
+    assert "No. 001 to 500" in owner.call("get", "/log").text and "1</b> of <span data-total>500" in owner.call("get", "/log").text
+
+
 def test_a_photo_says_which_flyer_it_is(owner):
     api = ready(owner)
     q = f"?lat={LAWSON['lat']}&lon={LAWSON['lon']}&accuracy=12&ref=photo-ref-0001"
