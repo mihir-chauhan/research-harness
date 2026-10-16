@@ -1162,7 +1162,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         def deliver() -> None:
             # after the answer, so that its time says nothing; a mail that does not go out changes nothing either (the
             # PIN and its wait stay, as for an address that gets no mail): the person asks again after the minute
-            mailer.send(email, *emailpin.mail(s.brand, pin, base), pin=True)
+            try:
+                mailer.send(email, *emailpin.mail(s.brand, pin, base), pin=True)
+            except Exception as e:          # (the mailer catches what a provider raises; anything else is logged, not raised)
+                log.warning("email PIN: the mail was not sent (%s)", type(e).__name__)
         security.audit("email_pin_sent", request, invited=bool(fixed))
         return JSONResponse(answer, background=BackgroundTask(deliver))
 
