@@ -5,6 +5,7 @@
 #   RH_DATA_DIR    the persistent disk: platform.db, library/, secrets.json
 set -eu
 PORT="${RH_PORT:-8787}"
+HOST="${RH_LISTEN_HOST:-127.0.0.1}"     # 0.0.0.0 only where the host itself is the way in (the staging web service, RH_NO_TUNNEL=1)
 mkdir -p "$RH_DATA_DIR"
 # Codex's login, once: CODEX_AUTH_JSON (the content of an auth.json made by `codex login` elsewhere) is written to the
 # platform's own folder when there is none yet. After the first start the variable can be deleted on the host.
@@ -37,7 +38,7 @@ if [ -n "${RH_SEED_URL:-}" ] && [ "$(cat "$RH_DATA_DIR/.seeded" 2>/dev/null || t
   echo "data copied from the archive: $(du -sh "$RH_DATA_DIR" | cut -f1)"
 fi
 unset RH_SEED_KEY
-python -m rhweb.cli serve --host 127.0.0.1 --port "$PORT" &
+python -m rhweb.cli serve --host "$HOST" --port "$PORT" &
 server=$!
 tunnel=
 trap 'kill $server $tunnel 2>/dev/null; exit 143' TERM INT

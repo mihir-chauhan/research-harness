@@ -36,7 +36,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import admin, agents, billing, blind, compute, gate, github, invitejob, invites, library, mail, mirror, security, track, venue
+from . import admin, agents, billing, blind, compute, gate, github, google, invitejob, invites, library, mail, mirror, security, track, venue
 from . import account, modelstatus, ontology, pennames
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
@@ -57,7 +57,9 @@ EXAMPLE_SEEDS = [                       # (field, seed): the home page shows the
 MAX_SEED = 4000
 MAX_BODY = 100_000                     # bytes a request may send: every form and JSON body here is small
 EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]{1,64}@[^@\s.\x00-\x1f\x7f]{1,63}(\.[^@\s.\x00-\x1f\x7f]{1,63})+")
-LOGIN_ERRORS = {"github": "GitHub sign-in failed. Try again.", "attempts": "Too many attempts. Wait 15 minutes.", "attempts_day": "Too many attempts today. Try again tomorrow.",
+LOGIN_ERRORS = {"github": "GitHub sign-in failed. Try again.", "google": "Google sign-in failed. Try again.",
+                "google_email": "That Google account has no verified email address.",
+                "other_way": "That account signs in another way. Use the button you used the first time.", "attempts": "Too many attempts. Wait 15 minutes.", "attempts_day": "Too many attempts today. Try again tomorrow.",
                 "code": "That access code is not right.",
                 **{f"code_{k}": v for k, v in gate.MESSAGES.items()}}       # /login?error=<key>: the page never prints a sentence from the address
 log = logging.getLogger("rhweb")
@@ -135,6 +137,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     fernet = Fernet(s.token_key.encode())
 
     def default_github_for(user: dict):
+        if user.get("provider") == "google":            # no GitHub of their own: the platform's account keeps the repositories
+            if s.hosted_github_owner and s.hosted_github_token:
+                return github.HostedGitHub(s.hosted_github_token, s.hosted_github_owner, user["login"], s.hosted_github_prefix)
+            return None
         if user["auth"] == "dev":
             tok = github.gh_cli_token()
         else:
@@ -383,7 +389,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         name = (host[:host.index("]") + 1] if host.startswith("[") else host.rsplit(":", 1)[0] if ":" in host else host).lower()
         if name not in s.trusted_hosts:
             security.audit("oauth_host_refused", request, host=host)
-            raise HTTPException(400, "GitHub sign-in is not available at this address.")
+            raise HTTPException(400, "Sign-in is not available at this address.")
         proto = request.headers.get("x-forwarded-proto")
         return f"{proto if proto in ('http', 'https') else request.url.scheme}://{host}"
 
@@ -472,15 +478,36 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         enc = fernet.encrypt(token.encode()).decode() if keep else None
         with user_lock:
             u = security.user_by_login(db, login)       # "Alice" and "alice" are one account, as they are at GitHub
+            if u and u.get("provider") == "google":     # (a Google login has "--", which GitHub never gives: this is a second lock)
+                security.audit("login_refused", None, reason="provider", login=login)
+                raise HTTPException(409, LOGIN_ERRORS["other_way"])
             if u:
                 db.run("UPDATE users SET name=?, avatar_url=?, auth=?, token_enc=? WHERE id=?",
                        (name or u["name"], avatar or u["avatar_url"], auth, enc if token else u["token_enc"], u["id"]))
             else:
-                db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created, source) VALUES (?,?,?,?,?,?,?)",
-                       (login, name, avatar, auth, enc, now(), source))
+                db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created, source, provider) VALUES (?,?,?,?,?,?,?,?)",
+                       (login, name, avatar, auth, enc, now(), source, "github" if auth == "github" else None))
             new = u is None
             u = security.user_by_login(db, login)
         welcome({**u, "session_auth": auth})
+        u["new"] = new
+        return u
+
+    def google_user(who: dict, login: str, source: str | None) -> dict:
+        """The account of a Google identity: found by its `sub` alone, made under `login` the first time."""
+        with user_lock:
+            u = db.one("SELECT * FROM users WHERE provider='google' AND ext_id=?", (who["sub"],))
+            if u:
+                db.run("UPDATE users SET name=?, avatar_url=?, auth='google' WHERE id=?",
+                       (who["name"] or u["name"], who["picture"] or u["avatar_url"], u["id"]))
+            else:
+                if security.user_by_login(db, login):       # taken a moment ago by another first sign-in
+                    raise HTTPException(409, "Two sign-ins at once. Try again.")
+                db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created, source, provider, ext_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                       (login, who["name"] or who["email"].split("@")[0], who["picture"] or None, "google", None, now(), source, "google", who["sub"]))
+            new = u is None
+            u = db.one("SELECT * FROM users WHERE provider='google' AND ext_id=?", (who["sub"],))
+        welcome({**u, "session_auth": "google"})
         u["new"] = new
         return u
 
@@ -571,6 +598,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     # ------------------------------------------------------------------ pages
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request):
+        """The landing page for a visitor who is not signed in; the prompt page (`/new`) for everyone else, and for an
+        address that carries a message for the prompt page (`/?error=...`)."""
+        if not current_user(request) and not request.query_params:
+            rows, total = library.list_papers(db, s, limit=3)
+            accepted = kept.get("landing", lambda: library.count_papers(db, s, "accepted"))
+            return page(request, "landing.html", recent=rows, total=total, accepted=accepted, stations=list(STATION_LABELS.values()),
+                        example=EXAMPLE_SEEDS[1])
+        return prompt_page(request)
+
+    @app.get("/new", response_class=HTMLResponse)
+    def prompt_page(request: Request):
         rows, total = library.list_papers(db, s, limit=3)
         return page(request, "home.html", examples=EXAMPLE_SEEDS, recent=rows, total=total)
 
@@ -907,6 +945,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if current_user(request):
             return RedirectResponse("/", status_code=303)
         return page(request, "login.html", github_enabled=s.github_enabled, web_flow=s.github_web_flow, dev_login=s.dev_login,
+                    google_enabled=s.google_enabled, hosted=bool(s.hosted_github_owner and s.hosted_github_token),
                     error=LOGIN_ERRORS.get(error, ""), pending_seed=request.session.get("pending_seed") in pending_seeds,
                     code_gate=code_gate, door_open=bool(gate.held(request.session)), returning=have == "1")
 
@@ -972,6 +1011,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         # closed before the rows go (nothing can be paid for the account after); saved cards and the GitHub access
         # are taken away only once the rows are gone, so a deletion that stops at the last check leaves them as they were
         customers = account.stripe_customers(db, u["id"])
+        # the repositories the platform kept for an account without GitHub go with it, except one behind a paper that stays public
+        hosted = gh_for(u) if u.get("provider") == "google" else None
+        hosted_repos = [p["repo_full_name"] for p in db.all("SELECT repo_full_name, paper_id FROM projects WHERE user_id=? AND repo_full_name IS NOT NULL",
+                                                            (u["id"],)) if chosen.get(p["paper_id"] or "") != account.KEEP] if hosted else []
         await run_in_threadpool(account.expire_open_checkouts, db, u["id"], stripe.secret_key)
         try:
             done = await run_in_threadpool(account.purge_rows, db, s.token_key, u, chosen, set(publishing))
@@ -981,6 +1024,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         def outside() -> None:
             account.delete_stripe_customers(customers, stripe.secret_key)
             account.revoke_github(s.github_client_id, s.github_client_secret, token)
+            for full in hosted_repos:
+                try:
+                    if not hosted.delete_repo(full):
+                        log.warning("account delete: a hosted repository could not be removed (GitHub refused)")
+                except Exception as e:
+                    log.warning("account delete: a hosted repository could not be removed (%s)", type(e).__name__)
         await run_in_threadpool(outside)
         request.session.clear()                 # its server-side sessions went with the rows: every browser is signed out
         try:
@@ -1016,6 +1065,37 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if refused:
             return RedirectResponse(f"/login?error={refused}", status_code=303)
         user = upsert_user(gu["login"], gu.get("name"), gu.get("avatar_url"), "github", tok, source=request.session.get("src"))
+        return RedirectResponse(finish_login(request, user), status_code=303)
+
+    @app.get("/auth/google")
+    def auth_google(request: Request):
+        if not s.google_enabled:
+            raise HTTPException(404, "Google sign-in is not configured.")
+        back = f"{oauth_base(request)}/auth/google/callback"      # refused (400) when this address cannot be trusted to be ours
+        state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        verifier, challenge = google.pkce()
+        request.session["google_oauth"] = {"state": state, "nonce": nonce, "verifier": verifier}
+        return RedirectResponse(google.authorize_url(s.google_client_id, back, state, nonce, challenge), status_code=303)
+
+    @app.get("/auth/google/callback")
+    def auth_google_callback(request: Request, code: str = "", state: str = ""):
+        held = request.session.pop("google_oauth", None) or {}
+        if (not s.google_enabled or not code or not state or not isinstance(held, dict)
+                or not hmac.compare_digest(state.encode(), str(held.get("state") or "").encode())):
+            return RedirectResponse("/login?error=google", status_code=303)
+        try:
+            back = f"{oauth_base(request)}/auth/google/callback"
+            who = google.claims(google.exchange(s.google_client_id, s.google_client_secret, code, back, str(held.get("verifier") or "")),
+                                s.google_client_id, str(held.get("nonce") or ""))
+        except google.GoogleError as e:
+            security.audit("google_refused", request, why=str(e)[:120])
+            return RedirectResponse("/login?error=" + ("google_email" if "email" in str(e) else "google"), status_code=303)
+        row = db.one("SELECT login FROM users WHERE provider='google' AND ext_id=?", (who["sub"],))
+        login = row["login"] if row else google.google_login(who["email"], lambda name: security.user_by_login(db, name) is not None)
+        refused = admit(request, login)
+        if refused:
+            return RedirectResponse(f"/login?error={refused}", status_code=303)
+        user = google_user(who, login, request.session.get("src"))
         return RedirectResponse(finish_login(request, user), status_code=303)
 
     @app.post("/auth/device/start")

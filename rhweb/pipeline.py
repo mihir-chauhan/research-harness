@@ -106,11 +106,18 @@ def author_tex(brand: str, name: str, login: str, repo_url: str | None, origin: 
                 f"\\thanks{{{tex_escape(code)} is the codename of an autonomous study, not a person. Produced by the {b} "
                 f"{PROVENANCE_PHRASE}; the topic was chosen to cover the field. Every reported result is traced to logged runs in "
                 f"the linked repository and every reference was checked against arXiv, Crossref, DataCite or OpenAlex.}}\n")
+    where = f"\\textit{{github.com/{tex_escape(login)}}}{' \\\\ ' + repo if repo else ''}" if login else repo      # (no login: not a GitHub account)
     return (f"\\IEEEauthorblockN{{{tex_escape(name)}}}\n"
-            f"\\IEEEauthorblockA{{\\textit{{github.com/{tex_escape(login)}}}{' \\\\ ' + repo if repo else ''}}}\n"
+            f"\\IEEEauthorblockA{{{where}}}\n"
             f"\\thanks{{Produced by the {b} {PROVENANCE_PHRASE} from a research seed and direction given by the named author: "
             f"the pipeline ran the experiments and wrote the text. Every reported result is traced to logged runs in the linked "
             f"repository and every reference was checked against arXiv, Crossref, DataCite or OpenAlex.}}\n")
+
+
+def github_login(user: dict) -> str:
+    """The person's GitHub login, or "" for an account that signed in another way (rhweb/google.py): its login here is
+    not a GitHub account and is never shown as one."""
+    return "" if (user or {}).get("provider") == "google" else str((user or {}).get("login") or "")
 
 
 def byline(ws: Path) -> str:
@@ -162,7 +169,7 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
     if not (ws / ".git").exists():
         git(["init", "-q", "-b", "main"], ws)
     git(["config", "user.name", name], ws)
-    git(["config", "user.email", f"{user['login']}@users.noreply.github.com"], ws)
+    git(["config", "user.email", f"{user['login']}@users.noreply.github.com" if github_login(user) else f"{user['login']}@users.noreply.stemma.pub"], ws)
     if jail.required():                         # the container: the hook is written, and git is asked, as the study's user
         r = subprocess.run(jail_for(ws) + [python, "-P", "-s", "-c", "from pathlib import Path; from rh import gitops; gitops.init(Path('.'))"],
                            cwd=ws, env=_claude_env(harness_env({"RH_PROJECT": str(ws)})), capture_output=True, text=True, timeout=120)
@@ -173,7 +180,7 @@ def scaffold_workspace(ws: Path, *, python: str, brand: str, seed: str, brief: d
 
 
 def _scaffold_files(ws: Path, *, brand: str, seed: str, brief: dict, answers, questions, user: dict, name: str, repo_url, origin: str) -> None:
-    (ws / "paper" / "sections" / "author.tex").write_text(author_tex(brand, name, user["login"], repo_url, origin, key=brief["slug"]))
+    (ws / "paper" / "sections" / "author.tex").write_text(author_tex(brand, name, github_login(user), repo_url, origin, key=brief["slug"]))
     (ws / "BRIEF.md").write_text(brief_md(seed, brief, answers, questions))
     (ws / "LICENSE").write_text(LICENSE_MIT.format(year=time.strftime("%Y"), holder=name))
     (ws / ".gitignore").write_text(GITIGNORE)
@@ -1059,7 +1066,8 @@ class Runner:
         """This run's own GitHub login (the owner's token, for the study's repository), or None: RH_RUN_GITHUB=platform,
         no repository, no token, or a host that cannot keep one run's login from another run. The caller closes it
         when the run ends, however it ends."""
-        if (gitcred.mode(self.s) != "token" or not repo or not getattr(gh, "token", None)
+        # (`shared`: the platform's own account, whose token reaches every hosted repository, is never handed to a run)
+        if (gitcred.mode(self.s) != "token" or not repo or not getattr(gh, "token", None) or getattr(gh, "shared", False)
                 or not getattr(self.backend, "uses_credential", False)):       # (a backend whose agent runs no git has no use for one)
             return None
         why = ""
@@ -1429,7 +1437,7 @@ class Runner:
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 if remote_ws:
                     ctx.scaffold = {"answers": p["answers"], "questions": p["questions"], "venue": p["venue"], "repo_url": repo_url,
-                                    "user": {"login": user["login"], "name": user.get("name")}}
+                                    "user": {"login": user["login"], "name": user.get("name"), "provider": user.get("provider")}}
                 agent_began = time.time()       # the author agent is at work from here (billing.actual)
                 try:
                     result = self.backend.run(ctx)

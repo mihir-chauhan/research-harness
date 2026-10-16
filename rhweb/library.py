@@ -277,7 +277,7 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
                     "role": f"Codename of an autonomous study of the seed corpus, produced by the {pipeline_note}; not a person"}]
         human_role = "none: the topic was chosen to cover the field and the study ran autonomously"
     else:
-        authors = [{"name": name, "github": user["login"],
+        authors = [{"name": name, "github": user["login"] if user.get("provider") != "google" else None,      # (Google: no GitHub account)
                     "role": f"Gave the research seed and directed the study; experiments, analysis and text by the {pipeline_note}"}]
         human_role = "research seed, clarifying answers, approval of the brief, rebuttal direction, decision to submit"
     ai = {"generated": True, "backend": blind.backend_tag(backend_name), "seed": seed, "origin": origin,     # which system: never stored

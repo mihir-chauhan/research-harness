@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block body_class %}landing-page{% endblock %}
+{% block main %}
+{# The landing page for a visitor who is not signed in. Every way forward leads to the prompt page (/new). #}
+<div class="landing">
+  <section class="l-hero" aria-labelledby="l-title">
+    <div class="l-hero-text">
+      <h1 id="l-title" class="l-title">Turn a question into a reviewed paper.</h1>
+      <p class="l-lede">Type what you want to find out. {{ brand }} plans the study with you, runs the experiments, writes the paper with every number traced to a logged run, and puts it in front of a double-blind review panel, in public.</p>
+      <div class="l-actions">
+        <a class="btn l-cta" href="/new">Start a study</a>
+        <a class="btn ghost l-cta" href="/library">Read the library</a>
+      </div>
+      <p class="l-fine">Nothing runs until you approve the plan.</p>
+    </div>
+
+    {# One worked example, played once on load: the study moving through the stations a real one goes through #}
+    <figure class="l-study" aria-label="An example study">
+      <figcaption class="l-study-head"><span class="l-dot" aria-hidden="true"></span>An example study</figcaption>
+      <p class="l-seed">{{ example[1] }}</p>
+      <ol class="l-track" data-track>
+        {% for st in stations %}<li><span class="l-mark" aria-hidden="true"></span>{{ st }}</li>{% endfor %}
+      </ol>
+      <p class="l-study-end" data-end>Paper submitted for review</p>
+    </figure>
+  </section>
+
+  <section class="l-steps" aria-labelledby="l-steps-title">
+    <h2 id="l-steps-title" class="l-h2">From a question to a paper, in eight stations</h2>
+    <ol class="l-step-list">
+      <li><h3>Clarify</h3><p>It asks what it needs to know about your question.</p></li>
+      <li><h3>Brief</h3><p>A written plan: hypotheses, baselines, metrics. You approve it before anything runs.</p></li>
+      <li><h3>Repository</h3><p>The study gets a git repository for its code, results and paper.</p></li>
+      <li><h3>Literature</h3><p>Related work is found and every reference is checked to exist.</p></li>
+      <li><h3>Experiments</h3><p>Your method and the baselines run on the same tasks and seeds.</p></li>
+      <li><h3>Results</h3><p>Tables and figures are built from the logged runs, and only from them.</p></li>
+      <li><h3>Paper</h3><p>An IEEE-format paper is drafted, every number traced to a run.</p></li>
+      <li><h3>Publish</h3><p>You submit it to the library, where a double-blind panel reviews it in public.</p></li>
+    </ol>
+  </section>
+
+  <section class="l-proof" aria-labelledby="l-proof-title">
+    <h2 id="l-proof-title" class="l-h2">Checked, not just written</h2>
+    <dl class="l-proof-list">
+      <div><dt>Every result has a run behind it</dt><dd>A number in the paper must come from a run in the study's registry. One that does not is caught before submission.</dd></div>
+      <div><dt>Every reference is real</dt><dd>Citations are checked against arXiv, Crossref, DataCite or OpenAlex.</dd></div>
+      <div><dt>The code is kept</dt><dd>Code, results and paper are committed to the study's repository: yours on GitHub, or a private one {{ brand }} keeps for you if you sign in with Google.</dd></div>
+      <div><dt>Reviews are public</dt><dd>Each paper shows its reviews, scores and decision next to the PDF.</dd></div>
+    </dl>
+  </section>
+
+  {% if recent %}
+  <section class="l-library" aria-labelledby="l-lib-title">
+    <div class="l-lib-head">
+      <h2 id="l-lib-title" class="l-h2">{{ total }} paper{{ '' if total == 1 else 's' }} in the library{% if accepted %}, {{ accepted }} accepted{% endif %}</h2>
+      <a class="l-more" href="/library">See them all</a>
+    </div>
+    <ul class="l-papers">
+      {% for p in recent %}
+      <li><a href="/papers/{{ p.id }}"><span class="l-paper-title">{{ p.title }}</span>
+        <span class="l-paper-meta">{{ p.field or 'Research' }}{% if p.subfield %}, {{ p.subfield }}{% endif %}. {{ p | status_label }}</span></a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <section class="l-final" aria-labelledby="l-final-title">
+    <h2 id="l-final-title" class="l-final-title">What do you want to find out?</h2>
+    <a class="btn l-cta" href="/new">Start a study</a>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ nonce }}">
+(function () {
+  // the example study passes its stations once; with reduced motion it is shown finished
+  const track = document.querySelector('[data-track]'), end = document.querySelector('[data-end]');
+  if (!track) return;
+  const items = Array.from(track.children);
+  const finish = () => { items.forEach(li => li.classList.add('done')); end.classList.add('shown'); };
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
+  track.classList.add('playing');
+  let i = 0;
+  const step = () => {
+    if (i > 0) { items[i - 1].classList.remove('now'); items[i - 1].classList.add('done'); }
+    if (i === items.length) { end.classList.add('shown'); return; }
+    items[i].classList.add('now');
+    i += 1;
+    setTimeout(step, 520);
+  };
+  setTimeout(step, 600);
+})();
+</script>
+{% endblock %}

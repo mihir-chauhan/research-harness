@@ -18,7 +18,7 @@ def sidebar(html: str) -> str:
 
 
 def test_home_examples_read_physics_cs_ml_bio_chemistry(client):
-    html = client.get("/").text
+    html = client.get("/new").text
     ul = html[html.index('<ul class="examples"'):html.index("</ul>", html.index('<ul class="examples"'))]
     assert re.findall(r'<b class="field">([^<]+)</b>', ul) == ["Physics", "CS + ML", "Bio", "Chemistry"]
     seeds = re.findall(r'data-seed="([^"]+)"', ul)
@@ -27,7 +27,9 @@ def test_home_examples_read_physics_cs_ml_bio_chemistry(client):
 
 
 def test_logged_out_home_has_three_nav_links_and_no_sidebar(client):
-    html = client.get("/").text
+    landing = client.get("/").text                                               # the landing page has the same top bar
+    assert landing.split("<header")[1].split("</header>")[0] == client.get("/new").text.split("<header")[1].split("</header>")[0] and "<aside" not in landing
+    html = client.get("/new").text
     top = html.split("</header>")[0].split("<header")[1]
     nav = top[top.index("<nav"):top.index("</nav>")]
     assert re.findall(r'<a href="([^"]+)"', nav) == ["/library", "/fields", "/how"] and "Log in" not in nav    # the nav: three links, nothing else

@@ -26,7 +26,7 @@ def to_approval(client, pid):
 
 # --------------------------------------------------------------------------- public pages
 def test_public_pages_and_empty_library(client):
-    home = client.get("/")
+    home = client.get("/new")
     assert home.status_code == 200 and "Research has" in home.text and 'name="seed"' in home.text and 'href="/library"' in home.text
     lib = client.get("/library")
     assert lib.status_code == 200 and "No papers have been published yet" in lib.text
