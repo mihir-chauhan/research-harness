@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -64,6 +65,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
+log = logging.getLogger("rhweb.pipeline")
+HOLD_CHECK_S = 20.0         # how often a running study's credit hold is checked against what it has used
 TRANSCRIPT = "results/logs/agent.jsonl"   # where older versions wrote the raw agent transcript: never tracked, never published
 GITIGNORE = ".venv/\n__pycache__/\n*.pyc\ndata/\nresults/raw/\n" + TRANSCRIPT + "\npaper/*.aux\npaper/*.log\npaper/*.out\npaper/*.bbl\npaper/*.blg\npaper/*.xdv\n.DS_Store\n"
 
@@ -883,6 +886,9 @@ class Runner:
         self.stopping = False               # set by shutdown(): cancelled runs go back to "queued" and resume on restart
         self.user_cancelled: set[str] = set()   # a person pressed Stop: that run is cancelled even if the server stops too
         self.notes: dict[str, str] = {}         # project id -> how its previous attempt ended
+        self.meters: dict[str, float] = {}      # project id -> the model usage of its run in progress (US$ at list price)
+        self.meter_lock = threading.Lock()      # (its own: the charge is worked out while `lock` is held)
+        self.out_of_credits: set[str] = set()   # runs stopped because the balance could not cover what they used
         # review rounds are model calls, not study compute: their own, small number of slots
         self.review_slots = threading.BoundedSemaphore(max(1, int(getattr(settings, "max_reviews", 2))))
         self.make_panel = None                  # () -> (panel, chair); None = the configured panel (tests put their own here)
@@ -1136,18 +1142,63 @@ class Runner:
             self._notify(pid)
         return False
 
-    def _used(self, pid: str, p: dict, started: float, agent_began: float | None, completed: bool) -> int:
-        """Credits a run that has ended used. On this machine the clock runs from the start. With an executor it runs
-        from when a machine took the work: waiting for one is not the person's cost, and work no machine ever took
-        costs nothing."""
-        took = getattr(self.backend, "work_began", None)
+    def _used(self, pid: str, p: dict, started: float, agent_began: float | None, live: bool = False) -> int:
+        """Credits a run has used: its machine time and its model usage, as measured (billing.actual). On this machine
+        the clock runs from the start. With an executor it runs from when a machine took the work: waiting for one is
+        not the person's cost, and work no machine ever took costs nothing. `live`: the run is still going."""
+        took = getattr(self.backend, "work_started" if live else "work_began", None)
         if callable(took):
             began = took(pid)
             if not began:
                 return 0
             started = agent_began = max(float(began), started)
-        return billing.actual("quick", (p["brief"] or {}).get("hardware", "cpu"), time.time() - started, completed,
+        with self.meter_lock:
+            model_usd = self.meters.get(pid)
+        return billing.actual((p["brief"] or {}).get("hardware", "cpu"), time.time() - started, model_usd,
                               agent_seconds=time.time() - agent_began if agent_began else 0.0)
+
+    def _used_safely(self, pid: str, p: dict, started: float, agent_began: float | None) -> int:
+        """`_used` for the settlement, which must happen whatever the meter said: on any error the run is charged its
+        compute and its agent minutes (billing.actual without tokens)."""
+        try:
+            return self._used(pid, p, started, agent_began)
+        except Exception:
+            log.exception("the usage of %s could not be worked out from its meter; charging its minutes", pid)
+            with self.meter_lock:
+                self.meters.pop(pid, None)
+            return self._used(pid, p, started, agent_began)
+
+    def _keep_hold(self, pid: str, p: dict, started: float, agent_began, cancel: threading.Event, over: threading.Event) -> None:
+        """While a run goes on (there is no time limit), keep its hold ahead of what it has used: when the usage comes
+        within a margin of the hold, hold more from the balance. When the balance cannot cover what the run has already
+        used, stop it (`out_of_credits`); its work is kept and it continues when it is run again. `agent_began()`: when
+        the author agent started, or None."""
+        gpu = billing.study_class((p["brief"] or {}).get("hardware")) == "gpu"
+        step = max(50, int(p["est_credits"] or 0) // 2)             # what is held more at a time, and the margin kept
+        while not over.wait(HOLD_CHECK_S):
+            if cancel.is_set():
+                return
+            try:
+                used = self._used(pid, p, started, agent_began(), live=True)
+                with self.lock:                     # (the run's settlement takes this lock: no hold is added after it)
+                    if over.is_set():
+                        return
+                    held = self.ledger.held(pid)
+                    if used + step // 2 < held:
+                        continue
+                    added = self.ledger.top_up(p["user_id"], pid, used + step - held, paid_only=gpu)
+                if added:
+                    self.db.event(pid, "log", f"The study has used {used} credits so far; {added} more are held from your balance")
+                if used >= held + added:            # the balance could not cover what the run has used: it stops here
+                    with self.lock:
+                        if over.is_set():
+                            return
+                        self.out_of_credits.add(pid)
+                    self.db.event(pid, "error", billing.OUT_OF_CREDITS)
+                    cancel.set()
+                    return
+            except Exception:                       # a missed check is made again at the next one; never the run's end
+                log.exception("the credit hold of %s could not be checked", pid)
 
     def _notify(self, pid: str) -> None:
         """A mail to the study's owner about how it ended, where the site sends mail. Never the reason anything fails."""
@@ -1291,6 +1342,18 @@ class Runner:
 
     def _emit(self, pid: str):
         def emit(kind: str, message: str, phase: str | None = None) -> None:
+            if kind == "meter":                 # the backend's count of the run's model usage: for the charge, never shown
+                try:
+                    got = json.loads(message)
+                    usd = float(got["model_usd"])
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    return
+                if not billing.usable_usd(usd):
+                    log.warning("study %s: an unusable model-usage line was ignored", pid)
+                    return
+                with self.meter_lock:           # the total of this attempt, so it only grows; a new executor attempt starts over
+                    self.meters[pid] = usd if got.get("reset") else max(usd, self.meters.get(pid, 0.0))
+                return
             station = PHASE_TO_STATION.get(phase or "", None)
             self.db.event(pid, kind, message, station)
             if kind == "phase" and station:
@@ -1320,11 +1383,17 @@ class Runner:
             ws = Path(p["workspace"]) if p["workspace"] else self.s.workspaces_dir / user["login"] / f"{p['slug']}-{pid[:6]}"
             gh: GitHub | None = None
             clone_url = None
-            interrupted = completed = False
+            interrupted = False
             credential = None                   # the run's own GitHub login, where the site hands one out
             agent_began = None                  # when the author agent started working (None: the run never got that far)
             final: dict = {}                    # the terminal project fields, written once in `finally`
             final_event: tuple | None = None
+            with self.meter_lock:
+                self.meters.pop(pid, None)      # this attempt's model usage, counted from nothing
+            self.out_of_credits.discard(pid)
+            over = threading.Event()            # the run has ended: the hold is no longer kept ahead of it
+            threading.Thread(target=self._keep_hold, args=(pid, p, started, lambda: agent_began, cancel, over),
+                             daemon=True, name=f"hold-{pid}").start()
             try:
                 # --- repository
                 gh = self.github_for(user)
@@ -1355,19 +1424,18 @@ class Runner:
 
                 credential = self._credential(pid, gh, full, user)
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
-                                 emit=emit_and_push, cancel=cancel, timeout_s=self.s.job_timeout_s, resume=resume, credential=credential,
+                                 emit=emit_and_push, cancel=cancel, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 if remote_ws:
                     ctx.scaffold = {"answers": p["answers"], "questions": p["questions"], "venue": p["venue"], "repo_url": repo_url,
                                     "user": {"login": user["login"], "name": user.get("name")}}
-                agent_began = time.time()       # the author agent is at work from here: see billing.actual for when its fee is owed
+                agent_began = time.time()       # the author agent is at work from here (billing.actual)
                 try:
                     result = self.backend.run(ctx)
                 finally:
                     if credential is not None:  # the agent has finished: nothing that follows (checks, mirror) needs its login
                         credential.close()
-                completed = True                # the agent delivered a study; from here on the agent fee is owed
 
                 # --- the platform's own verification
                 self.db.update_project(pid, phase="paper")
@@ -1392,7 +1460,9 @@ class Runner:
                                  error="The study finished but did not pass the final checks: " + "; ".join(checks["reasons"][:4]))
                     final_event = ("error", "Final checks failed: " + "; ".join(checks["reasons"][:6]), "paper")
             except Cancelled:
-                if self.stopping and pid not in self.user_cancelled:
+                if pid in self.out_of_credits:
+                    final, final_event = dict(status="failed", error=billing.OUT_OF_CREDITS), ("log", "Run stopped: credits ran out", None)
+                elif self.stopping and pid not in self.user_cancelled:
                     interrupted = True
                     final, final_event = dict(status="queued"), ("log", "Server stopping; the run continues when it is back", None)
                 else:
@@ -1404,11 +1474,16 @@ class Runner:
                     credential.close()
                 # Settle and release first, then make the terminal status visible: the moment a person can
                 # press "run again", this thread no longer holds the project's credit hold or its cancel switch.
+                over.set()
+                gpu = billing.study_class((p["brief"] or {}).get("hardware")) == "gpu"
                 with self.lock:
                     if not interrupted:     # an interrupted run keeps its hold and is charged when it finishes
-                        used = self._used(pid, p, started, agent_began, completed)
-                        charged = self.ledger.settle(p["user_id"], pid, used)
+                        used = self._used_safely(pid, p, started, agent_began)
+                        charged = self.ledger.settle(p["user_id"], pid, used, paid_only=gpu)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
+                    self.out_of_credits.discard(pid)
+                    with self.meter_lock:
+                        self.meters.pop(pid, None)
                     if self.cancels.get(pid) is cancel:
                         del self.cancels[pid]
                     self.user_cancelled.discard(pid)
@@ -1526,11 +1601,17 @@ class Runner:
             ws = Path(p["workspace"] or "/nonexistent")
             gh: GitHub | None = None
             clone_url = f"https://github.com/{p['repo_full_name']}.git" if p["repo_full_name"] else None
-            interrupted = completed = False
+            interrupted = False
             credential = None
             agent_began = None
             final: dict = {}
             final_event: tuple | None = None
+            with self.meter_lock:
+                self.meters.pop(pid, None)
+            self.out_of_credits.discard(pid)
+            over = threading.Event()
+            threading.Thread(target=self._keep_hold, args=(pid, p, started, lambda: agent_began, cancel, over),
+                             daemon=True, name=f"hold-{pid}").start()
             try:
                 if not paper:
                     raise venue.VenueError("This study has not been submitted.")
@@ -1547,24 +1628,26 @@ class Runner:
                 try:
                     new_paper, checks, _ = venue.execute_revision(
                         self.db, self.s, self.backend, paper, ws, python=python, emit=emit_and_push, cancel=cancel,
-                        timeout_s=self.s.job_timeout_s, resolver=self.resolver, resume=resume, project=p,
+                        resolver=self.resolver, resume=resume, project=p,
                         transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", credential=credential,
                         env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
                 except venue.RevisionFailed as e:
-                    completed = True            # the agent delivered a revision; it did not pass
                     self._push(pid, gh, ws, clone_url)
                     final = dict(status="failed", phase="publish", checks=e.checks,
                                  error="The revision did not pass the platform's checks: " + "; ".join(e.reasons[:4])
                                        + ". Send another direction, or withdraw the paper.")
                     final_event = ("error", "The revision did not pass the checks: " + "; ".join(e.reasons[:6]), "publish")
                 else:
-                    completed = True
                     self._push(pid, gh, ws, clone_url)
                     final = dict(status="done", phase="publish", checks=checks, error=None)
                     final_event = ("phase", f"Revision stored as version {new_paper['version']}. Review round "
                                             f"{new_paper['round']} starts", "publish")
             except Cancelled:
-                if self.stopping and pid not in self.user_cancelled:
+                if pid in self.out_of_credits:
+                    final = dict(status="failed", error="Your credits ran out while the revision was running, so it was stopped. "
+                                                        "Add credits and send the direction again.")
+                    final_event = ("log", "Revision stopped: credits ran out", None)
+                elif self.stopping and pid not in self.user_cancelled:
                     interrupted = True
                     final, final_event = dict(status="queued"), ("log", "Server stopping; the revision continues when it is back", None)
                 else:
@@ -1576,13 +1659,18 @@ class Runner:
             finally:
                 if credential is not None:
                     credential.close()
+                over.set()
+                gpu = billing.study_class((p["brief"] or {}).get("hardware")) == "gpu"
                 with self.lock:
                     if not interrupted:
-                        used = self._used(pid, p, started, agent_began, completed)
-                        charged = self.ledger.settle(p["user_id"], pid, used)
+                        used = self._used_safely(pid, p, started, agent_began)
+                        charged = self.ledger.settle(p["user_id"], pid, used, paid_only=gpu)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                         if new_paper is None and paper:     # no new version: the paper waits for a direction again
                             venue.revision_failed(self.db, self.s, paper["id"])
+                    self.out_of_credits.discard(pid)
+                    with self.meter_lock:
+                        self.meters.pop(pid, None)
                     if self.cancels.get(pid) is cancel:
                         del self.cancels[pid]
                     self.user_cancelled.discard(pid)

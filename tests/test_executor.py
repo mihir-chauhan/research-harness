@@ -153,7 +153,7 @@ def test_a_study_runs_on_the_executor_and_comes_back_whole(pair):
     from rhweb import billing
     led = [(r["kind"], r["pool"], r["delta"]) for r in db.all(f"SELECT kind, {billing._POOL} AS pool, delta FROM ledger WHERE project_id=? ORDER BY id", (pid,))]
     assert led[0] == ("hold", "free", -p["est_credits"]) and led[-1][0] == "charge" and sum(x[2] for x in led) == -p["charged_credits"] < 0
-    assert p["charged_credits"] >= billing.AGENT_FEE["quick"] and p["brief"]["hardware"] == "cpu"
+    assert p["brief"]["hardware"] == "cpu" and not any(e["kind"] == "meter" for e in db.events(pid))  # usage lines are not shown
     # nothing of the study is left on the executor, and the site ran none of it
     assert not any((ex.s.workspaces_dir).glob("*/*"))
     kinds = [r["kind"] for r in db.all("SELECT kind FROM remote_jobs ORDER BY created")]

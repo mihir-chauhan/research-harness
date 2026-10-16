@@ -300,7 +300,8 @@ class Remote:
         job = self._find_or_make(kind, args, key, tree, extra)
         jid, seen, started = job["id"], 0, time.time()
         asked_to_stop, said_waiting, told_claim = 0.0, False, None
-        while True:
+        def pass_lines() -> None:
+            nonlocal seen
             for ev in self.db.all("SELECT id, kind, message, phase FROM remote_events WHERE job_id=? AND id>? ORDER BY id", (jid, seen)):
                 seen = ev["id"]
                 if emit:
@@ -308,12 +309,17 @@ class Remote:
                         emit(ev["kind"], ev["message"], ev["phase"])
                     except Exception:
                         log.exception("a progress line of job %s could not be passed on", jid)
+
+        while True:
+            pass_lines()
             job = self.db.one("SELECT * FROM remote_jobs WHERE id=?", (jid,))
             if job is None:
                 raise RemoteError("the job is gone")
             if on_claim and job["claimed"] != told_claim:
                 told_claim = job["claimed"]
                 on_claim(float(told_claim) if told_claim else None)
+            if job["state"] in ("done", "failed", "cancelled"):
+                pass_lines()                    # the lines sent just before the end (the run's last usage figure among them)
             if job["state"] == "done":
                 break
             if job["state"] == "failed":

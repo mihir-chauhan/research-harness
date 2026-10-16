@@ -195,9 +195,9 @@ def spawn_agent_like(tmp_path):
 def test_stop_reaches_children_outside_the_agents_process_group(tmp_path):
     proc, child = spawn_agent_like(tmp_path)
     try:
-        ctx = type("Ctx", (), {"cancel": threading.Event(), "timeout_s": 3600})()
+        ctx = type("Ctx", (), {"cancel": threading.Event()})()
         ctx.cancel.set()
-        backends._watchdog(proc, ctx, time.time())                          # what Cancel and the time limit call
+        backends._watchdog(proc, ctx)                                       # what Cancel calls
         proc.wait(timeout=10)
         assert not alive(child), "a child in its own process group survived the cancel"
     finally:
@@ -383,14 +383,14 @@ def test_a_rerun_is_told_why_the_last_attempt_ended(client):
 
         def run(self, ctx):
             Failing.notes.append(ctx.note)
-            raise AgentError("the run exceeded its time limit of 90 minutes")
+            raise AgentError("the run stopped with code 1")
 
     runner.backend = Failing()
     runner.start(pid, client.app_ref.state.db.project(pid)["est_credits"])
     runner.wait_idle(30)
     assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     runner.wait_idle(30)
-    assert Failing.notes == ["", "the run exceeded its time limit of 90 minutes"]
+    assert Failing.notes == ["", "the run stopped with code 1"]
 
 
 def test_a_long_seed_typed_before_sign_in_survives_the_login(client):
@@ -797,3 +797,277 @@ def test_a_paper_under_four_pages_does_not_pass_the_final_check(make_client):
     s = wait_for(c, pid, {"done", "failed"}, timeout=420)
     assert s["status"] == "failed" and "minimum is 4" in s["error"]
     assert c.post(f"/api/projects/{pid}/publish", json={}).status_code == 409
+
+
+# --------------------------------------------------------------------------- no time limit on a run
+class SkewedClock:
+    """`time` as one module sees it, with the wall clock moved on by `skew` seconds; everything else is the real module."""
+
+    def __init__(self):
+        self.skew = 0.0
+
+    def time(self) -> float:
+        return _real_time() + self.skew
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+_real_time, _real_sleep = time.time, time.sleep
+HOURS = 3600.0
+
+
+def test_a_run_has_no_time_limit(tmp_path, monkeypatch):
+    """Ten hours pass on the clock while the agent works: the run is not stopped, and it ends as the agent says."""
+    monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")
+    from rhweb.config import load_settings
+    assert not hasattr(load_settings({"RH_DATA_DIR": str(tmp_path / "s"), "RH_JOB_TIMEOUT": "60"}), "job_timeout_s")   # retired, ignored
+    clock = SkewedClock()
+    monkeypatch.setattr(backends, "time", clock)
+    ws = tmp_path / "data" / "workspaces" / "u" / "study"
+    ws.mkdir(parents=True)
+    fake = tmp_path / "claude"
+    marker = tmp_path / "working"
+    fake.write_text(f"#!/bin/sh\nsleep 0.5\ntouch '{marker}'\nsleep 2\n"
+                    """echo '{"type": "result", "result": "PIPELINE_RESULT: {\\"status\\": \\"done\\", \\"summary\\": \\"long\\"}"}'\n""")
+    fake.chmod(0o755)
+    ctx = backends.RunContext(project_id="p1", seed="s", brief={}, workspace=ws, python=sys.executable, brand="T",
+                              emit=lambda *a: None, transcript=tmp_path / "data" / "logs" / "p1.agent.jsonl")
+    assert not hasattr(ctx, "timeout_s")
+
+    def ten_hours_later():                                                  # while the agent is at work
+        for _ in range(300):
+            if marker.exists():
+                clock.skew = 10 * HOURS
+                return
+            _real_sleep(0.05)
+    threading.Thread(target=ten_hours_later, daemon=True).start()
+    assert backends.ClaudeBackend(str(fake)).run(ctx) == {"status": "done", "summary": "long"}
+    assert clock.skew == 10 * HOURS                                         # the clock did move on during the run
+
+
+def test_a_run_longer_than_the_old_limit_is_charged_for_all_of_it(client, monkeypatch):
+    """A run that takes ten hours finishes; it pays for its ten hours of compute (no cap at the estimate) and its hold
+    is released."""
+    from rhweb import billing
+    sign_in(client)
+    runner, ledger, db = client.app_ref.state.runner, client.app_ref.state.ledger, client.app_ref.state.db
+    pid = start_to_approval(client)
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    before = ledger.balance(uid)
+    clock = SkewedClock()
+    monkeypatch.setattr(pipeline, "time", clock)
+
+    class Long(MockBackend):
+        def run(self, ctx):
+            out = super().run(ctx)
+            clock.skew = 10 * HOURS                 # the agent took ten hours
+            return out
+
+    runner.backend = Long()
+    est = db.project(pid)["est_credits"]
+    runner.start(pid, est)
+    wait_for(client, pid, {"done", "failed"})              # (the test's own clock: the runner's has moved on ten hours)
+    runner.wait_idle(60)
+    p = db.project(pid)
+    assert "time limit" not in str(p["error"] or "")
+    assert p["status"] == "done" or "final checks" in str(p["error"]), p["error"]
+    ten_hours = billing.actual("cpu", 10 * HOURS, 0.0)
+    assert ten_hours == 200 and ten_hours <= p["charged_credits"] <= ten_hours + 1     # 20 credits an hour, no model
+    assert ledger.balance(uid) == before - p["charged_credits"] and ledger.held(pid) == 0
+
+
+def metered(cost_usd: float, wait_for_stop: bool = False):
+    """A stand-in author that reports `cost_usd` of model usage, then ends (the run fails: the charge does not depend
+    on how a run ends), or works on until it is stopped."""
+    from rhweb.agent.backends import report_meter
+
+    class Metered(MockBackend):
+        seen: list = []
+
+        def run(self, ctx):
+            Metered.seen.append(ctx.resume)
+            report_meter(ctx, cost_usd, final=True)
+            if wait_for_stop:
+                while not ctx.cancel.is_set():
+                    time.sleep(0.02)
+                raise Cancelled("cancelled")
+            raise backends.AgentError("the stand-in author ends here")
+    return Metered()
+
+
+def test_a_longer_run_costs_more_and_a_shorter_one_less(client):
+    """The charge follows the model usage measured, below and above the estimate; the hold is released either way."""
+    from rhweb import billing
+    sign_in(client)
+    runner, ledger, db = client.app_ref.state.runner, client.app_ref.state.ledger, client.app_ref.state.db
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    ledger.grant(uid, 2000)
+    charged = []
+    for usd in (0.4, 8.0):                          # 13 and 264 credits of tokens; the estimate of this brief lies between
+        pid = start_to_approval(client)
+        est, before = db.project(pid)["est_credits"], ledger.balance(uid)
+        runner.backend = metered(usd)
+        t0 = time.time()
+        runner.start(pid, est)
+        wait_for(client, pid, {"failed"})
+        runner.wait_idle(60)
+        compute = billing.actual("cpu", time.time() - t0, 0.0)                 # at most this much machine time
+        c = db.project(pid)["charged_credits"]
+        assert billing.model_credits(usd) < c <= billing.model_credits(usd) + compute
+        assert ledger.balance(uid) == before - c and ledger.held(pid) == 0
+        charged.append((c, est))
+    (short, est1), (long, est2) = charged
+    assert short < est1 and long > est2 and long > 9 * short          # under the estimate: less; over it: more, from the balance
+
+
+def test_a_run_whose_credits_run_out_stops_and_continues_when_run_again(client, monkeypatch):
+    sign_in(client)
+    runner, ledger, db = client.app_ref.state.runner, client.app_ref.state.ledger, client.app_ref.state.db
+    monkeypatch.setattr(pipeline, "HOLD_CHECK_S", 0.05)
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    pid = start_to_approval(client)
+    have = ledger.balance(uid)
+    from rhweb import billing
+    runner.backend = backend = metered((have + 300) / 100 / billing.MODEL_PRICE_MULT, wait_for_stop=True)   # more than the whole balance
+    runner.start(pid, db.project(pid)["est_credits"])
+    state = wait_for(client, pid, {"failed"})
+    runner.wait_idle(60)
+    assert "credits ran out" in state["error"] and "continues from where it stopped" in state["error"]
+    assert ledger.balance(uid) == 0 and state["charged_credits"] == have and ledger.held(pid) == 0   # all it had, not below zero
+    msgs = [e["message"] for e in db.events(pid)]
+    assert any("credits ran out" in m for m in msgs) and not any(e["kind"] == "meter" for e in db.events(pid))
+    # credits added, run again: it resumes in the same folder
+    ledger.grant(uid, 2000)
+    runner.backend = metered(0.5)
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
+    state = wait_for(client, pid, {"failed"})
+    runner.wait_idle(60)
+    assert backend.seen == [False] and type(runner.backend).seen == [True]                # resumed in the same folder
+    assert "stand-in author" in state["error"] and ledger.held(pid) == 0
+
+
+def test_a_review_has_no_time_limit_unless_one_is_set(tmp_path):
+    from rhweb.agent import reviewers as R
+    from rhweb.config import load_settings
+    from rhweb.review import ReviewError
+    assert load_settings({"RH_DATA_DIR": str(tmp_path / "s")}).review_timeout_s == 0 and R.DEFAULT_TIMEOUT_S == 0
+    rc, out, _, _ = R.run_cli([sys.executable, "-c", "import time; time.sleep(1.5); print('ok')"], cwd=tmp_path, timeout_s=0)
+    assert rc == 0 and out.strip() == "ok"
+    with pytest.raises(ReviewError, match="time limit"):          # an operator's own limit still applies
+        R.run_cli([sys.executable, "-c", "import time; time.sleep(30)"], cwd=tmp_path, timeout_s=1)
+    copy = tmp_path / "scratch" / "copy"
+    copy.mkdir(parents=True)
+    assert "no time limit on reruns" in R.rerun_access(copy, 0) and "minutes" not in R.rerun_access(copy, 0)
+    assert "about 24 minutes for reruns" in R.rerun_access(copy, 3600)
+
+
+def test_a_revision_stopped_by_the_server_stays_revising_and_a_stopped_one_waits_for_a_direction(client, settings, monkeypatch):
+    """A server stop in the middle of a revision keeps the paper revising (it resumes on restart); a person's Stop
+    ends it, and the paper waits for a direction again. Both settle what was used, once."""
+    from test_venue import fabricate
+    from rhweb import venue
+    sign_in(client)
+    runner, db, ledger = client.app_ref.state.runner, client.app_ref.state.db, client.app_ref.state.ledger
+    paper = fabricate(settings, db, project=True)
+    pid, uid = paper["project_id"], db.project(paper["project_id"])["user_id"]
+    db.update_paper(paper["id"], status="revising")
+    entered = threading.Event()
+
+    def revising(*a, cancel=None, **k):
+        entered.set()
+        while not cancel.is_set():
+            time.sleep(0.02)
+        raise Cancelled("cancelled")
+
+    monkeypatch.setattr(venue, "execute_revision", revising)
+    ledger.hold(uid, pid, 60)
+    with runner.lock:
+        cancel = runner._enqueue(pid, uid)
+    runner._spawn(runner._revise, pid, cancel)
+    assert entered.wait(20)
+    runner.shutdown(timeout=20)
+    assert db.project(pid)["status"] == "queued" and venue.get(db, paper["id"])["status"] == "revising"
+    assert ledger.held(pid) == 60                                            # kept for the resumed revision
+    runner.stopping = False
+    entered.clear()
+    assert runner.resume_interrupted() == 1 and entered.wait(20)
+    runner.cancel(pid)
+    runner.wait_idle(30)
+    assert db.project(pid)["status"] == "cancelled" and venue.get(db, paper["id"])["status"] != "revising"
+    assert ledger.held(pid) == 0
+
+
+def test_an_unbelievable_usage_figure_is_ignored_and_the_run_still_settles(client):
+    """A usage line that is not a finite, sane number (a forged or broken one) is not believed: the run is charged
+    its compute and agent minutes, and its hold is released."""
+    from rhweb.agent.backends import report_meter
+    sign_in(client)
+    runner, ledger, db = client.app_ref.state.runner, client.app_ref.state.ledger, client.app_ref.state.db
+    pid = start_to_approval(client)
+    uid = db.one("SELECT id FROM users WHERE login='tester'")["id"]
+    before = ledger.balance(uid)
+
+    class Forged(MockBackend):
+        def run(self, ctx):
+            report_meter(ctx, 0.2, final=True)
+            for bad in ('{"model_usd": Infinity}', '{"model_usd": NaN}', '{"model_usd": -5}', '{"model_usd": 1e12}', "{", '"x"'):
+                ctx.emit("meter", bad, None)
+            report_meter(ctx, float("inf"), final=True)
+            raise backends.AgentError("the test ends here")
+
+    runner.backend = Forged()
+    runner.start(pid, db.project(pid)["est_credits"])
+    state = wait_for(client, pid, {"failed"})
+    runner.wait_idle(60)
+    from rhweb import billing
+    assert billing.model_credits(0.2) <= state["charged_credits"] <= billing.model_credits(0.2) + 2
+    assert ledger.held(pid) == 0 and ledger.balance(uid) == before - state["charged_credits"]
+    assert not any(e["kind"] == "meter" for e in db.events(pid))
+
+
+def test_the_agents_tokens_are_metered_from_its_stream(tmp_path, monkeypatch):
+    """What the CLI reports, message by message and then in its last line, is the run's model usage; a session on the
+    next tier adds to the first."""
+    monkeypatch.setenv("RH_ALLOW_UNGUARDED", "1")
+    from rhweb.agent import fallback
+    ws = tmp_path / "data" / "workspaces" / "u" / "study"
+    ws.mkdir(parents=True)
+    usage = {"input_tokens": 1000, "output_tokens": 2000, "cache_read_input_tokens": 100000, "cache_creation_input_tokens": 5000}
+    line = lambda d: "echo '" + json.dumps(d) + "'\n"
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\n"
+                    + line({"type": "assistant", "message": {"id": "m1", "model": "claude-opus-5-5", "usage": {"output_tokens": 5},
+                                                             "content": [{"type": "text", "text": "working"}]}})
+                    + line({"type": "result", "usage": usage, "modelUsage": {"claude-opus-5-5": {}},
+                            "result": 'PIPELINE_RESULT: {"status": "done", "summary": "ok"}'}))
+    fake.chmod(0o755)
+    sent = []
+    ctx = backends.RunContext(project_id="p1", seed="s", brief={}, workspace=ws, python=sys.executable, brand="T",
+                              emit=lambda k, m, ph=None: sent.append((k, m)), transcript=tmp_path / "data" / "logs" / "p1.agent.jsonl")
+    ctx.meter["model_usd"] = 1.25                                           # an earlier session of this attempt
+    assert backends.ClaudeBackend(str(fake)).run(ctx)["status"] == "done"
+    want = 1.25 + fallback.estimate_usd("claude-opus-5-5", usage)
+    assert abs(ctx.meter["model_usd"] - want) < 1e-6 and abs(ctx.usage["model_usd"] - want) < 1e-6
+    meters = [json.loads(m)["model_usd"] for k, m in sent if k == "meter"]
+    assert meters and abs(meters[-1] - want) < 1e-6 and meters == sorted(meters)
+
+
+def test_the_site_charges_what_the_executor_measured(tmp_path):
+    from types import SimpleNamespace
+    from rhweb.remote_backend import RemoteBackend
+
+    class Rem:
+        def call(self, kind, args, **kw):
+            kw["on_claim"](123.0)
+            return {"result": {"status": "done"}, "usage": {"cpu_seconds": 5, "model_usd": 2.5}}
+
+    ws = tmp_path / "workspaces" / "u" / "s"
+    ws.mkdir(parents=True)
+    sent = []
+    rb = RemoteBackend(Rem(), SimpleNamespace(workspaces_dir=tmp_path / "workspaces", min_pages=4, claude_model="opus"))
+    ctx = backends.RunContext(project_id="p", seed="s", brief={}, workspace=ws, python="python", brand="T",
+                              emit=lambda k, m, ph=None: sent.append((k, json.loads(m))))
+    assert rb.run(ctx) == {"status": "done"}
+    assert sent[0] == ("meter", {"model_usd": 0.0, "reset": True}) and sent[-1] == ("meter", {"model_usd": 2.5})
+    assert rb.work_started("p") == 123.0 and rb.work_began("p") == 123.0 and rb.work_started("p") is None

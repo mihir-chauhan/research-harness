@@ -3,13 +3,17 @@
 Users pay for the compute a study uses. Reading the library, the registry and the API is free.
 
 - **Unit.** 1 credit = 1 US cent.
-- **Price of a run** = agent fee + compute. The agent fee is owed once the author agent has been at work for more
-  than a minute (`FEE_GRACE_S`), whether the run then finishes, fails or is stopped: the model usage it stands for
-  is spent either way. A run stopped while it waits in the queue, during repository set-up or in the agent's first
-  minute is charged its compute only. Starting a run (first runs and restarts) is limited per account and day
-  (`RH_DAILY_STARTS`, default 6).
-  - Agent fee: the model usage that plans, codes, analyses and writes. Flat per study size:
-    quick 150 credits, full 2500 credits (`AGENT_FEE`).
+- **Price of a run** = model usage + compute, both measured (`billing.actual`), so a run costs in proportion to what
+  it really used: a longer run costs more, a shorter one less. Runs have no time limit. Both are charged whether the
+  run finishes, fails or is stopped (the tokens are spent either way); a run stopped while it waits in the queue or
+  before the agent did anything is charged its seconds of compute only. Starting a run (first runs and restarts) is
+  limited per account and day (`RH_DAILY_STARTS`, default 6).
+  - Model usage: the tokens the author agent really used (Claude Code's own usage line, or its messages' counts when
+    a run was stopped before it), priced at the list prices in `rhweb/agent/fallback.py` (`PRICES`), at 100 credits
+    per dollar times `RH_MODEL_PRICE_MULT` (default 0.33, a third of list price: the owner's choice, Oct 15 2026; a 60-minute study comes to about 200 credits for its model work). The backend reports it while the run goes ("meter" lines,
+    never shown); an executor sends them with its progress lines. A run whose tokens were not reported (an older
+    executor) is charged its agent minutes at the measured rate instead (`AGENT_USD_PER_MINUTE`, $0.10 a minute at list price:
+    finished studies used $5.4-6.0 in 60-73 minutes, Oct 2026).
   - Compute: machine time x the hourly rate of the hardware the run occupies (`COMPUTE_RATES`):
     CPU 20, T4 60, L4 100, A100 280, H100 450 credits per hour. These are cost-plus placeholders,
     to be replaced by the real provider prices plus a margin when GPU capacity is connected.
@@ -46,9 +50,16 @@ Users pay for the compute a study uses. Reading the library, the registry and th
   A study that joined the line with its answers before Oct 15 2026 (the retired `RH_AUTO_START`) passes the same
   gate when its turn comes and its brief is written (`Runner._admit`). A study refused there ends as failed with the
   same sentence, with nothing held and nothing charged.
-- **Hold, then settle.** Confirming the estimate puts it on hold. When the run ends (finished,
-  failed, stopped) the hold is released and the actual usage is charged, never more than the hold.
-  A run that cannot start for lack of credits returns HTTP 402 and holds nothing.
+- **The estimate** is the agent's usual token use for the brief's `est_minutes` (`AGENT_USD_PER_MINUTE`) plus the
+  machine time for as long (`billing.estimate`). It is what is held, not a price.
+- **Hold, then settle.** Confirming the estimate puts it on hold. While the run goes, the platform checks every
+  `HOLD_CHECK_S` (20 s) what it has used; when that comes within half a step of the hold it holds another step
+  (half the estimate, at least 50 credits) from the balance (`Ledger.top_up`, with a line in the study's log).
+  When the balance cannot cover what the run has already used, the run is stopped with "Your credits ran out..."
+  (status failed): its work is kept, and run again after adding credits it continues from where it stopped. When the
+  run ends (finished, failed, stopped) the hold is released and the measured usage is charged in full
+  (`Ledger.settle`): what was not used comes back, and past the hold the rest comes from the balance, never taking
+  it below zero. A run that cannot start for lack of credits returns HTTP 402 and holds nothing.
 - **Welcome credits.** An account that can start studies gets `RH_SIGNUP_CREDITS` (default 500 = $5) once: at
   sign-in, or with its first study if it was invited after it last signed in. An account that cannot run anything
   gets none.
@@ -105,7 +116,7 @@ All of these cost nothing while no run is going. What opening GPU studies takes 
 how it is bought, and a way to put an account on it; none of that exists), and then for the host:
 1. A dispatcher in `rhweb/compute.py: GPU_BACKENDS` that starts a container on the provider for one run, runs
    the study's experiments there, streams the log, fetches the results and always stops the machine (also on
-   Stop, timeout and server restart). The agent itself stays on the main server.
+   Stop, a failure and server restart). The agent itself stays on the main server.
 2. A hard ceiling on spend at the provider (prepaid balance or spend limit), so a bug cannot run up a bill.
 3. `COMPUTE_RATES` set from the provider's real price plus a margin, and `RH_GPU_BACKEND=<name>`.
 4. Before switching it on, look at accounts holding `purchase_test` credits (`rhweb balance <login>`): credits

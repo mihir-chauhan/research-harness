@@ -72,7 +72,7 @@ default. As deployed today the line is the one on the site's disk.
 (docs/AGENTS_CLOUD.md). `RH_MAX_REVIEWS` review rounds run beside them, `RH_MAX_INTAKE` question/brief calls.
 Changing the number is a change of the setting and a restart; the line is untouched by it.
 
-Per run: `RH_JOB_TIMEOUT` (wall time, 90 min), `RH_JAIL_MEM_MB` (the run is stopped above it),
+Per run: no time limit (`RH_JOB_TIMEOUT` is retired; a run ends when it finishes, fails or is stopped), `RH_JAIL_MEM_MB` (the run is stopped above it),
 `RH_JAIL_NPROC`, `RH_JAIL_DISK_MB`, `RH_JAIL_NICE` and `RH_RUN_THREADS` (threads a numeric library may use).
 Where the host hands over a control group (`RH_CGROUP_ROOT`; a server of your own, not Render) the kernel
 enforces CPU and memory instead (`RH_RUN_CPUS`, `RH_RUN_MEMORY_MB`).

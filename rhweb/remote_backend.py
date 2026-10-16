@@ -7,12 +7,13 @@ difference, with two exceptions the runner asks about: a remote backend makes th
 (`makes_workspace`), and it brings the platform's checks back with the folder (`checks`)."""
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from pathlib import Path
 
 from . import remote
-from .agent.backends import AgentError, Cancelled, RunContext, normalize_brief, normalize_questions
+from .agent.backends import AgentError, Cancelled, RunContext, normalize_brief, normalize_questions, report_meter
 from .review import ReviewError
 
 
@@ -54,13 +55,19 @@ class RemoteBackend:
                     self._began[ctx.project_id] = when
                 else:                           # back in line: nothing is owed for a taking that did not last
                     self._began.pop(ctx.project_id, None)
+            if when:                            # a new taking counts its model usage from nothing, as its compute
+                ctx.meter.clear()
+                try:
+                    ctx.emit("meter", json.dumps({"model_usd": 0.0, "reset": True}), None)
+                except Exception:
+                    pass
         try:
             out = self.rem.call(kind, {"project_id": ctx.project_id, "seed": ctx.seed, "brief": ctx.brief, "brand": ctx.brand,
-                                       "timeout_s": ctx.timeout_s, "env": dict(ctx.env or {}), "resume": bool(ctx.resume),
+                                       "env": dict(ctx.env or {}), "resume": bool(ctx.resume),
                                        "note": ctx.note, "workspace": self._rel(ws), "min_pages": int(self.s.min_pages), **args},
                                 key=f"{kind}:{ctx.project_id}", tree=tree, back=ws, emit=ctx.emit, cancel=ctx.cancel,
                                 detach=lambda: bool(self.detach(ctx.project_id)), on_claim=claimed,
-                                timeout_s=ctx.timeout_s + 1800)         # the agent's own limit, then the checks and the way back
+                                timeout_s=0)        # no time limit: a lost executor is caught by its lease, a Stop by `cancel`
         except (remote.RemoteCancelled, remote.Detached) as e:
             raise Cancelled(str(e)) from e
         except remote.RemoteError as e:
@@ -70,7 +77,14 @@ class RemoteBackend:
                 self._checks[str(ws.resolve())] = out["checks"]
         if isinstance(out.get("usage"), dict):          # what the run took, measured where it ran
             ctx.usage = out["usage"]
+            if isinstance(out["usage"].get("model_usd"), (int, float)):     # its model usage, for the charge
+                report_meter(ctx, float(out["usage"]["model_usd"]), final=True)
         return out.get("result") if isinstance(out.get("result"), dict) else {}
+
+    def work_started(self, project_id: str) -> float | None:
+        """When an executor took the study's current run or revision, while it goes on (None: not taken yet)."""
+        with self._lock:
+            return self._began.get(project_id)
 
     def work_began(self, project_id: str) -> float | None:
         """When an executor took the study's last run or revision; None when none ever did (nothing is owed for it)."""
@@ -119,7 +133,7 @@ class RemoteSeat:
     runs_code = True
     access = "executor"
 
-    def __init__(self, rem: remote.Remote, spec: str, slot: int, timeout_s: int = 3600):
+    def __init__(self, rem: remote.Remote, spec: str, slot: int, timeout_s: int = 0):
         self.rem, self.spec, self.slot, self.timeout_s = rem, spec.strip(), int(slot), int(timeout_s)
         family, _, model = self.spec.partition(":")
         self.family, self.model, self.label = family.strip().lower(), model.strip(), f"seat {slot}"
@@ -138,7 +152,7 @@ class RemoteSeat:
             return self.rem.call(kind, {"seat": self.spec, "materials": meta, **args},
                                  key=f"{kind}:{materials.digest or uuid.uuid4().hex}:{args.get('round', 0)}:{self.slot}:{self.spec}",
                                  tree=Path(materials.root), extra={"inputs": Path(inputs)} if inputs else None,
-                                 timeout_s=self.timeout_s + 600)
+                                 timeout_s=self.timeout_s + 600 if self.timeout_s > 0 else 0)     # 0: no time limit
         except remote.RemoteError as e:
             raise ReviewError(str(e)) from e
 
@@ -155,7 +169,7 @@ def remote_panel(rem: remote.Remote, settings, env: dict | None = None) -> tuple
     can fill a seat is found out when the seat is asked: a seat it cannot fill fails like any failed reviewer."""
     import os
     e = os.environ if env is None else env
-    timeout = int(getattr(settings, "review_timeout_s", 3600) or 3600)
+    timeout = max(0, int(getattr(settings, "review_timeout_s", 0) or 0))       # 0: no time limit (the default)
     specs = [s.strip() for s in (e.get("RH_REVIEW_PANEL") or settings.review_panel).split(",") if s.strip()]
     panel = [RemoteSeat(rem, spec, i, timeout) for i, spec in enumerate(specs, 1)]
     chair_spec = (e.get("RH_REVIEW_CHAIR") or settings.review_chair).strip()

@@ -33,7 +33,7 @@ flowchart TD
     %% Failure exits and their retry (rows 5, 6, 9, 15, 16, 19, 20)
     Q -->|"server restart /<br/>attempts #gt;= 2 (19)"| F("failed")
     F -.->|"run again / has a brief,<br/>balance #gt;= estimate (20)"| Q
-    R -->|"agent finished /<br/>platform checks fail (15)<br/>agent error, timeout,<br/>or GitHub error (16)<br/>server restart /<br/>attempts #gt;= 2 (19)"| F
+    R -->|"agent finished /<br/>platform checks fail (15)<br/>agent error<br/>or GitHub error (16)<br/>server restart /<br/>attempts #gt;= 2 (19)"| F
     BR -->|"model error (9)<br/>server restart (6)"| F
     CL -->|"model error (5)<br/>server restart (6)"| F
 

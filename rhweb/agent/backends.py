@@ -57,11 +57,11 @@ class RunContext:
     brand: str
     emit: Emit
     cancel: threading.Event = field(default_factory=threading.Event)
-    timeout_s: int = 5400
+    # no wall-clock limit: a run goes on until it finishes, fails, is stopped by its owner, or its machine is lost
     env: dict = field(default_factory=dict)
     resume: bool = False
     transcript: Path | None = None      # raw agent transcript; kept outside the workspace (it is never published)
-    note: str = ""                      # why the previous attempt ended (failed checks, time limit), for a rerun
+    note: str = ""                      # why the previous attempt ended (failed checks, an error), for a rerun
     # a revision after a review round: {"round", "direction" (written by a person), "direction_author", "reviews",
     # "meta_review", "decision"}. Only `revise` reads it; without a direction there is no revision.
     revision: dict = field(default_factory=dict)
@@ -70,6 +70,48 @@ class RunContext:
     usage: dict = field(default_factory=dict)       # what the run's processes took (set by the backend when it ends)
     scaffold: dict = field(default_factory=dict)    # for a backend that makes the study's folder itself: what the scaffold needs
     waiver: dict | None = None                      # a revision: the owner's waiver for named run records, for the checks
+    # the model usage of this attempt so far, {"model_usd": tokens at list price}; kept current by the backend, which
+    # also sends it as "meter" lines (`report_meter`): what the run is charged for its model work (rhweb/billing.py)
+    meter: dict = field(default_factory=dict)
+
+
+METER_EVERY_S = 15.0        # how often a running agent's model usage is sent to the platform at most
+
+
+def report_meter(ctx: RunContext, model_usd: float, final: bool = False) -> None:
+    """Record the attempt's model usage so far and send it as a "meter" line (at most every METER_EVERY_S, and always
+    when `final`). The line is the platform's, never shown: it keeps the credit hold in step with what the run uses."""
+    from ..billing import usable_usd
+    if not usable_usd(model_usd):           # not a believable figure (a forged or broken usage line): the last one stands
+        logging.getLogger("rhweb.agent").warning("study %s: an unusable model-usage figure was ignored", ctx.project_id)
+        model_usd = 0.0
+    ctx.meter["model_usd"] = round(max(float(model_usd or 0), float(ctx.meter.get("model_usd") or 0)), 6)
+    now = time.monotonic()
+    if final or now - float(ctx.meter.get("_sent", 0.0)) >= METER_EVERY_S:
+        ctx.meter["_sent"] = now
+        try:
+            ctx.emit("meter", json.dumps({"model_usd": ctx.meter["model_usd"]}), None)
+        except Exception:                   # a lost line costs the next one nothing: it carries the total
+            logging.getLogger("rhweb.agent").exception("could not send the run's model usage")
+
+
+def session_usd(seen: dict, model: str, ev: dict | None = None) -> float:
+    """What one agent session's tokens come to at list price: its final usage line when it came, else the messages'.
+    `ev`: the line just read; the messages' total is kept up to date one message at a time. A usage figure that cannot
+    be read counts as nothing (the caller keeps the last good total)."""
+    res = seen.get("result")
+    try:
+        if isinstance(res, dict) and isinstance(res.get("usage"), dict):
+            return fallback.estimate_usd(_top_model(res) or model, res["usage"])
+        msg = (ev or {}).get("message") if (ev or {}).get("type") == "assistant" else None
+        if isinstance(msg, dict) and msg.get("id") and isinstance(msg.get("usage"), dict):
+            per = seen.setdefault("usd_by_message", {})
+            new = fallback.estimate_usd(str(msg.get("model") or model), msg["usage"])
+            seen["usd_total"] = float(seen.get("usd_total") or 0.0) + new - per.get(str(msg["id"]), 0.0)
+            per[str(msg["id"])] = new
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        return float(seen.get("usd_total") or 0.0)
+    return float(seen.get("usd_total") or 0.0)
 
 
 def revision_direction(ctx: RunContext) -> str:
@@ -567,10 +609,11 @@ class MockBackend:
             "ablations": ["Momentum coefficient sweep (0.5, 0.8, 0.9, 0.95)"],
             "plan": ["Implement the three optimisers", "Run 3 seeds per system and task", "Sweep the momentum coefficient", "Tables, figures, paper"],
             "out_of_scope": ["Anything specific to the seed: the demo backend runs one fixed experiment"],
-            "est_minutes": 5}, seed)
+            "est_minutes": 30}, seed)
 
     def run(self, ctx: RunContext) -> dict:
         ws, py, emit = ctx.workspace, ctx.python, ctx.emit
+        report_meter(ctx, 0.0, final=True)      # no model: the run is charged for its compute alone
 
         def step(phase: str, status: str, note: str = ""):
             if ctx.cancel.is_set():
@@ -705,6 +748,7 @@ class MockBackend:
         logged run, one sentence in the paper that points at it, a rebuilt PDF, and a response letter that
         quotes the direction and says exactly that."""
         direction = revision_direction(ctx)
+        report_meter(ctx, 0.0, final=True)
         n = int(ctx.revision.get("round") or 1)
         ws, py = ctx.workspace, ctx.python
         if ctx.cancel.is_set():
@@ -919,8 +963,8 @@ class ClaudeBackend:
         return prompt
 
     def _agent(self, ctx: RunContext, prompt: str, auth: str = fallback.SUBSCRIPTION) -> dict:
-        """Run the headless agent on `prompt` in the workspace, behind the signal guard, until it ends, is
-        cancelled or runs out of time. `auth`: the tier it runs on (rhweb/agent/fallback.py); LimitHit when that tier
+        """Run the headless agent on `prompt` in the workspace, behind the signal guard, until it ends or is
+        cancelled (there is no time limit). `auth`: the tier it runs on (rhweb/agent/fallback.py); LimitHit when that tier
         refused it part way."""
         shim_dir = ctx.workspace.parent.parent.parent / "bin"
         ensure_rh_shim(shim_dir, ctx.python)
@@ -957,14 +1001,15 @@ class ClaudeBackend:
             if cage:
                 cage.close()
             raise
-        started, final_text, seen_phase = time.time(), "", {}
+        final_text, seen_phase = "", {}
         seen = {"auth": auth, "limit": None, "usage": {}, "result": None}      # what `_handle` saw of the tier and its cost
+        before = float(ctx.meter.get("model_usd") or 0)    # earlier sessions of this attempt (a tier switch resumes it)
         meter = usage.Meter(proc.pid, ctx.workspace)        # what the run's processes take, sampled (rhweb/agent/usage.py)
         try:
             pidfile.write_text(f"{proc.pid} {_started_at(proc.pid)}\n")
             if proc.stdin is not None:          # the container: the prompt is the process's input, not an argument others could list
                 threading.Thread(target=_feed, args=(proc, prompt), daemon=True).start()
-            killer = threading.Thread(target=_watchdog, args=(proc, ctx, started), daemon=True)
+            killer = threading.Thread(target=_watchdog, args=(proc, ctx), daemon=True)
             killer.start()
             with log.open("a") as lf:
                 for line in proc.stdout:  # type: ignore[union-attr]
@@ -975,17 +1020,23 @@ class ClaudeBackend:
                         continue
                     final_text = self._handle(ev, ctx, final_text, seen)
                     _phase_events(ctx, seen_phase)
+                    if ev.get("type") in ("assistant", "result"):
+                        report_meter(ctx, before + session_usd(seen, self.model_name, ev))
         except BaseException:
             stop_tree(proc.pid)                 # whatever went wrong on our side, the agent does not run on unwatched
             raise
         finally:
             proc.wait()
             _count_run(seen, self.model_name)
+            try:                                # the charge's last figure; never the reason the clean-up stops half way
+                report_meter(ctx, before + session_usd(seen, self.model_name), final=True)
+            except Exception:
+                logging.getLogger("rhweb.agent").exception("could not record the run's model usage")
             sampled = meter.stop()
             stop_group(proc.pid)                # background jobs the agent left running must not write during the checks
             used = cage.close() if cage else {}     # and whatever left the process group is killed with the control group
             used = {**sampled, **used}          # the kernel's own count, where there is one, over the samples
-            ctx.usage = used
+            ctx.usage = {**used, "model_usd": float(ctx.meter.get("model_usd") or 0.0)}     # what the run is charged for (rhweb/billing.py)
             if used:
                 try:
                     ctx.emit("log", "Resources this run used: " + ", ".join(
@@ -1001,8 +1052,6 @@ class ClaudeBackend:
                 pass
         if ctx.cancel.is_set():
             raise Cancelled("cancelled")
-        if time.time() - started > ctx.timeout_s:
-            raise AgentError(f"the run exceeded its time limit of {ctx.timeout_s // 60} minutes")
         _phase_events(ctx, seen_phase)
         res = seen.get("result")
         if seen["limit"] and not (isinstance(res, dict) and not res.get("is_error") and proc.returncode == 0):
@@ -1395,9 +1444,10 @@ def reap_previous(pidfile: Path) -> bool:
     return hit
 
 
-def _watchdog(proc: subprocess.Popen, ctx: RunContext, started: float) -> None:
+def _watchdog(proc: subprocess.Popen, ctx: RunContext) -> None:
+    """Stops the agent when its owner (or the server going down) cancels the run. There is no time limit."""
     while proc.poll() is None:
-        if ctx.cancel.is_set() or time.time() - started > ctx.timeout_s:
+        if ctx.cancel.is_set():
             stop_tree(proc.pid)
             return
         time.sleep(2)

@@ -7,6 +7,7 @@ import threading
 import time
 
 from conftest import confirmed, needs_tex, sign_in, wait_for
+from rhweb import billing
 from test_redteam2 import github_users, site  # noqa: F401  (fixtures)
 
 SEED = "Does weight decay change the double descent curve of random feature regression on synthetic data?"
@@ -62,7 +63,8 @@ def test_nothing_is_held_until_the_owner_confirms_the_estimate_then_it_runs_to_t
     s = wait_for(c, pid, {"awaiting_approval"})
     p = db.project(pid)
     est = p["est_credits"]
-    assert est > 0 and s["confirm"] == {"credits": est, "note": "We'll place a hold on your credits and return any that go unused."}
+    assert est > 0 and s["confirm"] == {"credits": est, "note": "We'll place a hold on your credits and return any that go unused.",
+                                        "usage": billing.USAGE_NOTE}
     assert p["queued_at"] is None and db.all("SELECT * FROM ledger WHERE project_id=?", (pid,)) == []      # nothing held, not in line
     assert any(f"Estimated cost: {est} credits" in e["message"] for e in db.events(pid))
     balance = s["balance"]

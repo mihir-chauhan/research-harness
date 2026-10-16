@@ -52,7 +52,7 @@ unless `RH_ALLOW_UNGUARDED=1` says the container itself is the boundary.
 | disk per study (workspace + home, polled every 30 s) | 4096 MB | `RH_JAIL_DISK_MB` |
 | largest file | 4096 MB | `RH_JAIL_FILE_MB` |
 | priority | nice 5 | `RH_JAIL_NICE` |
-| wall time | as before | `RH_JOB_TIMEOUT`, `RH_REVIEW_TIMEOUT` |
+| wall time | none for a study run; none for a review unless set | `RH_REVIEW_TIMEOUT` (`RH_JOB_TIMEOUT` is retired) |
 
 When the server starts with a model backend it runs `jail.selfcheck()`: two jails, and one tries to signal,
 read, list and inspect the other and the platform, including every path in `security.protected_paths`. If any

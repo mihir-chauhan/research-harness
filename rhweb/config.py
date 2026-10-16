@@ -28,7 +28,8 @@ class Settings:
     claude_bin: str = "claude"
     claude_model: str = "opus"             # the research run
     claude_fast_model: str = "sonnet"      # clarifying questions and the brief
-    job_timeout_s: int = 5400
+    # no job_timeout_s: a run has no time limit (RH_JOB_TIMEOUT retired Oct 15 2026, ignored when set)
+    model_price_mult: float = 0.33         # credits for a run's model usage: its tokens at list price x this (rhweb/billing.py)
     max_concurrent_jobs: int = 1           # studies and revisions running at once; the rest wait in line (rhweb/queue.py)
     max_runs_per_user: int = 0             # of those, how many may be one account's (0: no limit of its own)
     max_queue: int = 200                   # runs that may wait in line; a start beyond it is refused (0: no limit)
@@ -81,7 +82,7 @@ class Settings:
     review_chair: str = "anthropic:opus"   # the area chair, its own session
     max_reviews: int = 2                   # review rounds running at once (model calls; separate from study slots)
     max_rounds: int = 2                    # rounds a paper gets: the last one is final (accept or reject)
-    review_timeout_s: int = 3600           # per reviewer (reading, and running the code again) and per meta-review
+    review_timeout_s: int = 0              # per reviewer and per meta-review, seconds; 0: no time limit (the default)
     mock_review: str = "accept"            # flow of the demo backend's mock panel: accept | revise | reject | revise-reject | reject-accept
     rate_read: int = 300                   # page and API reads per minute from one address (0: no limit)
     rate_write: int = 40                   # form posts and other state changes per minute from one address (0: no limit)
@@ -179,6 +180,15 @@ def _load_secrets(data_dir: Path) -> dict:
     return cur
 
 
+def _price_mult(raw: str | None) -> float:
+    """RH_MODEL_PRICE_MULT: a finite number from 0 to 100; anything else is the default, 0.33."""
+    try:
+        v = float(raw) if raw not in (None, "") else 0.33
+    except ValueError:
+        return 0.33
+    return v if 0 <= v <= 100 and v == v else 0.33
+
+
 def load_settings(env: dict | None = None) -> Settings:
     e = os.environ if env is None else env
     data_dir = Path(e.get("RH_DATA_DIR") or (HARNESS_ROOT / "data")).expanduser().resolve()
@@ -207,7 +217,7 @@ def load_settings(env: dict | None = None) -> Settings:
         claude_bin=e.get("RH_CLAUDE_BIN") or shutil.which("claude") or "claude",
         claude_model=e.get("RH_CLAUDE_MODEL", "opus"),
         claude_fast_model=e.get("RH_CLAUDE_FAST_MODEL", "sonnet"),
-        job_timeout_s=int(e.get("RH_JOB_TIMEOUT", "5400")),
+        model_price_mult=_price_mult(e.get("RH_MODEL_PRICE_MULT")),
         max_concurrent_jobs=max(1, int(e.get("RH_MAX_JOBS", "1"))),
         max_runs_per_user=max(0, int(e.get("RH_MAX_RUNS_PER_USER", "0"))),
         max_queue=max(0, int(e.get("RH_MAX_QUEUE", "200"))),
@@ -262,7 +272,7 @@ def load_settings(env: dict | None = None) -> Settings:
         review_chair=e.get("RH_REVIEW_CHAIR") or "anthropic:opus",
         max_reviews=max(1, int(e.get("RH_MAX_REVIEWS", "2"))),
         max_rounds=max(1, int(e.get("RH_MAX_ROUNDS", "2"))),
-        review_timeout_s=int(e.get("RH_REVIEW_TIMEOUT", "3600")),
+        review_timeout_s=max(0, int(e.get("RH_REVIEW_TIMEOUT") or "0")),
         mock_review=(e.get("RH_MOCK_REVIEW") or "accept").strip().lower(),
         python_bin=e.get("RH_PYTHON") or "",
         session_secret=e.get("RH_SESSION_SECRET") or sec["session_secret"],

@@ -36,12 +36,12 @@
   <p class="note center">Credits pay for CPU studies.{% if not gpu_open %} GPU studies are not open yet: they come with Pro, and buying credits does not unlock them.{% endif %}</p>
 
   <h2>What a study costs</h2>
-  <p>A quick CPU study is about <span class="mono">{{ quick.total }}</span> credits (${{ '%.2f' % quick.usd }}): {{ quick.research_fee }} for the research run and {{ quick.compute }} for 30 minutes of compute. The estimate is held when a run starts; you pay for what it uses and the rest comes back.</p>
+  <p>A quick CPU study is about <span class="mono">{{ quick.total }}</span> credits (${{ '%.2f' % quick.usd }}): {{ quick.research_fee }} for the model's work and {{ quick.compute }} for 30 minutes of compute. The estimate is held when a run starts. You pay for what the run really uses, its compute time and the model's work, so a longer run costs more and a shorter one less: what it does not use comes back, and past the estimate the rest comes from your balance. A study whose credits run out stops, and continues when you add credits and run it again.</p>
   <div class="scroll-x" tabindex="0" role="region" aria-label="Rates"><table>
     <thead><tr><th>Hardware</th><th>Credits per hour</th><th>USD per hour</th><th>Plan</th></tr></thead>
     <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td><td>{% if k == 'cpu' %}Basic{% else %}Pro{% if not gpu_open %} (coming soon){% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
-  <p class="note">Research fee per run: quick study {{ fee.quick }} credits, full study {{ fee.full }}. GPU rates are placeholders until GPU studies open.</p>
+  <p class="note">The model's work is charged by the tokens a run really uses: about {{ model_per_min }} credits a minute for a typical study. GPU rates are placeholders until GPU studies open.</p>
 
   {% if payments %}
   <h2>Card payments</h2>
