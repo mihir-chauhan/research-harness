@@ -17,6 +17,15 @@ def sidebar(html: str) -> str:
     return html[html.index('<aside class="side"'):html.index("</aside>")]
 
 
+def test_home_examples_read_physics_cs_ml_bio_chemistry(client):
+    html = client.get("/").text
+    ul = html[html.index('<ul class="examples"'):html.index("</ul>", html.index('<ul class="examples"'))]
+    assert re.findall(r'<b class="field">([^<]+)</b>', ul) == ["Physics", "CS + ML", "Bio", "Chemistry"]
+    seeds = re.findall(r'data-seed="([^"]+)"', ul)
+    assert len(seeds) == 4 and "damped pendulum" in seeds[0] and "modular arithmetic" in seeds[1]
+    assert all("Physics" not in s and "CS + ML" not in s for s in seeds)          # a click fills in the seed, not the label
+
+
 def test_logged_out_home_has_three_nav_links_and_no_sidebar(client):
     html = client.get("/").text
     top = html.split("</header>")[0].split("<header")[1]

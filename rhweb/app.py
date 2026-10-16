@@ -48,11 +48,11 @@ from .queue import QueueFull
 HERE = Path(__file__).resolve().parent
 STATION_LABELS = {"clarify": "Clarify", "brief": "Brief", "repo": "Repository", "literature": "Literature",
                   "experiments": "Experiments", "results": "Results", "paper": "Paper", "publish": "Publish"}
-EXAMPLE_SEEDS = [
-    "A physics-based cost function for trajectory optimisation that penalises energy injected into the system",
-    "Do robots that talk to each other in natural language coordinate better than ones that share learned vectors?",
-    "Can a small transformer learn modular arithmetic faster with a curriculum on operand size?",
-    "Does a physics-informed loss help a neural network extrapolate a damped pendulum beyond its training window?",
+EXAMPLE_SEEDS = [                       # (field, seed): the home page shows them in this order
+    ("Physics", "Does a physics-informed loss help a neural network extrapolate a damped pendulum beyond its training window?"),
+    ("CS + ML", "Can a small transformer learn modular arithmetic faster with a curriculum on operand size?"),
+    ("Bio", "Do protein language model embeddings predict the effect of point mutations better than a substitution matrix?"),
+    ("Chemistry", "Does a small graph neural network beat fingerprints with a random forest at predicting molecule solubility?"),
 ]
 MAX_SEED = 4000
 MAX_BODY = 100_000                     # bytes a request may send: every form and JSON body here is small
