@@ -120,3 +120,16 @@ def test_pins_run_out_and_an_hour_holds_five(settings):
     assert emailpin.issue(db, "k", "a@b.co", t=t + emailpin.RESEND_S + 1) == (None, pytest.approx(3600 - (t + emailpin.RESEND_S + 1 - 1000) + 1, abs=2))
     assert emailpin.normal(" A@B.CO ") == "a@b.co" and emailpin.normal("not an address") == ""
     assert emailpin.email_login("Ada.L@x.co", lambda n: n == "ada-l--e") == "ada-l--e2"
+
+
+def test_a_form_from_a_no_referrer_page_counts_as_this_site_only_when_the_browser_says_so():
+    from starlette.requests import Request
+    from rhweb import security
+
+    def req(**h):
+        return Request({"type": "http", "method": "POST", "path": "/access/approve", "client": ("203.0.113.9", 1), "server": ("x", 443),
+                        "headers": [(k.replace("_", "-").encode(), v.encode()) for k, v in {"host": "stemma.example", **h}.items()]})
+    assert security.cross_site(req(origin="null", sec_fetch_site="same-origin"), SITE) is None        # the approval page's own form
+    assert security.cross_site(req(origin="null", sec_fetch_site="cross-site"), SITE) == "sec-fetch-site"
+    assert security.cross_site(req(origin="null"), SITE) == "origin"                                   # no word from the browser: refused
+    assert security.cross_site(req(origin="https://evil.example", sec_fetch_site="same-origin"), SITE) == "origin"

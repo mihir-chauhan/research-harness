@@ -147,9 +147,11 @@ def cross_site(request: Request, public_url: str = "") -> str | None:
     if client_ip(request) in LOOPBACK or not public_url:        # behind the tunnel the public name arrives here
         own |= {h for h in (clean_host(request.headers.get("x-forwarded-host")),) if h}
     origin = request.headers.get("origin")
-    if origin is not None:
-        return None if urlsplit(origin).netloc in own and origin.startswith(("http://", "https://")) else "origin"
     site = request.headers.get("sec-fetch-site")
+    # "null": what a browser sends for a form posted from a page with Referrer-Policy: no-referrer (the approval page),
+    # and from a sandboxed frame. It names no site, so the browser's own Sec-Fetch-Site decides, when there is one.
+    if origin is not None and not (origin == "null" and site is not None):
+        return None if urlsplit(origin).netloc in own and origin.startswith(("http://", "https://")) else "origin"
     if site is not None:
         return None if site in ("same-origin", "none") else "sec-fetch-site"
     referer = request.headers.get("referer")
