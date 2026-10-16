@@ -600,7 +600,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def home(request: Request):
         """The landing page for a visitor who is not signed in; the prompt page (`/new`) for everyone else, and for an
         address that carries a message for the prompt page (`/?error=...`)."""
-        if not current_user(request) and not request.query_params:
+        if not current_user(request) and "error" not in request.query_params:
             rows, total = library.list_papers(db, s, limit=3)
             accepted = kept.get("landing", lambda: library.count_papers(db, s, "accepted"))
             return page(request, "landing.html", recent=rows, total=total, accepted=accepted, stations=list(STATION_LABELS.values()),
@@ -1091,7 +1091,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             security.audit("google_refused", request, why=str(e)[:120])
             return RedirectResponse("/login?error=" + ("google_email" if "email" in str(e) else "google"), status_code=303)
         row = db.one("SELECT login FROM users WHERE provider='google' AND ext_id=?", (who["sub"],))
-        login = row["login"] if row else google.google_login(who["email"], lambda name: security.user_by_login(db, name) is not None)
+        # (a login whose account was deleted is not given again: that hash keeps a second welcome from its new holder)
+        login = row["login"] if row else google.google_login(
+            who["email"], lambda name: security.user_by_login(db, name) is not None or account.was_deleted(db, s.token_key, name))
         refused = admit(request, login)
         if refused:
             return RedirectResponse(f"/login?error={refused}", status_code=303)

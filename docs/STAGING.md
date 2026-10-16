@@ -12,7 +12,7 @@ A copy of the site to try changes on before they reach stemma.pub. It shares not
 | Mail | Resend | none |
 | GitHub sign-in | OAuth app on mihir-chauhan | OAuth app "Stemma (staging)" on stemma-pub |
 | Google sign-in | the same Google client, its own redirect URI |
-| Hosted repositories | `stemma-pub/<login>-<slug>` | `stemma-pub/staging-<login>-<slug>` |
+| Hosted repositories | `stemma-pub/<login>-<slug>` | `stemma-pub/staging-<login>-<slug>`, with a token of its own (revoke it when staging goes) |
 | Access codes | required for a new account | off (`RH_SIGNUP_CODE=0`), so every sign-in can be tried |
 
 The free service sleeps after about 15 minutes without a visit; the first visit after that takes about a minute.

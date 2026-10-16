@@ -208,6 +208,35 @@ def test_a_visitor_lands_on_the_landing_page_and_its_buttons_lead_to_the_prompt(
     assert "Turn a question into a reviewed paper." in home and 'href="/new"' in home and 'id="seedform"' not in home
     assert 'id="seedform"' in client.get("/new").text
     assert 'id="seedform"' in client.get("/?error=short").text           # a message for the prompt page still reaches it
+    assert 'id="seedform"' not in client.get("/?src=flyer").text            # any other address still lands on the landing page
     from conftest import sign_in
     sign_in(client)
     assert 'id="seedform"' in client.get("/").text                        # signed in: straight to the prompt
+
+
+def test_deleting_a_google_account_deletes_its_hosted_repositories_and_nobody_elses(settings, resolver, google_login, monkeypatch):
+    from fastapi.testclient import TestClient
+    from rhweb.app import create_app
+    for k, v in {"google_client_id": CID, "google_client_secret": "gsecret", "public_url": SITE, "dev_login": False, "signup_code": False,
+                 "hosted_github_owner": "stemma-pub", "hosted_github_token": "platform-token"}.items():
+        setattr(settings, k, v)
+    gone = []
+    monkeypatch.setattr(github.HostedGitHub, "delete_repo", lambda self, full: gone.append((self.login, full)) or True)
+    app = create_app(settings, resolver=resolver)
+    c = TestClient(app, base_url="https://testserver")
+    google_login(c, "1001", "ada@gmail.com")
+    db = app.state.db
+    ada = db.one("SELECT id FROM users WHERE login='ada--g'")["id"]
+    db.run("INSERT INTO users(login, auth, created) VALUES ('bob', 'github', 'now')")
+    bob = db.one("SELECT id FROM users WHERE login='bob'")["id"]
+    for pid, uid, full in (("a" * 12, ada, "stemma-pub/ada--g-one"), ("b" * 12, ada, None), ("c" * 12, bob, "bob/theirs")):
+        db.run("INSERT INTO projects(id, user_id, seed, status, backend, created, updated, repo_full_name) VALUES (?,?,?,?,?,?,?,?)",
+               (pid, uid, "a seed", "done", "mock", "now", "now", full))
+    r = c.post("/api/account/delete", json={"confirm": "ada--g", "papers": {}}, headers={"origin": SITE})
+    assert r.status_code == 200, r.text
+    assert gone == [("ada--g", "stemma-pub/ada--g-one")]
+    assert db.one("SELECT 1 AS x FROM users WHERE login='ada--g'") is None and db.one("SELECT 1 AS x FROM users WHERE login='bob'")
+    # the freed login is not handed to the next person with that name before "@"
+    c2 = TestClient(app, base_url="https://testserver")
+    google_login(c2, "2002", "ada@work.example")
+    assert db.one("SELECT login FROM users WHERE ext_id='2002'")["login"] == "ada--g2"

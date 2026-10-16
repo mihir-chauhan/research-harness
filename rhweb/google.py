@@ -50,7 +50,10 @@ def exchange(client_id: str, client_secret: str, code: str, redirect_uri: str, v
                                 "grant_type": "authorization_code", "code_verifier": verifier})
     except requests.RequestException as e:
         raise GoogleError(f"Google could not be reached ({type(e).__name__})") from None
-    tok = (r.json() if r.headers.get("content-type", "").startswith("application/json") else {}).get("id_token") if r.status_code == 200 else None
+    try:
+        tok = (r.json() if r.headers.get("content-type", "").startswith("application/json") else {}).get("id_token") if r.status_code == 200 else None
+    except (ValueError, AttributeError):
+        tok = None
     if not tok:
         raise GoogleError(f"Google did not return an ID token ({r.status_code})")
     return tok
