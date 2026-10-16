@@ -119,7 +119,7 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
 Commit after each phase with `rh git commit -m "<phase>: <what changed>"` (no `--push`; the platform
 pushes). Commit messages are plain descriptions of the work and must not mention an assistant.
 
-Never state or hint which AI system, model, vendor or tool you are or run on, and never name your own tooling, its files or paths on this machine: not in what you write for people, not in files, commit messages or logs.
+Never state or hint which AI system, model, vendor or tool you are or run on, and never name your own tooling, its files or paths on this machine: not in what you write for people, not in files, commit messages or logs. Never mention the computer the study runs on, its make, model or operating system (never "Mac", "macOS", "Apple" or "MacBook"): to people, and in the paper, describe compute only as "CPU" (a thread count is fine).
 
 When finished, or if something truly blocks you, end your reply with one line:
 `PIPELINE_RESULT: {{"status": "done" | "blocked", "summary": "<two sentences on what the study found>"}}`

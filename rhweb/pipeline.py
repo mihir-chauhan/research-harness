@@ -990,8 +990,8 @@ class Runner:
         b = self.backend.brief(p["seed"], answers, p["questions"], classes=open_)
         cls, names = compute.brief_class(b)
         if cls not in open_:
-            fix = (f"Note from the platform: the study must run on a Mac's CPU. Do not use {', '.join(names) or 'a GPU'}; "
-                   "choose tools that install with pip on macOS and run without a GPU.")
+            fix = (f"Note from the platform: the study must run on CPU only. Do not use {', '.join(names) or 'a GPU'}; "
+                   "choose tools that install with pip on every common operating system and run without a GPU.")
             again = self.backend.brief(p["seed"], {**answers, "notes": (str(answers.get("notes", "")) + "\n" + fix).strip()},
                                        p["questions"], classes=open_)
             b, (cls, names) = again, compute.brief_class(again)

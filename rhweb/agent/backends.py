@@ -426,7 +426,7 @@ def guarded(cmd: list[str], own=None, *, read=None, codex_auth: bool = False) ->
     (RH_ALLOW_UNGUARDED=1, e.g. inside a container that is itself the boundary)."""
     guard = guard_for(own, read=read, codex_auth=codex_auth)
     if not guard and os.environ.get("RH_ALLOW_UNGUARDED") != "1":
-        raise AgentError("this host has no process guard for model-written commands (macOS sandbox-exec, or the "
+        raise AgentError("this host has no process guard for model-written commands (sandbox-exec, or the "
                          "per-study users of the container: docs/AGENTS_CLOUD.md); run inside a container and set RH_ALLOW_UNGUARDED=1")
     return guard + cmd
 

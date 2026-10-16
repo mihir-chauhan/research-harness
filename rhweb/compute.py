@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 
 CLASSES = {
-    "cpu-mac": "a CPU study that runs on a Mac",
+    "cpu-mac": "a CPU study",
     "cpu-linux": "a CPU study on an NVIDIA + Linux worker",
     "gpu": "a GPU study",
 }
@@ -47,8 +47,8 @@ class ClassUnavailable(Exception):
         self.cls, self.names = cls, names or []
         what = ", ".join(self.names[:3])
         super().__init__(message or (
-            f"This setup uses {what or 'software'}, which does not run on a Mac. Studies run on a Mac's CPU for now: "
-            "change the setup to tools that run there to start it."))
+            f"This setup uses {what or 'software'}, which needs NVIDIA's software or Linux. Studies run on CPU only for now: "
+            "change the setup to tools that install with pip and run on a CPU to start it."))
 
 
 class GpuUnavailable(ClassUnavailable):
@@ -157,7 +157,7 @@ def prompt_note(open_: tuple[str, ...]) -> str:
     if "gpu" in open_:
         return ("the scale and compute the user accepts (a quick CPU study in minutes vs a larger GPU study)")
     linux = "cpu-linux" in open_
-    return ("the scale the user accepts. Every study here runs on CPUs only" + ("" if linux else ", on a Mac (macOS, Apple silicon)")
+    return ("the scale the user accepts. Every study here runs on CPU only"
             + ": never offer a GPU, multi-GPU, TPU or cluster study, or anything that needs CUDA"
             + ("" if linux else ", NVIDIA's software or Linux (no Isaac Sim, Isaac Lab, Isaac Gym, Omniverse, ManiSkill, "
                "RLBench, Habitat, ROS/Gazebo or CARLA)") + ". Offer CPU-sized options such as a quick study in minutes or a "
@@ -168,7 +168,7 @@ def brief_note(open_: tuple[str, ...]) -> str:
     """What the model that writes the brief is told about where the study runs."""
     if "gpu" in open_ or "cpu-linux" in open_:
         return ""
-    return ("It runs on a Mac's CPU (macOS, Apple silicon): plan only packages and simulators that install with pip on "
-            "macOS and run without a GPU (MuJoCo, Gymnasium, PyBullet, scikit-learn, torch on CPU and the like), and never "
+    return ("It runs on CPU only: plan only packages and simulators that install with pip on every common operating "
+            "system (no Linux-only builds) and run without a GPU (MuJoCo, Gymnasium, PyBullet, scikit-learn, torch on CPU and the like), and never "
             "anything that needs CUDA, NVIDIA's software or Linux (no Isaac Sim, Isaac Lab, Isaac Gym, Omniverse, ManiSkill, "
             "RLBench, Habitat, ROS/Gazebo or CARLA).")

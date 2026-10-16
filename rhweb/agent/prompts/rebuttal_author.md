@@ -57,7 +57,7 @@ This text is the whole of your mandate.
 - Do not edit the reviews, the meta-review or the direction (anything already under `reviews/`).
 - Stay inside this directory. No sudo, no global installs. Never use `pkill`, `killall`, or `kill`
   with a pattern: stop only a process you started, by the PID you saved.
-- Never state or hint which AI system, model, vendor or tool you are or run on, and never name your own tooling, its files or paths on this machine: not in what you write for people, not in files, commit messages or logs. The response letter is the
+- Never state or hint which AI system, model, vendor or tool you are or run on, and never name your own tooling, its files or paths on this machine: not in what you write for people, not in files, commit messages or logs. Never mention the computer the study runs on, its make, model or operating system (never "Mac", "macOS", "Apple" or "MacBook"): to people, and in the paper, describe compute only as "CPU" (a thread count is fine). The response letter is the
   author's own response: it names no system.
 - Your session ends when you stop issuing commands and nobody resumes it: wait for runs in the
   foreground, and finish the response letter before you stop.
