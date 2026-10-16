@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS email_pins (            -- the one PIN an address has
 VALID_S = 600                          # a PIN works for ten minutes
 RESEND_S = 60                          # and a new one can be asked for after a minute
 SENDS_PER_HOUR = 5                     # PINs one address gets in an hour, however many browsers ask
+SENDS_PER_DAY = 20                     # and in a day (mail.PINS_A_DAY is the same: this limit is always met first)
 TRIES = 5                              # wrong PINs before the PIN is dead (a new one must be sent)
 SUFFIX = "--e"
 ADDRESS = mail.ADDRESS                 # an address the mailer will send to (what /access accepts, less <>,;")
@@ -50,23 +51,27 @@ def _h(key: str, *parts: str) -> str:
 
 def issue(db: DB, key: str, email: str, t: float | None = None) -> tuple[str | None, int]:
     """A new PIN for `email`: (pin, 0), or (None, seconds to wait) while the last one is less than a minute old or the
-    hour's PINs are used up. The new PIN replaces the old one and has five tries of its own."""
+    hour's or the day's PINs are used up. The new PIN replaces the old one and has five tries of its own. Every address
+    asked for is counted alike, whether or not its PIN is mailed (rhweb/app.py: the answers tell nobody who has an account)."""
     t, eh = time.time() if t is None else t, _h(key, "address", email)
     pin = f"{secrets.randbelow(10 ** 6):06d}"
     with db.conn() as c:
         c.execute("BEGIN IMMEDIATE")
         try:
             row = c.execute("SELECT sent, sends FROM email_pins WHERE email_hash=?", (eh,)).fetchone()
-            recent = [float(x) for x in (row["sends"].split(",") if row and row["sends"] else []) if float(x) > t - 3600]
+            day = [float(x) for x in (row["sends"].split(",") if row and row["sends"] else []) if float(x) > t - 86400]
+            hour = [x for x in day if x > t - 3600]
             wait = 0
             if row and t - row["sent"] < RESEND_S:
                 wait = int(RESEND_S - (t - row["sent"])) + 1
-            elif len(recent) >= SENDS_PER_HOUR:
-                wait = int(min(recent) + 3600 - t) + 1
+            elif len(hour) >= SENDS_PER_HOUR:
+                wait = int(min(hour) + 3600 - t) + 1
+            elif len(day) >= SENDS_PER_DAY:
+                wait = int(min(day) + 86400 - t) + 1
             if wait:
                 c.execute("COMMIT")
                 return None, wait
-            sends = ",".join(f"{x:.0f}" for x in recent + [t])
+            sends = ",".join(f"{x:.0f}" for x in day + [t])
             c.execute("INSERT INTO email_pins(email_hash, pin_hash, sent, expires, tries, sends) VALUES (?,?,?,?,0,?) "
                       "ON CONFLICT(email_hash) DO UPDATE SET pin_hash=excluded.pin_hash, sent=excluded.sent, expires=excluded.expires, "
                       "tries=0, sends=excluded.sends", (eh, _h(key, "pin", email, pin), t, t + VALID_S, sends))
@@ -75,15 +80,6 @@ def issue(db: DB, key: str, email: str, t: float | None = None) -> tuple[str | N
             c.execute("ROLLBACK")
             raise
     return pin, 0
-
-
-def withdraw(db: DB, key: str, email: str) -> None:
-    """The mail with the PIN did not go out: the PIN is forgotten, the wait is lifted and that send is not counted
-    (the hour's other sends still are)."""
-    eh = _h(key, "address", email)
-    row = db.one("SELECT sends FROM email_pins WHERE email_hash=?", (eh,))
-    if row:
-        db.run("UPDATE email_pins SET pin_hash='', sent=0, sends=? WHERE email_hash=?", (",".join(row["sends"].split(",")[:-1]), eh))
 
 
 def check(db: DB, key: str, email: str, pin: str, t: float | None = None) -> str:

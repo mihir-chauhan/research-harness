@@ -153,3 +153,27 @@ def test_a_form_from_a_no_referrer_page_counts_as_this_site_only_when_the_browse
     assert security.cross_site(req(origin="null", sec_fetch_site="cross-site"), SITE) == "sec-fetch-site"
     assert security.cross_site(req(origin="null"), SITE) == "origin"                                   # no word from the browser: refused
     assert security.cross_site(req(origin="https://evil.example", sec_fetch_site="same-origin"), SITE) == "origin"
+
+
+def test_a_mail_that_does_not_go_out_and_a_full_day_answer_like_an_address_without_an_account(site, outbox, monkeypatch):
+    c = site()
+    db = c.app_ref.state.db
+    c.get(f"/i/{invited(db)}")
+    c.post("/auth/email/send", json={}, headers=J)
+    c.post("/auth/email/verify", json={"pin": pin_in(outbox, "ada@example.org")}, headers=J)      # ada@example.org has an account
+    monkeypatch.setattr(mail.Mailer, "send", lambda self, *a, **k: False)                          # the provider refuses from now on
+
+    def probe(address):
+        p = site()
+        return [p.post("/auth/email/send", json={"email": address}, headers=J).status_code for _ in range(2)]
+    assert probe("ada@example.org") == probe("nobody@example.org") == [200, 429]
+    # the day's limit is reached in the same place for both
+    key = c.app_ref.state.settings.token_key
+    counts = []
+    for address in ("ada@example.org", "nobody@example.org"):
+        t, n = time.time() + 2 * 86400, 0                # a day after the sends above
+        for _ in range(40):                                  # one every 12 minutes for 8 hours
+            n += emailpin.issue(db, key, address, t=t)[0] is not None
+            t += 3600 / emailpin.SENDS_PER_HOUR + 1
+        counts.append(n)
+    assert counts == [emailpin.SENDS_PER_DAY] * 2 and emailpin.SENDS_PER_DAY == mail.PINS_A_DAY

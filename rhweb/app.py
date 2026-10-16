@@ -1157,11 +1157,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not (fixed or not code_gate or email_account(email)):
             security.audit("email_pin_unknown", request)
             return answer
-        subject, text, html = emailpin.mail(s.brand, pin, base_url(request))
+        base = base_url(request)
 
-        def deliver() -> None:              # after the answer, so that its time says nothing either
-            if not mailer.send(email, subject, text, html, pin=True):
-                emailpin.withdraw(db, s.token_key, email)       # no wait before asking again
+        def deliver() -> None:
+            # after the answer, so that its time says nothing; a mail that does not go out changes nothing either (the
+            # PIN and its wait stay, as for an address that gets no mail): the person asks again after the minute
+            mailer.send(email, *emailpin.mail(s.brand, pin, base), pin=True)
         security.audit("email_pin_sent", request, invited=bool(fixed))
         return JSONResponse(answer, background=BackgroundTask(deliver))
 

@@ -23,7 +23,7 @@ from .config import Settings
 ADDRESS = re.compile(r"[^@\s\x00-\x1f\x7f<>,;\"]{1,64}@[^@\s.\x00-\x1f\x7f<>,;\"]{1,63}(\.[^@\s.\x00-\x1f\x7f<>,;\"]{1,63})+")
 RESEND_URL = "https://api.resend.com/emails"
 TIMEOUT = 15
-PINS_A_DAY = 20               # sign-in PINs one address gets in 24 hours (rhweb/emailpin.py also allows 5 an hour)
+PINS_A_DAY = 20               # sign-in PINs one address gets in 24 hours: the same as emailpin.SENDS_PER_DAY, which comes first
 PER_ADDRESS_A_DAY = 4          # acknowledgements one address gets in 24 hours, whoever asks
 
 
