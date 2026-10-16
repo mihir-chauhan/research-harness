@@ -1153,15 +1153,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if pin is None:
             return JSONResponse({"error": f"A PIN was sent a moment ago. You can ask for a new one in {wait} seconds.", "wait": wait},
                                 status_code=429)
-        if fixed or not code_gate or email_account(email):
-            subject, text, html = emailpin.mail(s.brand, pin, base_url(request))
-            if not await run_in_threadpool(lambda: mailer.send(email, subject, text, html, pin=True)):
-                emailpin.withdraw(db, s.token_key, email)
-                raise HTTPException(502, "The PIN could not be sent just now. Try again in a minute.")
-            security.audit("email_pin_sent", request, invited=bool(fixed))
-        else:
+        answer = {"ok": True, "to": emailpin.masked(email), "resend_in": emailpin.RESEND_S}
+        if not (fixed or not code_gate or email_account(email)):
             security.audit("email_pin_unknown", request)
-        return {"ok": True, "to": emailpin.masked(email), "resend_in": emailpin.RESEND_S}
+            return answer
+        subject, text, html = emailpin.mail(s.brand, pin, base_url(request))
+
+        def deliver() -> None:              # after the answer, so that its time says nothing either
+            if not mailer.send(email, subject, text, html, pin=True):
+                emailpin.withdraw(db, s.token_key, email)       # no wait before asking again
+        security.audit("email_pin_sent", request, invited=bool(fixed))
+        return JSONResponse(answer, background=BackgroundTask(deliver))
 
     @app.post("/auth/email/verify")
     async def email_verify(request: Request):
