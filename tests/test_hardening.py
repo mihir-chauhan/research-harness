@@ -908,11 +908,14 @@ def test_a_longer_run_costs_more_and_a_shorter_one_less(client):
         pid = start_to_approval(client)
         est, before = db.project(pid)["est_credits"], ledger.balance(uid)
         runner.backend = metered(usd)
+        t0 = time.time()
         runner.start(pid, est)
         wait_for(client, pid, {"failed"})
         runner.wait_idle(60)
+        compute = billing.actual("cpu", time.time() - t0, 0.0)                 # at most this much machine time
         c = db.project(pid)["charged_credits"]
-        assert billing.model_credits(usd) <= c <= billing.model_credits(usd) + 2 and ledger.balance(uid) == before - c and ledger.held(pid) == 0
+        assert billing.model_credits(usd) < c <= billing.model_credits(usd) + compute
+        assert ledger.balance(uid) == before - c and ledger.held(pid) == 0
         charged.append((c, est))
     (short, est1), (long, est2) = charged
     assert short < est1 and long > est2 and long > 9 * short          # under the estimate: less; over it: more, from the balance
