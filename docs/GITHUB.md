@@ -171,3 +171,13 @@ with state, nonce and PKCE; scopes `openid email profile` only). It sits behind 
   `https://staging.stemma.pub/auth/google/callback`), `RH_HOSTED_GITHUB_OWNER`, `RH_HOSTED_GITHUB_TOKEN`,
   `RH_HOSTED_GITHUB_PREFIX` (`staging-` on staging).
 - Tests: `tests/test_google.py`.
+
+### Email and a PIN
+
+The third way in (`rhweb/emailpin.py`, `/auth/email`): a 6-digit PIN mailed to the address, typed back in six boxes.
+With invitations on, a new account uses **the address its invitation went to** (shown, not editable); an existing
+email account types its own address. The page answers the same whether or not an address has an account. The PIN is
+kept only as a keyed hash, works once for 10 minutes, dies after 5 wrong tries, and a new one can be sent after a
+minute (5 an hour per address, plus per-address-of-the-visitor budgets). The account is `provider='email'`,
+`ext_id=<address>`, login `<name>--e`; its repositories are hosted like a Google account's. Needs mail
+(`RH_RESEND_API_KEY` or SMTP and `RH_MAIL_FROM`). Tests: `tests/test_emailpin.py`.

@@ -26,7 +26,7 @@ MESSAGES = {"wrong": "That access code is not right. Check it and try again.",
             "needed": "Enter your access code first. New accounts need one.",
             "taken": "That access code was used while you were signing in. Ask for a new invitation.",
             "link_wrong": "That invitation link is not right. Open it from your invitation mail again.",
-            "link_used": "That invitation was already used. Each one works once. If the account is yours, log in with GitHub.",
+            "link_used": "That invitation was already used. Each one works once. If the account is yours, log in.",
             "link_expired": f"That invitation has run out. Invitations work for {invites.INVITE_DAYS} days. Ask for a new one."}
 
 

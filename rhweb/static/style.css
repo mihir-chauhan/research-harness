@@ -678,6 +678,8 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
 .page.auth > .note + .note { margin-top: 0.4rem; }
 .google-btn { gap: 0.6rem; }
 .google-btn .g-mark { flex: none; }
+.email-btn { gap: 0.6rem; margin-top: 0.6rem; }
+.email-btn .mail-mark { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .page.auth .door .or { display: flex; align-items: center; gap: 0.8rem; margin: 1.1rem 0; color: var(--graphite); font-size: 0.85rem; }
 .page.auth .door .or::before, .page.auth .door .or::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
 
@@ -761,3 +763,21 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
 /* a copy that is not the real site (RH_ENV_LABEL, the staging service) says so on every page */
 .env-flag { position: fixed; right: 12px; bottom: 12px; z-index: 60; max-width: min(22rem, calc(100vw - 24px)); margin: 0; padding: 0.45rem 0.8rem;
   border-radius: 12px; background: var(--red); color: var(--on-red); font-size: 0.78rem; font-weight: 700; line-height: 1.35; pointer-events: none; }
+
+/* signing in with an email address (templates/email_login.html): the address, then six boxes for the PIN */
+.pin-to { margin: 0 0 1rem; font-size: 0.95rem; color: var(--graphite); }
+.pin-to strong { color: var(--ink); word-break: break-all; }
+.pin-fixed { margin: 0 0 1rem; padding: 0.8rem 1rem; border: 1px solid var(--rule); border-radius: 12px; background: var(--wash); font: 700 1rem/1.3 var(--sans); word-break: break-all; }
+.pin-email { width: 100%; padding: 0.85rem 1rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); color: var(--ink); font: 400 1rem/1.3 var(--sans); margin-bottom: 0.8rem; }
+.pin-boxes { display: flex; justify-content: center; gap: clamp(0.35rem, 2vw, 0.6rem); margin: 0.2rem 0 1rem; }
+.pin-boxes input { width: clamp(2.6rem, 11vw, 3.2rem); height: clamp(3.2rem, 13vw, 3.8rem); text-align: center; font: 700 1.6rem/1 var(--mono);
+  border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); color: var(--ink); caret-color: var(--red); }
+.pin-boxes input:focus { outline: none; border-color: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 22%, transparent); }
+.pin-boxes input.filled { border-color: var(--ink); }
+.pin-boxes.bad input { border-color: var(--red); animation: pin-shake 0.32s; }
+.pin-boxes .gap { width: 0.4rem; }
+.pin-row { display: flex; justify-content: center; gap: 1rem; flex-wrap: wrap; margin-top: 0.9rem; font-size: 0.9rem; }
+.pin-row button.link { border: 0; background: none; padding: 0; color: var(--ink); font: inherit; text-decoration: underline; text-decoration-color: var(--red); text-underline-offset: 0.18em; cursor: pointer; }
+.pin-row button.link[disabled] { color: var(--graphite); text-decoration: none; cursor: default; }
+@keyframes pin-shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .pin-boxes.bad input { animation: none; } }

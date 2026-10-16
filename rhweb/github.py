@@ -74,6 +74,9 @@ class GitHub:
         return mirror.sync(workspace, clone_url, token=self.token, expected=expected, branch=branch)
 
 
+HOSTED_PROVIDERS = ("google", "email")         # accounts that signed in without GitHub: their repositories are the platform's
+
+
 class HostedGitHub(GitHub):
     """The platform's own GitHub account (or organisation), for a person who signed in without GitHub (rhweb/google.py):
     each of their studies gets a private repository there, named after the person's login and the study

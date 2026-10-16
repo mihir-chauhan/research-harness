@@ -37,7 +37,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from rh import knowledge, venues
 
 from . import admin, agents, billing, blind, compute, gate, github, google, invitejob, invites, library, mail, mirror, security, track, venue
-from . import account, modelstatus, ontology, pennames
+from . import account, emailpin, modelstatus, ontology, pennames
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
@@ -137,7 +137,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     fernet = Fernet(s.token_key.encode())
 
     def default_github_for(user: dict):
-        if user.get("provider") == "google":            # no GitHub of their own: the platform's account keeps the repositories
+        if user.get("provider") in github.HOSTED_PROVIDERS:     # no GitHub of their own: the platform's account keeps the repositories
             if s.hosted_github_owner and s.hosted_github_token:
                 return github.HostedGitHub(s.hosted_github_token, s.hosted_github_owner, user["login"], s.hosted_github_prefix)
             return None
@@ -252,6 +252,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     invite_tries = security.Budget(8, 900)               # invitation codes one address, and one account, may try in 15 minutes
     invites.configure(s.token_key)                       # the hashes of short codes are keyed with a secret that is not in the database
     gate.ensure(db)
+    emailpin.ensure(db)
     invitejob.ensure(db)
     # A new account needs an access code (rhweb/gate.py) wherever studies are by invitation, unless RH_SIGNUP_CODE says otherwise
     code_gate = invite_only if s.signup_code is None else bool(s.signup_code)
@@ -478,7 +479,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         enc = fernet.encrypt(token.encode()).decode() if keep else None
         with user_lock:
             u = security.user_by_login(db, login)       # "Alice" and "alice" are one account, as they are at GitHub
-            if u and u.get("provider") == "google":     # (a Google login has "--", which GitHub never gives: this is a second lock)
+            if u and u.get("provider") in github.HOSTED_PROVIDERS:     # (their logins have "--", which GitHub never gives: a second lock)
                 security.audit("login_refused", None, reason="provider", login=login)
                 raise HTTPException(409, LOGIN_ERRORS["other_way"])
             if u:
@@ -493,23 +494,28 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         u["new"] = new
         return u
 
-    def google_user(who: dict, login: str, source: str | None) -> dict:
-        """The account of a Google identity: found by its `sub` alone, made under `login` the first time."""
+    def outside_user(provider: str, ext_id: str, name: str, picture: str, login: str, source: str | None) -> dict:
+        """The account of a Google identity (its `sub`) or an email address (rhweb/emailpin.py): found by that alone,
+        made under `login` the first time. Such an account has no token: its repositories are the platform's."""
         with user_lock:
-            u = db.one("SELECT * FROM users WHERE provider='google' AND ext_id=?", (who["sub"],))
+            u = db.one("SELECT * FROM users WHERE provider=? AND ext_id=?", (provider, ext_id))
             if u:
-                db.run("UPDATE users SET name=?, avatar_url=?, auth='google' WHERE id=?",
-                       (who["name"] or u["name"], who["picture"] or u["avatar_url"], u["id"]))
+                db.run("UPDATE users SET name=?, avatar_url=?, auth=? WHERE id=?", (name or u["name"], picture or u["avatar_url"], provider, u["id"]))
             else:
                 if security.user_by_login(db, login):       # taken a moment ago by another first sign-in
                     raise HTTPException(409, "Two sign-ins at once. Try again.")
                 db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created, source, provider, ext_id) VALUES (?,?,?,?,?,?,?,?,?)",
-                       (login, who["name"] or who["email"].split("@")[0], who["picture"] or None, "google", None, now(), source, "google", who["sub"]))
+                       (login, name or login, picture or None, provider, None, now(), source, provider, ext_id))
             new = u is None
-            u = db.one("SELECT * FROM users WHERE provider='google' AND ext_id=?", (who["sub"],))
-        welcome({**u, "session_auth": "google"})
+            u = db.one("SELECT * FROM users WHERE provider=? AND ext_id=?", (provider, ext_id))
+        welcome({**u, "session_auth": provider})
         u["new"] = new
         return u
+
+    def free_login(name: str) -> bool:
+        """Whether a login may be given to a new account: nobody has it, and no deleted account had it (that hash keeps
+        a second welcome from its new holder)."""
+        return security.user_by_login(db, name) is None and not account.was_deleted(db, s.token_key, name)
 
     def welcome(user: dict) -> None:
         """The welcome credits, once, and only for an account that can start studies: credits buy compute, and
@@ -945,7 +951,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if current_user(request):
             return RedirectResponse("/", status_code=303)
         return page(request, "login.html", github_enabled=s.github_enabled, web_flow=s.github_web_flow, dev_login=s.dev_login,
-                    google_enabled=s.google_enabled, hosted=bool(s.hosted_github_owner and s.hosted_github_token),
+                    google_enabled=s.google_enabled, email_enabled=mailer.enabled, hosted=bool(s.hosted_github_owner and s.hosted_github_token),
                     error=LOGIN_ERRORS.get(error, ""), pending_seed=request.session.get("pending_seed") in pending_seeds,
                     code_gate=code_gate, door_open=bool(gate.held(request.session)), returning=have == "1")
 
@@ -1012,7 +1018,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         # are taken away only once the rows are gone, so a deletion that stops at the last check leaves them as they were
         customers = account.stripe_customers(db, u["id"])
         # the repositories the platform kept for an account without GitHub go with it, except one behind a paper that stays public
-        hosted = gh_for(u) if u.get("provider") == "google" else None
+        hosted = gh_for(u) if u.get("provider") in github.HOSTED_PROVIDERS else None
         hosted_repos = [p["repo_full_name"] for p in db.all("SELECT repo_full_name, paper_id FROM projects WHERE user_id=? AND repo_full_name IS NOT NULL",
                                                             (u["id"],)) if chosen.get(p["paper_id"] or "") != account.KEEP] if hosted else []
         await run_in_threadpool(account.expire_open_checkouts, db, u["id"], stripe.secret_key)
@@ -1091,14 +1097,94 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             security.audit("google_refused", request, why=str(e)[:120])
             return RedirectResponse("/login?error=" + ("google_email" if "email" in str(e) else "google"), status_code=303)
         row = db.one("SELECT login FROM users WHERE provider='google' AND ext_id=?", (who["sub"],))
-        # (a login whose account was deleted is not given again: that hash keeps a second welcome from its new holder)
-        login = row["login"] if row else google.google_login(
-            who["email"], lambda name: security.user_by_login(db, name) is not None or account.was_deleted(db, s.token_key, name))
+        login = row["login"] if row else google.google_login(who["email"], lambda name: not free_login(name))
         refused = admit(request, login)
         if refused:
             return RedirectResponse(f"/login?error={refused}", status_code=303)
-        user = google_user(who, login, request.session.get("src"))
+        user = outside_user("google", who["sub"], who["name"] or who["email"].split("@")[0], who["picture"], login, request.session.get("src"))
         return RedirectResponse(finish_login(request, user), status_code=303)
+
+    # ------------------------------------------------------------------ signing in with an email address and a PIN (rhweb/emailpin.py)
+    pin_asks = security.Budget(10, 900)                  # PIN mails one address may ask for in 15 minutes
+    pin_tries = security.Budget(20, 900)                 # and PINs it may type
+    PIN_ERRORS = {"wrong": "That PIN is not right. Check the mail and try again.",
+                  "expired": "That PIN has run out. Send a new one.",
+                  "dead": "Too many wrong tries for that PIN. Send a new one."}
+
+    def invited_email(request: Request) -> str:
+        """The address the invitation held by this session was sent to; "" without one, or for a code that was
+        handed out in person (it has no address)."""
+        held = gate.held(request.session)
+        row = db.one("SELECT email FROM access_requests WHERE code_hash=? AND status='invited'", (held,)) if held else None
+        e = emailpin.normal(row["email"]) if row else ""
+        return "" if e.endswith(".invalid") else e
+
+    def email_account(email: str) -> dict | None:
+        return db.one("SELECT * FROM users WHERE provider='email' AND ext_id=?", (email,)) if email else None
+
+    @app.get("/auth/email", response_class=HTMLResponse)
+    def email_page(request: Request):
+        if not mailer.enabled:
+            raise HTTPException(404, "Email sign-in is not available here.")
+        if current_user(request):
+            return RedirectResponse("/", status_code=303)
+        return page(request, "email_login.html", fixed=invited_email(request), code_gate=code_gate, resend_s=emailpin.RESEND_S,
+                    pending_seed=request.session.get("pending_seed") in pending_seeds)
+
+    @app.post("/auth/email/send")
+    async def email_send(request: Request):
+        """Mail a PIN. With an invitation in this session, to the address it was sent to and no other. Otherwise to the
+        address typed, but only when an account uses it (or, with the door open, to anyone): the answer is the same
+        either way, so the page does not tell who has an account here."""
+        body = await json_body(request)
+        if not mailer.enabled:
+            raise HTTPException(404, "Email sign-in is not available here.")
+        if not pin_asks.allow(client_ip(request)):
+            security.audit("email_pin_refused", request, why="address_budget")
+            raise HTTPException(429, "Too many PINs asked for from your address. Wait 15 minutes.")
+        fixed = invited_email(request)
+        email = fixed or emailpin.normal(body.get("email"))
+        if not email:
+            raise HTTPException(400, "Type your email address.")
+        request.session["email_pin"] = {"e": email, "t": int(time.time())}
+        if fixed or not code_gate or email_account(email):
+            pin, wait = await run_in_threadpool(emailpin.issue, db, s.token_key, email)
+            if pin is None:
+                return JSONResponse({"error": f"A PIN was sent a moment ago. You can ask for a new one in {wait} seconds.", "wait": wait},
+                                    status_code=429)
+            subject, text, html = emailpin.mail(s.brand, pin, base_url(request))
+            if not await run_in_threadpool(lambda: mailer.send(email, subject, text, html, pin=True)):
+                emailpin.withdraw(db, s.token_key, email)
+                raise HTTPException(502, "The PIN could not be sent just now. Try again in a minute.")
+            security.audit("email_pin_sent", request, invited=bool(fixed))
+        else:
+            security.audit("email_pin_unknown", request)
+        return {"ok": True, "to": emailpin.masked(email), "resend_in": emailpin.RESEND_S}
+
+    @app.post("/auth/email/verify")
+    async def email_verify(request: Request):
+        body = await json_body(request)
+        held = request.session.get("email_pin")
+        email = emailpin.normal(held.get("e")) if isinstance(held, dict) else ""
+        if not email or not mailer.enabled:
+            raise HTTPException(400, "Ask for a PIN first.")
+        if not pin_tries.allow(client_ip(request)):
+            security.audit("email_pin_refused", request, why="tries_budget")
+            raise HTTPException(429, "Too many tries from your address. Wait 15 minutes.")
+        what = await run_in_threadpool(emailpin.check, db, s.token_key, email, str(body.get("pin") or ""))
+        if what != "ok":
+            security.audit("email_pin_wrong", request, why=what)
+            return JSONResponse({"error": PIN_ERRORS[what], "resend": what != "wrong"}, status_code=400)
+        known = email_account(email)
+        if not known and code_gate and invited_email(request) != email:
+            return JSONResponse({"error": "New accounts start from the invitation mail: open its link, then sign in with email."}, status_code=403)
+        login = known["login"] if known else emailpin.email_login(email, lambda name: not free_login(name))
+        refused = admit(request, login)
+        if refused:
+            return JSONResponse({"error": LOGIN_ERRORS[refused]}, status_code=403)
+        request.session.pop("email_pin", None)
+        user = outside_user("email", email, email.split("@")[0], "", login, request.session.get("src"))
+        return {"ok": True, "next": finish_login(request, user)}
 
     @app.post("/auth/device/start")
     async def device_start(request: Request):

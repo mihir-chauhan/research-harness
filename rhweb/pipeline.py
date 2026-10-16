@@ -36,7 +36,7 @@ from .agent.backends import (AgentError, Cancelled, RunContext, _claude_env, def
 from .db import DB
 from . import mirror
 from .queue import QueueFull, RunQueue
-from .github import GitHub, GitHubError, git
+from .github import HOSTED_PROVIDERS, GitHub, GitHubError, git
 
 STATIONS = ["clarify", "brief", "repo", "literature", "experiments", "results", "paper", "publish"]     # "publish": submission and review
 PHASE_TO_STATION = {"novelty": "literature", "setup": "experiments", "baselines": "experiments", "experiments": "experiments",
@@ -117,7 +117,7 @@ def author_tex(brand: str, name: str, login: str, repo_url: str | None, origin: 
 def github_login(user: dict) -> str:
     """The person's GitHub login, or "" for an account that signed in another way (rhweb/google.py): its login here is
     not a GitHub account and is never shown as one."""
-    return "" if (user or {}).get("provider") == "google" else str((user or {}).get("login") or "")
+    return "" if (user or {}).get("provider") in HOSTED_PROVIDERS else str((user or {}).get("login") or "")
 
 
 def byline(ws: Path) -> str:
