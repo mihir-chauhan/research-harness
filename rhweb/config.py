@@ -59,6 +59,7 @@ class Settings:
     google_client_secret: str = ""
     hosted_github_owner: str = ""          # the platform's GitHub account or organisation that keeps the repositories of
     hosted_github_token: str = ""          # people who signed in without GitHub, and a token that may create repositories there
+    env_label: str = ""                    # a band on every page naming a copy that is not the real site ("Staging")
     hosted_github_prefix: str = ""         # put before every hosted repository's name ("staging-" on the staging site)
     allowed_users: set[str] = field(default_factory=set)   # GitHub logins allowed to start compute
     dev_login: bool = True                 # access-code sign-in that acts as this machine's `gh` account
@@ -253,6 +254,7 @@ def load_settings(env: dict | None = None) -> Settings:
         google_client_secret=(e.get("RH_GOOGLE_CLIENT_SECRET") or "").strip(),
         hosted_github_owner=(e.get("RH_HOSTED_GITHUB_OWNER") or "").strip(),
         hosted_github_token=(e.get("RH_HOSTED_GITHUB_TOKEN") or "").strip(),
+        env_label=(e.get("RH_ENV_LABEL") or "").strip()[:40],
         hosted_github_prefix=re.sub(r"[^A-Za-z0-9-]", "", e.get("RH_HOSTED_GITHUB_PREFIX") or "")[:20],
         allowed_users=_split(e.get("RH_ALLOWED_USERS")),
         dev_login=e.get("RH_DEV_LOGIN", "1") not in ("0", "false", "no"),

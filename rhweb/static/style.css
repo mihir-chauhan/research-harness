@@ -757,3 +757,7 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
   .l-actions .btn { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .l-track li.now .l-mark { animation: none; } }
+
+/* a copy that is not the real site (RH_ENV_LABEL, the staging service) says so on every page */
+.env-flag { position: fixed; right: 12px; bottom: 12px; z-index: 60; max-width: min(22rem, calc(100vw - 24px)); margin: 0; padding: 0.45rem 0.8rem;
+  border-radius: 12px; background: var(--red); color: var(--on-red); font-size: 0.78rem; font-weight: 700; line-height: 1.35; pointer-events: none; }

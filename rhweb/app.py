@@ -463,7 +463,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         ver = int(max(f.stat().st_mtime for f in (HERE / "static").glob("*.*")))   # cache-buster for css/js
         studies = db.all("SELECT id, title, seed, status, updated FROM projects WHERE user_id=? ORDER BY updated DESC LIMIT 60",
                          (u["id"],)) if u else []          # the signed-in person's studies, newest first (the sidebar)
-        ctx.update(brand=s.brand, tagline=s.tagline, user=u, base=base_url(request), v=ver, studies=studies,
+        ctx.update(brand=s.brand, tagline=s.tagline, user=u, env_label=s.env_label, base=base_url(request), v=ver, studies=studies,
                    balance=ledger.balance(u["id"]) if u else None, can_run=can_run(u), invite_only=invite_only,
                    nonce=getattr(request.state, "nonce", ""))
         return tpl.TemplateResponse(request, name, ctx, status_code=status)
