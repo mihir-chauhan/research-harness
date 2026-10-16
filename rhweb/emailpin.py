@@ -16,6 +16,7 @@ import re
 import secrets
 import time
 
+from . import mail
 from .db import DB
 
 SCHEMA = """
@@ -29,7 +30,7 @@ RESEND_S = 60                          # and a new one can be asked for after a 
 SENDS_PER_HOUR = 5                     # PINs one address gets in an hour, however many browsers ask
 TRIES = 5                              # wrong PINs before the PIN is dead (a new one must be sent)
 SUFFIX = "--e"
-ADDRESS = re.compile(r"[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+")
+ADDRESS = mail.ADDRESS                 # an address the mailer will send to (what /access accepts, less <>,;")
 
 
 def ensure(db: DB) -> None:
@@ -77,8 +78,12 @@ def issue(db: DB, key: str, email: str, t: float | None = None) -> tuple[str | N
 
 
 def withdraw(db: DB, key: str, email: str) -> None:
-    """The mail with the PIN did not go out: the PIN is forgotten and does not count as a send."""
-    db.run("DELETE FROM email_pins WHERE email_hash=?", (_h(key, "address", email),))
+    """The mail with the PIN did not go out: the PIN is forgotten, the wait is lifted and that send is not counted
+    (the hour's other sends still are)."""
+    eh = _h(key, "address", email)
+    row = db.one("SELECT sends FROM email_pins WHERE email_hash=?", (eh,))
+    if row:
+        db.run("UPDATE email_pins SET pin_hash='', sent=0, sends=? WHERE email_hash=?", (",".join(row["sends"].split(",")[:-1]), eh))
 
 
 def check(db: DB, key: str, email: str, pin: str, t: float | None = None) -> str:

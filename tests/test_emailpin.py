@@ -76,9 +76,29 @@ def test_without_an_invitation_nobody_new_gets_in_and_the_page_does_not_say_who_
     c = site()
     r = c.post("/auth/email/send", json={"email": "stranger@example.org"}, headers=J)
     assert r.status_code == 200 and r.json()["to"].endswith("@example.org") and outbox == []        # the same answer, but no mail
-    assert c.post("/auth/email/verify", json={"pin": "123456"}, headers=J).status_code == 400
+    assert c.post("/auth/email/verify", json={"pin": "123456"}, headers=J).status_code in (400, 403)
     assert c.app_ref.state.db.one("SELECT COUNT(*) AS n FROM users")["n"] == 0
     assert c.post("/auth/email/verify", json={"pin": "123456"}, headers={"origin": "https://evil.example"}).status_code == 403
+
+
+def test_an_address_with_an_account_and_one_without_get_the_same_answers(site, outbox):
+    c = site()
+    db = c.app_ref.state.db
+    c.get(f"/i/{invited(db)}")
+    c.post("/auth/email/send", json={}, headers=J)
+    c.post("/auth/email/verify", json={"pin": pin_in(outbox, "ada@example.org")}, headers=J)      # ada@example.org has an account now
+
+    def probe(address):
+        p = site()
+        first = p.post("/auth/email/send", json={"email": address}, headers=J)
+        second = p.post("/auth/email/send", json={"email": address}, headers=J)
+        wrong = p.post("/auth/email/verify", json={"pin": "000000" if "000000" != pin_in(outbox, "ada@example.org") else "111111"}, headers=J)
+        js = [first.json(), {k: v for k, v in second.json().items() if k != "wait"} | {"error": second.json()["error"].split(" in ")[0]}, wrong.json()]
+        js[0]["to"] = js[0]["to"].split("@")[1]
+        return [first.status_code, second.status_code, wrong.status_code], js
+    known, unknown = probe("ada@example.org"), probe("nobody@example.org")
+    assert known == unknown and known[0] == [200, 429, 400]
+    assert all(m[0] == "ada@example.org" for m in outbox)                      # and only the account's address got mail
 
 
 def test_an_existing_email_account_signs_in_again_by_typing_its_address(site, outbox):

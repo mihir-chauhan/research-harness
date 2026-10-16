@@ -1147,11 +1147,13 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not email:
             raise HTTPException(400, "Type your email address.")
         request.session["email_pin"] = {"e": email, "t": int(time.time())}
+        # a PIN is made either way, so the waits, the hour's limit and a wrong PIN answer alike for an address with an
+        # account and one without; only the first is mailed (a right guess for the other ends at the door in verify)
+        pin, wait = await run_in_threadpool(emailpin.issue, db, s.token_key, email)
+        if pin is None:
+            return JSONResponse({"error": f"A PIN was sent a moment ago. You can ask for a new one in {wait} seconds.", "wait": wait},
+                                status_code=429)
         if fixed or not code_gate or email_account(email):
-            pin, wait = await run_in_threadpool(emailpin.issue, db, s.token_key, email)
-            if pin is None:
-                return JSONResponse({"error": f"A PIN was sent a moment ago. You can ask for a new one in {wait} seconds.", "wait": wait},
-                                    status_code=429)
             subject, text, html = emailpin.mail(s.brand, pin, base_url(request))
             if not await run_in_threadpool(lambda: mailer.send(email, subject, text, html, pin=True)):
                 emailpin.withdraw(db, s.token_key, email)
