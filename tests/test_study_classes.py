@@ -1,4 +1,4 @@
-"""Only the study classes that are open are offered or started: today a CPU study that runs on a Mac. GPU studies
+"""Only the study classes that are open are offered or started: today a CPU study (cpu-mac). GPU studies
 (Pro) and studies that need NVIDIA's software or Linux (Isaac Sim and the like) stay in the code, closed by the
 capability list RH_STUDY_CLASSES (rhweb/compute.py). The server enforces it, whatever the model wrote."""
 from __future__ import annotations
@@ -77,7 +77,7 @@ def test_the_model_is_told_what_is_open_and_the_registry_it_reads_has_no_gpu_ent
     b.clarify(SEED)
     b.brief(SEED, {}, None)
     for prompt in seen:
-        assert "Mac" in prompt
+        assert "runs on CPU only" in prompt and "Mac's CPU" not in prompt and "Never mention the computer the study runs on" in prompt
         assert "no Isaac Sim, Isaac Lab, Isaac Gym" in prompt and "Isaac Lab (" not in prompt
     assert "never offer a GPU" in seen[0] and "a larger GPU study" not in seen[0]
     seen.clear()
@@ -121,7 +121,7 @@ def test_a_brief_that_plans_isaac_lab_is_written_again_for_a_mac(client, monkeyp
     monkeypatch.setattr(runner.backend, "brief", brief)
     pid = to_approval(client)
     s = client.get(f"/api/projects/{pid}").json()
-    assert len(notes) == 2 and "Do not use Isaac Lab" in notes[1] and "macOS" in notes[1]
+    assert len(notes) == 2 and "Do not use Isaac Lab" in notes[1] and "CPU only" in notes[1] and "Mac" not in notes[1]
     assert s["brief"]["compute"] == "cpu-mac" and "start_blocked" not in s and not CLOSED.search(" ".join(s["brief"]["tasks"]))
     assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     client.post(f"/api/projects/{pid}/cancel", json={})
@@ -136,10 +136,10 @@ def test_a_brief_that_still_needs_linux_waits_with_the_reason_and_its_start_hold
     pid = to_approval(client)
     s = client.get(f"/api/projects/{pid}").json()
     assert s["brief"]["compute"] == "cpu-linux" and s["start_blocked"]["reason"] == "class_closed"
-    assert "Isaac Sim" in s["start_blocked"]["message"] and "Mac" in s["start_blocked"]["message"]
+    assert "Isaac Sim" in s["start_blocked"]["message"] and "CPU only" in s["start_blocked"]["message"] and "Mac" not in s["start_blocked"]["message"]
     balance = s["balance"]
     r = client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid))
-    assert r.status_code == 409 and "does not run on a Mac" in r.json()["error"]
+    assert r.status_code == 409 and "needs NVIDIA's software or Linux" in r.json()["error"] and "Mac" not in r.json()["error"]
     assert db.all("SELECT * FROM ledger WHERE project_id=?", (pid,)) == [] and ledger.balance(db.project(pid)["user_id"]) == balance
     assert db.project(pid)["status"] == "awaiting_approval"
     # the same brief opens where a Linux worker is on the list

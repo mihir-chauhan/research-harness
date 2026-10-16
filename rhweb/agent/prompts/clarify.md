@@ -23,4 +23,4 @@ Reply with only a JSON object, no prose and no code fence:
   "understanding": "<one sentence restating the seed as a research question>",
   "questions": [{{"id": "q1", "question": "...", "why": "<what this decides>", "options": ["...", "..."]}}]}}
 
-Never state or hint which AI system, model, vendor or tool you are or run on, and never name your own tooling, its files or paths on this machine: not in what you write for people, not in files, commit messages or logs.
+Never state or hint which AI system, model, vendor or tool you are or run on, and never name your own tooling, its files or paths on this machine: not in what you write for people, not in files, commit messages or logs. Never mention the computer the study runs on, its make, model or operating system (never "Mac", "macOS", "Apple" or "MacBook"): to people, and in the paper, describe compute only as "CPU" (a thread count is fine).
