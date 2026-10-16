@@ -22,7 +22,7 @@
     {% if request.query_params.get('error') == 'access' %}<p class="alert" role="alert">Running a study is invite-only for now. <a href="/access">Ask for an invitation</a>, or read the <a href="/library">library</a>, which is open to everyone.</p>{% endif %}
     {% if request.query_params.get('error') == 'limit' %}<p class="alert" role="alert">You have reached today's limit for new studies, or already have as many in progress as one account can. It frees up again within 24 hours.</p>{% endif %}
     <ul class="examples" aria-label="Example seeds">
-      {% for e in examples %}<li><button type="button" data-seed="{{ e }}" title="{{ e }}"><span>{{ e }}</span></button></li>{% endfor %}
+      {% for field, e in examples %}<li><button type="button" data-seed="{{ e }}" title="{{ e }}"><span><b class="field">{{ field }}</b> {{ e }}</span></button></li>{% endfor %}
     </ul>
     {% if recent %}
     <p class="latest">Newest in the <a href="/library">library</a>: <a href="/papers/{{ recent[0].id }}">{{ recent[0].title }}</a></p>

@@ -210,6 +210,7 @@ label { font-weight: 700; display: block; margin-bottom: 0.3rem; }
 .examples li { display: flex; }
 .examples button { all: unset; box-sizing: border-box; flex: 1; min-width: 0; padding: 0.55rem 0.85rem; border: 1px solid var(--rule); border-radius: 12px; color: var(--graphite); font-size: 0.82rem; line-height: 1.35; cursor: pointer; }
 .examples button span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.examples .field { font-weight: 600; color: var(--ink); margin-right: 0.2rem; }
 .examples button:hover { color: var(--ink); border-color: var(--edge); background: color-mix(in srgb, var(--surface) 70%, transparent); }
 .examples button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .latest { margin: 0.9rem 0 0; text-align: center; color: var(--graphite); font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
