@@ -1,6 +1,6 @@
 # The owner's dashboard
 
-A private console for the owner: invitations, accounts, every research idea, the printed QR codes and their
+A private console for the owner: accounts, every research idea, the printed QR codes and their
 scans, credits and payments, failed runs, and its own sign-in log. Code: `rhweb/admin.py`, `rhweb/track.py`,
 templates in `rhweb/admin_templates/`.
 
@@ -20,7 +20,6 @@ the dashboard's host never enters the site, and the other way round. Route the h
 | `RH_ADMIN_TOTP_SECRET` | Optional. With it, signing in also takes the six digits of an authenticator app (`rhweb admin-setup --totp`). |
 | `RH_ADMIN_TZ` | The time zone days are cut in (default `America/New_York`). |
 | `RH_QR_HOST` | Optional short host name printed in the QR codes (e.g. `go.stemma.pub`). It answers nothing but a forward: `/q/<code>` to the same path on the site, `/campus...` to the dashboard's Log a flyer page, anything else to the start page. |
-| `RH_SIGNUP_CODE` | `1`/`0`: whether a new account needs an access code at the log-in page. Empty: whenever studies are by invitation. |
 
 Changing the password: run `rhweb admin-setup`, put the new hash in `RH_ADMIN_PASS_HASH`, restart. Every
 session ends at the restart only if you also press "Sign out everywhere" (sessions are rows in the database).
@@ -38,7 +37,7 @@ from the dashboard are listed under **Security**.
 
 - A printed code holds `https://<RH_QR_HOST or the site>/q/<code>`. Opening it records one row in `qr_scans`
   (time, code, a keyed hash that tells phones apart, the city Cloudflare worked out, device family, whether it
-  was a link preview or crawler) and sends the visitor to the page that asks for an invitation (`/access`). A flyer's
+  was a link preview or crawler) and sends the visitor to the landing page (`/`). A flyer's
   number counts as the same code with or without its zeros (`/q/1` is `001`). No address is stored. The scanning
   phone keeps a random number in a cookie on `/q/` so that two phones behind one campus address count as two.
 - The visit remembers the code: an account made, an invitation asked for or an idea typed after it carries the
@@ -68,39 +67,12 @@ from the dashboard are listed under **Security**.
   `<data>/flyer-photos/` (table `qr_photos`); Undo takes a placement back, its scans stay. Code: `rhweb/flyers.py`.
 - **QR scans** tab: the same scans on a map and one by one, with a CSV of everything.
 
-## Invitations
+## Sign-up
 
-- A visitor asks on `/access` (a scanned flyer lands there). They get a short acknowledgement; the owner gets a note.
-- **Every evening** at `RH_INVITE_HOUR` (19) in `RH_ADMIN_TZ` (America/New_York, so 7 PM Eastern in summer and in
-  winter), with `RH_INVITE_AUTO=1`, everyone waiting is sent an invitation: a mail with one button, "Start
-  Researching", whose link is that address's alone. The owner then gets a note with the count and the addresses
-  (none on an evening with nobody waiting). With the evening run on, the note about a request is for information;
-  its button only invites sooner.
-- Nothing is sent twice: an evening's run is one row (`invite_runs`), an address is taken by one UPDATE before its
-  mail goes out, and a mail that failed leaves its request waiting for the next run. The clock is a thread of the
-  server that reads what is due from the database every half minute: a server that was down at the hour does the
-  run when it is back, and a run that a restart cut off is taken up again ten minutes later for whoever it had not
-  reached. An hour that passed while the runs were paused stays passed.
-- An account that could already sign in but was not invited (from before the door) opens its link while signed in,
-  and the invitation is spent by that account there.
-- At most `RH_MAIL_DAILY` (90) invitations go out in 24 hours; with more waiting, the rest stay on the list.
-- With `RH_SIGNUP_CREDITS` set, every account that may start studies gets them once, also one on the allow-list.
-- The **Invitations** tab shows whether it is on, the next run, who is waiting, the last runs and every invitation
-  mail. **Pause** stops the evening runs; **Send to everyone waiting now** does a run at once; **Send invite**
-  on one request sends that one; tick rows and **Send to selected** sends those; **Show code** makes an XXX-XXX
-  code to pass on by hand (it counts as the invitation).
-- Sends by hand are the evening's invitation and follow its rules: a dialog asks first (without a script the page
-  asks), only a request still waiting is sent to (never a handed-out code), at most 500 at a time and
-  `RH_MAIL_DAILY` a day, and one invitation per address: an address invited by hand or by the evening is never sent
-  a second, from a second tab or a double tap either (the same UPDATE that the evening run takes it with). Paused
-  evenings do not stop them. Every try is in the mail log (`invite_log`: how = owner, chosen, code) and the audit
-  trail; **Answered** shows when and how each address was invited.
-- The door (`rhweb/gate.py`): the link (`/i/<token>`) or a typed code leaves a pass in the visitor's session for
-  half an hour; GitHub's answer makes a new account only for a session that holds one, and that is the moment the
-  invitation is spent, by that account and no other. The server stores hashes only. The GitHub account's address
-  is not compared with the invited one (GitHub often hides it): the link is what was sent to the invited address,
-  and the first account that signs in with it owns it. tests/test_door.py tries the ways around.
-- Mails are HTML with the same words as plain text beside it (`rhweb/invites.py`).
+Sign-up is open (since Oct 17, 2026): anyone signs in with GitHub, Google or an email PIN and can start studies.
+There is no access code and no invitation; a scanned flyer lands on the landing page. Every new account gets
+`RH_SIGNUP_CREDITS` once (never again for a login that was deleted); credits and the daily limits bound what one
+account can spend. The requests for an invitation from before stay in `access_requests` (`rhweb requests` lists them).
 
 ## Things to know
 

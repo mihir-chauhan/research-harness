@@ -25,7 +25,6 @@
   rhweb qr-styles <start> <count> --style S [--style S ...] [--campaign C]
                                                       write down which poster each code of a numbered run (001, 002, ...) is
                                                       printed on, the styles in turn; a code not yet on the list is added
-  rhweb invite <email>                                send that address an invitation code (docs/DEPLOY.md, "Invitations")
   rhweb mirror [project_id]                           check every study repository against the platform's copy; a change made
                                                       there from outside is rejected and overwritten (docs/GITHUB.md)
 
@@ -72,8 +71,6 @@ def main(argv=None) -> None:
     sp.add_parser("papers")
     sp.add_parser("blind", help="rewrite stored records and published files so that nothing names a model, a vendor, a tool or this machine")
     sp.add_parser("requests", help="people who asked for an invitation: when, email, the idea they typed")
-    s = sp.add_parser("invite", help="send an address an invitation code; without mail configured, print the code to pass on")
-    s.add_argument("email")
     s = sp.add_parser("admin-setup", help="make a password for the owner's dashboard and print it once with its hash (docs/ADMIN.md)")
     s.add_argument("--totp", action="store_true", help="also make an authenticator secret: signing in then takes its six digits too")
     s = sp.add_parser("qr-styles", help="write down which poster each code of a numbered print run is printed on (docs/ADMIN.md)")
@@ -277,25 +274,6 @@ def main(argv=None) -> None:
             secret = admin.new_totp_secret()
             print(f"RH_ADMIN_TOTP_SECRET={secret}\nauthenticator app: {admin.otpauth_uri(secret, 'owner', settings.brand + ' admin')}")
         print("Set RH_ADMIN_HOST to the dashboard's own host name and restart the server.")
-    elif a.cmd == "invite":
-        import time
-        from . import invites
-        from .mail import ADDRESS, Mailer
-        email = a.email.strip().lower()
-        if not ADDRESS.fullmatch(email):
-            sys.exit("that is not an email address")
-        row = db.one("SELECT status FROM access_requests WHERE email=?", (email,))
-        if row and row["status"] == "redeemed":
-            sys.exit("that invitation was already used")
-        if not row:                                 # invited without having asked on the site
-            db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", (email, "", time.time()))
-        invites.configure(settings.token_key)       # the code's hash is keyed as the site keys it, or the site would not know the code
-        mailer, code = Mailer(settings), invites.new_code()
-        if mailer.enabled and not mailer.send(email, *invites.invitation(settings.brand, code, settings.public_url), invitation=True):
-            sys.exit("the mail was not sent (see the log); no code was issued")
-        invites.issue(db, email, code)
-        print(f"invitation sent to {email}" if mailer.enabled else
-              f"mail is not configured: pass this code on yourself (works once, {invites.INVITE_DAYS} days): {code}")
     elif a.cmd == "requests":
         import time
         rows = db.all("SELECT email, idea, login, ts, status FROM access_requests ORDER BY ts DESC")

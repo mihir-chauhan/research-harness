@@ -111,7 +111,7 @@ class Settings:
     quota_exempt: set[str] = field(default_factory=set)    # logins the daily limits do not apply to (the owner)
     test_checkout: bool = False            # the no-card top-up button; off with a model backend unless switched on
     github_scopes: str = "repo read:user"  # what the GitHub sign-in asks for
-    # ---- outgoing mail (rhweb/mail.py): the invitation flow. Nothing is sent without mail_from and one way out
+    # ---- outgoing mail (rhweb/mail.py): sign-in PINs and notes. Nothing is sent without mail_from and one way out
     mail_from: str = ""                    # the sender, e.g. "Stemma <invites@stemma.pub>"
     mail_notify: str = ""                  # the owner's address: a note for every new request for an invitation
     resend_api_key: str = ""               # way out 1: Resend's HTTP API
@@ -120,13 +120,10 @@ class Settings:
     smtp_user: str = ""
     smtp_password: str = ""
     mail_daily: int = 90                   # mails the site sends in 24 hours at most (0: no limit)
-    signup_code: bool | None = None        # a new account needs an access code at the log-in page; None: whenever studies are by invitation
     # ---- the owner's dashboard (rhweb/admin.py), served on its own host name and nowhere else. Off unless host and hash are set
     admin_host: str = ""                   # e.g. admin.example.org
     admin_pass_hash: str = ""              # scrypt hash of the passphrase (`rhweb admin-setup` makes one); never the passphrase
     admin_totp_secret: str = ""            # base32 secret of an authenticator app: with it, signing in takes its six digits too
-    invite_auto: bool = False              # every evening, everyone who asked and has no invitation gets one (rhweb/invitejob.py)
-    invite_hour: int = 19                  # at this hour of the owner's day (RH_ADMIN_TZ)
     qr_host: str = ""                      # a short host name printed in QR codes (go.example.org): it only forwards /q/<code> to the site
     admin_tz: str = "America/New_York"     # the time zone the dashboard's days are cut in
     git_mirror: str = ""                   # a plain git remote per study, mirrored like the GitHub repository: a path or URL
@@ -313,14 +310,11 @@ def load_settings(env: dict | None = None) -> Settings:
         smtp_user=(e.get("RH_SMTP_USER") or "").strip(),
         smtp_password=e.get("RH_SMTP_PASSWORD") or "",
         mail_daily=max(0, int(e.get("RH_MAIL_DAILY") or "90")),
-        signup_code=None if (e.get("RH_SIGNUP_CODE") or "").strip() == "" else e.get("RH_SIGNUP_CODE").strip() in ("1", "true", "yes"),
         admin_host=(e.get("RH_ADMIN_HOST") or "").strip().lower().rstrip("."),
         admin_pass_hash=(e.get("RH_ADMIN_PASS_HASH") or "").strip(),
         admin_totp_secret="".join((e.get("RH_ADMIN_TOTP_SECRET") or "").split()).upper(),
         admin_tz=(e.get("RH_ADMIN_TZ") or "America/New_York").strip(),
         qr_host=(e.get("RH_QR_HOST") or "").strip().lower().rstrip("."),
-        invite_auto=(e.get("RH_INVITE_AUTO") or "0").strip() in ("1", "true", "yes"),
-        invite_hour=min(23, max(0, int(e.get("RH_INVITE_HOUR") or "19"))),
     )
     for d in (s.workspaces_dir, s.library_dir, s.review_copies_dir):
         d.mkdir(parents=True, exist_ok=True)

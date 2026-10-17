@@ -324,28 +324,25 @@ def test_bl4_a_typed_forwarded_address_without_the_tunnels_headers_is_not_an_add
 
 def test_bl4_rotating_a_typed_address_shares_one_request_budget(make_client):
     c = make_client(rate_write=3)
-    codes = [at(c, f"203.0.113.{i}").post("/access", data={"email": f"a{i}@example.org"}, headers={"x-forwarded-for": f"203.0.113.{i}"},
+    codes = [at(c, f"203.0.113.{i}").post("/start", data={"seed": "x"}, headers={"x-forwarded-for": f"203.0.113.{i}"},
                                          follow_redirects=False).status_code for i in range(6)]
     assert codes[:3] == [303, 303, 303] and set(codes[3:]) == {429}
 
 
 # ====================================================================== BL-5: welcome credits
-def test_bl5_welcome_credits_go_only_to_accounts_that_can_run_studies(site, github_users):
-    c = site(allowed_users={"alice"}, signup_code=False)      # the door without the access code: an account that cannot run studies
+def test_bl5_welcome_credits_go_once_to_every_new_account(site, github_users):
+    c = site(allowed_users={"alice"})          # sign-up is open: the old allow-list does not decide the welcome
     db, ledger = c.app_ref.state.db, c.app_ref.state.ledger
     github_users(c, "mallory")
     mallory = db.one("SELECT id FROM users WHERE login='mallory'")["id"]
-    assert ledger.balance(mallory) == 0 and not db.all("SELECT 1 AS x FROM ledger WHERE user_id=?", (mallory,))
-    assert c.post("/api/projects", json={"seed": SEED}).status_code == 403
+    assert ledger.balance(mallory) == 500
     other = site(allowed_users={"alice"})
     github_users(other, "alice")
     alice = db.one("SELECT id FROM users WHERE login='alice'")["id"]
     assert ledger.balance(alice) == 500
     github_users(other, "alice")                                        # signing in again grants nothing more
     assert ledger.balance(alice) == 500
-    # invited later, without signing in again: the credits arrive with the first study
-    c.app_ref.state.settings.allowed_users.add("mallory")
-    assert c.post("/api/projects", json={"seed": SEED}).status_code == 200 and ledger.balance(mallory) == 500
+    # starting studies grants nothing more either
     assert c.post("/api/projects", json={"seed": SEED}).status_code == 200 and ledger.balance(mallory) == 500
 
 

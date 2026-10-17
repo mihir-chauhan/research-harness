@@ -809,11 +809,10 @@ def test_without_keys_there_is_no_webhook_and_the_test_top_up_is_what_it_was(cli
     assert r.status_code == 200 and r.json()["test_mode"] and "url" not in r.json()
 
 
-def test_with_stripe_on_an_account_that_cannot_run_studies_is_not_sold_credits(site, github_users):
-    c = site(stripe_secret_key=SK, stripe_webhook_secret=WHSEC, test_checkout=True, allowed_users={"ada"}, signup_code=False)
-    github_users(c, "bob")                                   # signed in, not invited (an account from before the access code at the door)
-    assert c.post("/api/credits/checkout", json={"pack": "starter"}).status_code == 403
-    assert "Buy for" not in c.get("/credits").text
+def test_with_stripe_on_any_signed_in_account_may_buy_credits(site, github_users):
+    c = site(stripe_secret_key=SK, stripe_webhook_secret=WHSEC, test_checkout=True, allowed_users={"ada"})
+    github_users(c, "bob")                                   # signed up freely: sign-up is open
+    assert c.post("/api/credits/checkout", json={"pack": "starter"}).status_code != 403
 
 
 def test_with_stripe_on_the_no_card_top_up_is_closed_for_the_owner_too(shop):

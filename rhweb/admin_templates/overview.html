@@ -18,7 +18,6 @@
     <div><b data-n="preparing">{{ live.preparing }}</b><span>being set up</span></div>
     <div><b data-n="waiting">{{ live.waiting }}</b><span>waiting for their owner</span></div>
     <div><b data-n="reviewing">{{ live.reviewing }}</b><span>papers in review</span></div>
-    <div><b data-n="pending_requests">{{ live.pending_requests }}</b><span>invitation requests waiting</span></div>
   </div>
   <p class="who note" data-live-who>{% if live.active_users %}Now: {% for p in live.active_users %}{{ p.login }}{{ ', ' if not loop.last }}{% endfor %}{% else %}Nobody is signed in and active right now.{% endif %}</p>
   <h3>Latest activity</h3>
@@ -32,9 +31,6 @@
 
 <h2 class="h">{{ rng.label }}</h2>
 <section class="tiles">
-  {{ tile('Invitation requests', 'requests', 'invitations') }}
-  {{ tile('Invitations sent', 'invites', 'invitations') }}
-  {{ tile('Codes used', 'redeemed', 'invitations') }}
   {{ tile('Signups', 'signups', 'users') }}
   {{ tile('Active accounts', 'active', 'users') }}
   {{ tile('Studies started', 'studies', 'research') }}

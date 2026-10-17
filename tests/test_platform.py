@@ -65,14 +65,13 @@ def test_dev_code_is_checked_and_rate_limited(client):
     assert client.get("/projects", follow_redirects=False).status_code == 303
 
 
-def test_allowlist_blocks_compute_but_not_reading(make_client):
+def test_an_old_allow_list_no_longer_blocks_compute(make_client):
     c = make_client(login="stranger", allowed_users={"mihir-chauhan"})
     sign_in(c)
-    r = c.post("/api/projects", json={"seed": SEED})
-    assert r.status_code == 403 and "invite-only" in r.json()["error"]
+    assert c.post("/api/projects", json={"seed": SEED}).status_code == 200      # sign-up is open: anyone signed in runs studies
     assert c.get("/library").status_code == 200
     r = c.post("/start", data={"seed": SEED}, follow_redirects=False)
-    assert r.headers["location"] == "/?error=access"
+    assert r.headers["location"].startswith("/p/")
 
 
 def test_cross_site_and_non_json_posts_are_refused(client):

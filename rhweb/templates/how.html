@@ -51,8 +51,6 @@
   <h2 id="start">Starting your own study</h2>
   {% if user and can_run %}
   <p>Type your question on the <a href="/">start page</a>. You answer a few questions, approve the plan, and follow the study as it runs. When it is finished and has passed its checks you can submit it for review.</p>
-  {% elif invite_only %}
-  <p>Running a study uses real compute, so for now it is by invitation. <a href="/access">Ask for an invitation</a> and we will write to you when there is a place. Reading the library needs no account.</p>
   {% else %}
   <p>Type your question on the <a href="/">start page</a> and log in. You answer a few questions, approve the plan, and follow the study as it runs. When it is finished and has passed its checks you can submit it for review.</p>
   {% endif %}

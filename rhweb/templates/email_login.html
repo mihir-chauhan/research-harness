@@ -5,23 +5,17 @@
   <h1>Log in with email</h1>
   {% if pending_seed %}<p class="note">Your seed is saved and the study starts right after you log in.</p>{% endif %}
   <section class="card door">
-    {# step 1: the address. With an invitation it is the one the invitation went to, and it cannot be changed #}
+    {# step 1: the address #}
     <form id="pin-ask" class="code-form" novalidate>
-      {% if fixed %}
-      <p class="pin-to">We'll email a 6-digit PIN to the address your invitation went to:</p>
-      <p class="pin-fixed" id="pin-fixed">{{ fixed }}</p>
-      {% else %}
       <label for="pin-email" class="sr">Email address</label>
       <input id="pin-email" class="pin-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" required autofocus>
-      {% endif %}
       <button class="btn wide" type="submit" id="pin-send">Email me a PIN</button>
       <p class="alert" role="alert" id="ask-error" hidden></p>
-      {% if not fixed and code_gate %}<p class="note">New here? Use the address your invitation went to.</p>{% endif %}
     </form>
 
     {# step 2: the six digits #}
     <form id="pin-check" hidden novalidate>
-      <p class="pin-to">{% if fixed %}Enter the PIN we sent to <strong id="pin-dest"></strong>.{% else %}If <strong id="pin-dest"></strong> has an account or an invitation here, we sent it a PIN.{% endif %} It works for 10 minutes. Not there? Check spam.</p>
+      <p class="pin-to">Enter the PIN we sent to <strong id="pin-dest"></strong>. It works for 10 minutes. Not there? Check spam.</p>
       <div class="pin-boxes" id="pin-boxes" role="group" aria-label="6-digit PIN">
         {% for i in range(6) %}{% if i == 3 %}<span class="gap" aria-hidden="true"></span>{% endif %}<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="{{ 'one-time-code' if i == 0 else 'off' }}" aria-label="Digit {{ i + 1 }}" data-pin>{% endfor %}
       </div>
@@ -29,11 +23,11 @@
       <p class="alert" role="alert" id="check-error" hidden></p>
       <div class="pin-row">
         <button class="link" type="button" id="pin-resend" disabled>Resend in 1:00</button>
-        {% if not fixed %}<button class="link" type="button" id="pin-other">Use another address</button>{% endif %}
+        <button class="link" type="button" id="pin-other">Use another address</button>
       </div>
     </form>
   </section>
-  <p class="note"><a href="/login{{ '?have=1' if not fixed else '' }}">Other ways to log in</a></p>
+  <p class="note"><a href="/login">Other ways to log in</a></p>
 </div>
 {% endblock %}
 {% block scripts %}

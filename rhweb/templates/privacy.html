@@ -8,14 +8,14 @@
 
   <h2>What we collect</h2>
   <ul>
-    <li><strong>Your email address,</strong> when you ask for an invitation or we write to you.</li>
+    <li><strong>Your email address,</strong> when you sign in with email or Google, or we write to you.</li>
     <li><strong>Account and usage information,</strong> such as the account you sign in with, the studies you start, what you type into the site, and technical information that browsers send, like your IP address.</li>
     <li><strong>Payment information.</strong> Payments are handled by Stripe. We do not see or store your card number; we keep a record of what was bought.</li>
   </ul>
 
   <h2>How we use it</h2>
   <ul>
-    <li>To run {{ brand }}: invitations, accounts, studies, credits and support.</li>
+    <li>To run {{ brand }}: accounts, studies, credits and support.</li>
     <li>To write to you about your request, your account or your studies.</li>
     <li>To keep the site secure, prevent abuse, and understand how it is used so we can improve it.</li>
   </ul>
@@ -37,6 +37,6 @@
   <p>We may change this policy from time to time. The current version is always on this page.</p>
 
   <h2>Contact</h2>
-  <p>Questions or requests: {% if contact %}<a href="mailto:{{ contact }}">{{ contact }}</a>{% else %}write to the address your invitation came from{% endif %}.</p>
+  <p>Questions or requests: {% if contact %}<a href="mailto:{{ contact }}">{{ contact }}</a>{% else %}write to the address our mail came from{% endif %}.</p>
 </div>
 {% endblock %}

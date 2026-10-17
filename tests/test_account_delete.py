@@ -113,6 +113,8 @@ def test_the_account_and_everything_of_it_goes_and_kept_papers_stay_public_as_th
            ("a" * 32, u["id"], "starter", 1000, 1000, "cs_test_paid", "paid", 0, now(), now()))
     db.run("INSERT INTO access_requests(email, idea, login, ts, status) VALUES ('t@example.org', 'an idea', 'tester', ?, 'redeemed')", (time.time(),))
     db.run("INSERT INTO invited_users(login, ts) VALUES ('tester', ?)", (time.time(),))
+    # a database from before open sign-up still has the invitation mail log
+    db.run("CREATE TABLE IF NOT EXISTS invite_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, email TEXT NOT NULL, how TEXT NOT NULL, ok INTEGER NOT NULL, run_id INTEGER)")
     db.run("INSERT INTO invite_log(ts, email, how, ok) VALUES (?, 't@example.org', 'auto', 1)", (time.time(),))
     # someone else's account: none of it may move
     db.run("INSERT INTO users(login, name, auth, created) VALUES ('other', 'Other', 'github', ?)", (now(),))
