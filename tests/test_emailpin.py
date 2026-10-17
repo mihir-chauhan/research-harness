@@ -177,3 +177,64 @@ def test_a_mail_that_does_not_go_out_and_a_full_day_answer_like_an_address_witho
             t += 3600 / emailpin.SENDS_PER_HOUR + 1
         counts.append(n)
     assert counts == [emailpin.SENDS_PER_DAY] * 2 and emailpin.SENDS_PER_DAY == mail.PINS_A_DAY
+
+
+def test_an_invited_address_signs_in_without_its_link_in_this_browser(site, outbox):
+    # the invitation was opened in a mail app's own browser, or more than 30 minutes ago: typing the address it went to
+    # gets a PIN, and that PIN (from the same inbox) starts the account and spends the invitation
+    c = site()
+    db = c.app_ref.state.db
+    invited(db, "Ada@Example.org")
+    page = c.get("/auth/email").text
+    assert 'id="pin-email"' in page and "Use the address your invitation went to" in page
+    r = c.post("/auth/email/send", json={"email": "ada@example.org"}, headers=J)
+    assert r.status_code == 200 and [m[0] for m in outbox] == ["ada@example.org"]
+    r = c.post("/auth/email/verify", json={"pin": pin_in(outbox, "ada@example.org")}, headers=J)
+    assert r.status_code == 200 and r.json()["next"] == "/"
+    u = db.one("SELECT * FROM users")
+    assert (u["login"], u["provider"], u["ext_id"]) == ("ada--e", "email", "ada@example.org")
+    assert db.one("SELECT status, login FROM access_requests") == {"status": "redeemed", "login": "ada--e"}
+    # the invitation is spent: its link no longer works, and a second browser gets in only as the same account
+    c.get("/logout")
+    other = site()
+    other.post("/auth/email/send", json={"email": "ada@example.org"}, headers=J)
+    assert other.post("/auth/email/verify", json={"pin": pin_in(outbox, "ada@example.org")}, headers=J).status_code == 200
+    assert db.one("SELECT COUNT(*) AS n FROM users")["n"] == 1
+
+
+def test_an_invitation_that_is_spent_or_too_old_or_only_asked_for_mails_no_pin(site, outbox):
+    c = site()
+    db = c.app_ref.state.db
+    invited(db, "old@example.org")
+    db.run("UPDATE access_requests SET invited_ts=? WHERE email='old@example.org'", (time.time() - (invites.INVITE_DAYS + 1) * 86400,))
+    invited(db, "used@example.org")
+    db.run("UPDATE access_requests SET status='redeemed', login='someone' WHERE email='used@example.org'")
+    db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", ("waiting@example.org", "", time.time()))
+    code = invites.handout(db, "in person")
+    hand = db.one("SELECT email FROM access_requests WHERE email LIKE 'handout-%'")["email"]
+    for address in ("old@example.org", "used@example.org", "waiting@example.org", hand):
+        p = site()
+        assert p.post("/auth/email/send", json={"email": address}, headers=J).status_code == 200      # the same answer
+        assert p.post("/auth/email/verify", json={"pin": "123456"}, headers=J).status_code in (400, 403)
+    assert outbox == [] and db.one("SELECT COUNT(*) AS n FROM users")["n"] == 0 and code
+
+
+def test_an_invited_address_and_a_stranger_get_the_same_answers(site, outbox):
+    invited_site = site()
+    invited(invited_site.app_ref.state.db, "ada@example.org")
+
+    def probe(c, address):
+        first = c.post("/auth/email/send", json={"email": address}, headers=J)
+        second = c.post("/auth/email/send", json={"email": address}, headers=J)
+        js = [first.json(), {k: v for k, v in second.json().items() if k != "wait"} | {"error": second.json()["error"].split(" in ")[0]}]
+        js[0]["to"] = js[0]["to"].split("@")[1]
+        return [first.status_code, second.status_code], js
+    assert probe(invited_site, "ada@example.org") == probe(site(), "nobody@example.org")
+
+
+def test_a_used_up_hour_or_day_says_so_and_not_a_moment_ago(site, outbox, monkeypatch):
+    c = site(signup_code=False)
+    for wait, words in ((30, "a moment ago"), (1800, "this hour. Try again in 30 minutes"), (40000, "today. Try again tomorrow")):
+        monkeypatch.setattr(emailpin, "issue", lambda *a, w=wait, **k: (None, w))
+        r = c.post("/auth/email/send", json={"email": "bob@example.org"}, headers=J)
+        assert r.status_code == 429 and words in r.json()["error"] and r.json()["wait"] == wait

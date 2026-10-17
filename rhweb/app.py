@@ -1122,6 +1122,17 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def email_account(email: str) -> dict | None:
         return db.one("SELECT * FROM users WHERE provider='email' AND ext_id=?", (email,)) if email else None
 
+    def address_invitation(email: str) -> str | None:
+        """The hash of the live invitation that was mailed to `email` itself, or None. A PIN typed back from that inbox
+        proves the same thing its link does (both went to the one address), so a new account can start from it without
+        the link's pass in this browser: the link is often opened in a mail app's own browser, and its pass lasts 30
+        minutes (rhweb/gate.py)."""
+        if not email or email.endswith(".invalid"):
+            return None
+        row = db.one("SELECT code_hash FROM access_requests WHERE lower(email)=? AND status='invited' AND invited_ts > ?",
+                     (email, time.time() - invites.INVITE_DAYS * 86400))
+        return row["code_hash"] if row and row["code_hash"] else None
+
     @app.get("/auth/email", response_class=HTMLResponse)
     def email_page(request: Request):
         if not mailer.enabled:
@@ -1151,10 +1162,16 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         # account and one without; only the first is mailed (a right guess for the other ends at the door in verify)
         pin, wait = await run_in_threadpool(emailpin.issue, db, s.token_key, email)
         if pin is None:
-            return JSONResponse({"error": f"A PIN was sent a moment ago. You can ask for a new one in {wait} seconds.", "wait": wait},
-                                status_code=429)
+            # the wait comes from the address's own sends, counted alike for every address (rhweb/emailpin.py: issue)
+            if wait <= emailpin.RESEND_S:
+                error = f"A PIN was sent a moment ago. You can ask for a new one in {wait} seconds."
+            elif wait <= 3600:
+                error = f"Too many PINs for this address this hour. Try again in {-(-wait // 60)} minutes."
+            else:
+                error = "Too many PINs for this address today. Try again tomorrow."
+            return JSONResponse({"error": error, "wait": wait}, status_code=429)
         answer = {"ok": True, "to": emailpin.masked(email), "resend_in": emailpin.RESEND_S}
-        if not (fixed or not code_gate or email_account(email)):
+        if not (fixed or not code_gate or email_account(email) or address_invitation(email)):
             security.audit("email_pin_unknown", request)
             return answer
         base = base_url(request)
@@ -1185,7 +1202,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return JSONResponse({"error": PIN_ERRORS[what], "resend": what != "wrong"}, status_code=400)
         known = email_account(email)
         if not known and code_gate and invited_email(request) != email:
-            return JSONResponse({"error": "New accounts start from the invitation mail: open its link, then sign in with email."}, status_code=403)
+            mailed = address_invitation(email)
+            if not mailed:
+                return JSONResponse({"error": "New accounts start from the invitation mail: open its link, then sign in with email."}, status_code=403)
+            gate.open_pass_hash(request.session, mailed)     # the PIN came from the invitation's own inbox: as good as its link
         login = known["login"] if known else emailpin.email_login(email, lambda name: not free_login(name))
         refused = admit(request, login)
         if refused:
