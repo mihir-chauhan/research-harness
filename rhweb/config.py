@@ -61,7 +61,7 @@ class Settings:
     hosted_github_token: str = ""          # people who signed in without GitHub, and a token that may create repositories there
     env_label: str = ""                    # a band on every page naming a copy that is not the real site ("Staging")
     hosted_github_prefix: str = ""         # put before every hosted repository's name ("staging-" on the staging site)
-    allowed_users: set[str] = field(default_factory=set)   # GitHub logins allowed to start compute
+    allowed_users: set[str] = field(default_factory=set)   # obsolete since open sign-up (Oct 17 2026): read, used by nothing
     dev_login: bool = True                 # access-code sign-in that acts as this machine's `gh` account
     public_url: str = ""                   # canonical base URL; empty = derive from each request
     signup_credits: int = 500              # the free allowance of a new account: pays for CPU studies only (rhweb/billing.py)

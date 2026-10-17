@@ -84,34 +84,18 @@ directory and is not in git. `rhweb code` prints the owner's access code.
 ## What a public visitor meets
 
 - `/how` explains the site, the review rule (with the configured thresholds) and how to read the library.
-- With a model backend or an allow-list, running a study is invite-only. A visitor who types an idea is taken to
-  `/access` and can leave an email address; `rhweb requests` lists them. With mail configured the request is
-  acknowledged, and an approved one gets a code to enter on `/invite` ("Invitations" below). Without it nothing is emailed.
+- Sign-up is open: anyone signs in with GitHub, Google or an email PIN and can start studies, with the welcome
+  credits once per account. The requests for an invitation from before stay in `access_requests` (`rhweb requests`).
 - Every response carries a content security policy (scripts only from this site, inline scripts by nonce), frame and
   sniffing guards, and HSTS when `RH_COOKIE_SECURE=1`. Request bodies over 100 kB are refused. `/api/docs` lists only
   the public read API.
 
-## Invitations
+## Mail
 
-1. A visitor leaves an address on `/access`. The row is stored (`access_requests`); the address gets one short confirmation ("you are on the waitlist"; counted in `acked_ts`, so a second request sends none, and a confirmation that never went out goes out when the address next asks). On a first request
-   `RH_MAIL_NOTIFY` gets a note: the address, the idea, and a link to `/access/approve?t=...` (only when
-   `RH_PUBLIC_URL` is set; a link is never built from a request's host name). Asking again sends the owner no second note, so a
-   request whose note did not go out (mail down, the day's count used up, or a row from before mail was set up)
-   has no link: `rhweb requests` shows it and `rhweb invite <email>` invites it.
-2. Opening the link shows the request and a button. The button mails the visitor a code (`xxxx-xxxx-xxxx`, once,
-   30 days). `rhweb invite <email>` does the same from the server, and prints the code when mail is not configured.
-3. The visitor logs in with GitHub and enters the code on `/invite`. Their login goes into `invited_users` and can
-   start studies from then on (GitHub is asked once more right after, so that the token that creates the study's
-   repository is kept: it is dropped for accounts that cannot start studies), next to `RH_ALLOWED_USERS`. Taking an invitation back: delete the row.
-
-The approval link is the permission to invite: whoever has the owner's mail can send one invitation with it, to the
-address that asked, and nothing else. For that reason the note has no Reply-To of the visitor's and says not to
-forward it: a reply that quotes it would hand the link to the person asking. The link works for 30 days after the
-request (after the last time that address asked), and it is in the server's
-access log once it has been opened (the log is readable by the server's user only). In the database, tokens and
-codes are SHA-256 only. If a mail fails, the request
-page still answers, an approval changes nothing and can be repeated, and the log has `event=mail_failed` with the
-kind of error (never a key or a server's reply).
+Mail carries the email sign-in PINs and the owner's notes. A PIN that does not go out is said on the page
+(HTTP 503), never hidden; one address may ask for 10 PINs in 15 minutes and 20 a day, and the site sends at most
+`RH_MAIL_DAILY` PINs a day. If a mail fails the log has `event=mail_failed` with the kind of error (never a key or a
+server's reply).
 
 stemma.pub: `invites@stemma.pub` is a Cloudflare Email Routing address that forwards to the owner's mailbox, so
 replies to an invitation reach a person. Sending needs the provider's DNS records (DKIM, and SPF on its return-path

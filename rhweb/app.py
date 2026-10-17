@@ -27,7 +27,6 @@ from fastapi.routing import APIRoute
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
@@ -887,6 +886,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     # ------------------------------------------------------------------ signing in with an email address and a PIN (rhweb/emailpin.py)
     pin_asks = security.Budget(10, 900)                  # PIN mails one address may ask for in 15 minutes
+    pin_asks_day = security.Budget(20, 86400)            # and in a day: one caller cannot spend the site's day of PIN mail
     pin_tries = security.Budget(20, 900)                 # and PINs it may type
     PIN_ERRORS = {"wrong": "That PIN is not right. Check the mail and try again.",
                   "expired": "That PIN has run out. Send a new one.",
@@ -914,6 +914,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not pin_asks.allow(client_ip(request)):
             security.audit("email_pin_refused", request, why="address_budget")
             raise HTTPException(429, "Too many PINs asked for from your address. Wait 15 minutes.")
+        if not pin_asks_day.allow(client_ip(request)):
+            security.audit("email_pin_refused", request, why="address_budget_day")
+            raise HTTPException(429, "Too many PINs asked for from your address today. Try again tomorrow, or log in with GitHub or Google.")
         email = emailpin.normal(body.get("email"))
         if not email:
             raise HTTPException(400, "Type your email address.")
@@ -929,18 +932,19 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             else:
                 error = "Too many PINs for this address today. Try again tomorrow."
             return JSONResponse({"error": error, "wait": wait}, status_code=429)
-        answer = {"ok": True, "to": emailpin.masked(email), "resend_in": emailpin.RESEND_S}
-        base = base_url(request)
-
-        def deliver() -> None:
-            # after the answer, so that its time says nothing; a mail that does not go out changes nothing either (the
-            # PIN and its wait stay, as for an address that gets no mail): the person asks again after the minute
-            try:
-                mailer.send(email, *emailpin.mail(s.brand, pin, base), pin=True)
-            except Exception as e:          # (the mailer catches what a provider raises; anything else is logged, not raised)
-                log.warning("email PIN: the mail was not sent (%s)", type(e).__name__)
+        # every address may sign up, so there is nothing for the answer's time to give away: the mail is sent now, and a
+        # mail that does not go out (the day's PIN budget spent, the provider refusing) is said, not hidden
+        try:
+            sent = await run_in_threadpool(mailer.send, email, *emailpin.mail(s.brand, pin, base_url(request)), pin=True)
+        except Exception as e:              # (the mailer catches what a provider raises; anything else is logged)
+            log.warning("email PIN: the mail was not sent (%s)", type(e).__name__)
+            sent = False
+        if not sent:
+            security.audit("email_pin_not_sent", request)
+            return JSONResponse({"error": "We could not send the email just now. Try again in a few minutes, or log in with GitHub or Google."},
+                                status_code=503)
         security.audit("email_pin_sent", request)
-        return JSONResponse(answer, background=BackgroundTask(deliver))
+        return {"ok": True, "to": emailpin.masked(email), "resend_in": emailpin.RESEND_S}
 
     @app.post("/auth/email/verify")
     async def email_verify(request: Request):
@@ -1791,7 +1795,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/robots.txt", include_in_schema=False)
     def robots(request: Request):
         b = base_url(request)
-        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /access\nDisallow: /invite\nDisallow: /q/\nDisallow: /i/\n\n"
+        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /q/\n\n"
                                  f"# AI crawlers and agents are welcome. Start at {b}/llms.txt\nSitemap: {b}/sitemap.xml\n")
 
     @app.get("/feed.json", include_in_schema=False)

@@ -78,9 +78,6 @@ account can spend. The requests for an invitation from before stay in `access_re
 
 - The dashboard needs the site to be public over https (`RH_PUBLIC_URL=https://...`): that is what makes its
   cookies `Secure` and `__Host-` prefixed.
-- Access codes are six letters, so wrong guesses are counted for everyone together as well (200 in 15 minutes,
-  1500 a day, `rhweb/gate.py`). While that limit is reached nobody's code is checked. To clear it by hand:
-  `DELETE FROM gate_attempts`.
 - A code that is not on the list is still counted when scanned, but one address can add only 10 such scans an
   hour, and 300 scans an hour in all.
 - The map on the QR scans page loads its tiles from tile.openstreetmap.org, which sees the dashboard's host name

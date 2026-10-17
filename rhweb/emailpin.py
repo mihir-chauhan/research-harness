@@ -3,8 +3,7 @@
 
 A six-digit PIN is mailed to the address; typing it back proves the address. Only a keyed hash of the PIN is kept,
 it works for ten minutes, five wrong tries kill it, a new one can be asked for once a minute (and a few times an hour),
-and a new one replaces the old. Which address may be used is decided by the site (rhweb/app.py): with invitations on,
-a new account uses the address its invitation was sent to, and nothing else; an existing account its own.
+and a new one replaces the old. Any address may be used (sign-up is open, rhweb/app.py); an existing account signs in with its own.
 
 The account is the address (lower case) in `users.ext_id` with `users.provider = 'email'`. Its login is the part before
 "@" plus "--e" (GitHub allows no "--" in a login, so it can never be a GitHub account's)."""

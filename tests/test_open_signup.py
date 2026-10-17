@@ -86,3 +86,23 @@ def test_the_landing_page_is_short(site):
         assert gone not in home, gone
     assert "How it works" in home
     assert "Nothing runs until" not in site.get("/new").text
+
+
+def test_a_pin_mail_that_does_not_go_out_is_said_not_hidden(site, monkeypatch):
+    monkeypatch.setattr(mail.Mailer, "send", lambda self, *a, **k: False)      # the day's PIN budget spent, or the provider refusing
+    r = site.post("/auth/email/send", json={"email": "ada@example.org"}, headers=J)
+    assert r.status_code == 503 and "GitHub or Google" in r.json()["error"]
+
+
+def test_one_address_cannot_spend_the_days_pin_mail(site, outbox, monkeypatch):
+    from rhweb import emailpin, security
+    monkeypatch.setattr(emailpin, "issue", lambda *a, **k: ("123456", 0))      # no per-address wait: only the caller's budgets count
+    now = [1000.0]
+    monkeypatch.setattr(security.time, "monotonic", lambda: now[0])
+    send = lambda i: site.post("/auth/email/send", json={"email": f"p{i}@example.org"}, headers=J)      # noqa: E731
+    assert [send(i).status_code for i in range(11)] == [200] * 10 + [429]       # ten in 15 minutes from one caller
+    now[0] += 1000
+    assert [send(i).status_code for i in range(11, 22)] == [200] * 10 + [429]  # twenty in a day
+    now[0] += 1000
+    r = send(30)
+    assert r.status_code == 429 and len(outbox) == 20
