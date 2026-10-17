@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Log in with email to {{ brand }}{% endblock %}
+{% block main %}
+<div class="page auth">
+  <h1>Log in with email</h1>
+  {% if pending_seed %}<p class="note">Your seed is saved and the study starts right after you log in.</p>{% endif %}
+  <section class="card door">
+    {# step 1: the address. With an invitation it is the one the invitation went to, and it cannot be changed #}
+    <form id="pin-ask" class="code-form" novalidate>
+      {% if fixed %}
+      <p class="pin-to">We'll email a 6-digit PIN to the address your invitation went to:</p>
+      <p class="pin-fixed" id="pin-fixed">{{ fixed }}</p>
+      {% else %}
+      <label for="pin-email" class="sr">Email address</label>
+      <input id="pin-email" class="pin-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" required autofocus>
+      {% endif %}
+      <button class="btn wide" type="submit" id="pin-send">Email me a PIN</button>
+      <p class="alert" role="alert" id="ask-error" hidden></p>
+      {% if not fixed and code_gate %}<p class="note">New here? Use the address your invitation went to.</p>{% endif %}
+    </form>
+
+    {# step 2: the six digits #}
+    <form id="pin-check" hidden novalidate>
+      <p class="pin-to">{% if fixed %}Enter the PIN we sent to <strong id="pin-dest"></strong>.{% else %}If <strong id="pin-dest"></strong> has an account or an invitation here, we sent it a PIN.{% endif %} It works for 10 minutes. Not there? Check spam.</p>
+      <div class="pin-boxes" id="pin-boxes" role="group" aria-label="6-digit PIN">
+        {% for i in range(6) %}{% if i == 3 %}<span class="gap" aria-hidden="true"></span>{% endif %}<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="{{ 'one-time-code' if i == 0 else 'off' }}" aria-label="Digit {{ i + 1 }}" data-pin>{% endfor %}
+      </div>
+      <button class="btn wide" type="submit" id="pin-go">Log in</button>
+      <p class="alert" role="alert" id="check-error" hidden></p>
+      <div class="pin-row">
+        <button class="link" type="button" id="pin-resend" disabled>Resend in 1:00</button>
+        {% if not fixed %}<button class="link" type="button" id="pin-other">Use another address</button>{% endif %}
+      </div>
+    </form>
+  </section>
+  <p class="note"><a href="/login{{ '?have=1' if not fixed else '' }}">Other ways to log in</a></p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ nonce }}">
+(function () {
+  const ask = document.getElementById('pin-ask'), check = document.getElementById('pin-check');
+  const boxes = Array.from(document.querySelectorAll('[data-pin]')), group = document.getElementById('pin-boxes');
+  const resend = document.getElementById('pin-resend'), other = document.getElementById('pin-other');
+  const askErr = document.getElementById('ask-error'), checkErr = document.getElementById('check-error');
+  const emailBox = document.getElementById('pin-email');
+  const RESEND = {{ resend_s }};
+  let timer = null, busy = false;
+  const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})})
+    .then(r => r.json().then(j => ({ok: r.ok, status: r.status, j}), () => ({ok: false, status: r.status, j: {}})));
+  const show = (el, msg) => { el.textContent = msg || ''; el.hidden = !msg; };
+
+  function countdown(s) {
+    clearInterval(timer);
+    let left = s;
+    const paint = () => {
+      if (left <= 0) { clearInterval(timer); resend.disabled = false; resend.textContent = 'Resend PIN'; return; }
+      resend.disabled = true;
+      resend.textContent = 'Resend in ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+      left -= 1;
+    };
+    paint(); timer = setInterval(paint, 1000);
+  }
+
+  async function send() {
+    if (busy) return;
+    busy = true; show(askErr, ''); show(checkErr, '');
+    const btn = document.getElementById('pin-send'); btn.disabled = true;
+    const r = await post('/auth/email/send', emailBox ? {email: emailBox.value.trim()} : {});
+    btn.disabled = false; busy = false;
+    if (!r.ok) {
+      const msg = r.j.error || 'The PIN could not be sent. Try again.';
+      if (!check.hidden) { show(checkErr, msg); if (r.j.wait) countdown(r.j.wait); } else show(askErr, msg);
+      return;
+    }
+    document.getElementById('pin-dest').textContent = r.j.to;
+    ask.hidden = true; check.hidden = false;
+    boxes.forEach(b => { b.value = ''; b.classList.remove('filled'); });
+    boxes[0].focus();
+    countdown(r.j.resend_in || RESEND);
+  }
+
+  const pin = () => boxes.map(b => b.value).join('');
+  async function verify() {
+    if (busy || pin().length !== 6) return;
+    busy = true; show(checkErr, '');
+    const go = document.getElementById('pin-go'); go.disabled = true; go.textContent = 'Checking';
+    const r = await post('/auth/email/verify', {pin: pin()});
+    busy = false; go.disabled = false; go.textContent = 'Log in';
+    if (r.ok && r.j.next) { location.href = r.j.next; return; }
+    show(checkErr, r.j.error || 'That did not work. Try again.');
+    group.classList.remove('bad'); void group.offsetWidth; group.classList.add('bad');
+    boxes.forEach(b => { b.value = ''; b.classList.remove('filled'); });
+    boxes[0].focus();
+    if (r.j.resend) { clearInterval(timer); resend.disabled = false; resend.textContent = 'Resend PIN'; }
+  }
+
+  // six boxes that behave as one field: typing moves on, backspace moves back, a pasted PIN fills them all
+  function fill(from, digits) {
+    let i = from;
+    for (const d of digits) { if (i >= boxes.length) break; boxes[i].value = d; boxes[i].classList.add('filled'); i += 1; }
+    (boxes[Math.min(i, boxes.length - 1)]).focus();
+    if (pin().length === 6) verify();
+  }
+  boxes.forEach((b, i) => {
+    b.addEventListener('input', () => {
+      const digits = b.value.replace(/\D/g, '');
+      b.value = '';
+      if (digits) fill(i, digits); else b.classList.remove('filled');
+    });
+    b.addEventListener('keydown', e => {
+      if (e.key === 'Backspace' && !b.value && i > 0) { boxes[i - 1].value = ''; boxes[i - 1].classList.remove('filled'); boxes[i - 1].focus(); e.preventDefault(); }
+      if (e.key === 'ArrowLeft' && i > 0) boxes[i - 1].focus();
+      if (e.key === 'ArrowRight' && i < boxes.length - 1) boxes[i + 1].focus();
+    });
+    b.addEventListener('paste', e => { e.preventDefault(); fill(i, (e.clipboardData.getData('text') || '').replace(/\D/g, '').slice(0, 6)); });
+    b.addEventListener('focus', () => b.select());
+  });
+
+  ask.addEventListener('submit', e => { e.preventDefault(); send(); });
+  check.addEventListener('submit', e => { e.preventDefault(); verify(); });
+  resend.addEventListener('click', send);
+  if (other) other.addEventListener('click', () => { clearInterval(timer); check.hidden = true; ask.hidden = false; show(checkErr, ''); emailBox.focus(); });
+})();
+</script>
+{% endblock %}

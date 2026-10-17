@@ -23,6 +23,7 @@ from .config import Settings
 ADDRESS = re.compile(r"[^@\s\x00-\x1f\x7f<>,;\"]{1,64}@[^@\s.\x00-\x1f\x7f<>,;\"]{1,63}(\.[^@\s.\x00-\x1f\x7f<>,;\"]{1,63})+")
 RESEND_URL = "https://api.resend.com/emails"
 TIMEOUT = 15
+PINS_A_DAY = 20               # sign-in PINs one address gets in 24 hours: the same as emailpin.SENDS_PER_DAY, which comes first
 PER_ADDRESS_A_DAY = 4          # acknowledgements one address gets in 24 hours, whoever asks
 
 
@@ -44,12 +45,14 @@ class Mailer:
         self.owner_budget = security.Budget(s.mail_daily, 86400)
         self.invitations = security.Budget(s.mail_daily, 86400)
         self.address = security.Budget(PER_ADDRESS_A_DAY, 86400)         # acknowledgements one address gets, whoever asks
+        self.pins = security.Budget(s.mail_daily, 86400)                 # sign-in PINs (rhweb/emailpin.py), apart from the rest:
+        self.pin_address = security.Budget(PINS_A_DAY, 86400)            # a flood of PINs cannot hold back an invitation
 
     @property
     def enabled(self) -> bool:
         return bool(ADDRESS.fullmatch(parseaddr(self.sender)[1]) and (self.resend_key or self.smtp[0]))
 
-    def send(self, to: str, subject: str, text: str, html: str = "", reply_to: str = "", invitation: bool = False) -> bool:
+    def send(self, to: str, subject: str, text: str, html: str = "", reply_to: str = "", invitation: bool = False, pin: bool = False) -> bool:
         """True when the provider took the message. False (and one log line) for anything else.
         `invitation`: the owner decided to send this one; it is counted with the invitations only."""
         to, reply_to = (to or "").strip(), (reply_to or "").strip()
@@ -59,6 +62,8 @@ class Mailer:
         key = hashlib.sha256(to.lower().encode()).hexdigest()            # the budgets keep no address
         if invitation:
             room, limit = self.invitations.allow("invitations"), "invitations"
+        elif pin:
+            room, limit = self.pin_address.allow(key) and self.pins.allow("pins"), "pins"
         elif mine:
             room, limit = self.owner_budget.allow("owner"), "owner"
         else:
@@ -72,7 +77,8 @@ class Mailer:
             else:
                 self._smtp(to, one_line(subject), text, reply_to, html)
             # no address and no subject: what went out, and that the provider took it
-            security.audit("mail_sent", via="resend" if self.resend_key else "smtp", kind="invitation" if invitation else "owner" if mine else "site")
+            security.audit("mail_sent", via="resend" if self.resend_key else "smtp",
+                           kind="invitation" if invitation else "pin" if pin else "owner" if mine else "site")
             return True
         except (Refused, requests.RequestException, smtplib.SMTPException, OSError, ValueError) as e:
             # the reason is the kind of error, never its text: a server's reply can quote the request

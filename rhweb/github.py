@@ -74,6 +74,62 @@ class GitHub:
         return mirror.sync(workspace, clone_url, token=self.token, expected=expected, branch=branch)
 
 
+HOSTED_PROVIDERS = ("google", "email")         # accounts that signed in without GitHub: their repositories are the platform's
+
+
+class HostedGitHub(GitHub):
+    """The platform's own GitHub account (or organisation), for a person who signed in without GitHub (rhweb/google.py):
+    each of their studies gets a private repository there, named after the person's login and the study
+    (`<owner>/<login>-<slug>`), so the code, the results and the paper are kept and versioned as for everyone else.
+    `shared` is the mark the runner looks for: this token reaches every hosted repository, so it is never handed to a
+    run (rhweb/pipeline.py: `_credential`); the platform mirrors, as with RH_RUN_GITHUB=platform."""
+    shared = True
+
+    def __init__(self, token: str, owner: str, login: str, prefix: str = ""):
+        super().__init__(token)
+        self.owner, self.login, self.prefix = owner, login, prefix
+        self._org: bool | None = None
+
+    def is_org(self) -> bool:
+        if self._org is None:
+            r = requests.get(f"{API}/users/{self.owner}", headers=self._h(), timeout=30)
+            if r.status_code != 200:
+                raise GitHubError(f"the platform's GitHub account {self.owner!r} cannot be read ({r.status_code})")
+            self._org = r.json().get("type") == "Organization"
+        return self._org
+
+    def repo_name(self, name: str) -> str:
+        return f"{self.prefix}{self.login}-{name}"[:90].strip("-.")
+
+    def create_repo(self, name: str, description: str = "", private: bool = True) -> dict:
+        """Create <owner>/<login>-<name>, private (the owner may make it public when the paper is submitted, as anyone
+        may); if the name is taken, <login>-<name>-2 ... Returns the repo JSON."""
+        url = f"{API}/orgs/{self.owner}/repos" if self.is_org() else f"{API}/user/repos"
+        base = self.repo_name(name)
+        for i in range(1, 8):
+            cand = base if i == 1 else f"{base}-{i}"
+            r = requests.post(url, headers=self._h(), timeout=30,
+                              json={"name": cand, "description": description[:340], "private": private, "auto_init": False})
+            if r.status_code == 201:
+                j = r.json()
+                if (j.get("owner") or {}).get("login", "").lower() != self.owner.lower():      # the token is not the platform's account
+                    raise GitHubError(f"the repository was made under {j.get('full_name')!r}, not under {self.owner!r}: check RH_HOSTED_GITHUB_TOKEN")
+                return j
+            if r.status_code == 422 and "already exists" in r.text:
+                continue
+            raise GitHubError(f"could not create repository {cand!r}: {r.status_code} {r.text[:200]}")
+        raise GitHubError(f"could not find a free repository name for {base!r}")
+
+    def delete_repo(self, full_name: str) -> bool:
+        """Remove a hosted repository (the person deleted their account). Only one under the platform's account and
+        named after this person; False when GitHub refused (the token may have no right to delete)."""
+        owner, _, name = (full_name or "").partition("/")
+        if owner.lower() != self.owner.lower() or not name.lower().startswith(f"{self.prefix}{self.login}-".lower()):
+            return False
+        r = requests.delete(f"{API}/repos/{full_name}", headers=self._h(), timeout=30)
+        return r.status_code in (204, 404)
+
+
 # ------------------------------------------------------------------ the platform's own git commands (IN-9)
 # A study's repository is written by model-made code, and these commands run outside the sandbox, some with the push
 # credential. Git reads settings from four places and several of them name programs to run (hooks, core.fsmonitor,

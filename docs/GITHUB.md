@@ -148,3 +148,36 @@ Not in place yet (it needs the owner, in a browser):
 - The workspace's own `.git/config` is writable by the agent (file confinement, issue #2). The
   platform pushes to the URL it holds in its database, not to a remote named in that file, and runs
   git with hooks and fsmonitor disabled.
+
+## Accounts without GitHub (Google sign-in)
+
+GitHub stays the first way in. The second is **Continue with Google** (`rhweb/google.py`, OpenID Connect web flow
+with state, nonce and PKCE; scopes `openid email profile` only). It sits behind the same access-code door as GitHub.
+
+- **The account is the Google `sub`**, kept in `users.ext_id` with `users.provider = 'google'`; never the email
+  address. Its login here is the address's name plus `--g` (`ada--g`, then `ada--g2`): GitHub never gives a login
+  with `--`, so a Google account and a GitHub account cannot share a row, and a GitHub sign-in that ever met a
+  Google row is refused (409).
+- **Repositories live on the platform's GitHub account** (`RH_HOSTED_GITHUB_OWNER`, a user or an organisation;
+  today `stemma-pub`) as `<owner>/<prefix><login>-<slug>`, private, created and mirrored exactly like a GitHub
+  user's. The token (`RH_HOSTED_GITHUB_TOKEN`, scopes `repo` and `delete_repo`) reaches every hosted repository, so
+  it is **never handed to a run** (`HostedGitHub.shared`, checked in `Runner._credential`); the platform mirrors.
+  Without the two settings a Google account's studies keep a local repository only.
+- The paper's author block names no `github.com/<login>` for such an account; commits are made as
+  `<login>@users.noreply.stemma.pub`.
+- Deleting the account deletes its hosted repositories, except one behind a paper the person chose to keep public.
+- Settings: `RH_GOOGLE_CLIENT_ID`, `RH_GOOGLE_CLIENT_SECRET` (the OAuth web client in the Google Cloud project
+  `stemma-sign-in` of stemmapub@gmail.com; redirect URIs `https://stemma.pub/auth/google/callback` and
+  `https://staging.stemma.pub/auth/google/callback`), `RH_HOSTED_GITHUB_OWNER`, `RH_HOSTED_GITHUB_TOKEN`,
+  `RH_HOSTED_GITHUB_PREFIX` (`staging-` on staging).
+- Tests: `tests/test_google.py`.
+
+### Email and a PIN
+
+The third way in (`rhweb/emailpin.py`, `/auth/email`): a 6-digit PIN mailed to the address, typed back in six boxes.
+With invitations on, a new account uses **the address its invitation went to** (shown, not editable); an existing
+email account types its own address. The page answers the same whether or not an address has an account. The PIN is
+kept only as a keyed hash, works once for 10 minutes, dies after 5 wrong tries, and a new one can be sent after a
+minute (5 an hour per address, plus per-address-of-the-visitor budgets). The account is `provider='email'`,
+`ext_id=<address>`, login `<name>--e`; its repositories are hosted like a Google account's. Needs mail
+(`RH_RESEND_API_KEY` or SMTP and `RH_MAIL_FROM`). Tests: `tests/test_emailpin.py`.

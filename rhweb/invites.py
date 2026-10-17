@@ -337,12 +337,12 @@ def invitation_link(brand: str, link: str, base: str = "") -> tuple[str, str, st
             f"{brand} is invitation-only. Every study runs real experiments on real compute, so only a small number of places open at a time. "
             "One of them is yours.\n\n"
             f"Start Researching:\n{link}\n\n"
-            "Open the link, log in with GitHub, and type the question you want answered. Agents run the experiments and write the paper; you publish it.\n\n"
+            "Open the link, log in (with GitHub, Google or this email address), and type the question you want answered. Agents run the experiments and write the paper; you publish it.\n\n"
             f"The link is yours alone. It works once, for {INVITE_DAYS} days.\n\n"
             f"{brand}\n")
     body = (para(f"{esc(brand)} is invitation-only. Every study runs real experiments on real compute, so only a small number of places open at a time. <b>One of them is yours.</b>")
             + button("Start Researching", link)
-            + para("Log in with GitHub and type the question you want answered. Agents run the experiments and write the paper. You publish it.")
+            + para("Log in with GitHub, Google or this email address, and type the question you want answered. Agents run the experiments and write the paper. You publish it.")
             + small(f"This link is yours alone. It works once, for {INVITE_DAYS} days. If the button does not open, copy this address into your browser:")
             + small(f'<a href="{esc(link)}" style="color:{MUTED};word-break:break-all;" class="muted">{esc(link)}</a>'))
     return subject, text, layout(brand, "You have been chosen", body, "Your place is open. Start researching.",

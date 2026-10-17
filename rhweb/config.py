@@ -55,6 +55,12 @@ class Settings:
                                            # its owner's token for its own repository, wiped at the end (rhweb/agent/gitcred.py)
     github_client_id: str = ""
     github_client_secret: str = ""
+    google_client_id: str = ""             # "Continue with Google" (rhweb/google.py): the OAuth web client's id and secret
+    google_client_secret: str = ""
+    hosted_github_owner: str = ""          # the platform's GitHub account or organisation that keeps the repositories of
+    hosted_github_token: str = ""          # people who signed in without GitHub, and a token that may create repositories there
+    env_label: str = ""                    # a band on every page naming a copy that is not the real site ("Staging")
+    hosted_github_prefix: str = ""         # put before every hosted repository's name ("staging-" on the staging site)
     allowed_users: set[str] = field(default_factory=set)   # GitHub logins allowed to start compute
     dev_login: bool = True                 # access-code sign-in that acts as this machine's `gh` account
     public_url: str = ""                   # canonical base URL; empty = derive from each request
@@ -151,6 +157,10 @@ class Settings:
     def github_web_flow(self) -> bool:
         return bool(self.github_client_id and self.github_client_secret)
 
+    @property
+    def google_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
+
 
 def _load_secrets(data_dir: Path) -> dict:
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -240,6 +250,12 @@ def load_settings(env: dict | None = None) -> Settings:
         run_pids=max(0, int(e.get("RH_RUN_PIDS", "512"))),
         github_client_id=e.get("RH_GITHUB_CLIENT_ID", ""),
         github_client_secret=e.get("RH_GITHUB_CLIENT_SECRET", ""),
+        google_client_id=(e.get("RH_GOOGLE_CLIENT_ID") or "").strip(),
+        google_client_secret=(e.get("RH_GOOGLE_CLIENT_SECRET") or "").strip(),
+        hosted_github_owner=(e.get("RH_HOSTED_GITHUB_OWNER") or "").strip(),
+        hosted_github_token=(e.get("RH_HOSTED_GITHUB_TOKEN") or "").strip(),
+        env_label=(e.get("RH_ENV_LABEL") or "").strip()[:40],
+        hosted_github_prefix=re.sub(r"[^A-Za-z0-9-]", "", e.get("RH_HOSTED_GITHUB_PREFIX") or "")[:20],
         allowed_users=_split(e.get("RH_ALLOWED_USERS")),
         dev_login=e.get("RH_DEV_LOGIN", "1") not in ("0", "false", "no"),
         public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),

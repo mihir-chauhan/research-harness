@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   login TEXT UNIQUE NOT NULL,
   name TEXT, avatar_url TEXT,
-  auth TEXT NOT NULL,              -- github | dev
+  auth TEXT NOT NULL,              -- github | dev | google
   token_enc TEXT,                  -- encrypted GitHub OAuth token (github auth only)
   created TEXT NOT NULL
 );
@@ -139,6 +139,8 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("users", "source", "TEXT"),                  # the same, for an account, at its first sign-in
                  ("projects", "mirror_state", "TEXT"), # JSON {remote url: the commit the platform pushed there last} (rhweb/mirror.py)
                  ("ledger", "pool", "TEXT")]           # free | paid: which kind of credit the row moves (rhweb/billing.py); older rows have none
+ADDED_COLUMNS.append(("users", "provider", "TEXT"))     # github (or none: every account made before Google sign-in) | google
+ADDED_COLUMNS.append(("users", "ext_id", "TEXT"))       # the provider's own id for a Google account (its `sub`); never the email
 ADDED_COLUMNS.append(("users", "plan", "TEXT"))         # basic (or none) | pro: what the account may run (rhweb/billing.py: PLANS)
 ADDED_COLUMNS.append(("payments", "project_id", "TEXT"))    # the study a payment was made for, when it paid one study's cost
 ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))        # the payment a purchase row stands for ("stripe:<session id>"); unique, so one payment is counted once
@@ -166,6 +168,7 @@ class DB:
                     if "duplicate column" not in str(e).lower():
                         raise
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ledger_ref ON ledger(ref) WHERE ref IS NOT NULL")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_ext ON users(provider, ext_id) WHERE ext_id IS NOT NULL")      # one row per Google account
         # Papers published before the venue had reviews carry status 'published'. They are submissions that no panel
         # has read yet: the same rows, now 'submitted' in round 1 with no reviews (shown as "Awaiting review").
         c.execute("UPDATE papers SET status='submitted' WHERE status='published'")

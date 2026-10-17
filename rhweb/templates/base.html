@@ -20,6 +20,7 @@
 {% set path = request.url.path %}
 <body class="{% if user %}has-side {% endif %}{% block body_class %}{% endblock %}">
 <a class="skip" href="#main">Skip to the content</a>
+{% if env_label %}<p class="env-flag" role="note">{{ env_label }}: a test copy of {{ brand }}. Its data is wiped often and nothing here is paid for.</p>{% endif %}
 {% if user %}
 {# Signed in: the sidebar is the way around. A new study at the top, the person's studies below, the account at the bottom. #}
 <aside class="side" id="side" aria-label="Sidebar">
