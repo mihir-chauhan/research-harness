@@ -1,4 +1,4 @@
-"""The owner's dashboard: invitations, accounts, every research idea, scans of the printed codes on a
+"""The owner's dashboard: accounts, every research idea, scans of the printed codes on a
 map, payments, failed runs. A separate application that answers only on its own host name
 (RH_ADMIN_HOST); the public site has no route, link or word for it.
 
@@ -33,7 +33,7 @@ from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import flyers, invitejob, invites, modelstatus, security, track
+from . import flyers, invites, modelstatus, security, track
 from .config import Settings
 from .db import DB
 
@@ -355,32 +355,6 @@ class Data:
                 "scans": self.db.all("SELECT ts, code, city, region, country, device FROM qr_scans WHERE bot=0 ORDER BY id DESC LIMIT 6"),
                 "requests": [{"ts": r["ts"], "email": r["email"]} for r in
                              self.db.all("SELECT ts, email FROM access_requests WHERE email NOT LIKE 'handout-%@codes.invalid' ORDER BY ts DESC LIMIT 6")]}
-
-    def invitations(self, rng: Range) -> dict:
-        t = time.time()
-        rows = self.db.all("SELECT id, email, idea, login, ts, status, invited_ts, redeemed_ts, source FROM access_requests ORDER BY ts DESC LIMIT 5000")
-        # how each address was invited: its last invitation mail (or code shown) that went out
-        how = {r["email"]: r["how"] for r in self.db.all("SELECT email, how FROM invite_log WHERE ok=1 ORDER BY id")}
-        for r in rows:
-            r["handout"] = r["email"].endswith("@codes.invalid")
-            r["how"] = how.get(r["email"], "")
-            r["busy"] = r["status"] == "sending" and (r["invited_ts"] or 0) > t - invites.SENDING_S      # another send has it right now
-            st = r["status"] or "pending"
-            r["state"] = "expired" if st == "invited" and (r["invited_ts"] or 0) < t - invites.INVITE_DAYS * 86400 else st
-        asked = [r for r in rows if rng.t0 <= r["ts"] < rng.t1 and not r["handout"]]
-        sent = [r for r in rows if r["invited_ts"] and rng.t0 <= r["invited_ts"] < rng.t1]
-        approved = [r for r in asked if (r["status"] or "pending") in ("invited", "redeemed")]
-        used = [r for r in sent if r["status"] == "redeemed"]
-        ser = self.series(rng)
-        return {"pending": sorted((r for r in rows if r["state"] in ("pending", "sending") and not r["handout"]), key=lambda r: r["ts"]),
-                "recent": [r for r in rows if r["state"] not in ("pending", "sending")][:200],
-                "asked": len(asked), "sent": len(sent), "approved": len(approved), "used": len(used),
-                "approval_rate": round(100 * len(approved) / len(asked)) if asked else None,
-                "use_rate": round(100 * len(used) / len(sent)) if sent else None,
-                "table": [{"day": d, "requests": a, "invites": b, "redeemed": c}
-                          for d, a, b, c in zip(ser["days"], ser["requests"], ser["invites"], ser["redeemed"])][::-1],
-                "chart": {"days": ser["days"], "series": [{"name": "Requests", "values": ser["requests"]}, {"name": "Invitations sent", "values": ser["invites"]},
-                                                          {"name": "Codes used", "values": ser["redeemed"]}]}}
 
     def users(self, rng: Range) -> dict:
         ser = self.series(rng)
@@ -795,7 +769,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         return r
 
     # ------------------------------------------------------------------ pages
-    TABS = (("", "Overview"), ("invitations", "Invitations"), ("users", "Users"), ("research", "Research"), ("log", "Log a flyer"), ("placements", "QR codes"), ("scans", "QR scans"),
+    TABS = (("", "Overview"), ("users", "Users"), ("research", "Research"), ("log", "Log a flyer"), ("placements", "QR codes"), ("scans", "QR scans"),
             ("revenue", "Credits"), ("errors", "Errors"), ("security", "Security"))
 
     def rng_of(request: Request) -> Range:
@@ -850,89 +824,6 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         need(request)
         return data.live()
 
-    def invitations_view(request: Request, row: dict, made: dict | None = None, status: int = 200) -> HTMLResponse:
-        rng = rng_of(request)
-        r = view(request, row, "invitations", "invitations.html", rng=rng, d=data.invitations(rng), made=made, mail_on=bool(mailer and mailer.enabled),
-                 days=invites.INVITE_DAYS, auto=invitejob.status(db, mailer, s, tz) if mailer else None)
-        r.status_code = status
-        return r
-
-    @app.get("/invitations", response_class=HTMLResponse)
-    def invitations_page(request: Request):
-        return invitations_view(request, need(request))
-
-    @app.post("/invitations/approve")
-    async def invitations_approve(request: Request):
-        """Send invitations by hand: one request (its row's button) or the ones ticked (`id` given more than once).
-        The mail is the invitation with its button (rhweb/invitejob.py), the same one the evening's run sends, and
-        the same rules hold: only a request still waiting gets one, and an address that was invited (by hand or by
-        the evening) is never sent a second. Nothing goes out without `sure=1`, which the page's confirm dialog
-        adds; without it (no script) this answers with the list and a button that confirms. `show` (one request)
-        makes a code and shows it here once instead, to pass on by hand; it counts as the invitation."""
-        row = need(request)
-        form = await form_of(request, row)
-        ids = list(dict.fromkeys(str(i)[:12] for i in form.getlist("id")))[:invitejob.MOST]
-        reqs = [r for r in (db.one("SELECT * FROM access_requests WHERE id=?", (i,)) for i in ids) if r and not r["email"].endswith("@codes.invalid")]
-        if not reqs:
-            return invitations_view(request, row, {"error": "Nothing was picked, or those requests are no longer on the list."}, 409)
-        before = [{"email": r["email"], "ts": r["invited_ts"]} for r in reqs if (r["status"] or "pending") in ("invited", "redeemed")]
-        if form.get("show"):
-            req = reqs[0]
-            if len(reqs) != 1:
-                raise HTTPException(400, "Refused.")
-            if before or not invites.claim(db, req["email"]):
-                return invitations_view(request, row, {"result": {"sent": [], "already": before, "busy": [] if before else [{"email": req["email"]}], "failed": [], "gone": []}}, 409)
-            code = invites.new_code()
-            invites.issue(db, req["email"], code)
-            db.run("INSERT INTO invite_log(ts, email, how, ok, run_id) VALUES (?,?,?,?,NULL)", (time.time(), req["email"], "code", 1))
-            audit("invitation_code_shown", request, f"request {req['id']}")
-            return invitations_view(request, row, {"email": req["email"], "code": invites.shown(code), "mailed": False})
-        if not (mailer and mailer.enabled and s.public_url):
-            return invitations_view(request, row, {"error": "Mail is not set up on this server, so nothing can be sent: use Show code and pass it on."}, 409)
-        if form.get("sure") != "1":
-            todo = [{"id": r["id"], "email": r["email"]} for r in reqs if (r["status"] or "pending") not in ("invited", "redeemed")]
-            return invitations_view(request, row, {"confirm": todo, "already": before})
-        how = "owner" if len(reqs) == 1 else "chosen"
-        done = await run_in_threadpool(invitejob.send_chosen, db, mailer, s, [r["email"] for r in reqs], how)
-        by_email = {r["email"]: r["id"] for r in reqs}
-        for r in done["sent"]:
-            audit("invitation_sent", request, f"request {by_email.get(r['email'])}")
-        if len(reqs) > 1:
-            audit("invitations_sent_chosen", request, f"{len(done['sent'])} sent, {len(done['already'])} already invited, {len(done['failed']) + len(done['busy'])} not")
-        code = 200 if done["sent"] else 502 if done["failed"] else 409
-        return invitations_view(request, row, {"result": done}, code)
-
-    @app.post("/invitations/auto")
-    async def invitations_auto(request: Request):
-        """The evening's invitations: pause them, switch them back on, or send to everyone waiting now."""
-        row = need(request)
-        form = await form_of(request, row)
-        what = str(form.get("do", ""))
-        if what in ("pause", "resume"):
-            invitejob.set_paused(db, what == "pause")
-            audit("invitations_" + what + "d", request)
-            return invitations_view(request, row, {"note": "The evening's invitations are paused. Nobody is invited until you switch them back on or send by hand."
-                                                   if what == "pause" else "The evening's invitations are on again, from the next hour. To send to those waiting now, use the button."})
-        if what == "run":
-            if not (mailer and mailer.enabled and s.public_url):
-                return invitations_view(request, row, {"error": "Mail is not set up on this server."}, 409)
-            day = datetime.now(tz).date().isoformat()
-            done = await run_in_threadpool(invitejob.run, db, mailer, s, day, "manual")
-            audit("invitations_sent_now", request, f"{len(done['sent'])} sent, {len(done['failed'])} not")
-            return invitations_view(request, row, {"note": f"{len(done['sent'])} invitation{'s' if len(done['sent']) != 1 else ''} sent"
-                                                   + (f", {len(done['failed'])} not sent (they stay on the list)." if done["failed"] else ".")})
-        raise HTTPException(400, "Refused.")
-
-    @app.post("/invitations/code")
-    async def invitations_code(request: Request):
-        """A code nobody asked for on the site, to hand to someone in person. Shown once, here."""
-        row = need(request)
-        form = await form_of(request, row)
-        label = str(form.get("label", "")).strip()[:200] or "handed out"
-        code = invites.handout(db, label)
-        audit("code_made", request, label)
-        return invitations_view(request, row, {"email": label, "code": invites.shown(code), "mailed": False})
-
     @app.get("/users", response_class=HTMLResponse)
     def users_page(request: Request):
         row, rng = need(request), rng_of(request)
@@ -979,14 +870,6 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
                             ["time_utc", "code", "poster_style", "city", "region", "country", "lat", "lon", "device", "visitor", "bot", "user_agent"],
                             ([epoch_iso(r["ts"]), r["code"], style.get(r["code"], ""), r["city"], r["region"], r["country"], r["lat"], r["lon"], r["device"],
                               r["visitor"], r["bot"], r["ua"]] for r in d["rows"]))
-
-    @app.get("/invitations.csv")
-    def invitations_csv(request: Request):
-        need(request)
-        rows = db.all("SELECT ts, email, idea, status, invited_ts, redeemed_ts, login, source FROM access_requests ORDER BY ts DESC")
-        return csv_response("stemma-invitations.csv", ["asked_utc", "email", "idea", "status", "invited_utc", "used_utc", "login", "source"],
-                            ([epoch_iso(r["ts"]), r["email"], r["idea"], r["status"] or "pending", epoch_iso(r["invited_ts"]) if r["invited_ts"] else "",
-                              epoch_iso(r["redeemed_ts"]) if r["redeemed_ts"] else "", r["login"], r["source"]] for r in rows))
 
     @app.get("/users.csv")
     def users_csv(request: Request):

@@ -18,7 +18,7 @@ registry, and a paper in IEEE conference format. Two ways to use it:
 uv sync --extra web --extra dev                 # once
 RH_AGENT=mock .venv/bin/rhweb serve             # http://127.0.0.1:8787, no model needed (demo pipeline)
 scripts/serve.sh start                          # server + free public URL (Cloudflare quick tunnel)
-.venv/bin/rhweb code                            # the owner's access code for sign-in
+.venv/bin/rhweb code                            # the owner code for sign-in (local use)
 .venv/bin/rhweb papers                          # papers with status, round and score; `rhweb review <id>` runs a round
 .venv/bin/python -m pytest                      # tests (offline: mock agent, fake GitHub, fake citation index)
 ```
@@ -34,7 +34,7 @@ and a final round decides.
 | Web app, routes, pages | `rhweb/app.py`, `rhweb/templates/`, `rhweb/static/` | FastAPI + Jinja + vanilla JS, SQLite, no build step |
 | Job pipeline | `rhweb/pipeline.py` | state machine in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (with flowchart) |
 | Agent backends | `rhweb/agent/backends.py`, `rhweb/agent/prompts/` | `claude` = headless Claude Code; `mock` = fixed numpy experiment, no model |
-| Sign-in and repositories | `rhweb/github.py` | GitHub OAuth (web + device flow) or the owner's access code; one private repo per study |
+| Sign-in and repositories | `rhweb/github.py` | GitHub OAuth (web + device flow) or the owner code; one private repo per study |
 | Credits (paywall stub) | `rhweb/billing.py`, [docs/BILLING.md](docs/BILLING.md) | Basic plan: free credits and credit packs for CPU studies; GPU studies wait for the Pro plan (coming soon) and a GPU host; hold on approval, settle on finish; packs by card through Stripe Checkout once its keys are set (test mode by default) |
 | Library | `rhweb/library.py`, [docs/LIBRARY_API.md](docs/LIBRARY_API.md) | JSON API, JSON-LD, BibTeX, llms.txt, sitemap, feeds, source snapshots, every version of a revised paper |
 | Review | `rhweb/review.py`, `rhweb/venue.py`, `rhweb/agent/reviewers.py`, [docs/REVIEW.md](docs/REVIEW.md) | rubric, decision rule in code, panel of one reviewer per model family plus an area chair, human-written revision direction, public record |

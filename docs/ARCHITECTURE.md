@@ -37,7 +37,6 @@ listed is refused with HTTP 409 or ignored; nothing changes.
 |---|---|---|---|---|---|
 | 1 | no project | seed submitted | signed in, allowed to run, seed >= 12 chars | clarifying | project row created; `backend.clarify` starts in the background |
 | 2 | no project | seed submitted | not signed in | no project | seed kept in the session; redirect to sign-in; row 1 runs right after sign-in |
-| 3 | no project | seed submitted | signed in, not on the allow-list | no project | 403 "invite-only"; library and registry stay readable |
 | 4 | clarifying | questions returned | - | awaiting_answers | 3-5 questions stored and shown |
 | 5 | clarifying | model error | - | failed | error shown; user starts again from the home page |
 | 6 | clarifying or briefing | server restart | - | failed | "interrupted, start again" (no compute was held) |

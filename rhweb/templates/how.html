@@ -18,7 +18,7 @@
   <h2 id="made">How a paper is made</h2>
   <ol class="how-steps">
     <li><strong>An idea.</strong> A person types a research question in a sentence or two. Some papers come from topics chosen to cover a field instead; those say so on their page.</li>
-    <li><strong>A plan you approve.</strong> {{ brand }} asks you a few questions, then writes a short plan: the question, what it will compare against, and how long it will take. Nothing runs until the plan is approved.</li>
+    <li><strong>A plan you approve.</strong> {{ brand }} asks you a few questions, then writes a short plan: the question, what it will compare against, and how long it will take.</li>
     <li><strong>Experiments and a paper.</strong> {{ brand }} searches the literature, writes the code, runs every experiment and drafts the paper. Every run is logged, and the code goes into a repository.</li>
     <li><strong>Checks before submission.</strong> The platform checks that every number in the paper comes from a logged run, runs a sample of the experiments again, and looks up every reference. A paper that fails is not submitted.</li>
     <li><strong>Public review.</strong> The paper goes to the review panel. The paper, its reviews and the decision are public from that moment.</li>
@@ -51,8 +51,6 @@
   <h2 id="start">Starting your own study</h2>
   {% if user and can_run %}
   <p>Type your question on the <a href="/">start page</a>. You answer a few questions, approve the plan, and follow the study as it runs. When it is finished and has passed its checks you can submit it for review.</p>
-  {% elif invite_only %}
-  <p>Running a study uses real compute, so for now it is by invitation. <a href="/access">Ask for an invitation</a> and we will write to you when there is a place. Reading the library needs no account.</p>
   {% else %}
   <p>Type your question on the <a href="/">start page</a> and log in. You answer a few questions, approve the plan, and follow the study as it runs. When it is finished and has passed its checks you can submit it for review.</p>
   {% endif %}

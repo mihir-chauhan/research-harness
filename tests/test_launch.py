@@ -1,5 +1,5 @@
 """What a first-time visitor meets: an explanation of the site, honest empty states, pages for every
-mistake, a way to ask for an invitation, and the guards a public site needs (headers, request budgets,
+mistake, and the guards a public site needs (headers, request budgets,
 body size)."""
 import re
 
@@ -45,7 +45,11 @@ def test_every_page_carries_the_browser_guards(client):
     nonce = re.search(r"script-src 'self' 'nonce-([^']+)'", csp).group(1)
     assert "unsafe-inline" not in csp and "frame-ancestors 'self'" in csp and "object-src 'none'" in csp
     scripts = re.findall(r"<script(?![^>]*\bsrc=)(?![^>]*type=\"application/)([^>]*)>", r.text)
-    assert scripts and all(f'nonce="{nonce}"' in s for s in scripts)       # every inline script is allowed by this response's nonce
+    assert all(f'nonce="{nonce}"' in s for s in scripts)                   # every inline script is allowed by this response's nonce
+    page = client.get("/login")                                            # (the landing page may have none; the log-in page has one)
+    nonce2 = re.search(r"script-src 'self' 'nonce-([^']+)'", page.headers["content-security-policy"]).group(1)
+    scripts = re.findall(r"<script(?![^>]*\bsrc=)(?![^>]*type=\"application/)([^>]*)>", page.text)
+    assert scripts and all(f'nonce="{nonce2}"' in s for s in scripts)
     assert client.get("/").headers["content-security-policy"] != csp        # a fresh nonce each time
     assert "strict-transport-security" not in h                            # only when the site is served over https
     assert "immutable" in client.get("/static/style.css?v=1").headers["cache-control"]
@@ -78,7 +82,7 @@ def test_request_budget_per_address(make_client):
     assert c.get("/static/style.css").status_code == 200 and c.get("/healthz").status_code == 200       # not counted
     other = at("203.0.113.9")                                                # another visitor has their own budget
     assert other.get("/library").status_code == 200
-    assert [other.post("/access", data={"email": "x"}, follow_redirects=False).status_code for _ in range(3)] == [303, 303, 429]
+    assert [other.post("/start", data={"seed": "x"}, follow_redirects=False).status_code for _ in range(3)] == [303, 303, 429]
     assert c.get("/library", headers={"cf-connecting-ip": "198.51.100.7"}).status_code == 429       # a typed header buys no new budget
 
 
@@ -90,47 +94,30 @@ def test_oversized_bodies_are_refused(client):
     assert client.post("/api/projects", content=chunks, headers={"content-type": "application/json"}).status_code == 413
 
 
-def test_a_visitor_who_cannot_sign_in_is_offered_an_invitation(make_client):
-    c = make_client(login="stranger", allowed_users={"mihir-chauhan"})     # invite-only, and no public sign-in configured
-    home = c.get("/").text
-    assert "by invitation" not in home and "Reading is open to everyone" not in home and "You will log in next" not in home
+def test_a_visitors_seed_waits_for_the_log_in_and_no_invitation_is_offered(make_client):
+    c = make_client(login="stranger", allowed_users={"mihir-chauhan"})
+    home = c.get("/new").text
+    assert "invite-only" not in home and "invitation" not in home and "Nothing runs until" not in home and "You will log in next" in home
     r = c.post("/start", data={"seed": SEED}, follow_redirects=False)
-    assert r.headers["location"] == "/access"
-    page = c.get("/access").text
-    assert SEED in page and 'name="email"' in page and 'type="email"' in page       # the idea they typed is carried over
-    assert c.post("/access", data={"email": "not-an-address", "idea": SEED}, follow_redirects=False).headers["location"] == "/access?error=email"
-    assert "does not look like an email address" in c.get("/access?error=email").text
-    r = c.post("/access", data={"email": "Ada@Example.org", "idea": SEED}, follow_redirects=False)
-    assert r.headers["location"] == "/access?sent=1" and "You are on the list" in c.get("/access?sent=1").text
-    sent = c.get("/access?sent=1").text
-    assert "Thank you. Your request is saved and we will email you if you have been accepted at your email listed." in sent
-    assert 'In the meantime the <a href="/library">library</a> is open: every paper, its code and its reviews.' in sent
-    assert "Stemma is currently invite-only, we will email you if you have been accepted" in page and "needs no account" not in page
-    assert "write to you when there is a place" not in page + sent
-    db = c.app_ref.state.db
-    assert [(x["email"], x["idea"]) for x in db.all("SELECT email, idea FROM access_requests")] == [("ada@example.org", SEED)]
-    c.post("/access", data={"email": "ada@example.org", "idea": ""})        # asking again keeps one row and the idea
-    assert [(x["email"], x["idea"]) for x in db.all("SELECT email, idea FROM access_requests")] == [("ada@example.org", SEED)]
-    c.post("/access", data={"email": "bot@example.org", "website": "http://spam"})   # the hidden field: stored nowhere
-    assert db.one("SELECT COUNT(*) AS n FROM access_requests")["n"] == 1
-    assert c.post("/access", data={"email": "a@b.co"}, headers={"origin": "https://evil.example"}).status_code == 403
+    assert r.headers["location"] == "/login"
     login = c.get("/login").text
-    assert "README" not in login and "OAuth" not in login
-    assert 'Don\'t have an access code? <a href="/access">Ask for an invitation</a>' in login
-    for gone in ("For the person who runs this site", "You do not need an account", "invite-only for now"):
+    assert "README" not in login and "OAuth" not in login and "Your seed is saved" in login
+    for gone in ("access code", "Ask for an invitation", "/access", "For the person who runs this site", "invite-only"):
         assert gone not in login, gone
+    assert c.get("/access").status_code == 404 and c.post("/access", data={"email": "a@b.co"}).status_code in (404, 405)
 
 
-def test_access_requests_are_limited_per_address_and_listed_by_the_cli(make_client, settings, monkeypatch, capsys):
+def test_the_old_requests_for_an_invitation_are_kept_and_listed_by_the_cli(make_client, settings, monkeypatch, capsys):
+    import time
     c = make_client()
-    for i in range(5):
-        assert c.post("/access", data={"email": f"p{i}@example.org"}, follow_redirects=False).headers["location"] == "/access?sent=1"
-    assert c.post("/access", data={"email": "p6@example.org"}, follow_redirects=False).headers["location"] == "/access?error=busy"
+    db = c.app_ref.state.db
+    for i in range(3):
+        db.run("INSERT INTO access_requests(email, idea, ts) VALUES (?,?,?)", (f"p{i}@example.org", "", time.time()))
     from rhweb import cli
     monkeypatch.setenv("RH_DATA_DIR", str(settings.data_dir))
     cli.main(["requests"])
     out = capsys.readouterr().out
-    assert "p0@example.org" in out and "p6@example.org" not in out and "5 requests" in out
+    assert "p0@example.org" in out and "3 requests" in out
 
 
 def test_a_library_whose_papers_are_all_hidden_by_the_filter_says_so(client, settings):
@@ -189,9 +176,9 @@ def test_search_order_and_pages_match_a_full_scan(client):
     assert library.count_papers(db, settings, "all") == 37
 
 
-def test_the_blueprint_lets_in_the_owner_and_one_beta_tester_and_nobody_else(make_client):
-    """The deployed allow-list (render.yaml) names the owner and one beta tester. The tester may start studies,
-    a stranger still may not, and the 500 credits the owner gave the tester by hand are not given again."""
+def test_the_blueprint_has_no_allow_list_and_a_hand_grant_is_not_given_again(make_client):
+    """Sign-up is open: the deployed blueprint (render.yaml) names nobody, anyone signed in may start studies, and the
+    500 credits the owner gave the beta tester by hand are not given again as a welcome."""
     from pathlib import Path
 
     import yaml
@@ -199,7 +186,7 @@ def test_the_blueprint_lets_in_the_owner_and_one_beta_tester_and_nobody_else(mak
     from rhweb.config import load_settings
     env = {v["key"]: v["value"] for v in yaml.safe_load((Path(__file__).resolve().parents[1] / "render.yaml").read_text())["services"][0]["envVars"] if "value" in v}
     allowed = load_settings(env).allowed_users
-    assert allowed == {"mihir-chauhan", "avikam-chauhan"}
+    assert allowed == set()
 
     c = make_client(login="avikam-chauhan", allowed_users=allowed, signup_credits=500)
     db, ledger, can_run = c.app_ref.state.db, c.app_ref.state.ledger, c.app_ref.state.can_run
@@ -207,7 +194,7 @@ def test_the_blueprint_lets_in_the_owner_and_one_beta_tester_and_nobody_else(mak
     uid = db.one("SELECT id FROM users WHERE login='avikam-chauhan'")["id"]
     ledger.add(uid, 500, "grant", note="manual grant by Mihir")
     assert can_run({"login": "Avikam-Chauhan", "session_auth": "github"})
-    assert not can_run({"login": "stranger", "session_auth": "github"})
+    assert can_run({"login": "stranger", "session_auth": "github"})
     sign_in(c)                                            # signing in runs the welcome grant; it finds the manual one
     assert ledger.balance(uid) == 500
     assert db.one("SELECT COUNT(*) AS n FROM ledger WHERE user_id=?", (uid,))["n"] == 1

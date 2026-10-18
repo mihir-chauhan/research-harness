@@ -229,7 +229,7 @@ def test_no_page_script_or_public_endpoint_names_a_system(client):
     assert not HINT.search(static), sorted({m.group(0) for m in HINT.finditer(static)})
     assert "sourceMappingURL" not in static
     assert not re.search(r"\bthe agent\b|author agent|direction to the author|The author will", static)
-    pages = _texts(client, ["/", "/how", "/library", "/login", "/access", "/llms.txt", "/llms-full.txt", "/robots.txt", "/sitemap.xml", "/feed.atom",
+    pages = _texts(client, ["/", "/new", "/how", "/library", "/login", "/llms.txt", "/llms-full.txt", "/robots.txt", "/sitemap.xml", "/feed.atom",
                             "/feed.json", "/openapi.json", "/healthz", "/api/v1/papers", "/nope", "/api/nope"])
     for path, text in pages.items():
         assert not HINT.search(text), (path, sorted({m.group(0) for m in HINT.finditer(text)}))

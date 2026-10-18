@@ -148,7 +148,7 @@ def test_platform_git_calls_do_not_run_repository_hooks(tmp_path):
 
 
 # --------------------------------------------------------------------------- who may start compute
-def test_without_an_allow_list_only_the_owner_runs_a_model_backend(settings):
+def test_every_signed_in_account_runs_a_model_backend(settings):
     from fastapi.testclient import TestClient
 
     from rhweb.app import create_app
@@ -160,17 +160,15 @@ def test_without_an_allow_list_only_the_owner_runs_a_model_backend(settings):
     app = create_app(settings, backend=Model(), github_for=lambda u: None, resolver=FakeResolver(), dev_identity={"login": "owner", "name": "Owner"})
     can_run = app.state.can_run
     assert can_run(None) is False
-    assert can_run({"login": "stranger", "session_auth": "github"}) is False        # signed in with GitHub, not invited
-    assert can_run({"login": "owner", "session_auth": "dev"}) is True               # holds the owner's access code
+    assert can_run({"login": "stranger", "session_auth": "github"}) is True         # sign-up is open: no invitation needed
+    assert can_run({"login": "owner", "session_auth": "dev"}) is True
     c = TestClient(app, base_url="http://testserver")
     sign_in(c)
     assert c.post("/api/projects", json={"seed": SEED}).status_code == 200
     app.state.runner.wait_idle(30)
 
-    settings.allowed_users = {"invited"}
-    assert can_run({"login": "Invited", "session_auth": "github"}) is True
-    assert can_run({"login": "owner", "session_auth": "dev"}) is False               # an explicit list is the whole rule
-    assert c.post("/api/projects", json={"seed": SEED}).status_code == 403
+    settings.allowed_users = {"someone"}                                            # an old allow-list changes nothing now
+    assert can_run({"login": "owner", "session_auth": "dev"}) is True
 
     settings.allowed_users = set()
     demo = create_app(settings, backend=MockBackend(), github_for=lambda u: None, resolver=FakeResolver(), dev_identity={"login": "x"})

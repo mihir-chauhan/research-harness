@@ -12,7 +12,6 @@ import re
 import secrets
 import threading
 import time
-from datetime import datetime
 from email.utils import parseaddr
 from collections import deque
 from contextlib import asynccontextmanager
@@ -28,7 +27,6 @@ from fastapi.routing import APIRoute
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
@@ -36,7 +34,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from rh import knowledge, venues
 
-from . import admin, agents, billing, blind, compute, gate, github, google, invitejob, invites, library, mail, mirror, security, track, venue
+from . import admin, agents, billing, blind, compute, github, google, invites, library, mail, mirror, security, track, venue
 from . import account, emailpin, modelstatus, ontology, pennames
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
@@ -60,8 +58,7 @@ EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]{1,64}@[^@\s.\x00-\x1f\x7f]{1,63}(\.[^@\
 LOGIN_ERRORS = {"github": "GitHub sign-in failed. Try again.", "google": "Google sign-in failed. Try again.",
                 "google_email": "That Google account has no verified email address.",
                 "other_way": "That account signs in another way. Use the button you used the first time.", "attempts": "Too many attempts. Wait 15 minutes.", "attempts_day": "Too many attempts today. Try again tomorrow.",
-                "code": "That access code is not right.",
-                **{f"code_{k}": v for k, v in gate.MESSAGES.items()}}       # /login?error=<key>: the page never prints a sentence from the address
+                "code": "That owner code is not right."}       # /login?error=<key>: the page never prints a sentence from the address
 log = logging.getLogger("rhweb")
 
 
@@ -219,12 +216,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         log.info("%s; %d run(s) at once", limits.describe(s), s.max_concurrent_jobs)
         gitcred.sweep(s)                       # a run's GitHub login a dead server left behind: no run is going, none is in use
         runner.resume_interrupted()            # runs that were in flight when the server stopped
-        clock = invitejob.Clock(db, mailer, s, admin.zone(s.admin_tz)) if s.invite_auto else None      # the evening's invitations
-        if clock:
-            clock.start()
         yield
-        if clock:
-            clock.stop.set()
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
         runner.queue.close()
 
@@ -243,19 +235,13 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     limiter = RateLimit(s.rate_read, s.rate_write)
     refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
-    code_lock_log = security.Budget(1, 60)               # and one a minute while the access code is locked for everyone
-    invite_only = bool(s.allowed_users) or backend.name != "mock"      # who may start a study is decided by can_run below
-    PRIVATE = ("/p/", "/projects", "/credits", "/account", "/api/account", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login", "/access", "/invite", "/i/",
+    code_lock_log = security.Budget(1, 60)               # and one a minute while the owner code is locked for everyone
+    PRIVATE = ("/p/", "/projects", "/credits", "/account", "/api/account", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login",
                "/internal/")
     mailer = mail.Mailer(s)
     runner.mailer = mailer                               # a mail when a study ends (rhweb/notify.py)
-    invite_tries = security.Budget(8, 900)               # invitation codes one address, and one account, may try in 15 minutes
     invites.configure(s.token_key)                       # the hashes of short codes are keyed with a secret that is not in the database
-    gate.ensure(db)
     emailpin.ensure(db)
-    invitejob.ensure(db)
-    # A new account needs an access code (rhweb/gate.py) wherever studies are by invitation, unless RH_SIGNUP_CODE says otherwise
-    code_gate = invite_only if s.signup_code is None else bool(s.signup_code)
     tracker = track.Tracker(db, s.token_key, admin.zone(s.admin_tz))             # scans of the printed codes, active accounts per day (the owner's dashboard)
 
     # RH_HOST_CHECK=0 switches the one-public-name rule off (for a proxy that rewrites the Host header)
@@ -403,15 +389,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return u
 
     def can_run(user: dict | None) -> bool:
-        """Who may start compute. A study runs model-written code on this host, so with no allow-list
-        configured a model backend runs only for the owner (signed in with the access code)."""
-        if not user:
-            return False
-        if invites.is_invited(db, user["login"]):           # used an invitation code the owner sent (rhweb/invites.py)
-            return True
-        if s.allowed_users:
-            return user["login"].lower() in s.allowed_users
-        return backend.name == "mock" or user.get("session_auth") == "dev"
+        """Who may start compute: every signed-in account. Sign-up is open; credits and the daily limits
+        (rhweb/billing.py, rhweb/security.py) bound what one account can spend."""
+        return bool(user)
 
     app.state.can_run = can_run
     app.state.mailer = mailer
@@ -465,7 +445,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         studies = db.all("SELECT id, title, seed, status, updated FROM projects WHERE user_id=? ORDER BY updated DESC LIMIT 60",
                          (u["id"],)) if u else []          # the signed-in person's studies, newest first (the sidebar)
         ctx.update(brand=s.brand, tagline=s.tagline, user=u, env_label=s.env_label, base=base_url(request), v=ver, studies=studies,
-                   balance=ledger.balance(u["id"]) if u else None, can_run=can_run(u), invite_only=invite_only,
+                   balance=ledger.balance(u["id"]) if u else None, can_run=can_run(u),
                    nonce=getattr(request.state, "nonce", ""))
         return tpl.TemplateResponse(request, name, ctx, status_code=status)
 
@@ -473,10 +453,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not security.LOGIN.fullmatch(login or ""):         # the login becomes a folder name and a git identity
             security.audit("login_refused", None, reason="bad_login")
             raise HTTPException(400, "That account name cannot be used here.")
-        # a GitHub token is kept only for an account that can start studies (it is what creates and pushes the
-        # study's repository); anyone else is recognised by name and their token is dropped at once
-        keep = token and (invites.is_invited(db, login) or (login.lower() in s.allowed_users if s.allowed_users else backend.name == "mock"))
-        enc = fernet.encrypt(token.encode()).decode() if keep else None
+        # the GitHub token is what creates and pushes the study's repository; it is kept encrypted
+        enc = fernet.encrypt(token.encode()).decode() if token else None
         with user_lock:
             u = security.user_by_login(db, login)       # "Alice" and "alice" are one account, as they are at GitHub
             if u and u.get("provider") in github.HOSTED_PROVIDERS:     # (their logins have "--", which GitHub never gives: a second lock)
@@ -518,10 +496,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return security.user_by_login(db, name) is None and not account.was_deleted(db, s.token_key, name)
 
     def welcome(user: dict) -> None:
-        """The welcome credits, once, and only for an account that can start studies: credits buy compute, and
-        an account that cannot run anything has no use for them (nor should a crowd of fresh sign-ins hold a
-        balance each, should the allow-list ever be lifted). An account invited later gets them when it next
-        signs in or starts its first study."""
+        """The welcome credits, once per account, at its first sign-in (or, for an account from before open sign-up
+        that never got them, when it next signs in or starts its first study)."""
         if can_run(user) and not account.was_deleted(db, s.token_key, user["login"]):     # an account made again gets no second welcome
             ledger.grant_signup(user["id"], s.signup_credits)
 
@@ -543,29 +519,6 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return security.safe_next(request.session.pop("next", None))
 
     client_ip = security.client_ip             # the address the server itself saw; never one a client typed into a header
-
-    def admit(request: Request, login: str) -> str | None:
-        """Whether GitHub's answer may become a session here. None: yes. Otherwise the key of the reason shown
-        on the log-in page, and nothing is stored: no account, no token. With the code gate on, a login nobody
-        has seen before needs the pass a correct access code left in this session; the code is spent now, by
-        this login, and not before (a sign-in that fails at GitHub costs no code)."""
-        if not code_gate or not security.LOGIN.fullmatch(login or ""):
-            return None
-        known = security.user_by_login(db, login) is not None or login.lower() in s.allowed_users
-        invited = invites.is_invited(db, login)
-        held = gate.held(request.session)
-        request.session.pop("door", None)
-        if held and not invited:
-            if invites.redeem_hash(db, held, login):
-                security.audit("access_code_used", request, login=login, new=not known)
-                return None
-            if not known:
-                security.audit("signup_refused", request, reason="code_taken")
-                return "code_taken"
-        if known or invited:
-            return None
-        security.audit("signup_refused", request, reason="no_code")
-        return "code_needed"
 
     def wants_json(request: Request) -> bool:
         return request.url.path.startswith("/api/") or "application/json" in request.headers.get("accept", "")
@@ -607,10 +560,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         """The landing page for a visitor who is not signed in; the prompt page (`/new`) for everyone else, and for an
         address that carries a message for the prompt page (`/?error=...`)."""
         if not current_user(request) and "error" not in request.query_params:
-            rows, total = library.list_papers(db, s, limit=3)
-            accepted = kept.get("landing", lambda: library.count_papers(db, s, "accepted"))
-            return page(request, "landing.html", recent=rows, total=total, accepted=accepted, stations=list(STATION_LABELS.values()),
-                        example=EXAMPLE_SEEDS[1])
+            return page(request, "landing.html")
         return prompt_page(request)
 
     @app.get("/new", response_class=HTMLResponse)
@@ -636,160 +586,13 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                           "soundness": max(s.soundness_floor, s.criterion_floor), "rounds": s.max_rounds, "min_reviews": s.min_reviews,
                           "min_pages": s.min_pages, "accept_rule": s.accept_rule}, github_enabled=s.github_enabled)
 
-    # ------------------------------------------------------------------ asking for access (studies are invite-only)
-    @app.get("/access", response_class=HTMLResponse)
-    def access_page(request: Request, sent: int = 0, error: str = ""):
-        seed = (pending_seeds.get(request.session.get("pending_seed") or "") or ("",))[0]
-        errors = {"email": "That does not look like an email address. Check it and try again.",
-                  "busy": "Too many requests from your address. Try again in an hour."}
-        return page(request, "access.html", sent=bool(sent), error=errors.get(error, ""), seed=seed, github_enabled=s.github_enabled)
-
-    @app.post("/access")
-    async def access_request(request: Request):
-        """A visitor leaves an email address (and, if they like, the idea) to be invited. The owner reads the
-        list with `rhweb requests`. With mail configured, the address gets one short confirmation and, on a first
-        request, the owner gets a note with the link that approves it. The confirmation is counted where it was
-        sent (`acked_ts`), so asking again sends none, and the form cannot be used to fill somebody's inbox; an
-        address whose confirmation never went out gets it the next time it asks."""
-        check_origin(request)
-        form = await request.form()
-        email, idea = str(form.get("email", "")).strip()[:254], str(form.get("idea", "")).strip()[:MAX_SEED]
-        if str(form.get("website", "")).strip():            # a field people cannot see: only a script fills it in
-            return RedirectResponse("/access?sent=1", status_code=303)
-        if not EMAIL.fullmatch(email) or not mail.ADDRESS.fullmatch(email):     # an address the mailer would refuse is refused here
-            return RedirectResponse("/access?error=email", status_code=303)
-        ip, t = client_ip(request), time.time()
-        if (db.one("SELECT COUNT(*) AS n FROM access_requests WHERE ip=? AND ts > ?", (ip, t - 3600))["n"] >= 5
-                or db.one("SELECT COUNT(*) AS n FROM access_requests")["n"] >= 20000):
-            return RedirectResponse("/access?error=busy", status_code=303)
-        u, email = current_user(request), email.lower()
-        first = db.one("SELECT 1 AS x FROM access_requests WHERE email=?", (email,)) is None
-        db.run("INSERT INTO access_requests(email, idea, login, ip, ts, source) VALUES (?,?,?,?,?,?) "
-               "ON CONFLICT(email) DO UPDATE SET idea=CASE WHEN excluded.idea='' THEN idea ELSE excluded.idea END, ts=excluded.ts, ip=excluded.ip",
-               (email, idea, u["login"] if u else None, ip, t, request.session.get("src")))
-        pending_seeds.pop(request.session.pop("pending_seed", None) or "", None)
-        # the mails go out after the answer: the page is as quick as before, and the same for every address
-        after = BackgroundTask(mail_request, email, idea, first) if mailer.enabled else None
-        return RedirectResponse("/access?sent=1", status_code=303, background=after)
-
-    def mail_request(email: str, idea: str, first: bool = True) -> None:
-        # one confirmation per address: the row is marked before the send (two posts at once send one), and unmarked
-        # when the provider did not take it. An address that is already invited is not told it is waiting.
-        if db.changed("UPDATE access_requests SET acked_ts=? WHERE email=? AND acked_ts IS NULL AND (status IS NULL OR status='pending')",
-                      (time.time(), email)):
-            if not mailer.send(email, *invites.acknowledgement(s.brand, s.public_url)):
-                db.run("UPDATE access_requests SET acked_ts=NULL WHERE email=?", (email,))
-        if first and mailer.owner:
-            link = f"{s.public_url}/access/approve?t={invites.new_token(db, email)}" if s.public_url else ""    # never a host name a request typed
-            # With the evening's invitations on, the note is for the owner's information: it says when the invitation
-            # goes out by itself, and its link only sends it sooner.
-            tz = admin.zone(s.admin_tz)
-            when = invitejob.when_text(datetime.now(tz), s.invite_hour) if invitejob.status(db, mailer, s, tz)["on"] else ""
-            # no Reply-To of the visitor's: a reply quotes the note, and the note holds the link that approves them
-            mailer.send(mailer.owner, *invites.notification(s.brand, email, idea, link, when))
-
-    def approval(request: Request, state: str, row: dict | None = None, token: str = "", status: int = 200) -> HTMLResponse:
-        r = page(request, "access_approve.html", status=status, state=state, token=token, email=(row or {}).get("email", ""),
-                 idea=(row or {}).get("idea") or "", can_sign_in=s.github_enabled, days=invites.INVITE_DAYS)
-        r.headers["Cache-Control"] = "no-store"
-        r.headers["Referrer-Policy"] = "no-referrer"
-        return r
-
-    @app.get("/access/approve", response_class=HTMLResponse)
-    def approve_page(request: Request, t: str = ""):
-        """The link in the owner's note. Opening it changes nothing (mail programs open links by themselves to
-        look at them): it shows the request and a button, and the button sends the invitation."""
-        row = invites.waiting(db, t)
-        return approval(request, "ask", row, t) if row else approval(request, "gone", status=404)
-
-    @app.post("/access/approve")
-    async def approve(request: Request):
-        check_origin(request)
-        token = str((await request.form()).get("t", ""))
-        row = invites.waiting(db, token)
-        if not row:
-            return approval(request, "gone", status=404)
-        if not await run_in_threadpool(invitejob.send_one, db, mailer, s, row["email"], "owner"):
-            return approval(request, "failed", row, token, status=503)
-        security.audit("invitation_sent", request, request_id=row["id"])
-        return approval(request, "sent", row)
-
-    @app.get("/invite", response_class=HTMLResponse)
-    def invite_page(request: Request, error: str = ""):
-        u = current_user(request)
-        if not u:
-            request.session["next"] = "/invite"             # back here after signing in
-        errors = {"code": "That code is not right, was already used, or has run out. Check it and try again.",
-                  "attempts": "Too many attempts. Wait 15 minutes."}
-        return page(request, "invite.html", error=errors.get(error, ""), github_enabled=s.github_enabled, already=can_run(u))
-
-    @app.post("/invite")
-    async def invite_redeem(request: Request):
-        check_origin(request)
-        u = require_user(request)
-        code = str((await request.form()).get("code", ""))[:100]
-        if not (invite_tries.allow(client_ip(request)) and invite_tries.allow(f"account {u['id']}")) or gate.locked(db, client_ip(request)):
-            security.audit("invitation_code_locked", request, login=u["login"])
-            return RedirectResponse("/invite?error=attempts", status_code=303)
-        if not invites.redeem(db, code, u["login"]):
-            gate.wrong(db, client_ip(request))              # short codes: wrong ones are counted for everyone together too
-            security.audit("invitation_code_wrong", request, login=u["login"])
-            return RedirectResponse("/invite?error=code", status_code=303)
-        security.audit("invitation_used", request, login=u["login"])
-        return now_invited(request, u)
-
-    def now_invited(request: Request, u: dict) -> RedirectResponse:
-        """An account that exists has just used its invitation: its welcome credits, and the GitHub token it needs."""
-        welcome(u)                                          # the welcome credits, now that the account can start studies
-        if u["session_auth"] == "github" and not u.get("token_enc"):
-            # The GitHub token of an account that could not start studies was dropped when it signed in. Now it is
-            # needed (it creates the study's repository), so the account signs in once more and it is kept.
-            request.session["next"] = "/invite"
-            if s.github_web_flow:
-                return RedirectResponse("/auth/github", status_code=303)
-            sessions.close(request.session.get("sid"))
-            request.session.clear()
-            request.session["next"] = "/invite"
-            return RedirectResponse("/login", status_code=303)
-        return RedirectResponse("/invite", status_code=303)
-
-    @app.get("/i/{token}", include_in_schema=False)
-    def invitation_link(request: Request, token: str):
-        """The button of an invitation mail. A link that is good leaves the same pass in this session as a typed
-        access code and shows the log-in page; the invitation is spent by the account the GitHub sign-in then
-        makes, and not before (mail programs open links by themselves to look at them). A link that is not good
-        counts as a wrong guess for its address."""
-        headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
-        u, ip = current_user(request), client_ip(request)
-        if u and can_run(u):                                # already in: the link is not needed and is left as it is
-            return RedirectResponse("/", status_code=303, headers=headers)
-        what = gate.locked(db, ip) or invites.link_state(db, token)
-        if what != "ok":
-            if what in ("wrong", "used", "expired"):
-                gate.wrong(db, ip)
-            security.audit("invitation_link_refused", None, ip=ip, why=what)        # never the request's path: the token is in it
-            key = f"code_{'link_' + what if what in ('used', 'expired', 'wrong') else what}"
-            return RedirectResponse("/invite?error=code" if u else f"/login?error={key}", status_code=303, headers=headers)
-        if u:
-            # An account from before the door (it could sign in, and could not start studies) opens its invitation:
-            # the invitation is spent by this account, here.
-            if not invites.redeem_hash(db, invites.link_digest(token), u["login"]):
-                return RedirectResponse("/invite?error=code", status_code=303, headers=headers)
-            security.audit("invitation_used", None, ip=ip, login=u["login"], by="link")
-            r = now_invited(request, u)
-            r.headers.update(headers)
-            return r
-        gate.open_pass_hash(request.session, invites.link_digest(token))
-        security.audit("invitation_link_ok", None, ip=ip)
-        return RedirectResponse("/login", status_code=303, headers=headers)
-
     @app.get("/q/{code}", include_in_schema=False)
     def qr_redirect(request: Request, code: str):
         """The address inside a printed QR code (and any link that should be counted): the scan is recorded
-        (rhweb/track.py) and the visitor goes on to the page where an invitation is asked for. An unknown shape
+        (rhweb/track.py) and the visitor goes on to the landing page. An unknown shape
         goes on too, uncounted. The phone keeps a random number in a cookie, so that two phones behind one campus
         address count as two. A flyer's number is the same code however many zeros it is written with: 1 is 001."""
-        r = RedirectResponse("/access", status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        r = RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         if track.CODE.fullmatch(code):
             code = code.zfill(3) if code.isdigit() and code.isascii() else code
             token = request.cookies.get(track.QV_COOKIE, "")
@@ -947,29 +750,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     # ------------------------------------------------------------------ sign-in
     @app.get("/login", response_class=HTMLResponse)
-    def login(request: Request, error: str = "", have: str = ""):
+    def login(request: Request, error: str = ""):
         if current_user(request):
             return RedirectResponse("/", status_code=303)
         return page(request, "login.html", github_enabled=s.github_enabled, web_flow=s.github_web_flow, dev_login=s.dev_login,
                     google_enabled=s.google_enabled, email_enabled=mailer.enabled, hosted=bool(s.hosted_github_owner and s.hosted_github_token),
-                    error=LOGIN_ERRORS.get(error, ""), pending_seed=request.session.get("pending_seed") in pending_seeds,
-                    code_gate=code_gate, door_open=bool(gate.held(request.session)), returning=have == "1")
-
-    @app.post("/auth/code")
-    async def auth_code(request: Request):
-        """The access code, typed before anything else. A correct one changes nothing in the database: it leaves
-        a pass in this session for the GitHub sign-in that follows, which is where the code is spent."""
-        check_origin(request)
-        if not code_gate:
-            raise HTTPException(404, "Not available.")
-        code = str((await request.form()).get("code", ""))[:60]
-        what = await run_in_threadpool(gate.try_code, db, client_ip(request), code)
-        if what != "ok":
-            security.audit("access_code_refused", request, why=what)
-            return RedirectResponse(f"/login?error=code_{what}", status_code=303)
-        gate.open_pass(request.session, code)
-        security.audit("access_code_ok", request)
-        return RedirectResponse("/login", status_code=303)
+                    error=LOGIN_ERRORS.get(error, ""), pending_seed=request.session.get("pending_seed") in pending_seeds)
 
     @app.get("/logout")
     def logout(request: Request):
@@ -1067,9 +853,6 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             gu = github.GitHub(tok).user()
         except github.GitHubError:
             return RedirectResponse("/login?error=github", status_code=303)
-        refused = admit(request, gu.get("login") or "")
-        if refused:
-            return RedirectResponse(f"/login?error={refused}", status_code=303)
         user = upsert_user(gu["login"], gu.get("name"), gu.get("avatar_url"), "github", tok, source=request.session.get("src"))
         return RedirectResponse(finish_login(request, user), status_code=303)
 
@@ -1098,40 +881,19 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return RedirectResponse("/login?error=" + ("google_email" if "email" in str(e) else "google"), status_code=303)
         row = db.one("SELECT login FROM users WHERE provider='google' AND ext_id=?", (who["sub"],))
         login = row["login"] if row else google.google_login(who["email"], lambda name: not free_login(name))
-        refused = admit(request, login)
-        if refused:
-            return RedirectResponse(f"/login?error={refused}", status_code=303)
         user = outside_user("google", who["sub"], who["name"] or who["email"].split("@")[0], who["picture"], login, request.session.get("src"))
         return RedirectResponse(finish_login(request, user), status_code=303)
 
     # ------------------------------------------------------------------ signing in with an email address and a PIN (rhweb/emailpin.py)
     pin_asks = security.Budget(10, 900)                  # PIN mails one address may ask for in 15 minutes
+    pin_asks_day = security.Budget(20, 86400)            # and in a day: one caller cannot spend the site's day of PIN mail
     pin_tries = security.Budget(20, 900)                 # and PINs it may type
     PIN_ERRORS = {"wrong": "That PIN is not right. Check the mail and try again.",
                   "expired": "That PIN has run out. Send a new one.",
                   "dead": "Too many wrong tries for that PIN. Send a new one."}
 
-    def invited_email(request: Request) -> str:
-        """The address the invitation held by this session was sent to; "" without one, or for a code that was
-        handed out in person (it has no address)."""
-        held = gate.held(request.session)
-        row = db.one("SELECT email FROM access_requests WHERE code_hash=? AND status='invited'", (held,)) if held else None
-        e = emailpin.normal(row["email"]) if row else ""
-        return "" if e.endswith(".invalid") else e
-
     def email_account(email: str) -> dict | None:
         return db.one("SELECT * FROM users WHERE provider='email' AND ext_id=?", (email,)) if email else None
-
-    def address_invitation(email: str) -> str | None:
-        """The hash of the live invitation that was mailed to `email` itself, or None. A PIN typed back from that inbox
-        proves the same thing its link does (both went to the one address), so a new account can start from it without
-        the link's pass in this browser: the link is often opened in a mail app's own browser, and its pass lasts 30
-        minutes (rhweb/gate.py)."""
-        if not email or email.endswith(".invalid"):
-            return None
-        row = db.one("SELECT code_hash FROM access_requests WHERE lower(email)=? AND status='invited' AND invited_ts > ?",
-                     (email, time.time() - invites.INVITE_DAYS * 86400))
-        return row["code_hash"] if row and row["code_hash"] else None
 
     @app.get("/auth/email", response_class=HTMLResponse)
     def email_page(request: Request):
@@ -1139,27 +901,27 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(404, "Email sign-in is not available here.")
         if current_user(request):
             return RedirectResponse("/", status_code=303)
-        return page(request, "email_login.html", fixed=invited_email(request), code_gate=code_gate, resend_s=emailpin.RESEND_S,
+        return page(request, "email_login.html", resend_s=emailpin.RESEND_S,
                     pending_seed=request.session.get("pending_seed") in pending_seeds)
 
     @app.post("/auth/email/send")
     async def email_send(request: Request):
-        """Mail a PIN. With an invitation in this session, to the address it was sent to and no other. Otherwise to the
-        address typed, but only when an account uses it (or, with the door open, to anyone): the answer is the same
-        either way, so the page does not tell who has an account here."""
+        """Mail a PIN to the address typed. Anyone may sign up this way, so every address gets one; the answer never
+        says whether an account uses the address."""
         body = await json_body(request)
         if not mailer.enabled:
             raise HTTPException(404, "Email sign-in is not available here.")
         if not pin_asks.allow(client_ip(request)):
             security.audit("email_pin_refused", request, why="address_budget")
             raise HTTPException(429, "Too many PINs asked for from your address. Wait 15 minutes.")
-        fixed = invited_email(request)
-        email = fixed or emailpin.normal(body.get("email"))
+        if not pin_asks_day.allow(client_ip(request)):
+            security.audit("email_pin_refused", request, why="address_budget_day")
+            raise HTTPException(429, "Too many PINs asked for from your address today. Try again tomorrow, or log in with GitHub or Google.")
+        email = emailpin.normal(body.get("email"))
         if not email:
             raise HTTPException(400, "Type your email address.")
         request.session["email_pin"] = {"e": email, "t": int(time.time())}
-        # a PIN is made either way, so the waits, the hour's limit and a wrong PIN answer alike for an address with an
-        # account and one without; only the first is mailed (a right guess for the other ends at the door in verify)
+        # the waits and the hour's limit are the address's own (rhweb/emailpin.py: issue)
         pin, wait = await run_in_threadpool(emailpin.issue, db, s.token_key, email)
         if pin is None:
             # the wait comes from the address's own sends, counted alike for every address (rhweb/emailpin.py: issue)
@@ -1170,21 +932,20 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             else:
                 error = "Too many PINs for this address today. Try again tomorrow."
             return JSONResponse({"error": error, "wait": wait}, status_code=429)
-        answer = {"ok": True, "to": emailpin.masked(email), "resend_in": emailpin.RESEND_S}
-        if not (fixed or not code_gate or email_account(email) or address_invitation(email)):
-            security.audit("email_pin_unknown", request)
-            return answer
-        base = base_url(request)
-
-        def deliver() -> None:
-            # after the answer, so that its time says nothing; a mail that does not go out changes nothing either (the
-            # PIN and its wait stay, as for an address that gets no mail): the person asks again after the minute
-            try:
-                mailer.send(email, *emailpin.mail(s.brand, pin, base), pin=True)
-            except Exception as e:          # (the mailer catches what a provider raises; anything else is logged, not raised)
-                log.warning("email PIN: the mail was not sent (%s)", type(e).__name__)
-        security.audit("email_pin_sent", request, invited=bool(fixed))
-        return JSONResponse(answer, background=BackgroundTask(deliver))
+        # every address may sign up, so there is nothing for the answer's time to give away: the mail is sent now, and a
+        # mail that does not go out (the day's PIN budget spent, the provider refusing) is said, not hidden
+        try:
+            sent = await run_in_threadpool(mailer.send, email, *emailpin.mail(s.brand, pin, base_url(request)), pin=True)
+        except Exception as e:              # (the mailer catches what a provider raises; anything else is logged)
+            log.warning("email PIN: the mail was not sent (%s)", type(e).__name__)
+            sent = False
+        if not sent:
+            await run_in_threadpool(emailpin.withdraw, db, s.token_key, email)
+            security.audit("email_pin_not_sent", request)
+            return JSONResponse({"error": "We could not send the email just now. Try again in a few minutes, or log in with GitHub or Google."},
+                                status_code=503)
+        security.audit("email_pin_sent", request)
+        return {"ok": True, "to": emailpin.masked(email), "resend_in": emailpin.RESEND_S}
 
     @app.post("/auth/email/verify")
     async def email_verify(request: Request):
@@ -1201,15 +962,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             security.audit("email_pin_wrong", request, why=what)
             return JSONResponse({"error": PIN_ERRORS[what], "resend": what != "wrong"}, status_code=400)
         known = email_account(email)
-        if not known and code_gate and invited_email(request) != email:
-            mailed = address_invitation(email)
-            if not mailed:
-                return JSONResponse({"error": "New accounts start from the invitation mail: open its link, then sign in with email."}, status_code=403)
-            gate.open_pass_hash(request.session, mailed)     # the PIN came from the invitation's own inbox: as good as its link
         login = known["login"] if known else emailpin.email_login(email, lambda name: not free_login(name))
-        refused = admit(request, login)
-        if refused:
-            return JSONResponse({"error": LOGIN_ERRORS[refused]}, status_code=403)
         request.session.pop("email_pin", None)
         user = outside_user("email", email, email.split("@")[0], "", login, request.session.get("src"))
         return {"ok": True, "next": finish_login(request, user)}
@@ -1240,9 +993,6 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 gu = await run_in_threadpool(lambda: github.GitHub(r["access_token"]).user())
             except github.GitHubError as e:
                 raise HTTPException(502, str(e))
-            refused = admit(request, gu.get("login") or "")
-            if refused:
-                return {"status": "failed", "error": LOGIN_ERRORS[refused]}
             user = upsert_user(gu["login"], gu.get("name"), gu.get("avatar_url"), "github", r["access_token"], source=request.session.get("src"))
             return {"status": "ok", "next": finish_login(request, user)}
         if r.get("error") in ("authorization_pending", "slow_down"):
@@ -1303,8 +1053,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             pending_seeds[token] = (seed, now_t)
             request.session["pending_seed"] = token
             tracker.prompt(request, seed, request.session.get("src"))
-            # with no public sign-in there is nothing a visitor could do on the log-in page: offer the invitation instead
-            return RedirectResponse("/login" if s.github_enabled or not invite_only else "/access", status_code=303)
+            return RedirectResponse("/login", status_code=303)
         if not can_run(u):
             return RedirectResponse("/?error=access", status_code=303)
         try:
@@ -1319,7 +1068,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         body = await json_body(request)
         u = require_user(request)
         if not can_run(u):
-            raise HTTPException(403, "Compute is invite-only during the preview. You can read the library and browse the registry.")
+            raise HTTPException(403, "This account cannot start studies.")
         seed = str(body.get("seed", "")).strip()
         if len(seed) < 12:
             raise HTTPException(400, "Describe the research idea in a sentence or two.")
@@ -1471,7 +1220,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         ids = {q["id"] for q in (p["questions"] or {}).get("questions", [])} | {"notes"}
         answers = {k: str(v).strip()[:1500] for k, v in raw.items() if k in ids and str(v).strip()}
         if not can_run(u):
-            raise HTTPException(403, "Compute is invite-only during the preview.")
+            raise HTTPException(403, "This account cannot start studies.")
         # the brief and its real estimate are written now; nothing is held and nothing joins the line until the owner
         # confirms that estimate (`/start`). An account short of it is shown the estimate and the ways to pay for it
         # (and was told the smallest study's cost above the questions: `start_blocked`)
@@ -1485,7 +1234,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         body = await json_body(request)
         u, p = own_project(request, pid)
         if not can_run(u):
-            raise HTTPException(403, "Compute is invite-only during the preview.")
+            raise HTTPException(403, "This account cannot start studies.")
         if p["status"] != "awaiting_approval":
             raise HTTPException(409, "The brief can only be changed while it is waiting for your approval.")
         note = str(body.get("note", "")).strip()
@@ -1537,7 +1286,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         body = await json_body(request)
         u, p = own_project(request, pid)
         if not can_run(u):
-            raise HTTPException(403, "Compute is invite-only during the preview.")
+            raise HTTPException(403, "This account cannot start studies.")
         if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"] or p["paper_id"]:
             raise HTTPException(409, "This project cannot be started now.")     # a submitted study changes only through a revision
         try:                                        # nothing is held unless the owner confirmed this estimate, as it stands
@@ -1603,7 +1352,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         body = await json_body(request)
         u, _ = own_project(request, pid)
         if not can_run(u):                      # submitting starts a review round: the same rule as every other run
-            raise HTTPException(403, "Compute is invite-only during the preview.")
+            raise HTTPException(403, "This account cannot start studies.")
 
         def publish() -> dict:                  # citation lookups, pdftotext, git archive: off the event loop
             with publish_lock:                  # one publication per study, even on a double click
@@ -1676,7 +1425,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         u, p = own_project(request, pid)
         owned_paper(p)
         if not can_run(u):
-            raise HTTPException(403, "Compute is invite-only during the preview.")
+            raise HTTPException(403, "This account cannot start studies.")
         spend(request, u, "revision")              # (the revision holds the estimate only once the owner confirmed it: start_revision)
         try:
             await run_in_threadpool(runner.start_revision, pid, u, body.get("direction"), body.get("confirm_credits"))
@@ -1719,7 +1468,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         await json_body(request)
         u, p = own_project(request, pid)
         if not can_run(u):
-            raise HTTPException(403, "Compute is invite-only during the preview.")
+            raise HTTPException(403, "This account cannot start studies.")
         paper = owned_paper(p)
         spend(request, u, "revision")
         try:
@@ -1773,7 +1522,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         u = require_user(request)
         if stripe.ready:                            # the card is typed on Stripe's page; credits come by the webhook below, not from here
             if not can_run(u):
-                raise HTTPException(403, "Compute is invite-only during the preview.")
+                raise HTTPException(403, "This account cannot start studies.")
             spend(request, u, "card")
             try:
                 url = await run_in_threadpool(stripe.start, u["id"], str(body.get("pack", "")), base_url(request))
@@ -1831,7 +1580,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         body = await json_body(request)
         u = require_user(request)
         if not can_run(u):
-            raise HTTPException(403, "Compute is invite-only during the preview.")
+            raise HTTPException(403, "This account cannot start studies.")
         if not stripe.inpage:
             raise HTTPException(403, "Card payments are not open yet.")
         pid = str(body.get("project") or "")
@@ -2047,7 +1796,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/robots.txt", include_in_schema=False)
     def robots(request: Request):
         b = base_url(request)
-        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /access\nDisallow: /invite\nDisallow: /q/\nDisallow: /i/\n\n"
+        return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /p/\nDisallow: /projects\nDisallow: /credits\nDisallow: /auth/\nDisallow: /q/\n\n"
                                  f"# AI crawlers and agents are welcome. Start at {b}/llms.txt\nSitemap: {b}/sitemap.xml\n")
 
     @app.get("/feed.json", include_in_schema=False)

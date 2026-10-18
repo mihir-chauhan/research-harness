@@ -51,7 +51,7 @@ def test_a_typed_address_header_does_not_reset_the_access_code_lock(client):
 
 def test_the_request_budget_ignores_typed_address_headers(make_client):
     c = make_client(rate_write=3)
-    codes = [c.post("/access", data={"email": f"a{i}@example.org"}, headers={"x-forwarded-for": f"6.6.6.{i}"}, follow_redirects=False).status_code
+    codes = [c.post("/start", data={"seed": "x"}, headers={"x-forwarded-for": f"6.6.6.{i}"}, follow_redirects=False).status_code
              for i in range(6)]
     assert codes[:3] == [303, 303, 303] and set(codes[3:]) == {429}
 
@@ -137,7 +137,7 @@ def test_only_real_json_is_taken_as_json(client):
 def test_the_login_page_prints_only_its_own_sentences(client):
     html = client.get("/login?error=Your+account+is+locked.+Call+555-0100").text
     assert "555-0100" not in html and "locked" not in html
-    assert "That access code is not right." in client.get("/login?error=code").text
+    assert "That owner code is not right." in client.get("/login?error=code").text
 
 
 def test_links_use_a_clean_host_or_the_configured_address(make_client):
@@ -245,13 +245,13 @@ def test_two_requests_at_once_cannot_both_take_the_last_place(settings):
 
 
 # ---------------------------------------------------------------------- GitHub accounts and tokens
-def test_a_token_is_kept_only_for_an_account_that_can_run_studies(site, github_users, settings):
-    c = site(allowed_users={"alice"}, signup_code=False)      # the door without the access code: an account that cannot run studies
+def test_every_github_account_keeps_its_token_encrypted(site, github_users, settings):
+    c = site(allowed_users={"alice"})          # sign-up is open: an allow-list no longer decides who runs studies
     github_users(c, "mallory")
     github_users(c, "alice")
     rows = {r["login"]: r["token_enc"] for r in c.app_ref.state.db.all("SELECT login, token_enc FROM users")}
-    assert rows["mallory"] is None and rows["alice"]
-    assert "tok-alice" not in rows["alice"]                                           # stored encrypted
+    assert rows["mallory"] and rows["alice"]
+    assert "tok-alice" not in rows["alice"] and "tok-mallory" not in rows["mallory"]     # stored encrypted
 
 
 def test_an_account_name_that_is_not_a_github_login_is_refused(site, github_users, settings):

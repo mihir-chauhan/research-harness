@@ -3,8 +3,7 @@
 
 A six-digit PIN is mailed to the address; typing it back proves the address. Only a keyed hash of the PIN is kept,
 it works for ten minutes, five wrong tries kill it, a new one can be asked for once a minute (and a few times an hour),
-and a new one replaces the old. Which address may be used is decided by the site (rhweb/app.py): with invitations on,
-a new account uses the address its invitation was sent to, and nothing else; an existing account its own.
+and a new one replaces the old. Any address may be used (sign-up is open, rhweb/app.py); an existing account signs in with its own.
 
 The account is the address (lower case) in `users.ext_id` with `users.provider = 'email'`. Its login is the part before
 "@" plus "--e" (GitHub allows no "--" in a login, so it can never be a GitHub account's)."""
@@ -31,7 +30,7 @@ SENDS_PER_HOUR = 5                     # PINs one address gets in an hour, howev
 SENDS_PER_DAY = 20                     # and in a day (mail.PINS_A_DAY is the same: this limit is always met first)
 TRIES = 5                              # wrong PINs before the PIN is dead (a new one must be sent)
 SUFFIX = "--e"
-ADDRESS = mail.ADDRESS                 # an address the mailer will send to (what /access accepts, less <>,;")
+ADDRESS = mail.ADDRESS                 # an address the mailer will send to (less <>,;")
 
 
 def ensure(db: DB) -> None:
@@ -80,6 +79,23 @@ def issue(db: DB, key: str, email: str, t: float | None = None) -> tuple[str | N
             c.execute("ROLLBACK")
             raise
     return pin, 0
+
+
+def withdraw(db: DB, key: str, email: str) -> None:
+    """The PIN just issued for `email` was not mailed: it is killed and its send is not counted, so the person can ask
+    again at once instead of waiting out a minute for a mail that never came."""
+    eh = _h(key, "address", email)
+    with db.conn() as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            row = c.execute("SELECT sends FROM email_pins WHERE email_hash=?", (eh,)).fetchone()
+            if row:
+                sends = (row["sends"] or "").split(",")[:-1]
+                c.execute("UPDATE email_pins SET pin_hash='', sent=0, expires=0, sends=? WHERE email_hash=?", (",".join(x for x in sends if x), eh))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
 
 
 def check(db: DB, key: str, email: str, pin: str, t: float | None = None) -> str:

@@ -35,13 +35,11 @@ services:
         value: https://stemma.pub
       - key: RH_COOKIE_SECURE
         value: "1"
-      - key: RH_AGENT         # the model backend's rules (studies by invitation) without a model on this host
+      - key: RH_AGENT         # the model backend's rules without a model on this host
         value: claude
-      - key: RH_ALLOWED_USERS  # the owner, and one beta tester let in by name (Oct 13 2026); nobody else
-        value: mihir-chauhan,avikam-chauhan
       - key: RH_DEV_LOGIN     # no owner access code on a public host
         value: "0"
-      - key: RH_SIGNUP_CREDITS  # the welcome credits of an invited account, once
+      - key: RH_SIGNUP_CREDITS  # the welcome credits of every new account, once (sign-up is open)
         value: "500"
       - key: RH_RATE_READ
         value: "1500"
@@ -79,7 +77,7 @@ services:
         sync: false
       - key: RH_STRIPE_PUBLISHABLE_KEY   # pk_live_... (pk_test_... with a test key): the card form inside the page. Without it nothing can be bought
         sync: false
-      # Invitation mails (docs/DEPLOY.md, "Invitations"). Without a key nothing is sent and requests are only stored.
+      # Mail: sign-in PINs and the owner's notes. Without a key nothing is sent and email sign-in is off.
       - key: RH_MAIL_FROM
         value: Stemma <invites@stemma.pub>
       - key: RH_MAIL_NOTIFY   # the owner's own address; typed in the dashboard, never in git
@@ -93,6 +91,3 @@ services:
         sync: false
       - key: RH_QR_HOST           # the short host inside the flyers' codes: forwards /q/<code> to the site, where the scan is counted
         value: go.stemma.pub
-      # ---- the evening's invitations (docs/ADMIN.md, "Invitations"): everyone who asked is invited at 7 PM Eastern
-      - key: RH_INVITE_AUTO
-        value: "1"

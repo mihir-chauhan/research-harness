@@ -1,4 +1,4 @@
-"""Signing in with Google, the second way in: behind the same door as GitHub, one account per Google identity (its
+"""Signing in with Google, the second way in: open to anyone, one account per Google identity (its
 `sub`, never its address), never the same row as a GitHub account, and the studies' repositories on the platform's
 own GitHub account, whose token no run is ever given. Plus the landing page in front of the prompt page."""
 from __future__ import annotations
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from rhweb import github, google, invites, pipeline
+from rhweb import github, google, pipeline
 
 SITE = "https://stemma.example"
 CID = "cid.apps.googleusercontent.com"
@@ -53,33 +53,18 @@ def site(make_client):
     return make
 
 
-def invited(db, email="ada@example.org"):
-    db.run("INSERT OR IGNORE INTO access_requests(email, idea, ts) VALUES (?,?,?)", (email, "", time.time()))
-    token = invites.new_link()
-    invites.issue_link(db, email, token, None)
-    return token
-
-
 def test_the_login_page_offers_github_first_then_google(site):
-    c = site(signup_code=False)
+    c = site()
     page = c.get("/login").text
     assert "Login with GitHub" in page and "Continue with Google" in page
     assert page.index("/auth/github") < page.index("/auth/google")
-    off = site(signup_code=False, google_client_secret="")
+    off = site(google_client_secret="")
     assert "Continue with Google" not in off.get("/login").text and off.get("/auth/google", follow_redirects=False).status_code == 404
 
 
-def test_google_without_an_invitation_makes_nothing(site, google_login):
-    c = site()
-    assert google_login(c, "111", "stranger@gmail.com").headers["location"] == "/login?error=code_needed"
-    db = c.app_ref.state.db
-    assert db.one("SELECT COUNT(*) AS n FROM users")["n"] == 0 and db.one("SELECT COUNT(*) AS n FROM ledger")["n"] == 0
-
-
-def test_an_invitation_then_google_makes_one_account_found_by_its_sub(site, google_login):
+def test_google_makes_one_account_found_by_its_sub(site, google_login):
     c = site()
     db, ledger = c.app_ref.state.db, c.app_ref.state.ledger
-    c.get(f"/i/{invited(db)}")
     assert "Continue with Google" in c.get("/login").text
     assert google_login(c, "1001", "Ada.Lovelace@gmail.com").headers["location"] == "/"
     u = db.one("SELECT * FROM users")
@@ -89,15 +74,15 @@ def test_an_invitation_then_google_makes_one_account_found_by_its_sub(site, goog
     # the same Google account with a new address is the same account; nothing more is given
     assert google_login(c, "1001", "ada@newmail.example").headers["location"] == "/"
     assert db.one("SELECT COUNT(*) AS n FROM users")["n"] == 1 and ledger.balance(u["id"]) == 500
-    # another Google account that once had that address is someone else, and needs its own invitation
+    # another Google account that once had that address is someone else: an account of its own
     other = site()
-    assert google_login(other, "2002", "Ada.Lovelace@gmail.com").headers["location"] == "/login?error=code_needed"
+    assert google_login(other, "2002", "Ada.Lovelace@gmail.com").headers["location"] == "/"
+    assert db.one("SELECT login FROM users WHERE ext_id='2002'")["login"] == "ada-lovelace--g2"
 
 
 def test_a_google_login_is_never_a_github_account(site, google_login, monkeypatch):
     c = site()
     db = c.app_ref.state.db
-    c.get(f"/i/{invited(db)}")
     google_login(c, "1001", "ada@gmail.com")
     assert security_login(db) == "ada--g"
     # GitHub never gives a login with "--"; if it ever did, the GitHub sign-in still does not land on the Google row
@@ -109,7 +94,6 @@ def test_a_google_login_is_never_a_github_account(site, google_login, monkeypatc
     assert r.status_code == 409 and db.one("SELECT token_enc, auth FROM users WHERE login='ada--g'") == {"token_enc": None, "auth": "google"}
     # and two Google accounts with the same name before "@" get two logins
     c2 = site()
-    c2.get(f"/i/{invited(db, 'ada2@example.org')}")
     google_login(c2, "3003", "ada@company.example")
     assert {r["login"] for r in db.all("SELECT login FROM users")} == {"ada--g", "ada--g2"}
 
@@ -123,7 +107,6 @@ def security_login(db):
 def test_a_token_that_fails_a_check_signs_nobody_in(site, google_login, bad):
     c = site()
     db = c.app_ref.state.db
-    c.get(f"/i/{invited(db)}")
     r = google_login(c, "1001", "ada@gmail.com", **bad)
     assert r.headers["location"] in ("/login?error=google", "/login?error=google_email")
     assert db.one("SELECT COUNT(*) AS n FROM users")["n"] == 0
@@ -217,7 +200,7 @@ def test_a_visitor_lands_on_the_landing_page_and_its_buttons_lead_to_the_prompt(
 def test_deleting_a_google_account_deletes_its_hosted_repositories_and_nobody_elses(settings, resolver, google_login, monkeypatch):
     from fastapi.testclient import TestClient
     from rhweb.app import create_app
-    for k, v in {"google_client_id": CID, "google_client_secret": "gsecret", "public_url": SITE, "dev_login": False, "signup_code": False,
+    for k, v in {"google_client_id": CID, "google_client_secret": "gsecret", "public_url": SITE, "dev_login": False,
                  "hosted_github_owner": "stemma-pub", "hosted_github_token": "platform-token"}.items():
         setattr(settings, k, v)
     gone = []
