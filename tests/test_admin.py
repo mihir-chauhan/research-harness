@@ -139,8 +139,8 @@ def test_with_an_authenticator_secret_the_six_digits_are_needed_too(make_client)
 
 def test_a_scan_is_recorded_on_the_redirect_and_phones_are_told_apart(owner):
     first = owner.get("/q/017", headers=PHONE, follow_redirects=False)
-    assert first.status_code == 302 and first.headers["location"] == "/" and first.headers["cache-control"] == "no-store"
-    assert "Turn a question into a reviewed paper." in owner.get("/").text  # where a scan lands: the landing page
+    assert first.status_code == 302 and first.headers["location"] == "/redeem" and first.headers["cache-control"] == "no-store"
+    assert "Redeem 500 free credits" in owner.get("/redeem").text            # where a scan lands: the redeem page
     assert "qv=" in first.headers["set-cookie"]
     owner.get("/q/017", headers=PHONE, follow_redirects=False)              # the same phone again: its cookie comes back
     owner.cookies.clear()
@@ -158,8 +158,8 @@ def test_a_scan_is_recorded_on_the_redirect_and_phones_are_told_apart(owner):
 def test_the_short_host_of_the_printed_codes_forwards_to_the_site(owner):
     r = owner.get("/q/017", headers={"host": GO, **PHONE}, follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == f"{SITE}/q/017"
-    assert owner.get("/papers", headers={"host": GO}, follow_redirects=False).headers["location"] == f"{SITE}/"
-    assert owner.get("/q/a%0d%0ab", headers={"host": GO}, follow_redirects=False).headers["location"] == f"{SITE}/"
+    assert owner.get("/papers", headers={"host": GO}, follow_redirects=False).headers["location"] == f"{SITE}/redeem"
+    assert owner.get("/q/a%0d%0ab", headers={"host": GO}, follow_redirects=False).headers["location"] == f"{SITE}/redeem"
     assert db_of(owner).one("SELECT COUNT(*) AS n FROM qr_scans")["n"] == 0  # counted once, on the site, not here
 
 

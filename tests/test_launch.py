@@ -104,7 +104,8 @@ def test_a_visitors_seed_waits_for_the_log_in_and_no_invitation_is_offered(make_
     assert "README" not in login and "OAuth" not in login and "Your seed is saved" in login
     for gone in ("access code", "Ask for an invitation", "/access", "For the person who runs this site", "invite-only"):
         assert gone not in login, gone
-    assert c.get("/access").status_code == 404 and c.post("/access", data={"email": "a@b.co"}).status_code in (404, 405)
+    assert [c.get("/access", follow_redirects=False).headers["location"],
+            c.post("/access", data={"email": "a@b.co"}, follow_redirects=False).headers["location"]] == ["/redeem", "/redeem"]
 
 
 def test_the_old_requests_for_an_invitation_are_kept_and_listed_by_the_cli(make_client, settings, monkeypatch, capsys):

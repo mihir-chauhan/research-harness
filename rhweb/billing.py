@@ -197,6 +197,7 @@ PAID_KINDS = ("purchase", "purchase_test", "grant_paid")
 # the pool of a ledger row; rows written before the column existed have none and are read by their kind
 _POOL = "COALESCE(pool, CASE WHEN kind IN ('purchase','purchase_test','grant_paid') THEN 'paid' ELSE 'free' END)"
 _INSERT = "INSERT INTO ledger(user_id, ts, delta, kind, project_id, note, pool) VALUES (?,?,?,?,?,?,?)"
+_WELCOMED = "SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND (note=? OR (delta > 0 AND ref IS NULL AND lower(note) LIKE ?))"
 
 
 class Ledger:
@@ -274,19 +275,33 @@ class Ledger:
                 done.append((login, credits))
         return done
 
-    def grant_signup(self, user_id: int, credits: int) -> None:
-        """The welcome credits, once per account. A grant the owner made before the person's first sign-in
-        (`rhweb grant` for a login that has no account yet, or a pair in RH_PENDING_GRANTS) does not stand in for
-        them: it comes on top. One thing does stand in for them: free credits the owner wrote into the ledger by
-        hand under OWNER_GRANT_NOTE (a row with no `ref`; the settings' grants have one) for an account that was
-        there already and could not run anything yet. Those were its credits, and letting it in later does not
-        give them a second time."""
-        if credits <= 0 or self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND note=?", (user_id, WELCOME)):
-            return
-        if self.db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND delta > 0 AND ref IS NULL AND lower(note) LIKE ?",
-                       (user_id, OWNER_GRANT_NOTE.lower() + "%")):
-            return
-        self.add(user_id, credits, "grant", note=WELCOME)
+    def grant_signup(self, user_id: int, credits: int) -> bool:
+        """The welcome credits, once per account; True when this call gave them. A grant the owner made before the
+        person's first sign-in (`rhweb grant` for a login that has no account yet, or a pair in RH_PENDING_GRANTS) does
+        not stand in for them: it comes on top. One thing does stand in for them: free credits the owner wrote into the
+        ledger by hand under OWNER_GRANT_NOTE (a row with no `ref`; the settings' grants have one) for an account that
+        was there already and could not run anything yet. Those were its credits, and letting it in later does not
+        give them a second time. Checked and written in one transaction, and the row's unique ref ("welcome:<id>")
+        holds even against a second process: two sign-ins (or two redeemed QR codes) at once give them once."""
+        if credits <= 0:
+            return False
+        with self.db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                done = c.execute(_WELCOMED, (user_id, WELCOME, OWNER_GRANT_NOTE.lower() + "%")).fetchone()
+                wrote = 0
+                if not done:
+                    wrote = c.execute("INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)",
+                                      (user_id, now(), int(credits), "grant", None, WELCOME, FREE, f"welcome:{user_id}")).rowcount
+                c.execute("COMMIT")
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
+        return wrote == 1
+
+    def welcomed(self, user_id: int) -> bool:
+        """Whether the account has had its welcome credits (or the owner's hand grant that stands in for them)."""
+        return self.db.one(_WELCOMED, (user_id, WELCOME, OWNER_GRANT_NOTE.lower() + "%")) is not None
 
     def hold(self, user_id: int, project_id: str, credits: int, paid_only: bool = False) -> None:
         """Put the estimate on hold: free credits first, then paid ones. `paid_only` (a GPU study) takes it

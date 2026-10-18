@@ -740,3 +740,7 @@ a.fg-node:focus-visible path { stroke: var(--focus); }
 .pin-row button.link[disabled] { color: var(--graphite); text-decoration: none; cursor: default; }
 @keyframes pin-shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 @media (prefers-reduced-motion: reduce) { .pin-boxes.bad input { animation: none; } }
+
+/* the redeem page (templates/redeem.html): where printed QR codes and old invitation links land */
+.redeem h1, .redeem > .lede { text-align: center; }
+.redeem > .lede { margin-bottom: 1.4rem; }

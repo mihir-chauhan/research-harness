@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Redeem {{ credits }} free credits for {{ brand }}{% endblock %}
+{% block main %}
+{# Where a printed QR code and every old invitation link land: sign in, and the welcome credits are in the account.
+   They are given once per account (rhweb/billing.py: grant_signup), however often a code is scanned. #}
+<div class="page auth redeem">
+  {% if user %}
+  <h1>{% if claimed %}Your {{ credits }} free credits are in{% else %}You're signed in{% endif %}</h1>
+  <p class="lede">{% if claimed %}They are in your account, ready for your first study.{% else %}This account has already used its free credits.{% endif %} Balance: <strong>{{ balance }} credits</strong>.</p>
+  <p><a class="btn wide" href="/new">Start a study</a></p>
+  {% else %}
+  <h1>Redeem {{ credits }} free credits for {{ brand }}</h1>
+  <p class="lede">Sign in and they are added to your account, once per account.</p>
+  {% include "_signin.html" %}
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}{% if not user %}{% include "_signin_script.html" %}{% endif %}{% endblock %}

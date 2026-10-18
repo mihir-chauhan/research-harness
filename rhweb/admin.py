@@ -145,7 +145,7 @@ class HostSplit:
 class Forward:
     """What the short host name of the printed codes answers: /q/<code> goes to the same path on the site,
     /campus (and anything under it: the old address of the page that logs where flyers hang) to that page on
-    the dashboard, anything else to the site's start page. Nothing is counted or stored here."""
+    the dashboard, anything else to the site's redeem page. Nothing is counted or stored here."""
 
     def __init__(self, site: str, campus: str = ""):
         self.site, self.campus = site.rstrip("/"), campus
@@ -154,7 +154,7 @@ class Forward:
         from .track import CODE
         path = scope.get("path", "")
         code = path[3:] if path.startswith("/q/") else ""
-        target = f"{self.site}/q/{code}" if CODE.fullmatch(code) else self.site + "/"
+        target = f"{self.site}/q/{code}" if CODE.fullmatch(code) else self.site + "/redeem"     # a printed code: the redeem page
         if self.campus and (path == "/campus" or path.startswith("/campus/")):
             target = self.campus
         await send({"type": "http.response.start", "status": 302,
