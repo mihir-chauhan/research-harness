@@ -45,7 +45,11 @@ def test_every_page_carries_the_browser_guards(client):
     nonce = re.search(r"script-src 'self' 'nonce-([^']+)'", csp).group(1)
     assert "unsafe-inline" not in csp and "frame-ancestors 'self'" in csp and "object-src 'none'" in csp
     scripts = re.findall(r"<script(?![^>]*\bsrc=)(?![^>]*type=\"application/)([^>]*)>", r.text)
-    assert scripts and all(f'nonce="{nonce}"' in s for s in scripts)       # every inline script is allowed by this response's nonce
+    assert all(f'nonce="{nonce}"' in s for s in scripts)                   # every inline script is allowed by this response's nonce
+    page = client.get("/login")                                            # (the landing page may have none; the log-in page has one)
+    nonce2 = re.search(r"script-src 'self' 'nonce-([^']+)'", page.headers["content-security-policy"]).group(1)
+    scripts = re.findall(r"<script(?![^>]*\bsrc=)(?![^>]*type=\"application/)([^>]*)>", page.text)
+    assert scripts and all(f'nonce="{nonce2}"' in s for s in scripts)
     assert client.get("/").headers["content-security-policy"] != csp        # a fresh nonce each time
     assert "strict-transport-security" not in h                            # only when the site is served over https
     assert "immutable" in client.get("/static/style.css?v=1").headers["cache-control"]
@@ -172,9 +176,9 @@ def test_search_order_and_pages_match_a_full_scan(client):
     assert library.count_papers(db, settings, "all") == 37
 
 
-def test_the_blueprint_lets_in_the_owner_and_one_beta_tester_and_nobody_else(make_client):
-    """The deployed allow-list (render.yaml) names the owner and one beta tester. The tester may start studies,
-    a stranger still may not, and the 500 credits the owner gave the tester by hand are not given again."""
+def test_the_blueprint_has_no_allow_list_and_a_hand_grant_is_not_given_again(make_client):
+    """Sign-up is open: the deployed blueprint (render.yaml) names nobody, anyone signed in may start studies, and the
+    500 credits the owner gave the beta tester by hand are not given again as a welcome."""
     from pathlib import Path
 
     import yaml
@@ -182,7 +186,7 @@ def test_the_blueprint_lets_in_the_owner_and_one_beta_tester_and_nobody_else(mak
     from rhweb.config import load_settings
     env = {v["key"]: v["value"] for v in yaml.safe_load((Path(__file__).resolve().parents[1] / "render.yaml").read_text())["services"][0]["envVars"] if "value" in v}
     allowed = load_settings(env).allowed_users
-    assert allowed == {"mihir-chauhan", "avikam-chauhan"}
+    assert allowed == set()
 
     c = make_client(login="avikam-chauhan", allowed_users=allowed, signup_credits=500)
     db, ledger, can_run = c.app_ref.state.db, c.app_ref.state.ledger, c.app_ref.state.can_run
@@ -190,7 +194,7 @@ def test_the_blueprint_lets_in_the_owner_and_one_beta_tester_and_nobody_else(mak
     uid = db.one("SELECT id FROM users WHERE login='avikam-chauhan'")["id"]
     ledger.add(uid, 500, "grant", note="manual grant by Mihir")
     assert can_run({"login": "Avikam-Chauhan", "session_auth": "github"})
-    assert not can_run({"login": "stranger", "session_auth": "github"})
+    assert can_run({"login": "stranger", "session_auth": "github"})
     sign_in(c)                                            # signing in runs the welcome grant; it finds the manual one
     assert ledger.balance(uid) == 500
     assert db.one("SELECT COUNT(*) AS n FROM ledger WHERE user_id=?", (uid,))["n"] == 1

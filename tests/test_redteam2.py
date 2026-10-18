@@ -836,8 +836,8 @@ def test_r2w4_r2w5_r2w6_small_doors(make_client, monkeypatch):
     c = make_client(allowed_users={"tester"})
     sign_in(c)
     pid = c.post("/api/projects", json={"seed": "Compare gradient descent and momentum on small quadratics."}).json()["id"]
-    c.app_ref.state.settings.allowed_users = {"someone-else"}                       # taken off the list
-    assert c.post(f"/api/projects/{pid}/publish", json={}).status_code == 403
+    c.app_ref.state.settings.allowed_users = {"someone-else"}                       # an old allow-list decides nothing now:
+    assert c.post(f"/api/projects/{pid}/publish", json={}).status_code == 409       # the study is not finished, that is all
     web = make_client(github_client_id="id", github_client_secret="s")
     r = web.get("/auth/github/callback", params={"code": "x", "state": "ünïcode"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login?error=github"   # not a 500

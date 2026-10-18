@@ -92,6 +92,10 @@ def test_a_pin_mail_that_does_not_go_out_is_said_not_hidden(site, monkeypatch):
     monkeypatch.setattr(mail.Mailer, "send", lambda self, *a, **k: False)      # the day's PIN budget spent, or the provider refusing
     r = site.post("/auth/email/send", json={"email": "ada@example.org"}, headers=J)
     assert r.status_code == 503 and "GitHub or Google" in r.json()["error"]
+    monkeypatch.undo()                                                         # the mail works again: asking at once is no "wait a minute"
+    sent = []
+    monkeypatch.setattr(mail.Mailer, "_resend", lambda self, to, subject, text, reply_to, html="": sent.append(to))
+    assert site.post("/auth/email/send", json={"email": "ada@example.org"}, headers=J).status_code == 200 and sent == ["ada@example.org"]
 
 
 def test_one_address_cannot_spend_the_days_pin_mail(site, outbox, monkeypatch):

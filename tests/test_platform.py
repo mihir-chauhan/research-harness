@@ -206,7 +206,7 @@ def test_end_to_end_pipeline_and_library(client, fake_github, settings):
     assert meta["id"] == paper_id
 
     # ---- listings and machine-readable index
-    assert paper_id in anon.get("/library").text and paper_id in anon.get("/").text
+    assert paper_id in anon.get("/library").text and paper_id in anon.get("/new").text     # the landing page lists no papers
     api = anon.get("/api/v1/papers", params={"q": "momentum least squares"}).json()
     assert api["total"] == 1 and api["results"][0]["id"] == paper_id
     assert anon.get("/api/v1/papers", params={"q": "zebrafish"}).json()["total"] == 0

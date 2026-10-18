@@ -940,6 +940,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             log.warning("email PIN: the mail was not sent (%s)", type(e).__name__)
             sent = False
         if not sent:
+            await run_in_threadpool(emailpin.withdraw, db, s.token_key, email)
             security.audit("email_pin_not_sent", request)
             return JSONResponse({"error": "We could not send the email just now. Try again in a few minutes, or log in with GitHub or Google."},
                                 status_code=503)
