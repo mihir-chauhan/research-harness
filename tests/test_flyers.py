@@ -44,7 +44,7 @@ def test_the_old_campus_address_leads_to_the_logging_page_and_codes_still_forwar
     for path in ("/campus", "/campus/", "/campus/stats", "/campus?key=abc"):
         r = owner.get(path, headers={"host": GO}, follow_redirects=False)
         assert r.status_code == 302 and r.headers["location"] == f"https://{ADMIN}/log", path
-    assert owner.get("/campusx", headers={"host": GO}, follow_redirects=False).headers["location"] == f"{SITE}/"
+    assert owner.get("/campusx", headers={"host": GO}, follow_redirects=False).headers["location"] == f"{SITE}/redeem"
     r = owner.get("/q/017", headers={"host": GO, **PHONE}, follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == f"{SITE}/q/017"
 

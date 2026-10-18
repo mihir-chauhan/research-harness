@@ -6,32 +6,7 @@
   {% if pending_seed %}<p class="note">Your seed is saved and the study starts right after you log in.</p>{% endif %}
   {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
-  {% if github_enabled or google_enabled or email_enabled %}
-  <section class="card door">
-  {% if github_enabled and web_flow %}
-    <a class="btn wide gh-btn" href="/auth/github"><svg class="gh-mark" viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>Login with GitHub</span></a>
-  {% elif github_enabled %}
-    <button class="btn wide gh-btn" id="device-start" type="button"><svg class="gh-mark" viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>Login with GitHub</span></button>
-    <div id="device" hidden>
-      <p>Open <a id="device-link" href="https://github.com/login/device" target="_blank" rel="noopener">github.com/login/device</a> and enter this code:</p>
-      <p class="mono device-code" id="device-code"></p>
-      <p class="working" id="device-status">Waiting for you to approve on GitHub</p>
-    </div>
-  {% endif %}
-  {% if github_enabled %}<p class="note">{{ brand }} creates a repository in your account for each study and commits the code, the results and the paper there.</p>{% endif %}
-  {% if google_enabled %}
-  {% if github_enabled %}<div class="or" role="separator"><span>or</span></div>{% endif %}
-    <a class="btn wide ghost google-btn" href="/auth/google"><svg class="g-mark" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true" focusable="false"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg><span>Continue with Google</span></a>
-  {% endif %}
-  {% if email_enabled %}
-  {% if github_enabled and not google_enabled %}<div class="or" role="separator"><span>or</span></div>{% endif %}
-    <a class="btn wide ghost email-btn" href="/auth/email"><svg class="mail-mark" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="m3.5 6 6.5 5 6.5-5"/></svg><span>Continue with email</span></a>
-  {% endif %}
-  {% if google_enabled or email_enabled %}
-  <p class="note">No GitHub account needed: {{ brand }} keeps each study's code, results and paper for you{% if hosted %}, in a private repository on {{ brand }}'s GitHub{% endif %}.</p>
-  {% endif %}
-  </section>
-  {% endif %}
+  {% include "_signin.html" %}
 
   {% if dev_login %}
   <section class="card">
@@ -46,24 +21,5 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script nonce="{{ nonce }}">
-const start = document.getElementById('device-start');
-if (start) start.addEventListener('click', async () => {
-  start.disabled = true;
-  const post = (u) => fetch(u, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}).then(r => r.json());
-  const d = await post('/auth/device/start');
-  if (d.error) { start.disabled = false; alert(d.error); return; }
-  document.getElementById('device').hidden = false;
-  document.getElementById('device-code').textContent = d.user_code;
-  document.getElementById('device-link').href = d.verification_uri;
-  let wait = (d.interval || 5) * 1000;
-  const tick = async () => {
-    const r = await post('/auth/device/poll');
-    if (r.status === 'ok') { location.href = r.next; return; }
-    if (r.status === 'pending') { if (r.slow_down) wait += 5000; setTimeout(tick, wait); return; }
-    const s = document.getElementById('device-status'); s.className = 'alert'; s.textContent = 'Log-in failed: ' + (r.error || 'try again'); start.disabled = false;
-  };
-  setTimeout(tick, wait);
-});
-</script>
+{% include "_signin_script.html" %}
 {% endblock %}

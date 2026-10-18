@@ -1,0 +1,20 @@
+<script nonce="{{ nonce }}">
+const start = document.getElementById('device-start');
+if (start) start.addEventListener('click', async () => {
+  start.disabled = true;
+  const post = (u) => fetch(u, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}).then(r => r.json());
+  const d = await post('/auth/device/start');
+  if (d.error) { start.disabled = false; alert(d.error); return; }
+  document.getElementById('device').hidden = false;
+  document.getElementById('device-code').textContent = d.user_code;
+  document.getElementById('device-link').href = d.verification_uri;
+  let wait = (d.interval || 5) * 1000;
+  const tick = async () => {
+    const r = await post('/auth/device/poll');
+    if (r.status === 'ok') { location.href = r.next; return; }
+    if (r.status === 'pending') { if (r.slow_down) wait += 5000; setTimeout(tick, wait); return; }
+    const s = document.getElementById('device-status'); s.className = 'alert'; s.textContent = 'Log-in failed: ' + (r.error || 'try again'); start.disabled = false;
+  };
+  setTimeout(tick, wait);
+});
+</script>

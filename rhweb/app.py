@@ -236,7 +236,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     limiter = RateLimit(s.rate_read, s.rate_write)
     refusal_log = security.Budget(1, 60)                 # one log line per address per minute, however long the flood
     code_lock_log = security.Budget(1, 60)               # and one a minute while the owner code is locked for everyone
-    PRIVATE = ("/p/", "/projects", "/credits", "/account", "/api/account", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login",
+    PRIVATE = ("/p/", "/projects", "/credits", "/account", "/api/account", "/api/projects", "/api/credits", "/api/queue/", "/auth/", "/login", "/redeem",
                "/internal/")
     mailer = mail.Mailer(s)
     runner.mailer = mailer                               # a mail when a study ends (rhweb/notify.py)
@@ -589,10 +589,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/q/{code}", include_in_schema=False)
     def qr_redirect(request: Request, code: str):
         """The address inside a printed QR code (and any link that should be counted): the scan is recorded
-        (rhweb/track.py) and the visitor goes on to the landing page. An unknown shape
+        (rhweb/track.py) and the visitor goes on to the redeem page (sign in, get the free credits). An unknown shape
         goes on too, uncounted. The phone keeps a random number in a cookie, so that two phones behind one campus
         address count as two. A flyer's number is the same code however many zeros it is written with: 1 is 001."""
-        r = RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        r = RedirectResponse("/redeem", status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         if track.CODE.fullmatch(code):
             code = code.zfill(3) if code.isdigit() and code.isascii() else code
             token = request.cookies.get(track.QV_COOKIE, "")
@@ -602,6 +602,29 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             tracker.scan(request, code, token)
             request.session["src"] = code
         return r
+
+    @app.get("/redeem", response_class=HTMLResponse)
+    def redeem_page(request: Request):
+        """Where printed QR codes and every old invitation link land: "Redeem N free credits", the ways to sign in, and
+        after the sign-in (which comes back here) the credits in the account. The credits are the welcome grant, given
+        once per account whatever is scanned or clicked (rhweb/billing.py: grant_signup)."""
+        u = current_user(request)
+        if not u:
+            request.session["next"] = "/redeem"            # GitHub, Google and the email PIN all come back here
+            return page(request, "redeem.html", credits=s.signup_credits, github_enabled=s.github_enabled, web_flow=s.github_web_flow,
+                        google_enabled=s.google_enabled, email_enabled=mailer.enabled, hosted=bool(s.hosted_github_owner and s.hosted_github_token))
+        welcome(u)                                          # (already given at the sign-in; a no-op then)
+        claimed = ledger.welcomed(u["id"])
+        return page(request, "redeem.html", credits=s.signup_credits, claimed=claimed)
+
+    # the addresses of the old invitation flow (flyers, mails): they all lead to the redeem page now, none is a 404
+    @app.api_route("/access", methods=["GET", "POST"], include_in_schema=False)
+    @app.api_route("/access/{rest:path}", methods=["GET", "POST"], include_in_schema=False)
+    @app.api_route("/invite", methods=["GET", "POST"], include_in_schema=False)
+    @app.api_route("/i/{rest:path}", methods=["GET"], include_in_schema=False)
+    def old_invitation(request: Request, rest: str = ""):
+        return RedirectResponse("/redeem", status_code=303 if request.method == "POST" else 302,
+                                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     @app.get("/healthz")
     async def healthz():                    # nothing is read or computed, and it is answered on the event loop itself:

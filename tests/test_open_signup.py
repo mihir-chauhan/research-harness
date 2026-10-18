@@ -62,9 +62,46 @@ def test_anyone_signs_up_with_an_email_pin(site, outbox):
     assert page.status_code in (200, 303)
 
 
-@pytest.mark.parametrize("path", ["/access", "/access/approve?t=x", "/invite", "/i/abcdefabcdefabcdefabcdef"])
-def test_the_invitation_pages_are_gone(site, path):
-    assert site.get(path, follow_redirects=False).status_code == 404
+@pytest.mark.parametrize("path", ["/access", "/access/approve?t=x", "/invite", "/i/abcdefabcdefabcdefabcdef", "/q/001"])
+def test_old_invitation_links_and_printed_codes_lead_to_the_redeem_page(site, path):
+    r = site.get(path, follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/redeem"
+    assert site.post("/access", data={"email": "a@b.co"}, headers=J, follow_redirects=False).headers["location"] == "/redeem"
+
+
+def test_the_redeem_page_signs_in_and_gives_the_credits_once(site):
+    page = site.get("/redeem").text
+    assert "Redeem 500 free credits for Stemma" in page and "Login with GitHub" in page and "Continue with email" in page
+    r = github_sign_in(site, "flyer-fan")
+    assert r.headers["location"] == "/redeem"                                     # back to the redeem page after the sign-in
+    db, ledger = site.app_ref.state.db, site.app_ref.state.ledger
+    uid = db.one("SELECT id FROM users WHERE login='flyer-fan'")["id"]
+    assert ledger.balance(uid) == 500
+    page = site.get("/redeem").text
+    assert "Your 500 free credits are in" in page and "500 credits" in page and 'href="/new"' in page
+    # a second scan, a second sign-in, the page again: nothing more
+    site.get("/q/002"); site.get("/logout"); site.get("/redeem"); github_sign_in(site, "flyer-fan"); site.get("/redeem")
+    assert ledger.balance(uid) == 500 and db.one("SELECT COUNT(*) AS n FROM ledger WHERE user_id=?", (uid,))["n"] == 1
+
+
+def test_plain_sign_up_without_a_code_gets_the_same_credits_once(site):
+    assert github_sign_in(site, "walk-in").headers["location"] == "/"
+    db, ledger = site.app_ref.state.db, site.app_ref.state.ledger
+    uid = db.one("SELECT id FROM users WHERE login='walk-in'")["id"]
+    assert ledger.balance(uid) == 500
+    assert "Your 500 free credits are in" in site.get("/redeem").text and ledger.balance(uid) == 500     # redeeming later adds nothing
+
+
+def test_the_welcome_grant_is_given_once_even_from_many_threads_at_once(site):
+    import threading
+    db, ledger = site.app_ref.state.db, site.app_ref.state.ledger
+    db.run("INSERT INTO users(login, auth, created) VALUES ('racer', 'github', 'now')")
+    uid = db.one("SELECT id FROM users WHERE login='racer'")["id"]
+    gate, got = threading.Barrier(12), []
+    threads = [threading.Thread(target=lambda: (gate.wait(), got.append(ledger.grant_signup(uid, 500)))) for _ in range(12)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert got.count(True) == 1 and ledger.balance(uid) == 500 and ledger.welcomed(uid)
 
 
 def test_the_code_door_is_gone(site):
@@ -73,10 +110,6 @@ def test_the_code_door_is_gone(site):
     for word in ("access code", "Access code", "invitation", "Invitation", "/access"):
         assert word not in page, word
     assert "Login with GitHub" in page and "Continue with email" in page
-
-
-def test_a_printed_code_leads_to_the_landing_page(site):
-    assert site.get("/q/001", follow_redirects=False).headers["location"] == "/"
 
 
 def test_the_landing_page_is_short(site):
@@ -110,3 +143,12 @@ def test_one_address_cannot_spend_the_days_pin_mail(site, outbox, monkeypatch):
     now[0] += 1000
     r = send(30)
     assert r.status_code == 429 and len(outbox) == 20
+
+
+def test_an_email_sign_in_from_the_redeem_page_comes_back_to_it(site, outbox):
+    site.get("/redeem")
+    site.post("/auth/email/send", json={"email": "scan@example.org"}, headers=J)
+    pin = re.search(r"PIN: (\d{3}) (\d{3})", outbox[-1][2])
+    r = site.post("/auth/email/verify", json={"pin": pin.group(1) + pin.group(2)}, headers=J)
+    assert r.status_code == 200 and r.json()["next"] == "/redeem"
+    assert "Your 500 free credits are in" in site.get("/redeem").text
