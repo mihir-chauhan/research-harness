@@ -1492,9 +1492,10 @@ class Runner:
                     msg = ("The site's GitHub connection was refused while making the study's repository. This is on our side, "
                            "not your account. " + ("Nothing was charged. " if free else "") + "Try again later.")
                 else:
-                    self.forget_github(user["id"])
-                    msg = ("Your GitHub sign-in has expired or was revoked, so the study's repository could not be made. "
-                           + ("Nothing was charged. " if free else "") + "Sign in with GitHub again, then run the study again.")
+                    if user.get("auth") == "github":    # (an owner-code run used this machine's `gh`: the stored token is not at fault)
+                        self.forget_github(user["id"])
+                    msg = ("Your GitHub sign-in has expired or was revoked, so the study's repository could not be "
+                           + ("made. Nothing was charged. " if free else "written to. ") + "Sign in with GitHub again, then run the study again.")
                 final, final_event = dict(status="failed", error=msg), ("error", msg, "repo")
             except (AgentError, GitHubError) as e:
                 final, final_event = dict(status="failed", error=str(e)[:600]), ("error", str(e)[:1000], None)

@@ -161,9 +161,19 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         asks for a new sign-in (github_gone)."""
         db.run("UPDATE users SET token_enc=NULL, token_expires=NULL, refresh_enc=NULL WHERE id=?", (uid,))
 
+    renew_lock = threading.Lock()           # a refresh token is good once: one renewal at a time, from the row as it is now
+
     def renewed_token(user: dict) -> str | None:
         """A fresh token for an expired one, kept in place of the old; None (and the token dropped) when there is no
-        refresh token or GitHub refuses it. A GitHub that cannot be reached keeps the old one for the next try."""
+        refresh token or GitHub refuses it. A GitHub that cannot be reached keeps the old one for the next try (the
+        check then finds GitHub unreachable, which holds nobody up, or the token refused)."""
+        with renew_lock:
+            now_row = db.one("SELECT * FROM users WHERE id=?", (user["id"],)) or {}
+            if now_row.get("token_enc") != user.get("token_enc") and now_row.get("token_enc"):
+                return stored_token(now_row)    # renewed meanwhile by another request
+            return _renew(now_row or user)
+
+    def _renew(user: dict) -> str | None:
         try:
             ref = fernet.decrypt(user["refresh_enc"].encode()).decode() if user.get("refresh_enc") else None
         except InvalidToken:
@@ -179,7 +189,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return None
         except github.GitHubError as e:
             log.warning("github: renewing the sign-in of %s: %s", user["login"], e)
-            return None
+            return stored_token(user)
         db.run("UPDATE users SET token_enc=?, token_expires=?, refresh_enc=? WHERE id=?",
                (fernet.encrypt(tok.encode()).decode(), tok.expires_at,
                 fernet.encrypt(tok.refresh_token.encode()).decode() if tok.refresh_token else None, user["id"]))
@@ -1149,6 +1159,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return RedirectResponse(finish_login(request, user), status_code=303)
 
     # ------------------------------------------------------------------ projects
+    def keep_seed(request: Request, seed: str) -> None:
+        """The seed waits on the server until the sign-in; the cookie only carries its ticket."""
+        token, now_t = secrets.token_urlsafe(12), time.time()
+        for k in [k for k, (_, t) in pending_seeds.items() if now_t - t > 3600] + list(pending_seeds)[:max(0, len(pending_seeds) - 500)]:
+            pending_seeds.pop(k, None)
+        pending_seeds[token] = (seed, now_t)
+        request.session["pending_seed"] = token
+
     @app.post("/start")
     async def start_from_form(request: Request):
         """The home page prompt box (works without JavaScript)."""
@@ -1159,21 +1177,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         seed = seed[:MAX_SEED]
         u = current_user(request)
         if not u:
-            token = secrets.token_urlsafe(12)       # the seed waits on the server; the cookie only carries its ticket
-            now_t = time.time()
-            for k in [k for k, (_, t) in pending_seeds.items() if now_t - t > 3600] + list(pending_seeds)[:max(0, len(pending_seeds) - 500)]:
-                pending_seeds.pop(k, None)
-            pending_seeds[token] = (seed, now_t)
-            request.session["pending_seed"] = token
+            keep_seed(request, seed)
             tracker.prompt(request, seed, request.session.get("src"))
             return RedirectResponse("/login", status_code=303)
         if not can_run(u):
             return RedirectResponse("/?error=access", status_code=303)
         if await run_in_threadpool(github_lapsed, u):      # before the study exists: sign in again, then it starts by itself
             expire_github(request, u, "/")
-            token = secrets.token_urlsafe(12)
-            pending_seeds[token] = (seed, time.time())
-            request.session["pending_seed"] = token
+            keep_seed(request, seed)
             return RedirectResponse(GITHUB_RELOGIN, status_code=303)
         try:
             quotas.take(u, "study")

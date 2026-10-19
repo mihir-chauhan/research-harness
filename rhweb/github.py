@@ -57,8 +57,10 @@ class GitHub:
         return {"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "research-harness-platform"}
 
+    user_timeout = 30
+
     def user(self) -> dict:
-        r = requests.get(f"{API}/user", headers=self._h(), timeout=30)
+        r = requests.get(f"{API}/user", headers=self._h(), timeout=self.user_timeout)
         if r.status_code != 200:
             if _refused(r):
                 raise GitHubAuthError(f"GitHub /user returned {r.status_code}")
@@ -68,6 +70,7 @@ class GitHub:
     def check(self) -> bool | None:
         """Whether the token still works (GET /user): True, False when GitHub refuses it (revoked or expired: sign in
         again), None when GitHub could not be asked (down, slow, rate-limited), which is not held against the person."""
+        self.user_timeout = 10                  # a start waits on this: a slow GitHub counts as unreachable
         try:
             self.user()
             return True
@@ -75,6 +78,8 @@ class GitHub:
             return False
         except (GitHubError, requests.RequestException, ValueError):
             return None
+        finally:
+            self.user_timeout = type(self).user_timeout
 
     def repo(self, full_name: str) -> dict | None:
         r = requests.get(f"{API}/repos/{full_name}", headers=self._h(), timeout=30)

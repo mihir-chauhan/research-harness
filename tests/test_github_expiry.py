@@ -300,7 +300,12 @@ def test_an_expired_token_is_renewed_or_the_person_signs_in_again(site, gh_state
         {"access_token": "tok-grace-new", "expires_in": 28800, "refresh_token": "r2"}))
     assert site.post("/api/projects", json={"seed": SEED}, headers=J).status_code == 200
     assert token_of(site) == "tok-grace-new"
+    # GitHub's token endpoint down: the old token and refresh token stay, the person stays signed in and is not held up
     db.run("UPDATE users SET token_expires=? WHERE id=?", (time.time() - 10, u["id"]))
+    monkeypatch.setattr(github, "refresh", lambda cid, secret, ref: (_ for _ in ()).throw(github.GitHubError("GitHub could not renew the sign-in now (503)")))
+    assert site.post("/api/projects", json={"seed": SEED}, headers=J).status_code == 200
+    assert token_of(site) == "tok-grace-new" and db.one("SELECT refresh_enc FROM users WHERE id=?", (u["id"],))["refresh_enc"]
+    assert site.get("/projects", follow_redirects=False).status_code == 200
     monkeypatch.setattr(github, "refresh", lambda cid, secret, ref: (_ for _ in ()).throw(github.GitHubAuthError("refused")))
     r = site.post("/api/projects", json={"seed": SEED}, headers=J)
     assert r.status_code == 401 and r.json()["login"] == "/login?error=github_expired" and token_of(site) is None
