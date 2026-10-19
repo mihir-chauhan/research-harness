@@ -25,6 +25,27 @@ class GitHubError(RuntimeError):
     pass
 
 
+class GitHubAuthError(GitHubError):
+    """GitHub refused the token itself (revoked, expired, or without the rights the sign-in asked for): only a new
+    sign-in with GitHub helps. A rate limit is not this: it passes."""
+
+
+def _refused(r) -> bool:
+    """Whether a GitHub answer says the token is no good: 401, or a 403 that is not a rate limit."""
+    if r.status_code == 401:
+        return True
+    if r.status_code != 403:
+        return False
+    body = (r.text or "")[:2000].lower()
+    return r.headers.get("x-ratelimit-remaining") != "0" and "rate limit" not in body and "abuse" not in body
+
+
+def _raise(r, what: str) -> None:
+    if _refused(r):
+        raise GitHubAuthError(f"{what}: GitHub refused the sign-in ({r.status_code})")
+    raise GitHubError(f"{what}: {r.status_code} {r.text[:200]}")
+
+
 class GitHub:
     """Thin client. `token` is the signed-in user's OAuth token (or this machine's `gh` token for
     the dev sign-in)."""
@@ -39,8 +60,21 @@ class GitHub:
     def user(self) -> dict:
         r = requests.get(f"{API}/user", headers=self._h(), timeout=30)
         if r.status_code != 200:
+            if _refused(r):
+                raise GitHubAuthError(f"GitHub /user returned {r.status_code}")
             raise GitHubError(f"GitHub /user returned {r.status_code}")
         return r.json()
+
+    def check(self) -> bool | None:
+        """Whether the token still works (GET /user): True, False when GitHub refuses it (revoked or expired: sign in
+        again), None when GitHub could not be asked (down, slow, rate-limited), which is not held against the person."""
+        try:
+            self.user()
+            return True
+        except GitHubAuthError:
+            return False
+        except (GitHubError, requests.RequestException, ValueError):
+            return None
 
     def repo(self, full_name: str) -> dict | None:
         r = requests.get(f"{API}/repos/{full_name}", headers=self._h(), timeout=30)
@@ -56,13 +90,13 @@ class GitHub:
                 return r.json()
             if r.status_code == 422 and "already exists" in r.text:
                 continue
-            raise GitHubError(f"could not create repository {cand!r}: {r.status_code} {r.text[:200]}")
+            _raise(r, f"could not create repository {cand!r}")
         raise GitHubError(f"could not find a free repository name for {name!r}")
 
     def set_private(self, full_name: str, private: bool) -> None:
         r = requests.patch(f"{API}/repos/{full_name}", headers=self._h(), timeout=30, json={"private": private})
         if r.status_code != 200:
-            raise GitHubError(f"could not change visibility of {full_name}: {r.status_code} {r.text[:200]}")
+            _raise(r, f"could not change visibility of {full_name}")
 
     def push(self, workspace: Path, clone_url: str, branch: str = "main") -> None:
         git_push(workspace, clone_url, self.token, branch)
@@ -117,7 +151,7 @@ class HostedGitHub(GitHub):
                 return j
             if r.status_code == 422 and "already exists" in r.text:
                 continue
-            raise GitHubError(f"could not create repository {cand!r}: {r.status_code} {r.text[:200]}")
+            _raise(r, f"could not create repository {cand!r}")
         raise GitHubError(f"could not find a free repository name for {base!r}")
 
     def delete_repo(self, full_name: str) -> bool:
@@ -410,12 +444,49 @@ def oauth_authorize_url(client_id: str, redirect_uri: str, state: str, scopes: s
     return f"https://github.com/login/oauth/authorize?{q}"
 
 
+class OAuthToken(str):
+    """An access token, with what GitHub said about its life: `expires_at` (epoch seconds) and a `refresh_token` when the
+    app's tokens expire (GitHub App user tokens); both None for a classic OAuth app's token, which lives until revoked."""
+    expires_at: float | None = None
+    refresh_token: str | None = None
+
+
+def oauth_token(j: dict) -> OAuthToken | None:
+    import time
+    if not isinstance(j, dict) or not j.get("access_token"):
+        return None
+    tok = OAuthToken(j["access_token"])
+    try:
+        tok.expires_at = time.time() + int(j["expires_in"]) if j.get("expires_in") else None
+    except (TypeError, ValueError):
+        tok.expires_at = None
+    tok.refresh_token = j.get("refresh_token") or None
+    return tok
+
+
 def oauth_exchange(client_id: str, client_secret: str, code: str, redirect_uri: str) -> str:
     r = requests.post("https://github.com/login/oauth/access_token", headers={"Accept": "application/json"}, timeout=30,
                       data={"client_id": client_id, "client_secret": client_secret, "code": code, "redirect_uri": redirect_uri})
-    tok = r.json().get("access_token") if r.status_code == 200 else None
+    tok = oauth_token(r.json()) if r.status_code == 200 else None
     if not tok:
         raise GitHubError("GitHub did not return an access token")
+    return tok
+
+
+def refresh(client_id: str, client_secret: str, refresh_token: str) -> OAuthToken:
+    """A new access token for an expiring one. GitHubAuthError when GitHub will not give one (the refresh token is
+    spent, expired or revoked): the person signs in again."""
+    try:
+        r = requests.post("https://github.com/login/oauth/access_token", headers={"Accept": "application/json"}, timeout=30,
+                          data={"client_id": client_id, "client_secret": client_secret, "grant_type": "refresh_token",
+                                "refresh_token": refresh_token})
+        if r.status_code >= 500:
+            raise GitHubError(f"GitHub could not renew the sign-in now ({r.status_code})")
+        tok = oauth_token(r.json()) if r.status_code == 200 else None
+    except (requests.RequestException, ValueError) as e:
+        raise GitHubError(f"GitHub could not be asked for a new token: {e}") from None
+    if not tok:
+        raise GitHubAuthError("GitHub refused to renew the sign-in")
     return tok
 
 

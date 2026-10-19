@@ -87,6 +87,18 @@ In place:
   (below).
 - Repository creation in the person's account, private by default; made public only when the person
   asks at submission and the last mirror succeeded.
+- A sign-in that no longer works is found before a study is made or started, not when its repository
+  cannot be created. Creating a study (`/start`, `POST /api/projects`) and starting a run
+  (`POST /api/projects/<id>/start`) first ask GitHub (`GET /user`). A 401, or a 403 that is not a rate
+  limit, drops the token and ends the account's sessions; the person is sent to
+  `/login?error=github_expired` and comes back to where they were (a seed typed on the home page is kept
+  and starts after the sign-in). A GitHub that cannot be reached does not block the start. Tokens that
+  expire (`expires_in` with a `refresh_token`, GitHub App user tokens) keep `users.token_expires` and an
+  encrypted `users.refresh_enc`; an expired one is renewed, and a refused renewal counts as a refused
+  token. A token refused once the run has begun (the repository step checks again) ends that run with
+  "sign in with GitHub again", nothing charged, and the study page offers the sign-in. Google and email
+  accounts never meet this check; when the platform's own account is refused, the run says it is on
+  the site's side.
 
 ## A run signed in as its owner (`RH_RUN_GITHUB=token`)
 

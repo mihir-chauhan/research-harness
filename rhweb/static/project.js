@@ -117,6 +117,7 @@
       return;
     }
     const r = await post('/start', {confirm_credits: credits});
+    if (r.status === 401) { location.href = (r.body && r.body.login) || '/login'; return; }      // GitHub refused the sign-in: sign in again
     if (r.status === 402) { signature = ''; tick(); return; }       // the balance fell meanwhile: the page draws the cost and the ways to pay
     if (!r.ok) {
       signature = ''; await tick();                 // (the estimate may have changed: the page shows the one that stands)
@@ -258,7 +259,7 @@
       h('p', {class: 'cost'}, `Estimated cost: ${held} credits ($${(held / 100).toFixed(2)}): ${e.research_fee} for the model's work and ${e.compute} for about ${e.minutes} minutes of ${e.hardware_label || 'CPU'}. You have ${s.balance} credits${s.balances && e.study_class === 'gpu' ? `, ${s.balances.paid} of them purchased` : ''}. Nothing is held until you confirm; then the estimate is held and what the run does not use is returned. You pay for what it really uses: a longer run costs more, a shorter one less.`),
       blocked && blocked.reason === 'credits' ? paywall(s, blocked.needed === undefined ? e.total : blocked.needed, blocked.balance === undefined ? s.balance : blocked.balance)
         : blocked && blocked.message ? h('p', {class: 'alert', role: 'status'}, blocked.message) : null,
-      h('div', {class: 'actions'}, btn,
+      h('div', {class: 'actions'}, blocked && blocked.reason === 'github_login' ? h('a', {class: 'btn', href: blocked.login || '/login'}, 'Sign in with GitHub again') : btn,
         s.status === 'awaiting_approval' ? h('button', {class: 'btn ghost', type: 'button', onclick: () => { show('setup'); $('revise-note').focus(); }}, 'Change the setup') : null),
     ];
   }
@@ -373,6 +374,7 @@
         lead: 'Your paper is revised as you direct, then reviewed one last time.'});
       if (!yes) { send.disabled = false; problem(send, 'Not sent. Nothing was held, and your credits are untouched.'); return; }
       const r = await post('/direction', {direction: text, confirm_credits: credits}).catch(() => ({ok: false, body: {}}));
+      if (r.status === 401) { keep.set('direction', area.value); location.href = (r.body && r.body.login) || '/login'; return; }    // sign in with GitHub again; the text is kept
       if (r.status === 402) {                       // not the credits for the revision: its cost and the ways to pay, under the form
         const row = send.closest('.actions');
         if (row.nextElementSibling) row.nextElementSibling.remove();

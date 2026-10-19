@@ -36,7 +36,7 @@ from .agent.backends import (AgentError, Cancelled, RunContext, _claude_env, def
 from .db import DB
 from . import mirror
 from .queue import QueueFull, RunQueue
-from .github import HOSTED_PROVIDERS, GitHub, GitHubError, git
+from .github import HOSTED_PROVIDERS, GitHub, GitHubAuthError, GitHubError, git
 
 STATIONS = ["clarify", "brief", "repo", "literature", "experiments", "results", "paper", "publish"]     # "publish": submission and review
 PHASE_TO_STATION = {"novelty": "literature", "setup": "experiments", "baselines": "experiments", "experiments": "experiments",
@@ -1062,6 +1062,10 @@ class Runner:
                 self.db.event(pid, "error", "Taken out of the queue: no place came free in time")
         return got == "run"
 
+    def forget_github(self, uid: int) -> None:
+        """GitHub refused the account's token: drop it (the app puts its own here, which does the same)."""
+        self.db.run("UPDATE users SET token_enc=NULL, token_expires=NULL, refresh_enc=NULL WHERE id=?", (uid,))
+
     def _credential(self, pid: str, gh, repo: str | None, user: dict | None = None):
         """This run's own GitHub login (the owner's token, for the study's repository), or None: RH_RUN_GITHUB=platform,
         no repository, no token, or a host that cannot keep one run's login from another run. The caller closes it
@@ -1396,6 +1400,7 @@ class Runner:
             agent_began = None                  # when the author agent started working (None: the run never got that far)
             final: dict = {}                    # the terminal project fields, written once in `finally`
             final_event: tuple | None = None
+            free = False                        # the run never got going (GitHub refused it): nothing is charged
             with self.meter_lock:
                 self.meters.pop(pid, None)      # this attempt's model usage, counted from nothing
             self.out_of_credits.discard(pid)
@@ -1406,6 +1411,11 @@ class Runner:
                 # --- repository
                 gh = self.github_for(user)
                 repo_url, full = p["repo_url"], p["repo_full_name"]
+                own = user.get("provider") not in HOSTED_PROVIDERS and user.get("auth") == "github"
+                if own and gh is None:          # a GitHub account whose token was dropped (refused, or run out) since it queued
+                    raise GitHubAuthError("no GitHub token for this account")
+                if gh is not None and not getattr(gh, "shared", False) and callable(getattr(gh, "check", None)) and gh.check() is False:
+                    raise GitHubAuthError("GitHub refused the account's token")     # before anything is made or pushed with it
                 if gh and not full:
                     repo = gh.create_repo(p["slug"], description=f"{p['title']} ({self.s.brand} study)"[:340], private=True)
                     full, repo_url = repo["full_name"], repo["html_url"]
@@ -1475,6 +1485,17 @@ class Runner:
                     final, final_event = dict(status="queued"), ("log", "Server stopping; the run continues when it is back", None)
                 else:
                     final, final_event = dict(status="cancelled", error="Cancelled."), ("log", "Run cancelled", None)
+            except GitHubAuthError as e:
+                free = agent_began is None
+                if getattr(gh, "shared", False):    # the platform's own account (Google / email sign-ins): theirs is not at fault
+                    log.error("hosted GitHub refused the platform's token for %s: %s", pid, e)
+                    msg = ("The site's GitHub connection was refused while making the study's repository. This is on our side, "
+                           "not your account. " + ("Nothing was charged. " if free else "") + "Try again later.")
+                else:
+                    self.forget_github(user["id"])
+                    msg = ("Your GitHub sign-in has expired or was revoked, so the study's repository could not be made. "
+                           + ("Nothing was charged. " if free else "") + "Sign in with GitHub again, then run the study again.")
+                final, final_event = dict(status="failed", error=msg), ("error", msg, "repo")
             except (AgentError, GitHubError) as e:
                 final, final_event = dict(status="failed", error=str(e)[:600]), ("error", str(e)[:1000], None)
             finally:
@@ -1486,7 +1507,7 @@ class Runner:
                 gpu = billing.study_class((p["brief"] or {}).get("hardware")) == "gpu"
                 with self.lock:
                     if not interrupted:     # an interrupted run keeps its hold and is charged when it finishes
-                        used = self._used_safely(pid, p, started, agent_began)
+                        used = 0 if free else self._used_safely(pid, p, started, agent_began)
                         charged = self.ledger.settle(p["user_id"], pid, used, paid_only=gpu)
                         final["charged_credits"] = (p["charged_credits"] or 0) + charged
                     self.out_of_credits.discard(pid)

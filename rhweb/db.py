@@ -141,6 +141,8 @@ ADDED_COLUMNS = [("papers", "round", "INTEGER"),       # the review round the pa
                  ("ledger", "pool", "TEXT")]           # free | paid: which kind of credit the row moves (rhweb/billing.py); older rows have none
 ADDED_COLUMNS.append(("users", "provider", "TEXT"))     # github (or none: every account made before Google sign-in) | google
 ADDED_COLUMNS.append(("users", "ext_id", "TEXT"))       # the provider's own id for a Google account (its `sub`); never the email
+ADDED_COLUMNS.append(("users", "token_expires", "REAL"))  # when the GitHub token runs out (epoch seconds; none: a token that lives until revoked)
+ADDED_COLUMNS.append(("users", "refresh_enc", "TEXT"))    # encrypted GitHub refresh token, for an expiring token
 ADDED_COLUMNS.append(("users", "plan", "TEXT"))         # basic (or none) | pro: what the account may run (rhweb/billing.py: PLANS)
 ADDED_COLUMNS.append(("payments", "project_id", "TEXT"))    # the study a payment was made for, when it paid one study's cost
 ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))        # the payment a purchase row stands for ("stripe:<session id>"); unique, so one payment is counted once
