@@ -58,8 +58,12 @@ EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]{1,64}@[^@\s.\x00-\x1f\x7f]{1,63}(\.[^@\
 LOGIN_ERRORS = {"github": "GitHub sign-in failed. Try again.", "google": "Google sign-in failed. Try again.",
                 "google_email": "That Google account has no verified email address.",
                 "other_way": "That account signs in another way. Use the button you used the first time.", "attempts": "Too many attempts. Wait 15 minutes.", "attempts_day": "Too many attempts today. Try again tomorrow.",
-                "code": "That owner code is not right."}       # /login?error=<key>: the page never prints a sentence from the address
+                "code": "That owner code is not right.",
+                "github_expired": "Your GitHub sign-in has expired or was revoked. Sign in with GitHub again to start research."}       # /login?error=<key>: the page never prints a sentence from the address
 log = logging.getLogger("rhweb")
+GITHUB_RELOGIN = "/login?error=github_expired"
+GITHUB_EXPIRED = ("Your GitHub sign-in has expired or was revoked, and the study's repository is made with it. "
+                  "Sign in with GitHub again to start research.")
 
 
 class BodyLimit:
@@ -141,13 +145,87 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if user["auth"] == "dev":
             tok = github.gh_cli_token()
         else:
-            try:
-                tok = fernet.decrypt(user["token_enc"].encode()).decode() if user.get("token_enc") else None
-            except InvalidToken:
-                tok = None
+            tok = stored_token(user)
+            if tok and user.get("token_expires") and user["token_expires"] < time.time() + 60:
+                tok = renewed_token(user)       # an expiring token (GitHub App user token) that has run out: renewed, or gone
         return github.GitHub(tok) if tok else None
 
+    def stored_token(user: dict) -> str | None:
+        try:
+            return fernet.decrypt(user["token_enc"].encode()).decode() if user.get("token_enc") else None
+        except InvalidToken:
+            return None
+
+    def forget_github(uid: int) -> None:
+        """The account's GitHub token is no good any more: it is dropped, so nothing tries it again and the next start
+        asks for a new sign-in (github_gone)."""
+        db.run("UPDATE users SET token_enc=NULL, token_expires=NULL, refresh_enc=NULL WHERE id=?", (uid,))
+
+    renew_lock = threading.Lock()           # a refresh token is good once: one renewal at a time, from the row as it is now
+
+    def renewed_token(user: dict) -> str | None:
+        """A fresh token for an expired one, kept in place of the old; None (and the token dropped) when there is no
+        refresh token or GitHub refuses it. A GitHub that cannot be reached keeps the old one for the next try (the
+        check then finds GitHub unreachable, which holds nobody up, or the token refused)."""
+        with renew_lock:
+            now_row = db.one("SELECT * FROM users WHERE id=?", (user["id"],)) or {}
+            if now_row.get("token_enc") != user.get("token_enc") and now_row.get("token_enc"):
+                return stored_token(now_row)    # renewed meanwhile by another request
+            return _renew(now_row or user)
+
+    def _renew(user: dict) -> str | None:
+        try:
+            ref = fernet.decrypt(user["refresh_enc"].encode()).decode() if user.get("refresh_enc") else None
+        except InvalidToken:
+            ref = None
+        if not ref or not s.github_client_id:
+            forget_github(user["id"])
+            return None
+        try:
+            tok = github.refresh(s.github_client_id, s.github_client_secret, ref)
+        except github.GitHubAuthError:
+            log.info("github: the sign-in of %s could not be renewed; it signs in again", user["login"])
+            forget_github(user["id"])
+            return None
+        except github.GitHubError as e:
+            log.warning("github: renewing the sign-in of %s: %s", user["login"], e)
+            return stored_token(user)
+        db.run("UPDATE users SET token_enc=?, token_expires=?, refresh_enc=? WHERE id=?",
+               (fernet.encrypt(tok.encode()).decode(), tok.expires_at,
+                fernet.encrypt(tok.refresh_token.encode()).decode() if tok.refresh_token else None, user["id"]))
+        return str(tok)
+
     gh_for = github_for or default_github_for
+
+    def own_github(user: dict) -> bool:
+        """Whether the account's studies are kept in its own GitHub account, made with its own token. Not a Google or
+        email account (the platform's account keeps theirs) and not the owner's code session (this machine's `gh`)."""
+        return user.get("provider") not in github.HOSTED_PROVIDERS and user.get("auth") == "github"
+
+    def github_gone(user: dict) -> bool:
+        """Without asking GitHub: the account needs its own GitHub and has no token that could work (dropped after
+        GitHub refused it, or run out with nothing to renew it)."""
+        if not own_github(user):
+            return False
+        if not user.get("token_enc"):
+            return True
+        return bool(user.get("token_expires")) and user["token_expires"] < time.time() and not user.get("refresh_enc")
+
+    def github_lapsed(user: dict) -> bool:
+        """Asking GitHub (GET /user): the account needs its own GitHub and its sign-in no longer works. A GitHub that
+        cannot be asked right now does not hold the person up; a token it refuses does."""
+        if not own_github(user):
+            return False
+        gh = gh_for(user)
+        if gh is None:
+            return True
+        check = getattr(gh, "check", None)
+        if check is None:                       # a stand-in client: nothing to ask
+            return False
+        ok = check()
+        if ok is None:
+            log.warning("github: could not check the sign-in of %s; letting the start through", user["login"])
+        return ok is False
     # RH_EXECUTOR=remote: the model CLIs and everything that runs model-written code are on another machine, which
     # calls this one for its work (rhweb/remote.py). This server then refuses to run such commands itself.
     rem = None
@@ -159,6 +237,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         backend = RemoteBackend(rem, s, name=backend.name)
     backends.refuse_local("this site hands model work to its executor" if rem is not None else None)
     runner = Runner(s, db, backend, gh_for, resolver)
+    runner.forget_github = forget_github           # a run that GitHub refused drops the token: the next start asks for a sign-in
     if rem is not None and s.agent_backend != "mock":           # (the demo panel is fixed scores: nothing to hand over)
         runner.make_panel = lambda: remote_panel(rem, s)
     ledger = billing.Ledger(db)
@@ -179,6 +258,19 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                     "missing" if not s.stripe_publishable_key else "not of the same mode as the secret key")
     publish_lock = threading.Lock()
     sessions = security.Sessions(db)                     # signed-in browsers: signing out ends them on the server
+
+    def expire_github(request: Request, user: dict, back: str) -> None:
+        """GitHub refused the account's token: drop it and end the account's sessions, so that the next thing the person
+        does is sign in with GitHub again, and then lands on `back`."""
+        forget_github(user["id"])
+        sessions.close_all(user["id"])
+        request.session.pop("sid", None)
+        request.session["next"] = security.safe_next(back)
+        security.audit("github_expired", request, login=user["login"])
+
+    def relogin(request: Request, user: dict, back: str) -> JSONResponse:
+        expire_github(request, user, back)
+        return JSONResponse({"error": GITHUB_EXPIRED, "login": GITHUB_RELOGIN}, status_code=401)
     quotas = security.Quotas(db, {"study": s.daily_studies, "chat": s.daily_chats, "revision": s.daily_revisions,
                                   "checkout": s.daily_checkouts, "card": s.daily_card_checkouts, "start": s.daily_starts}, max_active=s.max_active_studies,
                              exempt=s.quota_exempt)
@@ -455,6 +547,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(400, "That account name cannot be used here.")
         # the GitHub token is what creates and pushes the study's repository; it is kept encrypted
         enc = fernet.encrypt(token.encode()).decode() if token else None
+        expires, ref = getattr(token, "expires_at", None), getattr(token, "refresh_token", None)
+        ref_enc = fernet.encrypt(ref.encode()).decode() if ref else None
         with user_lock:
             u = security.user_by_login(db, login)       # "Alice" and "alice" are one account, as they are at GitHub
             if u and u.get("provider") in github.HOSTED_PROVIDERS:     # (their logins have "--", which GitHub never gives: a second lock)
@@ -463,9 +557,12 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             if u:
                 db.run("UPDATE users SET name=?, avatar_url=?, auth=?, token_enc=? WHERE id=?",
                        (name or u["name"], avatar or u["avatar_url"], auth, enc if token else u["token_enc"], u["id"]))
+                if token:                       # a new sign-in: its token's life replaces the old one's
+                    db.run("UPDATE users SET token_expires=?, refresh_enc=? WHERE id=?", (expires, ref_enc, u["id"]))
             else:
-                db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created, source, provider) VALUES (?,?,?,?,?,?,?,?)",
-                       (login, name, avatar, auth, enc, now(), source, "github" if auth == "github" else None))
+                db.run("INSERT INTO users(login, name, avatar_url, auth, token_enc, created, source, provider, token_expires, refresh_enc) "
+                       "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (login, name, avatar, auth, enc, now(), source, "github" if auth == "github" else None, expires, ref_enc))
             new = u is None
             u = security.user_by_login(db, login)
         welcome({**u, "session_auth": auth})
@@ -773,8 +870,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     # ------------------------------------------------------------------ sign-in
     @app.get("/login", response_class=HTMLResponse)
-    def login(request: Request, error: str = ""):
-        if current_user(request):
+    def login(request: Request, error: str = "", next: str = ""):
+        if next:
+            request.session["next"] = security.safe_next(next)
+        u = current_user(request)
+        if u and not (error == "github_expired" and github_gone(u)):     # (signed in, but GitHub must be signed in to again)
             return RedirectResponse("/", status_code=303)
         return page(request, "login.html", github_enabled=s.github_enabled, web_flow=s.github_web_flow, dev_login=s.dev_login,
                     google_enabled=s.google_enabled, email_enabled=mailer.enabled, hosted=bool(s.hosted_github_owner and s.hosted_github_token),
@@ -1016,7 +1116,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 gu = await run_in_threadpool(lambda: github.GitHub(r["access_token"]).user())
             except github.GitHubError as e:
                 raise HTTPException(502, str(e))
-            user = upsert_user(gu["login"], gu.get("name"), gu.get("avatar_url"), "github", r["access_token"], source=request.session.get("src"))
+            user = upsert_user(gu["login"], gu.get("name"), gu.get("avatar_url"), "github", github.oauth_token(r), source=request.session.get("src"))
             return {"status": "ok", "next": finish_login(request, user)}
         if r.get("error") in ("authorization_pending", "slow_down"):
             return {"status": "pending", "slow_down": r.get("error") == "slow_down"}
@@ -1059,6 +1159,14 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return RedirectResponse(finish_login(request, user), status_code=303)
 
     # ------------------------------------------------------------------ projects
+    def keep_seed(request: Request, seed: str) -> None:
+        """The seed waits on the server until the sign-in; the cookie only carries its ticket."""
+        token, now_t = secrets.token_urlsafe(12), time.time()
+        for k in [k for k, (_, t) in pending_seeds.items() if now_t - t > 3600] + list(pending_seeds)[:max(0, len(pending_seeds) - 500)]:
+            pending_seeds.pop(k, None)
+        pending_seeds[token] = (seed, now_t)
+        request.session["pending_seed"] = token
+
     @app.post("/start")
     async def start_from_form(request: Request):
         """The home page prompt box (works without JavaScript)."""
@@ -1069,16 +1177,15 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         seed = seed[:MAX_SEED]
         u = current_user(request)
         if not u:
-            token = secrets.token_urlsafe(12)       # the seed waits on the server; the cookie only carries its ticket
-            now_t = time.time()
-            for k in [k for k, (_, t) in pending_seeds.items() if now_t - t > 3600] + list(pending_seeds)[:max(0, len(pending_seeds) - 500)]:
-                pending_seeds.pop(k, None)
-            pending_seeds[token] = (seed, now_t)
-            request.session["pending_seed"] = token
+            keep_seed(request, seed)
             tracker.prompt(request, seed, request.session.get("src"))
             return RedirectResponse("/login", status_code=303)
         if not can_run(u):
             return RedirectResponse("/?error=access", status_code=303)
+        if await run_in_threadpool(github_lapsed, u):      # before the study exists: sign in again, then it starts by itself
+            expire_github(request, u, "/")
+            keep_seed(request, seed)
+            return RedirectResponse(GITHUB_RELOGIN, status_code=303)
         try:
             quotas.take(u, "study")
         except security.QuotaExceeded as e:
@@ -1095,6 +1202,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         seed = str(body.get("seed", "")).strip()
         if len(seed) < 12:
             raise HTTPException(400, "Describe the research idea in a sentence or two.")
+        if await run_in_threadpool(github_lapsed, u):
+            return relogin(request, u, "/")
         spend(request, u, "study")
         welcome(u)                                  # an account invited since it last signed in has its welcome credits now
         try:
@@ -1158,6 +1267,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             if have < need:
                 out["start_blocked"] = {"reason": "credits", "needed": need, "balance": have,
                                         "message": f"A study needs at least {need} credits and you have {have}."}
+        if github_gone(u) and p["status"] in ("awaiting_answers", "awaiting_approval", "failed", "cancelled") and not p["paper_id"]:
+            out["start_blocked"] = {"reason": "github_login", "message": GITHUB_EXPIRED,
+                                    "login": f"{GITHUB_RELOGIN}&next=/p/{p['id']}"}
         # what the page offers next to a refusal for lack of credits: the packs, and this one study's cost by card
         out["pay"] = study_pay(u, p) if (out.get("start_blocked") or {}).get("reason") == "credits" or (p["paper_id"] and p["brief"]) else None
         paper = venue.get(db, p["paper_id"]) if p["paper_id"] else None
@@ -1316,6 +1428,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             billing.confirm(p["est_credits"], body.get("confirm_credits"))
         except billing.NotConfirmed as e:
             raise HTTPException(409, str(e))
+        if await run_in_threadpool(github_lapsed, u):      # the run would make (or push to) the repository with this token
+            return relogin(request, u, f"/p/{pid}")
         try:
             quotas.room(u)                          # as many at work as one account may have: this one waits its turn
         except security.QuotaExceeded as e:
@@ -1449,6 +1563,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         owned_paper(p)
         if not can_run(u):
             raise HTTPException(403, "This account cannot start studies.")
+        if await run_in_threadpool(github_lapsed, u):      # the revision pushes to the study's repository with this token
+            return relogin(request, u, f"/p/{pid}")
         spend(request, u, "revision")              # (the revision holds the estimate only once the owner confirmed it: start_revision)
         try:
             await run_in_threadpool(runner.start_revision, pid, u, body.get("direction"), body.get("confirm_credits"))
