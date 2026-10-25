@@ -14,6 +14,7 @@ Edges are written once, when the newer paper is published (`on_publish`); a dele
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -29,10 +30,14 @@ pipeline effect effects case evidence learning based model models data result re
 across under through versus vs its their our more less than""".split())
 
 
-def handle(title: str, pid: str = "", taken: set | None = None) -> str:
+def _words(title: str) -> list[str]:
+    return re.findall(r"[A-Za-z][A-Za-z0-9\-]+", title or "")
+
+
+def handle(title: str, pid: str = "", taken: set | None = None, df: dict | None = None, n_docs: int = 1) -> str:
     """A short, stable label for a paper (e.g. "HeavyBall·Momentum"): the two most telling words of its title, kept in
     title order. Acronyms and capitalised technical words win over long plain ones; a clash gets a letter."""
-    words = re.findall(r"[A-Za-z][A-Za-z0-9\-]+", title or "")
+    words = _words(title)
     scored = []
     for i, w in enumerate(words):
         lw = w.lower()
@@ -40,6 +45,8 @@ def handle(title: str, pid: str = "", taken: set | None = None) -> str:
             continue
         s = min(len(w), 12) / 12 + (1.0 if w.isupper() and len(w) >= 2 else 0) + (0.6 if w[0].isupper() and i > 0 else 0)
         s += 0.3 if "-" in w else 0
+        if df:                          # a word few other titles share tells the papers apart (inverse document frequency)
+            s += 1.0 * math.log((1 + n_docs) / (1 + df.get(lw, 0)))
         scored.append((s, i, w))
     best = sorted(sorted(scored, key=lambda x: -x[0])[:2], key=lambda x: x[1])
     label = "·".join(w.split("-")[0] if len(w) > 18 else w for _, _, w in best) or (pid[-5:] if pid else "paper")
@@ -186,9 +193,13 @@ def graph(db: DB, settings) -> dict:
     rows = db.all(f"SELECT id, title, field, subfield, status, score, published_at, authors, user_id FROM papers "
                   f"WHERE {library._visible(settings)} ORDER BY published_at")
     vis, taken, nodes = {r["id"] for r in rows}, set(), []
+    df: dict = {}
+    for r in rows:
+        for w in {x.lower() for x in _words(r["title"])}:
+            df[w] = df.get(w, 0) + 1
     for r in rows:
         authors = [a.get("name") for a in (r["authors"] or []) if isinstance(a, dict)]
-        nodes.append({"id": r["id"], "handle": handle(r["title"], r["id"], taken), "title": r["title"], "field": r["field"] or "",
+        nodes.append({"id": r["id"], "handle": handle(r["title"], r["id"], taken, df, len(rows)), "title": r["title"], "field": r["field"] or "",
                       "subfield": r["subfield"] or "", "status": r["status"], "score": r["score"], "date": (r["published_at"] or "")[:10],
                       "authors": authors[:3], "user": r["user_id"]})
     edges = [{"src": e["src"], "dst": e["dst"], "kind": e["kind"], "note": e["note"] or ""}

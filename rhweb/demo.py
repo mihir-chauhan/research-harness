@@ -83,6 +83,7 @@ def run_study(db: DB, settings, runner, ledger, resolver, backend) -> tuple[dict
     ledger.grant(owner["id"], 5000, note="demo library")
     pid = runner.create_project(owner, "Does heavy-ball momentum help on badly conditioned least squares, and how should it be tuned?")
     p = _wait(db, pid, ("awaiting_answers", "failed"))
+    db.update_project(pid, field="ml-theory-optimization", subfield="")     # the demo agent's topic, whatever the seed routed to
     answers = {q["id"]: q["options"][0] for q in (p["questions"] or {}).get("questions", [])}
     runner.submit_answers(pid, answers)
     p = _wait(db, pid, ("awaiting_approval", "failed"))

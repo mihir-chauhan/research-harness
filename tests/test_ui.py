@@ -121,7 +121,7 @@ def test_study_page_has_the_chat_composer_the_setup_form_and_a_place_for_reviews
     assert f'id="thread" data-pid="{pid}"' in html and '<script src="/static/project.js' in html
     # tabs: the conversation first, then one panel per part of the study
     tabs = re.findall(r'role="tab" id="tab-(\w+)" data-tab="\1" aria-controls="panel-\1" aria-selected="(true|false)"', html)
-    assert tabs == [("conversation", "true"), ("results", "false"), ("paper", "false"), ("setup", "false"), ("reviews", "false"), ("publish", "false")]
+    assert tabs == [("conversation", "true"), ("exploration", "false"), ("results", "false"), ("paper", "false"), ("setup", "false"), ("reviews", "false"), ("publish", "false")]
     for name, _ in tabs:
         assert re.search(rf'id="panel-{name}" role="tabpanel" aria-labelledby="tab-{name}"', html), name
     conversation = html[html.index('id="panel-conversation"'):html.index('id="panel-results"')]

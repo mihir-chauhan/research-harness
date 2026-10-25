@@ -2009,7 +2009,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         ext = {"around": links.around(db, s, p["id"]), "media": [{**m, "url": f"/papers/{p['id']}/media/{m['name']}"}
                                                                  for m in media.published(s.library_dir / p["id"])],
                "has_swarm": bool(security.inside(s.library_dir / p["id"], s.library_dir / p["id"] / "swarm.json")),
-               "owner_login": (db.one("SELECT login FROM users WHERE id=?", (p["user_id"],)) or {}).get("login") if p.get("user_id") else None,
+               # the author's page: its handle, which never carries an email address (rhweb/profiles.py)
+               "owner_login": profiles.handle(s, owner) if (owner := db.one("SELECT * FROM users WHERE id=?", (p["user_id"],))
+                                                            if p.get("user_id") else None) else None,
                "can_fork": can_run(u)}
         return page(request, "paper.html", p=p, ext=ext, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
                     bibtex=library.bibtex(p, b, s.brand), field_title=(registry().get(p["field"]) or {}).get("title", p["field"]),

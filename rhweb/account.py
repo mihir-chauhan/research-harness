@@ -245,8 +245,7 @@ def purge_rows(db: DB, key: str, user: dict, chosen: dict[str, str], working=())
                     c.execute("DELETE FROM paper_links WHERE src=? OR dst=?", (p, p))
             former = login_hash(key, login)
             for p in kept:                      # public, as it is; no longer anyone's (a coded former owner keeps the S-index honest)
-                c.execute("UPDATE papers SET user_id=NULL, project_id=NULL, former_owner=?, updated_at=? WHERE id=? AND user_id=?",
-                          (former, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), p, uid))
+                c.execute("UPDATE papers SET user_id=NULL, project_id=NULL, former_owner=? WHERE id=? AND user_id=?", (former, p, uid))
             c.execute("UPDATE papers SET project_id=NULL WHERE project_id IN (SELECT id FROM projects WHERE user_id=?)", (uid,))
             jobs = set()
             for pid in pids:

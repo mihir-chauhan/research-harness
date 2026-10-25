@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import random
 import re
 import threading
@@ -368,5 +369,7 @@ class MockAgents:
         (wt / self.CONFIG).parent.mkdir(parents=True, exist_ok=True)
         (wt / self.CONFIG).write_text(json.dumps(cfg, indent=2, sort_keys=True) + "\n")
         moved = ", ".join(f"{k} {old.get(k)} -> {v}" for k, v in sorted(cfg.items()) if old.get(k) != v) or "no change"
-        time.sleep(0.2)                         # the live view should be able to show a round running
+        # a person watching the live view should see a round run and be able to point at a node before the swarm ends
+        # (RH_MOCK_ROUND_SECONDS; the tests set nothing and run at full speed)
+        time.sleep(float(os.environ.get("RH_MOCK_ROUND_SECONDS") or 0.2))
         return {"change": f"{moved} ({why})", "family": family}

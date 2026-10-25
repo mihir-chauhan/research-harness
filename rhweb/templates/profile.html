@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% macro ordinal(n) %}{{ n }}{% if n % 100 in (11, 12, 13) %}th{% elif n % 10 == 1 %}st{% elif n % 10 == 2 %}nd{% elif n % 10 == 3 %}rd{% else %}th{% endif %}{% endmacro %}
+{% macro day(d) %}{% set months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] %}{% if d and d | length >= 10 and d[5:7].isdigit() and 1 <= d[5:7] | int <= 12 %}{{ d[8:10] | int }} {{ months[d[5:7] | int - 1] }} {{ d[:4] }}{% else %}{{ d or 'undated' }}{% endif %}{% endmacro %}
+{% macro num(x, places=2) %}{{ ('%.' ~ places ~ 'f') | format(x or 0) }}{% endmacro %}
+{% set has_papers = prof.papers | length > 0 %}
+{% block title %}{{ prof.name }}: S-index and papers: {{ brand }}{% endblock %}
+{% block description %}{{ prof.name }} on {{ brand }}: papers, forks and S-index, a measure of work that holds up and that others build on.{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/profile.css?v={{ v }}">{% endblock %}
+{% block main %}
+<div class="pf" id="pf">
+  <header class="pf-head">
+    <span class="pf-av" aria-hidden="true">{{ (prof.name or prof.handle)[:1] | upper }}</span>
+    <h1>{{ prof.name }}</h1>
+    <p class="pf-meta">
+      <span class="pf-handle">/u/{{ prof.handle }}</span>
+      {% if prof.since %}<span>Member since {{ day(prof.since) }}</span>{% endif %}
+      {% if prof.github %}<a href="https://github.com/{{ prof.github | urlencode }}" rel="noopener">GitHub: {{ prof.github }}</a>{% endif %}
+    </p>
+  </header>
+
+  {% if has_papers %}
+  <section class="pf-hero{% if not prof.S %} pf-zero{% endif %}" aria-labelledby="pf-s-label">
+    <div class="pf-score">
+      <p class="pf-s-label" id="pf-s-label">S-index</p>
+      <p class="pf-s-num">{{ num(prof.S) }}</p>
+    </div>
+    <div class="pf-s-text">
+      {% if prof.rank %}
+      <p class="pf-rank"><b>{{ ordinal(prof.rank) }}</b> of {{ prof.authors }} author{{ '' if prof.authors == 1 else 's' }} on {{ brand }}</p>
+      {% endif %}
+      {% if prof.S %}
+      <p class="pf-calc">The square root of the papers' merit added up: <span class="pf-math">S = √{{ num(prof.sum_m) }}</span>. {{ prof.counted }} of {{ prof.papers | length }} paper{{ '' if prof.papers | length == 1 else 's' }} count{{ 's' if prof.counted == 1 else '' }}.</p>
+      {% else %}
+      {% set cites = prof.papers | sum(attribute='cited_by') %}
+      <p class="pf-calc">None of these papers counts yet. A paper counts once it reproduces and holds up in review; until then, citations to it add nothing, however many there are.{% if cites %} The {{ cites }} citation{{ '' if cites == 1 else 's' }} these papers have on {{ brand }} add{{ 's' if cites == 1 else '' }} 0 for now.{% endif %}</p>
+      {% endif %}
+    </div>
+  </section>
+  {% else %}
+  <section class="pf-hero pf-empty" aria-labelledby="pf-s-label">
+    <div class="pf-score">
+      <p class="pf-s-label" id="pf-s-label">S-index</p>
+      <p class="pf-s-num">0</p>
+    </div>
+    <div class="pf-s-text">
+      <p class="pf-empty-t">Your page is ready. Publish a paper to start your S-index.</p>
+      <p class="pf-calc">A study you run here ends in a paper. Once it is reviewed, it shows up below with what it adds to your S-index. <a href="/">Start a study</a></p>
+    </div>
+  </section>
+  {% endif %}
+
+  <details class="pf-how" id="pf-how">
+    <summary>How the S-index works</summary>
+    <div class="pf-how-body">
+      <p>The S-index counts work that holds up and that other people build on. Like the h-index it grows with papers and with the citations they get, but a citation only counts when it comes from someone else's good work.</p>
+      <ol class="pf-steps">
+        <li><span class="pf-sym">q</span><p><b>Quality.</b> Each paper gets q = reproducibility × standing. Reproducibility is whether its code reruns to the numbers it reports; standing comes from its public review. A paper with q of 0.05 or less counts for nothing.</p></li>
+        <li><span class="pf-sym">C</span><p><b>Citation-equivalents.</b> Citations, forks and improvements from other people's papers. Only a paper that reviewers judged worth building on passes credit on, in proportion to its own quality, and a link from a paper that others built on in turn is worth up to three times as much. One link from one such paper is one citation-equivalent, whatever else is in the library.</p></li>
+        <li><span class="pf-sym">m</span><p><b>Merit of a paper.</b> m = q × (¼ + C). An accepted or reproduced paper nobody has built on yet is worth a quarter of a citation (for your ten best such papers), and more for every independent paper that builds on it.</p></li>
+        <li><span class="pf-sym">S</span><p><b>The index.</b> S = √(m added up over your papers). An author with n papers, each cited n times by independent work, has an S of about n.</p></li>
+      </ol>
+      <h3>Why it is hard to game</h3>
+      <ul class="pf-guards">
+        <li><b>Citing yourself adds nothing.</b> Links between your own papers are removed before anything is counted.</li>
+        <li><b>New accounts and junk papers pass on nothing.</b> Only papers reviewers judged worth building on give credit, so a crowd of fresh accounts cannot lift anyone, and other people's spam cannot move your score.</li>
+        <li><b>One admirer counts once, not ten times.</b> Many citations from the same author count as the square root of their number.</li>
+        <li><b>Citation rings are damped.</b> When credit comes back to an author, directly or through one other author, those citations are cut down.</li>
+        <li><b>Volume alone adds little.</b> Below the gate a paper counts zero, only ten uncited papers count at all, and the square root does the rest.</li>
+      </ul>
+    </div>
+  </details>
+
+  {% if has_papers %}
+  <section class="pf-sec" aria-labelledby="pf-papers-h">
+    <h2 id="pf-papers-h">Papers</h2>
+    <div class="pf-table-wrap">
+    <table class="pf-table">
+      <thead>
+        <tr>
+          <th scope="col">Paper</th>
+          <th scope="col" class="n"><abbr title="Quality: reproducibility × standing">q</abbr></th>
+          <th scope="col" class="n"><abbr title="Citation-equivalents from independent, trusted papers">C</abbr></th>
+          <th scope="col" class="n"><abbr title="Merit: q × (1 + C)">m</abbr></th>
+          <th scope="col" class="n">Forks</th>
+          <th scope="col" class="n">Cited by</th>
+          <th scope="col" class="share">Share of S</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in prof.papers %}
+        {% set share = (p.m / prof.sum_m) if prof.sum_m else 0 %}
+        {% set st = (p.status or '').lower() %}
+        <tr class="{% if p.q < 0.05 %}pf-gated{% endif %}">
+          <th scope="row" class="pf-title">
+            <a href="/papers/{{ p.id }}">{{ p.title }}</a>
+            <span class="pf-status pf-st-{% if st.startswith('accepted') %}acc{% elif st.startswith('rejected') or st.startswith('withdrawn') %}rej{% else %}rev{% endif %}">{{ p.status or 'Status unknown' }}{% if p.date %}, {{ day(p.date) }}{% endif %}</span>
+            {% if p.q < 0.05 %}<span class="pf-gate">Below the quality gate, so it counts 0</span>{% endif %}
+          </th>
+          <td class="n" data-label="q"{% if p.reproducibility is not none and p.standing is not none %} title="reproducibility {{ num(p.reproducibility) }} × standing {{ num(p.standing) }}"{% endif %}>{{ num(p.q) }}</td>
+          <td class="n" data-label="C">{{ num(p.C) }}</td>
+          <td class="n" data-label="m">{{ num(p.m) }}</td>
+          <td class="n" data-label="Forks">{{ p.forks }}</td>
+          <td class="n" data-label="Cited by">{{ p.cited_by }}</td>
+          <td class="share" data-label="Share of S"><span class="pf-bar" aria-hidden="true"><span class="pf-bar-fill" data-share="{{ '%.4f' | format(share) }}"></span></span><span class="pf-pct">{{ (share * 100) | round | int }}%</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="note pf-tnote">q, C and m are explained above. Share of S is each paper's part of the merit that S is the square root of.</p>
+  </section>
+  {% endif %}
+
+  {% if prof.forks_made %}
+  <section class="pf-sec" aria-labelledby="pf-forks-h">
+    <h2 id="pf-forks-h">Forks</h2>
+    <ul class="pf-forks">
+      {% for f in prof.forks_made %}
+      {% set mine = prof.papers | selectattr('id', 'equalto', f.id) | list %}
+      <li><a href="/papers/{{ f.id }}">{{ mine[0].title if mine else f.id }}</a><span class="pf-from">forked from <a href="/papers/{{ f.parent }}">{{ f.parent_title or f.parent }}</a></span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if prof.own %}
+  <section class="pf-sec pf-settings" aria-labelledby="pf-settings-h">
+    <h2 id="pf-settings-h">Research swarms</h2>
+    <div class="pf-consent">
+      <button type="button" class="pf-switch" id="pf-consent" role="switch" aria-checked="{{ 'true' if prof.consent else 'false' }}" aria-labelledby="pf-consent-t" aria-describedby="pf-consent-msg">
+        <span class="pf-knob" aria-hidden="true"></span>
+      </button>
+      <p id="pf-consent-t">Let Stemma learn from my studies' research swarms: only which approaches were tried and how they scored, never your idea, code or words. Off by default; you can turn it off any time.</p>
+    </div>
+    <p class="note pf-consent-msg" id="pf-consent-msg" role="status">{{ 'On.' if prof.consent else 'Off.' }}</p>
+    <noscript><p class="note">This switch needs JavaScript.</p></noscript>
+    <p class="note pf-own-note">Everyone else sees this page without this section.</p>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/profile.js?v={{ v }}"></script>{% endblock %}
