@@ -78,6 +78,7 @@ class RunContext:
     swarm_parallel: int = 3                         # swarm rounds at once (the site's RH_SWARM_PARALLEL)
     swarm_rounds: int = 0                           # the swarm's round budget (0: the backend's default)
     swarm: bool = False                             # run the study as a swarm (rhweb/swarm.py: enabled)
+    swarm_biases: list | None = None                # the starting biases a person approved for the study's field (rhweb/god.py)
 
 
 METER_EVERY_S = 15.0        # how often a running agent's model usage is sent to the platform at most
@@ -550,6 +551,42 @@ fl = loss(w) - f_star
 json.dump({"final_loss": fl if np.isfinite(fl) else 1e12, "steps_to_tol": float(hit if hit is not None else a.steps)}, open(a.out, "w"))
 '''
 
+SWARM_FIG = r'''import json, sys
+from pathlib import Path
+import matplotlib.pyplot as plt
+ws = Path(sys.argv[1])
+st = json.loads((ws / "results" / "swarm.json").read_text())
+rows = [json.loads(l) for l in (ws / "results" / "runs.jsonl").read_text().splitlines() if l.strip()]
+score = {}
+for r in rows:                      # every point is a registry row: the figure shows recorded values only
+    if r.get("group") == "swarm" and r.get("metrics") and (r.get("config") or {}).get("swarm_node"):
+        score.setdefault(r["config"]["swarm_node"], []).append(r["metrics"][st["metric"]])
+fig, ax = plt.subplots(figsize=(5, 3.2))
+agents = sorted({n["agent"] for n in st["nodes"] if n.get("agent")}, key=lambda a: int(a[1:]))
+for i, a in enumerate(agents):
+    pts = [(n["round"], sum(score[n["id"]]) / len(score[n["id"]]), n.get("kept")) for n in st["nodes"]
+           if n.get("agent") == a and n["id"] in score]
+    if not pts:
+        continue
+    c = plt.cm.tab10(i % 10)
+    ax.scatter([p[0] for p in pts if p[2]], [p[1] for p in pts if p[2]], color=c, label=a, s=28)
+    ax.scatter([p[0] for p in pts if not p[2]], [p[1] for p in pts if not p[2]], facecolors="none", edgecolors=c, s=28)
+if "n0" in score:
+    ax.axhline(sum(score["n0"]) / len(score["n0"]), color="0.5", lw=0.8, ls="--", label="before")
+ax.set_xlabel("round"); ax.set_ylabel(st["metric"] + " (validation)")
+ax.legend(fontsize=6, ncol=3); fig.tight_layout()
+for ext in ("pdf", "png"):
+    out = ws / ("results/figures/swarm_progress." + ext if ext == "pdf" else "results/media/swarm_progress.png")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=160)
+'''
+
+
+def ProjectPathsLite(ws):                   # noqa: N802 (the engine's paths for a study folder)
+    from rh.paths import ProjectPaths
+    return ProjectPaths(Path(ws))
+
+
 MOCK_REFS = ["1412.6980", "1609.04747", "10.1016/0041-5553(64)90137-5"]
 MOCK_BIB = r"""@article{kingma2014adam,
   title={{Adam: A Method for Stochastic Optimization}},
@@ -661,10 +698,18 @@ class MockBackend:
 
         step("setup", "in_progress")
         (ws / "method" / "run.py").write_text(MOCK_TRAIN)
-        (ws / "method" / "DESIGN.md").write_text("# Design\n\nThree optimisers on synthetic least squares, step size 1/L for GD and momentum, Adam with lr 0.05.\n")
+        (ws / "method" / "DESIGN.md").write_text("# Design\n\nThree optimisers on synthetic least squares, step size 1/L for GD and momentum, Adam with lr 0.05.\n"
+                                                 "Momentum's knobs (beta, step in units of 1/L, Nesterov look-ahead, restart) are in "
+                                                 "experiments/configs/momentum.json.\n")
+        (ws / "experiments" / "configs").mkdir(parents=True, exist_ok=True)
+        (ws / "experiments" / "configs" / "momentum.json").write_text(
+            json.dumps({"beta": 0.9, "lr_scale": 1.0, "nesterov": 0, "restart": 0}, indent=2, sort_keys=True) + "\n")
+        # the split: test seeds for the main runs, validation seeds for any tuning. Locked by the swarm (rh/swarm.py).
+        (ws / "experiments" / "split.json").write_text(json.dumps({"test_seeds": [0, 1, 2], "val_seeds": [100, 101]}) + "\n")
         raw = ws / "results" / "raw"
         raw.mkdir(parents=True, exist_ok=True)
         step("setup", "done")
+        momentum_cfg = ("--config", "experiments/configs/momentum.json")
 
         def run(kind, name, system, group, task, seed, extra=(), config=None):
             if ctx.cancel.is_set():
@@ -685,9 +730,16 @@ class MockBackend:
         emit("log", "baselines: 12 runs logged", "baselines")
         step("baselines", "done")
         step("experiments", "in_progress")
+        swarmed = False
+        if ctx.swarm:
+            swarmed = self._swarm(ctx, py, ws)
+        if swarmed:                             # the method as it was before the swarm, on the same test seeds: the swarm's gain
+            for task in ("cond10", "cond1000"):
+                for seed in (0, 1, 2):
+                    run("baseline", "Momentum (before the swarm)", "momentum", "main", task, seed, ("--beta", "0.9"))
         for task in ("cond10", "cond1000"):
             for seed in (0, 1, 2):
-                run("method", "Momentum", "momentum", "main", task, seed)
+                run("method", "Momentum", "momentum", "main", task, seed, momentum_cfg)
         emit("log", "experiments: 6 runs logged", "experiments")
         step("experiments", "done")
         step("ablations", "in_progress")
@@ -704,6 +756,7 @@ class MockBackend:
         (ws / "results" / "RESULTS.md").write_text("# Results\n\nSee tables/main.md. Hypothesis verdicts are read from the generated table; "
                                                     "the demo backend does not interpret them.\n")
         rh(py, ws, "verdict", check=False)
+        self._media(ws, py, swarmed)
         step("results", "done")
         step("improve", "done", "quick study: no improve loop")
 
@@ -749,6 +802,14 @@ class MockBackend:
             "Fig.~\\ref{fig:sweep} shows the effect of the momentum coefficient on the harder task.\n"
             "\\begin{figure}[t]\\centering\\includegraphics[width=\\columnwidth]{sweep_beta.pdf}\n"
             "\\caption{Momentum coefficient sweep.}\\label{fig:sweep}\\end{figure}\n")
+        if swarmed:
+            (S / "ablations.tex").write_text((S / "ablations.tex").read_text() +
+                "\\subsection{Exploration}\nBefore the main runs, a swarm of agents with different starting biases tuned the "
+                "momentum configuration on validation seeds only (the test seeds were locked). Each change was scored by the "
+                "platform and kept only when it improved the agent's own line. Fig.~\\ref{fig:swarm} shows every scored change; "
+                "the main table compares the tuned configuration with the configuration before the swarm on the test seeds.\n"
+                "\\begin{figure}[t]\\centering\\includegraphics[width=\\columnwidth]{swarm_progress.pdf}\n"
+                "\\caption{Validation score of every change the swarm tried, by agent; filled markers were kept.}\\label{fig:swarm}\\end{figure}\n")
         (S / "limitations.tex").write_text(
             "This is a pipeline demonstration on a toy problem with three seeds. It supports no conclusion beyond the table above.\n")
         (S / "conclusion.tex").write_text("The pipeline ran end to end: runs were logged, tables and figures generated, and references verified.\n")
@@ -759,6 +820,75 @@ class MockBackend:
         step("paper", "done", "paper/main.pdf")
         return {"status": "done", "summary": "Demo pipeline run: fixed optimiser comparison, tables, figures and paper generated."}
 
+
+    def _swarm(self, ctx: RunContext, py: str, ws: Path) -> bool:
+        """The research swarm on the momentum configuration (rh/swarm.py, rhweb/swarm.py): biased agents without a model,
+        the real verifier on the validation seeds, then the champion is frozen into the study. False when it could not start."""
+        from .. import swarm as swarm_view
+        rounds = int(getattr(ctx, "swarm_rounds", 0) or 0) or 14
+        r = rh(py, ws, "swarm", "init", "--metric", "steps_to_tol", "--task", "cond1000", "--seeds", "100,101",
+               "--lock", "experiments/split.json", "--name", "Momentum", "--agents", "5",
+               "--biases", ",".join(ctx.swarm_biases or ["contrarian", "mechanism", "borrow", "scale", "theory"]), "--rounds", str(rounds),
+               "--parallel", str(int(getattr(ctx, "swarm_parallel", 3) or 3)), "--follow", "2",
+               "--", py, "method/run.py", "--system", "momentum", "--task", "cond1000", "--seed", "{seed}",
+               "--config", "experiments/configs/momentum.json", "--out", "{out}", check=False)
+        if r.returncode != 0:
+            ctx.emit("log", "swarm: could not start: " + blind.tail(r.stdout + r.stderr, 300), "experiments")
+            return False
+        ctx.emit("log", "swarm: 5 agents with different biases tune the method on the validation seeds", "experiments")
+        swarm_view.Orchestrator(ws, swarm_view.MockAgents(), ctx.emit, ctx.cancel, call=lambda *a: rh(py, ws, *a, check=False),
+                                steering=ctx.steering, parallel=int(getattr(ctx, "swarm_parallel", 3) or 3)).run()
+        f = rh(py, ws, "swarm", "freeze", check=False)
+        if f.returncode != 0:
+            raise AgentError("swarm freeze failed: " + blind.tail(f.stdout + f.stderr, 400))
+        from rh import swarm as engine
+        st = engine.load(ProjectPathsLite(ws))
+        for line in swarm_view.lines_for(st):
+            ctx.emit("swarm", json.dumps(line, default=str), None)
+        ctx.emit("log", f"swarm: frozen at {st['frozen']['champion']} (validation {st['frozen']['score']:.4g})", "experiments")
+        return True
+
+    def _media(self, ws: Path, py: str, swarmed: bool) -> None:
+        """What a reader can look at besides the PDF (results/media/manifest.json): a recorded replay of the optimisers on a
+        two-dimensional slice, a diagram of the argument, and the swarm's progress figure."""
+        media = ws / "results" / "media"
+        media.mkdir(parents=True, exist_ok=True)
+        import numpy as np
+        A = np.diag([1.0, 60.0])
+        def path(beta, lr, steps=70):
+            w, v, out = np.array([-1.6, 0.9]), np.zeros(2), []
+            for _ in range(steps):
+                v = beta * v - lr * (A @ w)
+                w = w + v
+                out.append([round(float(w[0]), 4), round(float(w[1]), 4)])
+            return out
+        cfg = json.loads((ws / "experiments" / "configs" / "momentum.json").read_text())
+        L = 60.0
+        series = {"Gradient descent": path(0.0, 1 / L), "Momentum (beta 0.9)": path(0.9, 1 / L),
+                  "Momentum (" + ("swarm-tuned" if swarmed else "configured") + ")": path(float(cfg.get("beta", 0.9)), float(cfg.get("lr_scale", 1.0)) / L)}
+        (media / "trajectories.json").write_text(json.dumps({
+            "kind": "trajectory", "xlabel": "w1 (flat direction)", "ylabel": "w2 (stiff direction)", "bounds": [-1.8, 0.4, -1.0, 1.0],
+            "contours": {"type": "quadratic", "a": 1.0, "b": 60.0}, "series": [{"name": k, "points": v} for k, v in series.items()]}))
+        (media / "argument.json").write_text(json.dumps({"kind": "diagram", "nodes": [
+            {"id": "q", "label": "Ill-conditioned quadratic (condition number kappa)", "kind": "start"},
+            {"id": "g", "label": "Gradient step: progress along the flat direction ~ 1/kappa per step"},
+            {"id": "m", "label": "Heavy ball adds velocity: beta v - (lr) grad"},
+            {"id": "t", "label": "Polyak: beta = ((sqrt(kappa)-1)/(sqrt(kappa)+1))^2, lr = 4/(sqrt(L)+sqrt(mu))^2"},
+            {"id": "r", "label": "Rate ~ 1 - 1/sqrt(kappa): far fewer steps to tolerance", "kind": "end"},
+            {"id": "x", "label": "Too large a step or restarts at the wrong time: oscillation, budget hit", "kind": "warn"}],
+            "edges": [{"from": "q", "to": "g"}, {"from": "g", "to": "m", "label": "add memory"}, {"from": "m", "to": "t", "label": "tune"},
+                      {"from": "t", "to": "r"}, {"from": "m", "to": "x", "label": "mistuned"}]}))
+        items = [{"file": "trajectories.json", "kind": "trajectory", "title": "Replay: the optimisers on a two-dimensional slice",
+                  "caption": "Each frame is one step; the stiff direction is vertical."},
+                 {"file": "argument.json", "kind": "diagram", "title": "Why momentum helps, and where it breaks",
+                  "caption": "The argument of the paper as a flow."}]
+        if swarmed:
+            r = subprocess.run([py, "-c", SWARM_FIG, str(ws)], cwd=ws, capture_output=True, text=True, timeout=120,
+                               env={**harness_env(), "MPLBACKEND": "Agg"})
+            if r.returncode == 0:
+                items.append({"file": "swarm_progress.png", "kind": "image", "title": "The swarm's search",
+                              "caption": "Validation score of every change the swarm tried, by agent."})
+        (media / "manifest.json").write_text(json.dumps({"items": items}, indent=2) + "\n")
 
     def revise(self, ctx: RunContext) -> dict:
         """No model, so the direction cannot be interpreted. What the demo does is small and real: one further
@@ -804,6 +934,79 @@ class MockBackend:
             f"not act on review text.\n")
         ctx.emit("log", "revision: PDF rebuilt, response letter written", None)
         return {"status": "done", "summary": "Demo revision: one further logged run, one sentence, response letter."}
+
+
+# =============================================================================== the swarm's sessions
+SWARM_SETUP = """
+
+## This study runs as a swarm
+Several agents will improve the method at the same time, each from a different bias, each change scored by the
+platform on a validation split. Your part now is the groundwork they share: do **novelty** and **setup** (and
+**baselines** if they are quick), then start the swarm and stop:
+1. Make a validation split distinct from the test split (other seeds or a held-out part of the data) and write it into a
+   file, e.g. `experiments/split.json`, together with the test split. The method must accept the split it runs on.
+2. Put every knob of the method that the swarm may change under `method/` or `experiments/configs/`.
+3. Commit (`rh git commit -m "setup: method, configs and the splits"`), then start the swarm:
+   `rh swarm init --metric <primary metric> --task <the task to score> --seeds <validation seeds> --lock <the files that
+   define the test split> --agents 4 --biases {biases} --rounds {rounds} --parallel {parallel} -- <the command that runs
+   the method on ONE validation seed, with {{seed}} and {{out}} in it>`
+   It scores the current method as node n0; it must print the swarm table, not an error.
+4. Do not run the main experiments or write the paper yet. End with
+   `PIPELINE_RESULT: {{"status": "swarm_ready", "summary": "<what the swarm will improve>"}}`
+"""
+
+SWARM_AFTER = """
+
+## The swarm has finished
+The swarm improved the method on the validation split and was frozen: the champion's code is now in this study
+(`rh swarm status`, `results/SWARM.md`, `results/swarm.json`; its rounds are rows of group `swarm` in the registry).
+Continue from the first unfinished phase: the baselines (if not done) and the main experiments on the TEST split with
+the champion, ablations, results, paper. Write the paper like a researcher who ran many experiments and reports the
+few that matter: the champion on the test split, how it was found (the lineage in SWARM.md), the design space the
+elites cover, and what did not work. A figure of the swarm's search made from the registry rows of group `swarm` is
+welcome. Keep the main text to at most 8 pages. `rh check` holds the swarm to its freeze.
+"""
+
+
+class _MeterPool:
+    """Model usage and compute of a swarm's parallel sessions, added up: each round reports its own running total, the
+    study reports the sum on top of what came before (report_meter keeps the larger figure, so a sum is needed)."""
+
+    def __init__(self, ctx: RunContext):
+        self.ctx, self.base = ctx, float(ctx.meter.get("model_usd") or 0.0)
+        self.rounds: dict[str, float] = {}
+        self.usage: dict = {}
+        self.lock = threading.Lock()
+
+    def emitter(self, node: str):
+        def emit(kind: str, message: str, phase: str | None = None) -> None:
+            if kind == "meter":
+                try:
+                    usd = float(json.loads(message)["model_usd"])
+                except (ValueError, KeyError, TypeError):
+                    return
+                with self.lock:
+                    self.rounds[node] = max(usd, self.rounds.get(node, 0.0))
+                    total = self.base + sum(self.rounds.values())
+                report_meter(self.ctx, total)
+            elif kind == "error":
+                self.ctx.emit("log", f"Swarm {node}: {str(message)[:300]}", phase)
+            # what a round's agent says and runs is its own: the study's activity log shows the swarm's results instead
+        return emit
+
+    def done(self, node: str, sub: RunContext) -> None:
+        with self.lock:
+            self.usage = _add_usage(self.usage, sub.usage or {})
+
+
+def _add_usage(a: dict, b: dict) -> dict:
+    out = dict(a or {})
+    for k in ("cpu_seconds", "oom_kills"):
+        if isinstance((b or {}).get(k), (int, float)):
+            out[k] = (out.get(k) or 0) + b[k]
+    if isinstance((b or {}).get("peak_memory_mb"), (int, float)):
+        out["peak_memory_mb"] = max(out.get("peak_memory_mb") or 0, b["peak_memory_mb"])
+    return out
 
 
 # =============================================================================== claude
@@ -933,7 +1136,96 @@ class ClaudeBackend:
                         "--disallowedTools", "Agent", "--no-session-persistence"], own, read=read)
 
     def run(self, ctx: RunContext) -> dict:
+        if getattr(ctx, "swarm", False):
+            return self._swarm_study(ctx)
         return self._on_a_tier(ctx, self._run_prompt)
+
+    # ---- the study as a swarm (rh/swarm.py, rhweb/swarm.py)
+    def _swarm_study(self, ctx: RunContext) -> dict:
+        """Three stages. A: one agent does the literature and the setup and starts the swarm (`rh swarm init`). B: the
+        swarm's rounds, each a short session of its own in its agent's worktree, a few at once, every change scored by
+        the platform. C: one agent, on the frozen champion, runs the main experiments on the test split and writes the
+        paper from the swarm's record. A resume picks up at the stage the study had reached."""
+        from rh import swarm as engine
+
+        from .. import swarm as swarm_view
+        pp = ProjectPathsLite(ctx.workspace)
+        st = engine.load(pp)
+        used: dict = {}
+        if not (st and st.get("frozen")):
+            if not st:
+                self._on_a_tier(ctx, lambda c: self._run_prompt(c) + SWARM_SETUP.format(
+                    rounds=int(ctx.swarm_rounds or 12), parallel=int(ctx.swarm_parallel or 3),
+                    biases=",".join(ctx.swarm_biases or [b["key"] for b in engine.BIASES[:4]])))
+                used = dict(ctx.usage or {})
+                st = engine.load(pp)
+                if not st:                      # the agent could not set one up: the study goes on with one agent, as before
+                    ctx.emit("log", "The swarm could not be set up for this study; it continues with a single agent", None)
+                    ctx.resume, ctx.note = True, ""
+                    return self._on_a_tier(ctx, self._run_prompt)
+            pool = _MeterPool(ctx)
+            swarm_view.Orchestrator(ctx.workspace, lambda job: self._swarm_round(ctx, job, pool), ctx.emit, ctx.cancel,
+                                    call=lambda *a: self._swarm_rh(ctx, *a), steering=ctx.steering,
+                                    parallel=int(ctx.swarm_parallel or 3)).run()
+            r = self._swarm_rh(ctx, "swarm", "freeze")
+            if r.returncode != 0:
+                raise AgentError("the swarm could not be frozen: " + blind.tail(r.stdout + r.stderr, 400))
+            st = engine.load(pp)
+            for line in swarm_view.lines_for(st):
+                ctx.emit("swarm", json.dumps(line, default=str), None)
+            used = _add_usage(used, pool.usage)
+        ctx.resume, ctx.note = True, ""
+        out = self._on_a_tier(ctx, lambda c: self._run_prompt(c) + SWARM_AFTER)
+        ctx.usage = _add_usage(dict(ctx.usage or {}), used)       # every session of the study is charged
+        return out
+
+    def _swarm_rh(self, ctx: RunContext, *args: str) -> subprocess.CompletedProcess:
+        """`rh swarm ...` for the platform: behind the guard (the verifier runs model-written code), with the study's own
+        Python and the `rh` shim on the path, like the agent's runs."""
+        shim_dir = ctx.workspace.parent.parent.parent / "bin"
+        ensure_rh_shim(shim_dir, ctx.python)
+        threads = str(max(1, int(getattr(self.settings, "run_threads", 2) or 2)))
+        env = _claude_env(harness_env({**ctx.env, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": threads, "MKL_NUM_THREADS": threads,
+                                       "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
+        cmd = guard_for([ctx.workspace], read=[shim_dir, *_interpreter_home(ctx.python)]) + [ctx.python, "-P", "-s", "-m", "rh.cli", *args]
+        try:
+            return subprocess.run(cmd, cwd=ctx.workspace, env=env, capture_output=True, text=True, timeout=3600)
+        except subprocess.TimeoutExpired as e:
+            return subprocess.CompletedProcess(cmd, 124, "", f"timed out: {e}")
+
+    def _swarm_round(self, ctx: RunContext, job: dict, pool: "_MeterPool") -> dict:
+        import dataclasses
+
+        from rh import swarm as engine
+        st = engine.load(ProjectPathsLite(ctx.workspace))
+        a, best = engine.agent(st, job["agent"]), engine.best_node(st)
+        fmt = lambda x: "n/a" if x is None else f"{x:.6g}"      # noqa: E731
+        mine = [n for n in st["nodes"] if n.get("agent") == a["id"] and n.get("state") == "done"][-6:]
+        history = "\n".join(f"- {n['id']}: {fmt(n.get('score'))} {'kept' if n.get('kept') else 'reverted'}: {n.get('change', '')[:200]}"
+                            for n in mine) or "- (none yet: this is your first round)"
+        top = sorted((n for n in st["nodes"] if n.get("kept") and n.get("score") is not None and n["round"] > 0),
+                     key=lambda n: n["score"], reverse=st["higher_is_better"])[:5]
+        leaders = "\n".join(f"- {n['id']} ({n['agent']}, {n.get('bias')}): {fmt(n['score'])}: {n.get('change', '')[:200]}" for n in top) or "- (none yet)"
+        prompt = (PROMPTS / "swarm_round.md").read_text().format(
+            agent=a["id"], brand=ctx.brand, bias_label=a["bias"].get("label", a["bias"]["key"]), bias_prompt=a["bias"].get("prompt", ""),
+            metric=st["metric"], direction="higher" if st["higher_is_better"] else "lower", task=st["task"], seeds=st["seeds"],
+            command=" ".join(st["command"]), head_score=fmt(a.get("head_score")), best_score=fmt(best["score"] if best else None),
+            best_node=best["id"] if best else "-", history=history, leaders=leaders, scope=", ".join(st["scope"]))
+        sub = dataclasses.replace(ctx, project_id=f"{ctx.project_id}-{job['node']}", meter={}, usage={}, resume=False, note="",
+                                  credential=None, emit=pool.emitter(job["node"]),
+                                  transcript=(ctx.transcript or ctx.workspace.parent / f".{ctx.workspace.name}.agent.jsonl").with_name(
+                                      f"{ctx.project_id}.{job['node']}.agent.jsonl"))
+        out = self._on_a_tier(sub, lambda c: prompt, round_dir=Path(job["worktree"]))
+        pool.done(job["node"], sub)
+        m = re.search(r"SWARM_CHANGE:\s*(\{.*\})", str(out.get("text") or ""))
+        got = {}
+        if m:
+            try:
+                got = json.loads(m.group(1))
+            except ValueError:
+                got = {}
+        return {"change": blind.scrub_prose(str(got.get("change") or out.get("summary") or "a change without a description"))[:400],
+                "family": str(got.get("family") or "")[:24] or None}
 
     def revise(self, ctx: RunContext) -> dict:
         """The revision after a review round: the same guarded agent in the same workspace, with the reviews and
@@ -941,7 +1233,7 @@ class ClaudeBackend:
         `build_author_prompt` refuses an empty direction, so there is no revision the agent directs itself."""
         return self._on_a_tier(ctx, self._revise_prompt)
 
-    def _on_a_tier(self, ctx: RunContext, make_prompt) -> dict:
+    def _on_a_tier(self, ctx: RunContext, make_prompt, round_dir: Path | None = None) -> dict:
         """A study or revision on the tier in use. When the subscription's limit cuts it off, it continues at once on
         the Anthropic key from its last finished stage (a resume in the same folder); with no Claude tier left it raises
         ModelUnavailable and the work waits."""
@@ -949,7 +1241,7 @@ class ClaudeBackend:
         for _ in range(len(fallback.CLAUDE_TIERS) + 1):
             auth, started = sw.claude_mode(), time.time()
             try:
-                out = self._agent(ctx, make_prompt(ctx), auth)
+                out = self._agent(ctx, make_prompt(ctx), auth, round_dir=round_dir)
                 sw.ok(auth, started)
                 return out
             except LimitHit as hit:
@@ -979,7 +1271,7 @@ class ClaudeBackend:
                        "letter if it exists, then continue with the items of the direction that are not done. Do not redo finished work.")
         return prompt
 
-    def _agent(self, ctx: RunContext, prompt: str, auth: str = fallback.SUBSCRIPTION) -> dict:
+    def _agent(self, ctx: RunContext, prompt: str, auth: str = fallback.SUBSCRIPTION, round_dir: Path | None = None) -> dict:
         """Run the headless agent on `prompt` in the workspace, behind the signal guard, until it ends or is
         cancelled (there is no time limit). `auth`: the tier it runs on (rhweb/agent/fallback.py); LimitHit when that tier
         refused it part way."""
@@ -992,8 +1284,11 @@ class ClaudeBackend:
                        f"({cred.repo}): `git push {cred.url} HEAD:main` works here. Push only this study's own commits, and only there. "
                        "The platform also mirrors the workspace after every stage, and its copy is the one that counts.")
         threads = str(max(1, int(getattr(self.settings, "run_threads", 2) or 2)))        # what a numeric library may use in one run
-        cmd = self.run_command(prompt, [ctx.workspace],
-                               read=[shim_dir, *_interpreter_home(ctx.python), *([cred.dir] if cred is not None else [])])
+        # a swarm round (rh/swarm.py) works in its agent's worktree only; the rest of the study it may read
+        own = [round_dir] if round_dir is not None else [ctx.workspace]
+        cmd = self.run_command(prompt, own,
+                               read=[shim_dir, *_interpreter_home(ctx.python), *([cred.dir] if cred is not None else []),
+                                     *([ctx.workspace] if round_dir is not None else [])])
         env = _claude_env(harness_env({**ctx.env, **(cred.env() if cred is not None else {}), "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": threads, "MKL_NUM_THREADS": threads,
                                        "OPENBLAS_NUM_THREADS": threads, "VECLIB_MAXIMUM_THREADS": threads,
                                        "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}), model=True, auth=auth)
@@ -1011,7 +1306,7 @@ class ClaudeBackend:
         except limits.LimitsUnavailable as e:
             raise AgentError(str(e))
         try:
-            proc = subprocess.Popen(cage.wrap(cmd) if cage else cmd, cwd=ctx.workspace, env=env, stdout=subprocess.PIPE,
+            proc = subprocess.Popen(cage.wrap(cmd) if cage else cmd, cwd=round_dir or ctx.workspace, env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, bufsize=1,
                                     stdin=subprocess.PIPE if prompt_on_stdin() else None, start_new_session=True)
         except BaseException:
@@ -1082,8 +1377,9 @@ class ClaudeBackend:
                 pass
         if proc.returncode != 0 and not m:
             raise AgentError(f"the run stopped with code {proc.returncode}")
-        if result.get("status") == "blocked":
+        if result.get("status") == "blocked" and round_dir is None:
             raise AgentError("the run reported it was blocked: " + blind.scrub_prose(str(result.get("summary", "")))[:500])
+        result["text"] = final_text[-3000:]     # a swarm round's last words carry its SWARM_CHANGE line
         return result
 
     @staticmethod

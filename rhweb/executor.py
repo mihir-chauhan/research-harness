@@ -444,7 +444,8 @@ class Executor:
                           resume=bool(a.get("resume")) or resumed, transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
                           note=str(a.get("note") or ""), revision=a.get("revision") or {},
                           steering=job.take_steer, swarm=bool(a.get("swarm")), swarm_parallel=int(a.get("swarm_parallel") or 3),
-                          swarm_rounds=int(a.get("swarm_rounds") or 0))
+                          swarm_rounds=int(a.get("swarm_rounds") or 0),
+                          swarm_biases=[str(b)[:24] for b in (a.get("swarm_biases") or [])][:8] or None)
 
     def _checks(self, job: Job, ws: Path) -> dict:
         from .pipeline import require_pages, verify_workspace

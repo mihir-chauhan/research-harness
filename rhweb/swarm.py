@@ -34,11 +34,10 @@ NODE_KEYS = ("id", "round", "agent", "parent", "bias", "state", "change", "score
 STEER_MAX = 600
 
 
-def enabled(settings, backend_name: str) -> bool:
-    """`RH_SWARM`: on | off | auto (on for the model-free demo agent, where it costs nothing; a model backend runs the
-    swarm only when it is switched on, because every round is a model session)."""
-    mode = str(getattr(settings, "swarm", "auto") or "auto").lower()
-    return mode in ("on", "1", "true", "yes") or (mode == "auto" and backend_name == "mock")
+def enabled(settings, backend_name: str = "") -> bool:
+    """`RH_SWARM=on` runs every study as a swarm. Off by default: with a model backend every round is a model session,
+    so switching it on is a decision about cost (docs/SWARM.md)."""
+    return str(getattr(settings, "swarm", "off") or "off").lower() in ("on", "1", "true", "yes")
 
 
 # ------------------------------------------------------------------ what the page sees

@@ -32,10 +32,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from rh import knowledge, venues
+from rh import knowledge
 
 from . import admin, agents, billing, blind, compute, github, google, invites, library, mail, mirror, security, track, venue
 from . import account, emailpin, modelstatus, ontology, pennames
+from . import links, media, profiles
+from . import swarm as swarm_view
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
@@ -848,6 +850,44 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return {"ok": True}
 
     # ------------------------------------------------------------------ field graph (page and public API)
+    @app.get("/fields/graph", response_class=HTMLResponse)
+    def fields_graph_page(request: Request):
+        """The library as a graph of papers: forks, citations and improvements between them, clustered by subfield."""
+        return page(request, "graph.html", graph=library.script_json(links.graph(db, s)))
+
+    @app.get("/u/{handle}", response_class=HTMLResponse)
+    def profile_page(request: Request, handle: str):
+        u = profiles.find(db, s, handle)
+        data = profiles.page_data(db, s, u, current_user(request)) if u else None
+        if not data:
+            raise HTTPException(404, "No such author.")
+        return page(request, "profile.html", prof=data)
+
+    @app.get("/me")
+    def my_profile(request: Request):
+        u = require_user(request)
+        return RedirectResponse(f"/u/{profiles.handle(s, u)}", status_code=303)
+
+    @app.get("/api/v1/authors/{handle}", tags=["library"], summary="An author's papers and S-index")
+    def api_author(handle: str):
+        u = profiles.find(db, s, handle)
+        data = profiles.page_data(db, s, u, None) if u else None
+        if not data:
+            raise HTTPException(404, "No such author.")
+        data.pop("consent", None)
+        data.pop("own", None)
+        return JSONResponse(data, headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.post("/api/account/research-consent")
+    async def api_research_consent(request: Request):
+        """The account's choice: may the cross-study learner (rhweb/god.py) read the swarm records of its studies?"""
+        body = await json_body(request)
+        u = require_user(request)
+        on = bool(body.get("consent"))
+        db.run("UPDATE users SET research_consent=? WHERE id=?", (1 if on else 0, u["id"]))
+        security.audit("research_consent", request, consent=on)
+        return {"ok": True, "consent": on}
+
     @app.get("/fields", response_class=HTMLResponse)
     @app.get("/fields/{node_id:path}", response_class=HTMLResponse)
     def fields_page(request: Request, node_id: str = "", offset: int = 0):
@@ -1213,6 +1253,34 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise
         return {"id": pid}
 
+    @app.post("/api/papers/{paper_id}/fork")
+    async def api_fork(request: Request, paper_id: str):
+        """Fork a paper: a new study of the signed-in person's that starts from this paper (its code and runs are in
+        the new study's folder under parent/), with their direction as the seed. It is a study like any other: questions,
+        brief, approval. Once published, the new paper is linked to this one as its fork."""
+        body = await json_body(request)
+        u = require_user(request)
+        if not can_run(u):
+            raise HTTPException(403, "This account cannot start studies.")
+        parent = paper_or_404(paper_id)
+        direction = " ".join(str(body.get("direction", "")).split())
+        if len(direction) < 12:
+            raise HTTPException(400, "Say in a sentence or two what your fork should change or test.")
+        if await run_in_threadpool(github_lapsed, u):
+            return relogin(request, u, f"/papers/{paper_id}")
+        spend(request, u, "study")
+        welcome(u)
+        seed = (f"{direction[:3000]}\n\nThis study is a fork of the {s.brand} paper \"{parent['title'][:300]}\" ({parent['id']}, "
+                f"{base_url(request)}/papers/{parent['id']}). Start from its code and recorded runs (the folder parent/, or "
+                f"{base_url(request)}/papers/{parent['id']}/source.tar.gz), reproduce its main result first, and cite it by its id.")
+        try:
+            pid = runner.create_project(u, seed[:MAX_SEED])
+        except Exception:
+            quotas.give_back(u, "study")
+            raise
+        db.update_project(pid, forked_from=parent["id"])
+        return {"id": pid, "url": f"/p/{pid}"}
+
     @app.get("/projects", response_class=HTMLResponse)
     def projects_page(request: Request):
         u = require_user(request)
@@ -1344,6 +1412,53 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     def api_project(request: Request, pid: str, after: int = 0):
         u, p = own_project(request, pid)
         return project_state(u, p, max(0, min(after, 2**62)))
+
+    @app.get("/api/projects/{pid}/swarm")
+    def api_swarm(request: Request, pid: str):
+        """The study's research swarm as it runs (rhweb/swarm.py): its agents, every node, the directions given."""
+        u, p = own_project(request, pid)
+        out = swarm_view.state(db, pid)
+        out["can_steer"] = p["status"] in ("queued", "running") and can_run(u)
+        out["media"] = study_media(p)
+        return out
+
+    @app.post("/api/projects/{pid}/swarm/steer")
+    async def api_swarm_steer(request: Request, pid: str):
+        """The owner points at a node: follow (more agents there), adjust (change its idea), avoid (park its agent).
+        The run takes it before its next round."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        if not can_run(u):
+            raise HTTPException(403, "This account cannot direct studies.")
+        if p["status"] not in ("queued", "running"):
+            raise HTTPException(409, "The swarm takes directions while the study is running.")
+        if len(db.all("SELECT 1 FROM swarm_steer WHERE project_id=? AND taken IS NULL", (pid,))) >= 10:
+            raise HTTPException(429, "Ten directions are waiting already. Give the swarm a moment to take them.")
+        try:
+            sid = swarm_view.add_steer(db, pid, str(body.get("node") or ""), str(body.get("action") or "follow"),
+                                       str(body.get("text") or ""), u["id"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        db.event(pid, "log", f"You gave a direction on {str(body.get('node'))[:12]} ({body.get('action') or 'follow'}); the swarm "
+                             "takes it before its next round", "experiments")
+        return {"ok": True, "id": sid}
+
+    def study_media(p: dict) -> list[dict]:
+        """What the study has made to look at so far (results/media/manifest.json, results/figures/*.png), for the live
+        panels. Only real files inside the workspace are listed."""
+        ws = Path(p["workspace"]) if p["workspace"] else None
+        if not ws or not ws.exists():
+            return []
+        return media.listing(ws, f"/p/{p['id']}/media/")
+
+    @app.get("/p/{pid}/media/{name}")
+    def study_media_file(request: Request, pid: str, name: str):
+        _, p = own_project(request, pid)
+        ws = Path(p["workspace"]) if p["workspace"] else None
+        f = media.find(ws, name) if ws else None
+        if not f:
+            raise HTTPException(404, "No such file.")
+        return media.response(f)
 
     @app.post("/api/projects/{pid}/answers")
     async def api_answers(request: Request, pid: str):
@@ -1858,12 +1973,42 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(404, "No source snapshot.")
         return FileResponse(f, media_type="application/gzip", filename=f"{pid}-source.tar.gz")
 
+    @app.get("/papers/{pid}/media/{name}")
+    def paper_media(pid: str, name: str):
+        p = paper_or_404(pid)
+        f = media.published_file(s.library_dir / p["id"], name)
+        if not f:
+            raise HTTPException(404, "No such file.")
+        r = media.response(f)
+        r.headers["Cache-Control"] = "public, max-age=3600"
+        r.headers["Access-Control-Allow-Origin"] = "*"
+        return r
+
+    @app.get("/papers/{pid}/swarm.json")
+    def paper_swarm(pid: str):
+        """The research swarm the paper came out of: every agent, every node, kept or reverted."""
+        p = paper_or_404(pid)
+        f = security.inside(s.library_dir / p["id"], s.library_dir / p["id"] / "swarm.json")
+        if not f:
+            raise HTTPException(404, "This paper has no swarm record.")
+        return FileResponse(f, media_type="application/json", headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.get("/api/v1/graph", tags=["library"], summary="The library as a graph: papers and the fork, citation and improvement edges between them")
+    def api_graph():
+        return JSONResponse(links.graph(db, s), headers=cors)
+
     @app.get("/papers/{pid}", response_class=HTMLResponse)
     def paper_page(request: Request, pid: str):
         p = paper_or_404(pid)
         b = base_url(request)
         review = venue.record(db, p, b)
-        return page(request, "paper.html", p=p, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
+        u = current_user(request)
+        ext = {"around": links.around(db, s, p["id"]), "media": [{**m, "url": f"/papers/{p['id']}/media/{m['name']}"}
+                                                                 for m in media.published(s.library_dir / p["id"])],
+               "has_swarm": bool(security.inside(s.library_dir / p["id"], s.library_dir / p["id"] / "swarm.json")),
+               "owner_login": (db.one("SELECT login FROM users WHERE id=?", (p["user_id"],)) or {}).get("login") if p.get("user_id") else None,
+               "can_fork": can_run(u)}
+        return page(request, "paper.html", p=p, ext=ext, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
                     bibtex=library.bibtex(p, b, s.brand), field_title=(registry().get(p["field"]) or {}).get("title", p["field"]),
                     review=review, criteria=venue.rv.CRITERIA,
                     has_trace=bool(library.paper_file(s, p["id"], "number_trace.json")),

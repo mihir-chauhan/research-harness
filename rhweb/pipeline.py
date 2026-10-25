@@ -30,6 +30,7 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing, blind, compute
+from . import god
 from . import swarm as swarm_view
 from .agent import gitcred, jail
 from .agent.backends import (AgentError, Cancelled, RunContext, _claude_env, default_python, guard_for, harness_env, jail_for, rh,
@@ -1458,7 +1459,8 @@ class Runner:
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"},       # the sandbox closes this machine's own port
                                  steering=lambda: swarm_view.take_steer(self.db, pid),
                                  swarm=swarm_view.enabled(self.s, getattr(self.backend, "name", "")),
-                                 swarm_parallel=self.s.swarm_parallel, swarm_rounds=self.s.swarm_rounds)
+                                 swarm_parallel=self.s.swarm_parallel, swarm_rounds=self.s.swarm_rounds,
+                                 swarm_biases=god.biases_for(self.s, p.get("field") or ""))
                 if remote_ws:
                     ctx.scaffold = {"answers": p["answers"], "questions": p["questions"], "venue": p["venue"], "repo_url": repo_url,
                                     "user": {"login": user["login"], "name": user.get("name"), "provider": user.get("provider")}}

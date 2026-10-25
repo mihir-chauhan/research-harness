@@ -293,7 +293,19 @@ def publish_workspace(db: DB, settings, ws: Path, *, user: dict, project: dict |
     db.add_review_row(pid, 1, "integrity", {"label": f"{settings.brand} platform"}, integrity_summary(checks))
     paper = db.one("SELECT * FROM papers WHERE id=?", (pid,))
     write_metadata(settings, paper)
+    _extras(db, settings, paper, project, ws)
     return paper
+
+
+def _extras(db: DB, settings, paper: dict, project: dict | None, ws: Path) -> None:
+    """The paper page's extras (media, the swarm tree) and its edges in the library graph (rhweb/links.py). A paper is
+    published whatever happens here: a failure is logged, never raised."""
+    from . import links
+    try:
+        links.on_publish(db, settings, paper, project, ws)
+    except Exception:
+        import logging
+        logging.getLogger("rhweb.library").exception("paper %s: media and links could not be recorded", paper["id"])
 
 
 def store_revision(db: DB, settings, paper: dict, ws: Path, *, resolver=None, checks: dict | None = None,
@@ -323,6 +335,7 @@ def store_revision(db: DB, settings, paper: dict, ws: Path, *, resolver=None, ch
     db.add_review_row(paper["id"], round_n, "integrity", {"label": f"{settings.brand} platform"}, integrity_summary(checks))
     paper = db.one("SELECT * FROM papers WHERE id=?", (paper["id"],))
     write_metadata(settings, paper)
+    _extras(db, settings, paper, db.project(paper["project_id"]) if paper.get("project_id") else None, ws)
     return paper
 
 

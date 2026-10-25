@@ -466,9 +466,13 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
     safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in f"{group}_{name}_{task}_s{seed}")
     log_path = logs_dir / f"{stamp}_{safe}.log"
     n = 1
-    while log_path.exists():                    # two runs of one system in the same second: one log each
-        n += 1
-        log_path = logs_dir / f"{stamp}_{safe}_{n}.log"
+    while True:                                 # two runs of one system in the same second (a swarm's parallel rounds): one log each
+        try:
+            with log_path.open("x"):            # claimed atomically: no other run can take the same name
+                break
+        except FileExistsError:
+            n += 1
+            log_path = logs_dir / f"{stamp}_{safe}_{n}.log"
     code_hash = code_sha256(root)
     command = portable_command(cmd, root, cwd)
     started = time.time()

@@ -76,7 +76,7 @@ class Settings:
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
     hidden_papers: frozenset = frozenset() # paper ids kept out of every public view; nothing of them is deleted (RH_HIDDEN_PAPERS)
     min_pages: int = 4                     # a paper shorter than this is not publishable; there is no maximum
-    swarm: str = "auto"                    # the research swarm (rh/swarm.py, rhweb/swarm.py): auto (on for the mock agent only) | on | off
+    swarm: str = "off"                     # the research swarm (rh/swarm.py, rhweb/swarm.py): on | off (RH_SWARM; staging: on)
     swarm_rounds: int = 0                  # the swarm's round budget per study (0: the backend's default)
     swarm_parallel: int = 3                # swarm rounds that run at once inside one study
     # ---- the venue's review (rhweb/review.py); docs/REVIEW.md
@@ -275,7 +275,7 @@ def load_settings(env: dict | None = None) -> Settings:
         cache_ttl=max(0, int(e.get("RH_CACHE_TTL", "30"))),
         trusted_hosts=_split(e.get("RH_TRUSTED_HOSTS")) | {"127.0.0.1", "localhost", "[::1]"},
         min_pages=int(e.get("RH_MIN_PAGES", "4")),
-        swarm=(e.get("RH_SWARM") or "auto").strip().lower(),
+        swarm=(e.get("RH_SWARM") or "off").strip().lower(),
         swarm_rounds=int(e.get("RH_SWARM_ROUNDS", "0") or 0),
         swarm_parallel=max(1, min(8, int(e.get("RH_SWARM_PARALLEL", "3") or 3))),
         rate_read=max(0, int(e.get("RH_RATE_READ", "300"))),

@@ -400,6 +400,7 @@ def finish(pp: ProjectPaths, nid: str, change: str, *, family: str | None = None
     with locked(pp):
         st = _open(pp)
         nd, a = node(st, nid), agent(st, nd["agent"])
+        nd["change"] = change
         nd.update(nd_upd)
         nd.update({k: res[k] for k in ("score", "scores", "ok", "extra", "run_ids", "minutes")})
         nd["artifacts"] = [str(x)[:200] for x in (artifacts or [])][:12]
@@ -514,8 +515,9 @@ def init(pp: ProjectPaths, *, command: list[str], metric: str, task: str, seeds:
         (d / f"{len(list(d.glob('*.json'))) + 1:03d}.json").write_text(json.dumps(cur, indent=2) + "\n")
     _head(root)
     _ignore_swarm_dir(root)
-    paths = _existing(root, scope) + [".gitignore"]
-    gitops.commit(root, f"swarm: baseline before round 1 ({metric} on validation)", paths=paths)
+    # the whole study as it is (not only the scope): every agent's worktree starts from this commit, so the locked split,
+    # the data and the code outside the scope must be in it
+    gitops.commit(root, f"swarm: baseline before round 1 ({metric} on validation)")
     v = lambda x, k: x if x is not None else DEFAULTS[k]       # noqa: E731
     st = {"started": _now(), "name": name, "metric": metric, "higher_is_better": bool(higher_is_better), "task": task,
           "seeds": [int(s) for s in seeds], "command": list(command), "scope": scope, "locked": _hashes(root, lock),
