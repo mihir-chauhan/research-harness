@@ -45,6 +45,13 @@ criterion blocks the next tier — that criterion picks the move.
    `iter_NNN`. Validation run on the primary task with all seeds (`rh run --kind method --name
    "Ours-vN" --group iter_NNN --tag vN ...`), plus the current champion in the same group if not
    already comparable. Background the runs; return to the orchestrator if they are long.
+   For `tune` and `mechanism` moves that a single validation score can judge, drive the variant with
+   `rh climb` instead of hand-picking: `rh climb init --metric <primary> --task <primary task> --seeds <val
+   seeds> --lock <test-split files> --rounds 4 --patience 2 -- <run.py ... --split val --seed {seed} --out
+   {out}>`, then one targeted change per `rh climb try "<change>"` (kept if the validation mean beats the
+   champion by more than `--min-delta`, the scope restored otherwise), and `rh climb freeze` before step 5.
+   The climb never touches the test split; `rh check` fails while a climb is open, if a locked test file
+   changed, or if main runs of the method predate a freeze that changed it (re-run them: `rh reopen experiments`).
 5. **Decide** with `rh compare --group iter_NNN --metric <primary> --ref "Ours-vN"`:
    - improved (prediction met, p < alpha on validation): promote. Update
      `experiments/configs/main__ours.yaml`, bump `method.summary/components` in research.yaml,

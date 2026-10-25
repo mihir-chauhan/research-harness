@@ -572,6 +572,42 @@ def cmd_iter(a):
         print(f"\nconsecutive non-improving iterations: {streak}")
 
 
+def cmd_climb(a):
+    from . import climb
+    pp = _pp(a)
+    if a.climb_cmd == "init":
+        cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
+        ry = yaml.safe_load(pp.research_yaml.read_text()) if pp.research_yaml.exists() else {}
+        hi = _metric_dirs(pp, None, None)
+        seeds = [int(s) for s in a.seeds.split(",")] if a.seeds else [int(s) for s in (ry.get("seeds") or [0, 1, 2])[:3]]
+        st = climb.init(pp, command=cmd, metric=a.metric, task=a.task, seeds=seeds, name=a.name or _ours(pp),
+                        higher_is_better=bool(a.higher) or (not a.lower and (a.metric in hi or a.metric not in _all_metrics(pp))),
+                        lock=a.lock or [], scope=a.scope.split(",") if a.scope else None, max_rounds=a.rounds,
+                        max_minutes=a.minutes, patience=a.patience, min_delta=a.min_delta, target=a.target,
+                        run_timeout_s=a.timeout)
+        print(climb.render(st))
+    elif a.climb_cmd == "try":
+        try:
+            st, rd = climb.try_round(pp, a.change)
+        except climb.Stopped as e:
+            print(f"STOP: {e}. No round was run; `rh climb revert` drops an unscored change, then `rh climb freeze`")
+            sys.exit(climb.STOP_EXIT)
+        vs = rd["vs"]
+        verdict_ = "KEPT (new champion)" if rd["kept"] else ("FAILED, reverted" if not rd["ok"] else "REVERTED (no gain)")
+        print(f"round {rd['n']}: {verdict_}; score {rd['score']} vs champion round {vs['round']} {vs['score']}")
+        why = climb.stop_reason(st)
+        if why:
+            print(f"STOP: {why}; next: `rh climb freeze`")
+            sys.exit(climb.STOP_EXIT)
+    elif a.climb_cmd == "revert":
+        files = climb.revert(pp)
+        print("restored from the champion: " + (", ".join(files) if files else "nothing to restore"))
+    elif a.climb_cmd == "freeze":
+        print(climb.render(climb.freeze(pp)))
+    else:
+        print(climb.render(climb.load(pp)))
+
+
 def cmd_supersede(a):
     pp = _pp(a)
     row = registry.supersede(pp.runs, group=a.group, name=a.name, note=a.note or "", tag=a.tag)
@@ -749,6 +785,23 @@ def build_parser() -> argparse.ArgumentParser:
     q = its.add_parser("new"); q.add_argument("hypothesis"); q.add_argument("--prediction"); q.add_argument("--move", help="mechanism|regime|theory|efficiency|scale|combine|tune|pivot")
     q = its.add_parser("close"); q.add_argument("n", type=int); q.add_argument("--outcome", required=True, choices=["improved", "no_change", "worse", "failed", "pivot"]); q.add_argument("--note")
     its.add_parser("list"); s.set_defaults(fn=cmd_iter)
+    s = sp.add_parser("climb", help="hillclimb the method on the validation split: init | try | freeze | status")
+    cs = s.add_subparsers(dest="climb_cmd", required=True)
+    q = cs.add_parser("init", help="lock the test split, score the current code (round 0); command after --, with {seed} and {out}")
+    q.add_argument("--metric", required=True); q.add_argument("--task", required=True); q.add_argument("--seeds", help="e.g. 0,1,2")
+    q.add_argument("--name", help="system name (default: method.name)"); q.add_argument("--lock", nargs="+", help="files that define the test split")
+    q.add_argument("--scope", help="comma list of paths a round may change and a revert restores (default method,experiments/configs)")
+    q.add_argument("--rounds", type=int, help="max rounds after round 0 (default 4)"); q.add_argument("--minutes", type=float, help="max verifier minutes (default 20)")
+    q.add_argument("--patience", type=int, help="stop after this many rounds without a gain (default 2)")
+    q.add_argument("--min-delta", type=float, help="a round must beat the champion by more than this (default 0)")
+    q.add_argument("--target", type=float, help="stop once the champion reaches this score")
+    q.add_argument("--higher", action="store_true"); q.add_argument("--lower", action="store_true")
+    q.add_argument("--timeout", type=float, help="seconds per verifier run"); q.add_argument("cmd", nargs=argparse.REMAINDER)
+    q = cs.add_parser("try", help="score the change in scope; keep it if it beats the champion, else restore the champion")
+    q.add_argument("change", help="one line: what this round changed")
+    cs.add_parser("revert", help="drop changes in scope that no round scored (restore the champion's code)")
+    cs.add_parser("freeze", help="end the climb: the champion is the method for the main experiments on the test split")
+    cs.add_parser("status"); s.set_defaults(fn=cmd_climb)
     s = sp.add_parser("supersede", help="retire earlier ok rows for (group, name) when a new method version replaces them"); s.add_argument("--group", required=True); s.add_argument("--name", required=True); s.add_argument("--tag"); s.add_argument("--note"); s.set_defaults(fn=cmd_supersede)
     s = sp.add_parser("jobs", help="runs in flight (log without registry row)"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_jobs)
     s = sp.add_parser("budget", help="gpu-hours, iterations, patience vs research.yaml ambition; exit 3 if exhausted"); s.set_defaults(fn=cmd_budget)

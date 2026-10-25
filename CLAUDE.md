@@ -21,7 +21,9 @@ direction → novelty search → method → baselines → experiments → ablati
 the current phase → pace the next wake-up. After results, `rh verdict` scores the result on the
 ambition ladder (0-4, thresholds frozen in `research.yaml: ambition`). Below target → the `improve`
 phase iterates (one hypothesis, one change, pre-registered prediction, validation-only selection)
-until target tier, `rh budget` exhaustion, a user gate, or a hard block. Better-than-baseline is the
+until target tier, `rh budget` exhaustion, a user gate, or a hard block. Inside a study, `rh climb`
+is the hillclimb tool: a validation-split verifier, keep-if-better / revert-if-not per change, a round/minute/
+patience budget, and a test split locked at init and frozen before the main runs (`rh check` enforces it). Better-than-baseline is the
 floor; the goal is a groundbreaking result when one is reachable and the strongest honest one
 otherwise. Change move type after `patience` non-improving iterations; never repeat blind tuning.
 

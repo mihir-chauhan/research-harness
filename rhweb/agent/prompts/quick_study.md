@@ -70,6 +70,8 @@ rh values --list [--group G]                         # keys for \rhval{{<key>}}:
 rh const add <name> <value> --why "<what it is>"     # a setup constant the text may state (never a result)
 rh numbers                                           # traces every number in the paper; must end with ALL NUMBERS TRACED
 rh paper build                                       # copies tables (.tex) and figures (.pdf) to paper/generated/, writes the \rhval values, compiles paper/main.pdf
+rh climb init [--rounds 4 --minutes M --lock <test files>] -- <cmd with {{seed}} {{out}}>   # validation-split hillclimb, round 0
+rh climb try "<change>" | rh climb revert | rh climb freeze | rh climb status   # keep if the score rises, else revert; freeze before main runs
 rh verdict | rh check | rh git commit -m "<phase>: <summary>"
 ```
 Metric directions come from `research.yaml` (`metrics: {{name: {{higher_is_better: false}}}}`); the method's display name is
@@ -98,6 +100,22 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
    writes a flat JSON `{{"metric": value}}`. Baselines are reimplemented here: name them after the
    published method and say "reimplemented" in the paper. Smoke-test one run with
    `rh run --kind sanity ...`. Write `method/DESIGN.md` (what was built, hyperparameters).
+   **Climb before you measure** (default whenever the method has a design choice or setting that a score
+   can judge; skip it only when there is nothing to choose). Split the data (or the generator seeds) into
+   train / validation / test in setup and write the split into `experiments/PROTOCOL.md`; the files or seed
+   list that define the test split (data files, or a small `experiments/splits.json` naming the test seeds)
+   are locked from here on. Then:
+   `rh climb init --metric <primary> --task <task> --seeds 0,1,2 --lock <test-split file(s)> --rounds 4 --minutes <15% of {max_total_minutes}> -- {python} method/run.py --system "<method.name>" --task <task> --seed {{seed}} --split val --out {{out}}`
+   scores the current code on the validation split (round 0). Each round: read the validation logs of the
+   champion, name the one thing most likely holding the score back, make that one targeted change in
+   `method/` or `experiments/configs/` (a bug fix, a hyperparameter, a design choice), then
+   `rh climb try "<one line: what changed and why>"`. It keeps the change if the mean validation score beats
+   the champion and restores the champion's code if not; nothing to undo by hand. Stop when it prints STOP
+   (rounds, minutes, 2 rounds without a gain, or a target), then `rh climb freeze` (`rh climb revert` first drops
+   an edit no round scored). The climb never runs the
+   test split; the main experiments after the freeze are the test result. Give the baselines the same
+   validation tuning budget or say in the limitations that they used published defaults. The paper states
+   how many rounds were tried and kept (`rh climb status`) and that every choice was made on validation.
 3. **baselines** and 4. **experiments**. Write `experiments/PROTOCOL.md` (tasks, splits, seeds,
    metrics, tuning budget, hardware). For every system x task x seed:
    `rh run --kind method|baseline --name "<display name>" --group main --task <task> --seed <s> --metrics-file results/raw/<file>.json -- {python} method/run.py ...`
