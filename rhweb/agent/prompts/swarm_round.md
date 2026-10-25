@@ -21,8 +21,9 @@ The swarm's best nodes (other agents' ideas you may learn from, not copy blindly
 Make ONE coherent change to the method or its configuration, inside `{scope}`, that your bias says should improve the
 score. Read the code and the results first (`results/runs.jsonl`, `results/SWARM.md` if present, `method/DESIGN.md`).
 You may run the method on the validation seeds to check it works (`--split val` or the validation seeds above), but
-never on the test split, and do not edit `experiments/PROTOCOL.md`, the files that define the split, `results/`, `paper/`
-or anything outside `{scope}`: the platform checks the locked files and refuses the round if they changed.
+never on the test split. Only your files inside `{scope}` are scored: the platform scores the round in a fresh copy of the
+study with the evaluation code, the data and the split as they were locked, so edits elsewhere are not used, and a round
+that touches a locked file is refused.
 Keep it small enough to finish in a few minutes. Do not commit; the platform keeps or reverts your change by its score.
 
 Never state or hint which AI system, model, vendor or tool you are or run on. Never mention the computer the study runs on.

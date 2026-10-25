@@ -945,7 +945,11 @@ platform on a validation split. Your part now is the groundwork they share: do *
 **baselines** if they are quick), then start the swarm and stop:
 1. Make a validation split distinct from the test split (other seeds or a held-out part of the data) and write it into a
    file, e.g. `experiments/split.json`, together with the test split. The method must accept the split it runs on.
-2. Put every knob of the method that the swarm may change under `method/` or `experiments/configs/`.
+2. Put every knob of the method that the swarm may change under `method/` or `experiments/configs/`, and keep the
+   EVALUATION apart from it: a script outside those folders (e.g. `experiments/evaluate.py`) loads the data, calls the
+   method, computes the metric and writes `{{out}}`. The swarm's command runs that script, and you lock it together with
+   the split (`--lock experiments/evaluate.py experiments/split.json ...`): the agents change the method, never how it is
+   measured. The platform scores every round in a fresh copy of this commit with only the agent's files in scope.
 3. Commit (`rh git commit -m "setup: method, configs and the splits"`), then start the swarm:
    `rh swarm init --metric <primary metric> --task <the task to score> --seeds <validation seeds> --lock <the files that
    define the test split> --agents 4 --biases {biases} --rounds {rounds} --parallel {parallel} -- <the command that runs
@@ -995,8 +999,16 @@ class _MeterPool:
         return emit
 
     def done(self, node: str, sub: RunContext) -> None:
+        self.add(sub.usage or {})
+
+    def add(self, used: dict) -> None:
         with self.lock:
-            self.usage = _add_usage(self.usage, sub.usage or {})
+            self.usage = _add_usage(self.usage, used)
+
+    def final(self) -> None:
+        with self.lock:
+            total = self.base + sum(self.rounds.values())
+        report_meter(self.ctx, total, final=True)
 
 
 def _add_usage(a: dict, b: dict) -> dict:
@@ -1164,34 +1176,58 @@ class ClaudeBackend:
                     ctx.resume, ctx.note = True, ""
                     return self._on_a_tier(ctx, self._run_prompt)
             pool = _MeterPool(ctx)
-            swarm_view.Orchestrator(ctx.workspace, lambda job: self._swarm_round(ctx, job, pool), ctx.emit, ctx.cancel,
-                                    call=lambda *a: self._swarm_rh(ctx, *a), steering=ctx.steering,
-                                    parallel=int(ctx.swarm_parallel or 3)).run()
-            r = self._swarm_rh(ctx, "swarm", "freeze")
-            if r.returncode != 0:
-                raise AgentError("the swarm could not be frozen: " + blind.tail(r.stdout + r.stderr, 400))
+            try:
+                swarm_view.Orchestrator(ctx.workspace, lambda job: self._swarm_round(ctx, job, pool), ctx.emit, ctx.cancel,
+                                        call=lambda *a: self._swarm_rh(ctx, *a, pool=pool), steering=ctx.steering,
+                                        parallel=int(ctx.swarm_parallel or 3)).run()
+                r = self._swarm_rh(ctx, "swarm", "freeze", pool=pool)
+                if r.returncode != 0:
+                    raise AgentError("the swarm could not be frozen: " + blind.tail(r.stdout + r.stderr, 400))
+            finally:                            # whatever ends the swarm, every session and verifier run it made is charged
+                pool.final()
+                ctx.usage = _add_usage(_add_usage(dict(ctx.usage or {}), used), pool.usage)
+                used = {}
             st = engine.load(pp)
             for line in swarm_view.lines_for(st):
                 ctx.emit("swarm", json.dumps(line, default=str), None)
-            used = _add_usage(used, pool.usage)
+            used = dict(ctx.usage or {})
         ctx.resume, ctx.note = True, ""
         out = self._on_a_tier(ctx, lambda c: self._run_prompt(c) + SWARM_AFTER)
         ctx.usage = _add_usage(dict(ctx.usage or {}), used)       # every session of the study is charged
         return out
 
-    def _swarm_rh(self, ctx: RunContext, *args: str) -> subprocess.CompletedProcess:
-        """`rh swarm ...` for the platform: behind the guard (the verifier runs model-written code), with the study's own
-        Python and the `rh` shim on the path, like the agent's runs."""
+    def _swarm_rh(self, ctx: RunContext, *args: str, pool: "_MeterPool | None" = None) -> subprocess.CompletedProcess:
+        """`rh swarm ...` for the platform, with the study's own Python and the `rh` shim on the path. The engine is the
+        platform's code; what it runs that a model wrote (the verifier on an agent's files) it runs in a fresh scoring
+        tree behind the guard named in RH_SWARM_VERIFY_GUARD, which lets that command write only there. Its CPU is metered
+        and charged with the study (`pool`)."""
+        from rh import swarm as engine
         shim_dir = ctx.workspace.parent.parent.parent / "bin"
         ensure_rh_shim(shim_dir, ctx.python)
         threads = str(max(1, int(getattr(self.settings, "run_threads", 2) or 2)))
-        env = _claude_env(harness_env({**ctx.env, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": threads, "MKL_NUM_THREADS": threads,
-                                       "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
-        cmd = guard_for([ctx.workspace], read=[shim_dir, *_interpreter_home(ctx.python)]) + [ctx.python, "-P", "-s", "-m", "rh.cli", *args]
+        extra = {}
+        if not jail.enabled():          # macOS: a sandbox of its own around each verifier run (no nesting: the engine runs bare)
+            root = engine.scoring_root(ProjectPathsLite(ctx.workspace))
+            root.mkdir(parents=True, exist_ok=True)
+            extra["RH_SWARM_VERIFY_GUARD"] = json.dumps(guard_for([root], read=[shim_dir, *_interpreter_home(ctx.python)]))
+        env = _claude_env(harness_env({**ctx.env, **extra, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": threads,
+                                       "MKL_NUM_THREADS": threads, "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
+        cmd = jail_for(ctx.workspace) + [ctx.python, "-P", "-s", "-m", "rh.cli", *args]
+        proc = subprocess.Popen(cmd, cwd=ctx.workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                start_new_session=True)
+        meter = usage.Meter(proc.pid, ctx.workspace)
         try:
-            return subprocess.run(cmd, cwd=ctx.workspace, env=env, capture_output=True, text=True, timeout=3600)
-        except subprocess.TimeoutExpired as e:
-            return subprocess.CompletedProcess(cmd, 124, "", f"timed out: {e}")
+            out, err = proc.communicate(timeout=3600)
+            code = proc.returncode
+        except subprocess.TimeoutExpired:
+            stop_tree(proc.pid)
+            out, err = proc.communicate()
+            code, err = 124, (err or "") + " timed out"
+        finally:
+            used = meter.stop()
+            if pool is not None and used:
+                pool.add(used)
+        return subprocess.CompletedProcess(cmd, code, out or "", err or "")
 
     def _swarm_round(self, ctx: RunContext, job: dict, pool: "_MeterPool") -> dict:
         import dataclasses
@@ -1212,12 +1248,30 @@ class ClaudeBackend:
             metric=st["metric"], direction="higher" if st["higher_is_better"] else "lower", task=st["task"], seeds=st["seeds"],
             command=" ".join(st["command"]), head_score=fmt(a.get("head_score")), best_score=fmt(best["score"] if best else None),
             best_node=best["id"] if best else "-", history=history, leaders=leaders, scope=", ".join(st["scope"]))
+        stop = threading.Event()             # the round's own switch: the study's Stop, or the round's time limit
+        limit = float(os.environ.get("RH_SWARM_ROUND_MINUTES") or 20) * 60
+        started = time.time()
+
+        def watch():
+            while not stop.is_set():
+                if ctx.cancel.is_set() or time.time() - started > limit:
+                    stop.set()
+                    return
+                time.sleep(1)
+        threading.Thread(target=watch, daemon=True, name=f"round-{job['node']}").start()
         sub = dataclasses.replace(ctx, project_id=f"{ctx.project_id}-{job['node']}", meter={}, usage={}, resume=False, note="",
-                                  credential=None, emit=pool.emitter(job["node"]),
+                                  credential=None, emit=pool.emitter(job["node"]), cancel=stop,
                                   transcript=(ctx.transcript or ctx.workspace.parent / f".{ctx.workspace.name}.agent.jsonl").with_name(
                                       f"{ctx.project_id}.{job['node']}.agent.jsonl"))
-        out = self._on_a_tier(sub, lambda c: prompt, round_dir=Path(job["worktree"]))
-        pool.done(job["node"], sub)
+        try:
+            out = self._on_a_tier(sub, lambda c: prompt, round_dir=Path(job["worktree"]))
+        except Cancelled:
+            if ctx.cancel.is_set():
+                raise
+            out = {"summary": "the round ran out of time", "text": ""}     # the verifier scores what the agent left
+        finally:
+            stop.set()
+            pool.done(job["node"], sub)
         m = re.search(r"SWARM_CHANGE:\s*(\{.*\})", str(out.get("text") or ""))
         got = {}
         if m:

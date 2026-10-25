@@ -1,29 +1,26 @@
-"""The S-index: how much meaningful research an author has put into the library. The derivation and its tests are in
-docs/S-INDEX.md; in short:
+"""The S-index: how much meaningful research an author has put into the library. The derivation, its tests and the
+attacks it was hardened against are in docs/S-INDEX.md; in short:
 
-    q_p   = R_p x A_p                                    quality gate of paper p, in [0, 1]
-            R_p  reproducibility: the platform traced every number and re-ran recorded runs that matched (1), traced but
-                 not re-run (0.6), checked before the number trace existed (0.3), failed the check (0)
-            A_p  standing at the venue: accepted 1, in review 0.5, rejected 0.15, finally rejected 0.1, withdrawn 0;
-                 times (0.5 + 0.5 s_p) when the double-blind panel's mean score s_p (1..10, rescaled to [0, 1]) is known
-    t     = q / sum(q)                                   trust is created only by papers that pass the gate (TrustRank)
-    w_jp  = kind weight (cites 1, fork 1, improves +2, replicates 2) on an edge j -> p, after
-            - self-links are removed (same owner),
-            - each ordered pair of owners (u -> v) is paid sqrt(total weight) instead of the total (one admirer citing
-              you forty times counts like six), and
-            - reciprocated pairs are damped by (1 - 0.75 r_uv), r_uv = min(W_uv, W_vu) / max(W_uv, W_vu)
-    pi    = (1 - d) t + d W^T pi  (W: damped weights over each paper's raw out-weight; what damping removed and the trust
-                                   of papers that link to nothing go back to t; d = 0.85)
-    C_p   = (d sum_j pi_j w_jp / out_j) / (d median_gated(pi))  citation-equivalents: 1 = one link from a typical paper
-    m_p   = q_p (1/4 + C_p)                              meaningfulness of p (a verified paper nobody has built on yet
-                                                         is worth a quarter of one citation-equivalent)
-    S(a)  = sqrt( sum_{p of a} m_p )                     the author's S-index
+    q_p   = R_p x A_p                     quality gate of paper p, in [0, 1] (0 when not above 0.05)
+            R_p  reproducibility from the platform's checks (1 re-run and matched, 0.6 traced only, 0.3 older, 0 failed)
+            A_p  standing at the venue: accepted 1, in review 0.5, rejected 0.15, finally rejected 0.1, withdrawn 0,
+                 times (0.5 + 0.5 s_p) with the panel's mean score s_p (1..10 rescaled to [0, 1])
+    g_j   = q_j when j has been reviewed and judged worth building on (accepted, or a panel mean of at least 5), else 0:
+            only such papers pass credit on, so a crowd of fresh accounts with unreviewed papers passes on none
+    w_jp  = what j -> p (cites, forks, improves on, replicates) is worth, after
+            - links between papers of one owner are dropped,
+            - each ordered pair of owners u -> v is paid sqrt(number of u's papers that link to v's), not the number,
+            - a pair whose credit comes back to u, directly or through one other owner, is damped by (1 - 0.9 r_uv)
+              (r_uv: the returned share, capped at 1),
+            - an improvement or a replication counts 1.5 (a fork or a citation 1)
+    C_p   = sum_j g_j x w_jp x (1 + min(C0_j, 4) / 2)    citation-equivalents; C0_j is the same sum without the last
+            factor: a link from a paper that others built on is worth up to three times one from a paper nobody did
+    m_p   = q_p x (B_p + C_p)                  B_p = 1/4 for one of the author's ten best papers that are accepted or
+                                               reproduced (q >= 0.6), else 0: volume alone cannot buy a score
+    S(a)  = sqrt( sum_{p of a} m_p )
 
-Why a square root of a sum: Hirsch observed total citations N ~ a h^2 with a of 3-5, so sqrt(N) tracks h; here an author
-with n papers that each carry about n citation-equivalents gets S ~ n, like the h-index, but S is smooth (no plateaus on
-a young library), rewards a landmark paper without being dominated by it, and grows only as the square root of
-volume. Papers that fail the gate add nothing and give no trust, so spam, citation rings of junk papers and
-sock-puppet accounts move nobody.
+The unit is absolute (one link from one reviewed paper), so other people's spam cannot move anyone's score, and an author
+with n papers that each have n independent citations from reviewed papers gets S ~ n, like the h-index.
 """
 from __future__ import annotations
 
@@ -31,13 +28,16 @@ import math
 import time
 from collections import defaultdict
 
-D = 0.85
-KIND_WEIGHT = {"cites": 1.0, "fork": 1.0, "improves": 2.0, "replicates": 2.0}
-RECIPROCITY = 0.75
+KIND_WEIGHT = {"cites": 1.0, "fork": 1.0, "improves": 1.5, "replicates": 1.5}
+RECIPROCITY = 0.9
 STANDING = {"accepted": 1.0, "submitted": 0.5, "published": 0.5, "revise": 0.5, "revising": 0.5, "rejected": 0.15,
             "rejected_final": 0.1, "withdrawn": 0.0}
-GATE = 0.05                         # below this a paper neither counts nor gives trust
+GATE = 0.05                         # a paper must be above this to count at all
 BASE = 0.25                         # what a verified paper is worth before anyone builds on it, in citation-equivalents
+BASE_MIN_Q = 0.6                    # ... and only an accepted or reproduced one
+BASE_MOST = 10                      # ... and only the author's ten best: volume alone cannot buy a score
+GIVE_SCORE = 5.0                    # a reviewed paper passes credit on when accepted or its panel mean is at least this
+SECOND_CAP = 4.0                    # how much a citing paper's own citations can raise what its link is worth
 
 
 def reproducibility(provenance: dict | None) -> float:
@@ -64,76 +64,71 @@ def standing(status: str | None, score: float | None) -> float:
 def quality(paper: dict) -> tuple[float, dict]:
     r, a = reproducibility(paper.get("provenance")), standing(paper.get("status"), paper.get("score"))
     q = r * a
-    return (q if q >= GATE else 0.0), {"reproducibility": r, "standing": round(a, 4)}
+    return (q if q > GATE else 0.0), {"reproducibility": r, "standing": round(a, 4)}
 
 
-def compute(papers: list[dict], edges: list[dict], d: float = D, iters: int = 200) -> dict:
-    """papers: [{"id", "owner", "q"}]; edges: [{"src", "dst", "kind"}] (src builds on dst).
-    Returns {"papers": {id: {q, C, m, received}}, "authors": {owner: {"S", "papers", "sum_m"}}}."""
+def gives(paper: dict, q: float) -> float:
+    """What a paper's links pass on: its quality once reviewers judged it worth building on, else nothing."""
+    score = paper.get("score")
+    reviewed_ok = paper.get("status") == "accepted" or (isinstance(score, (int, float)) and math.isfinite(score) and score >= GIVE_SCORE)
+    return q if reviewed_ok and q > 0 else 0.0
+
+
+def compute(papers: list[dict], edges: list[dict]) -> dict:
+    """papers: [{"id", "owner", "q", "g"?}] (g: what its links pass on; default q); edges: [{"src", "dst", "kind"}]
+    (src builds on dst). Returns {"papers": {id: {q, C, m}}, "authors": {owner: {"S", "papers", "sum_m", "counted"}}}."""
     ids = [p["id"] for p in papers]
     owner = {p["id"]: p.get("owner") if p.get("owner") is not None else f"anon:{p['id']}" for p in papers}
     q = {p["id"]: max(0.0, float(p.get("q") or 0.0)) for p in papers}
-    # 1. raw edge weights; self-links out
-    raw: dict[tuple, float] = defaultdict(float)
+    g = {p["id"]: max(0.0, float(p["g"] if p.get("g") is not None else q[p["id"]])) for p in papers}
+    # 1. one link per (src, dst) with its strongest kind; self-links out
+    link: dict[tuple, float] = {}
     for e in edges:
         s, t, k = e.get("src"), e.get("dst"), e.get("kind")
         if s in q and t in q and s != t and owner[s] != owner[t] and k in KIND_WEIGHT:
-            raw[(s, t)] += KIND_WEIGHT[k]
-    # 2. per pair of owners: concave in the total, damped when reciprocated
-    pair: dict[tuple, float] = defaultdict(float)
-    for (s, t), w in raw.items():
-        pair[(owner[s], owner[t])] += w
-    w_eff: dict[tuple, float] = {}
-    for (s, t), w in raw.items():
-        u, v = owner[s], owner[t]
-        tot, back = pair[(u, v)], pair.get((v, u), 0.0)
-        r = min(tot, back) / max(tot, back) if back > 0 else 0.0
-        scale = (math.sqrt(tot) / tot) * (1.0 - RECIPROCITY * r) if tot > 0 else 0.0
-        w_eff[(s, t)] = w * scale
-    # 3. TrustRank: trust comes only from papers that pass the gate
-    total_q = sum(q.values())
-    if total_q <= 0:
-        tele = {i: 0.0 for i in ids}
-    else:
-        tele = {i: q[i] / total_q for i in ids}
-    # a paper's trust is split over its links by their raw weight; the part the damping removed is not passed on (it
-    # returns to the teleport, like the trust of a paper that links to nothing), so damping cannot be undone by
-    # normalisation
-    out = defaultdict(float)
-    for (s, t), w in raw.items():
-        out[s] += w
-    sent = defaultdict(float)
-    for (s, t), w in w_eff.items():
-        sent[s] += w / out[s]
-    pi = dict(tele)
-    for _ in range(iters):
-        kept_back = sum(pi[i] * (1.0 - sent[i]) for i in ids)
-        new = {i: (1 - d) * tele[i] + d * kept_back * tele[i] for i in ids}
-        for (s, t), w in w_eff.items():
-            new[t] += d * pi[s] * w / out[s]
-        delta = sum(abs(new[i] - pi[i]) for i in ids)
-        pi = new
-        if delta < 1e-12:
-            break
-    received = defaultdict(float)
-    for (s, t), w in w_eff.items():
-        received[t] += d * pi[s] * w / out[s]
-    # one citation-equivalent: what one link from a typical gated paper (median trust, a single outgoing link) carries.
-    # The median, not the mean: a few much-cited papers would otherwise make every citation worth less than one
-    gated = sorted(pi[i] for i in ids if q[i] > 0)
-    mid = (gated[len(gated) // 2] + gated[(len(gated) - 1) // 2]) / 2 if gated else 0.0
-    unit = d * mid if mid > 0 else 1.0
+            link[(s, t)] = max(link.get((s, t), 0.0), KIND_WEIGHT[k])
+    # 2. owner pairs: how many of u's papers link to v's papers
+    papers_uv: dict[tuple, set] = defaultdict(set)
+    for (s, t) in link:
+        papers_uv[(owner[s], owner[t])].add(s)
+    n_uv = {k: len(v) for k, v in papers_uv.items()}
+    out_owner: dict = defaultdict(dict)
+    for (u, v), n in n_uv.items():
+        out_owner[u][v] = n
+
+    def returned(u, v) -> float:
+        """The share of u -> v that comes back to u: directly, or through one other owner."""
+        fwd = n_uv[(u, v)]
+        back = n_uv.get((v, u), 0) + sum(math.sqrt(n_vx * n_uv.get((x, u), 0)) for x, n_vx in out_owner.get(v, {}).items()
+                                         if x not in (u, v))
+        return min(1.0, back / fwd) if fwd else 0.0
+    scale = {}
+    for (u, v), n in n_uv.items():
+        scale[(u, v)] = (math.sqrt(n) / n) * (1.0 - RECIPROCITY * returned(u, v))
+    w = {(s, t): k * scale[(owner[s], owner[t])] for (s, t), k in link.items()}
+    # 3. one level of "who cites matters": a citing paper's own citations raise its link's worth, capped
+    c0 = defaultdict(float)
+    for (s, t), x in w.items():
+        c0[t] += g[s] * x
+    C = defaultdict(float)
+    for (s, t), x in w.items():
+        C[t] += g[s] * x * (1.0 + min(c0[s], SECOND_CAP) / 2.0)
     res, by_owner = {}, defaultdict(list)
     for i in ids:
-        c = received[i] / unit if unit else 0.0
-        m = q[i] * (BASE + c)
-        res[i] = {"q": round(q[i], 4), "C": round(c, 4), "m": round(m, 4), "received": received[i]}
+        res[i] = {"q": round(q[i], 4), "C": round(C[i] if q[i] > 0 else 0.0, 4), "base": False}
         by_owner[owner[i]].append(i)
     authors = {}
     for o, ps in by_owner.items():
-        s = sum(res[i]["m"] for i in ps)
-        authors[o] = {"S": round(math.sqrt(s), 2), "sum_m": round(s, 4), "papers": len(ps),
-                      "counted": sum(1 for i in ps if res[i]["q"] > 0)}
+        best = sorted((i for i in ps if q[i] >= BASE_MIN_Q), key=lambda i: (-q[i], i))[:BASE_MOST]
+        for i in best:
+            res[i]["base"] = True
+        total = 0.0
+        for i in ps:
+            m = q[i] * ((BASE if res[i]["base"] else 0.0) + (C[i] if q[i] > 0 else 0.0))
+            res[i]["m"] = round(m, 4)
+            total += m
+        authors[o] = {"S": round(math.sqrt(total), 2), "sum_m": round(total, 4), "papers": len(ps),
+                      "counted": sum(1 for i in ps if q[i] > 0)}
     return {"papers": res, "authors": authors}
 
 
@@ -146,14 +141,17 @@ def for_library(db, settings) -> dict:
     from . import library
     key = (db.one(f"SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM papers WHERE {library._visible(settings)}"),
            db.one("SELECT COUNT(*) AS n FROM paper_links"))
-    key = (key[0]["n"], key[0]["u"], key[1]["n"])
+    key = (key[0]["n"], key[0]["u"], key[1]["n"], db.one("SELECT COUNT(*) AS n FROM users")["n"])
     if _CACHE["key"] == key and time.time() - _CACHE["at"] < 300:
         return _CACHE["value"]
-    rows = db.all(f"SELECT id, user_id, status, score, provenance FROM papers WHERE {library._visible(settings)}")
+    rows = db.all(f"SELECT id, user_id, former_owner, status, score, provenance FROM papers WHERE {library._visible(settings)}")
     papers, parts = [], {}
     for r in rows:
         qv, why = quality(r)
-        papers.append({"id": r["id"], "owner": r["user_id"], "q": qv})
+        # a paper kept after its account was deleted still belongs to that (former) account: deleting an account
+        # cannot turn its papers into many independent citers
+        own = r["user_id"] if r["user_id"] is not None else (f"former:{r['former_owner']}" if r.get("former_owner") else None)
+        papers.append({"id": r["id"], "owner": own, "q": qv, "g": gives(r, qv)})
         parts[r["id"]] = why
     edges = db.all("SELECT src, dst, kind FROM paper_links")
     out = compute(papers, edges)

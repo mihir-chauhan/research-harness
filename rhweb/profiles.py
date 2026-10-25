@@ -17,7 +17,7 @@ ANON = re.compile(r"r[0-9a-f]{10}")
 
 
 def handle(settings, user: dict) -> str:
-    if user.get("provider") not in HOSTED_PROVIDERS and user.get("auth") in ("github", "dev") and "--" not in user["login"]:
+    if user.get("provider") not in HOSTED_PROVIDERS and user.get("auth") in ("github", "dev", "demo") and "--" not in user["login"]:
         return user["login"]
     key = (settings.session_secret or "stemma").encode()
     return "r" + hmac.new(key, f"user:{user['id']}".encode(), hashlib.sha256).hexdigest()[:10]
@@ -66,12 +66,12 @@ def page_data(db, settings, user: dict, viewer: dict | None) -> dict | None:
                      "reproducibility": x.get("reproducibility"), "standing": x.get("standing"),
                      "forks": len(around["forks"]), "cited_by": len(around["cited_by"])})
     me = lib["authors"].get(user["id"]) or {"S": 0.0, "sum_m": 0.0, "papers": 0, "counted": 0}
-    ranked = sorted((a["S"] for a in lib["authors"].values()), reverse=True)
+    ranked = sorted((a["S"] for o, a in lib["authors"].items() if isinstance(o, int)), reverse=True)   # people, not former accounts
     rank = (ranked.index(me["S"]) + 1) if me["S"] and me["S"] in ranked else None
     forks_made = db.all("SELECT l.src, l.dst, p.title FROM paper_links l JOIN papers p ON p.id=l.dst JOIN papers q ON q.id=l.src "
                         "WHERE l.kind='fork' AND q.user_id=?", (user["id"],))
     return {"handle": handle(settings, user), "name": public_name(user) or ("You" if own else "An author"),
-            "github": user["login"] if handle(settings, user) == user["login"] else None, "since": (user.get("created") or "")[:10],
+            "github": user["login"] if user.get("auth") == "github" and user.get("provider") not in HOSTED_PROVIDERS else None, "since": (user.get("created") or "")[:10],
             "own": own, "S": me["S"], "sum_m": me["sum_m"], "counted": me["counted"], "rank": rank, "authors": len(ranked),
             "papers": rows, "forks_made": [{"id": r["src"], "parent": r["dst"], "parent_title": r["title"]} for r in forks_made],
             "consent": bool(user.get("research_consent"))}

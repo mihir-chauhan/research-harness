@@ -42,7 +42,7 @@ def handle(title: str, pid: str = "", taken: set | None = None) -> str:
         s += 0.3 if "-" in w else 0
         scored.append((s, i, w))
     best = sorted(sorted(scored, key=lambda x: -x[0])[:2], key=lambda x: x[1])
-    label = "·".join(w.split("-")[0][:14] if len(w) > 14 else w for _, _, w in best) or (pid[-5:] if pid else "paper")
+    label = "·".join(w.split("-")[0] if len(w) > 18 else w for _, _, w in best) or (pid[-5:] if pid else "paper")
     if taken is not None:
         base, n = label, 0
         while label in taken:
@@ -76,10 +76,37 @@ def _method_means(paper: dict) -> dict[tuple, float]:
             if m.get("kind") == "method" and isinstance(m.get("mean"), (int, float))}
 
 
-def improves(new: dict, parent: dict, ws: Path) -> str | None:
-    """A sentence when the new paper's method beats the parent's method on the new study's primary metric on every task
-    both report (None otherwise)."""
-    metric, hi = _primary(ws)
+def _parent_yaml(settings, parent: dict) -> Path | None:
+    """The parent's own research.yaml, from its published source snapshot (so the direction of "better" is the
+    parent's, not something the fork declares)."""
+    import tarfile
+    import tempfile
+    src = settings.library_dir / parent["id"] / "source.tar.gz" if settings else None
+    if not src or not src.is_file():
+        return None
+    try:
+        with tarfile.open(src, "r:gz") as tf:
+            names = sorted((m for m in tf.getmembers() if m.isfile() and m.name.endswith("research.yaml")), key=lambda m: len(m.name))
+            if not names:
+                return None
+            data = tf.extractfile(names[0]).read()
+    except (OSError, tarfile.TarError):
+        return None
+    d = Path(tempfile.mkdtemp(prefix="parent-yaml-"))
+    (d / "research.yaml").write_bytes(data[:200000])
+    return d
+
+
+def improves(new: dict, parent: dict, ws: Path, settings=None) -> str | None:
+    """A sentence when the new paper's method beats the parent's method on the parent's primary metric (its own
+    direction) on every task both report (None otherwise)."""
+    pdir = _parent_yaml(settings, parent)
+    metric, hi = _primary(pdir) if pdir else (None, False)
+    if pdir:
+        import shutil
+        shutil.rmtree(pdir, ignore_errors=True)
+    if not metric:
+        return None
     if not metric:
         return None
     a, b = _method_means(new), _method_means(parent)
@@ -110,7 +137,7 @@ def on_publish(db: DB, settings, paper: dict, project: dict | None, ws: Path) ->
         if parent:
             add(db, paper["id"], parent["id"], "fork")
             got["links"].append(("fork", parent["id"]))
-            why = improves(paper, parent, ws)
+            why = improves(paper, parent, ws, settings)
             if why:
                 add(db, paper["id"], parent["id"], "improves", why)
                 got["links"].append(("improves", parent["id"]))

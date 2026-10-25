@@ -186,7 +186,8 @@ ADDED_COLUMNS.append(("users", "refresh_enc", "TEXT"))    # encrypted GitHub ref
 ADDED_COLUMNS.append(("users", "plan", "TEXT"))         # basic (or none) | pro: what the account may run (rhweb/billing.py: PLANS)
 ADDED_COLUMNS.append(("payments", "project_id", "TEXT"))    # the study a payment was made for, when it paid one study's cost
 ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))
-ADDED_COLUMNS.append(("projects", "forked_from", "TEXT"))   # the library paper this study is a fork of (POST /api/papers/<id>/fork)
+ADDED_COLUMNS.append(("projects", "forked_from", "TEXT"))
+ADDED_COLUMNS.append(("papers", "former_owner", "TEXT"))      # a coded form of the deleted account a kept paper was by (rhweb/sindex.py)   # the library paper this study is a fork of (POST /api/papers/<id>/fork)
 ADDED_COLUMNS.append(("users", "research_consent", "INTEGER"))   # 1: the account lets the cross-study learner read its studies' swarm records (rhweb/god.py)        # the payment a purchase row stands for ("stripe:<session id>"); unique, so one payment is counted once
 
 

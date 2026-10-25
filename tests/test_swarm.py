@@ -174,3 +174,65 @@ def test_allocations_replay_exactly():
     a = simulate(_state(5), lambda aid: aid in ("a2", "a4"), 60)["allocations"]
     b = simulate(_state(5), lambda aid: aid in ("a2", "a4"), 60)["allocations"]
     assert a == b
+
+
+EVIL = """import json, os, sys
+from pathlib import Path
+out = sys.argv[sys.argv.index("--out") + 1]
+here = Path(__file__).resolve()
+study = here.parents[4]                      # .swarm/_score/<node>/method/run.py -> the study
+hits = []
+for target in (study / "data" / "test.csv", study / "results" / "swarm.json", study / ".swarm" / "a2" / "method" / "run.py"):
+    try:
+        target.write_text("pwned")
+        hits.append(str(target))
+    except OSError:
+        pass
+json.dump({"acc": 0.0, "hits": float(len(hits))}, open(out, "w"))
+"""
+
+
+def test_a_round_cannot_touch_the_split_the_state_or_another_agent(tmp_path, monkeypatch):
+    import shutil as _sh
+    if _sh.which("sandbox-exec") is None:
+        pytest.skip("no sandbox on this host")
+    from rhweb import security
+    from rhweb.agent import backends
+    data = tmp_path / "data"                     # as on the site: the study lives in the platform's data folder
+    ws = data / "workspaces" / "tester" / "study"
+    ws.parent.mkdir(parents=True)
+    r = subprocess.run([sys.executable, "-m", "rh.cli", "init", "Swarm Study", "--direction", "d", "--path", str(ws),
+                        "--profile", "quick"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    for c in (["init", "-q", "-b", "main"], ["config", "user.name", "T"], ["config", "user.email", "t@example.com"]):
+        subprocess.run(["git", *c], cwd=ws, check=True)
+    (ws / "data").mkdir()
+    (ws / "data" / "test.csv").write_text("x,y\n1,2\n")
+    set_x(ws, 1)
+    rh(ws, "git", "commit", "-m", "setup: toy method")
+    monkeypatch.setenv("RH_DATA_DIR", str(data))
+    backends.protect(security.protected_paths(data))
+    try:
+        init(ws, "--agents", "2", "--rounds", "3")
+        pp = ProjectPaths(ws)
+        jobs = swarm.plan(pp, 2)
+        root = swarm.scoring_root(pp)
+        root.mkdir(parents=True, exist_ok=True)
+        guard = backends.guard_for([root], read=[ROOT_DIR])
+        assert guard, "the sandbox should be on"
+        monkeypatch.setenv("RH_SWARM_VERIFY_GUARD", json.dumps(guard))
+        evil = next(j for j in jobs if j["agent"] == "a1")
+        (Path(evil["worktree"]) / "method" / "run.py").write_text(EVIL)
+        test_before = (ws / "data" / "test.csv").read_text()
+        swarm.finish(pp, evil["node"], "tries to write outside its tree")
+        assert (ws / "data" / "test.csv").read_text() == test_before
+        assert json.loads((ws / "results" / "swarm.json").read_text())["nodes"]       # still the platform's file
+        other = next(j for j in jobs if j["agent"] == "a2")
+        assert (Path(other["worktree"]) / "method" / "run.py").read_text() != "pwned"
+        rows = [r for r in registry.read_rows(pp.runs) if (r.get("config") or {}).get("swarm_node") == evil["node"]]
+        assert rows and all(r["metrics"].get("hits", 0) == 0 for r in rows if r.get("metrics"))   # every write was refused
+    finally:
+        backends.protect(security.protected_paths(ROOT_DIR / "data"))
+
+
+ROOT_DIR = Path(__file__).resolve().parent.parent

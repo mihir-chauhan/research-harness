@@ -14,9 +14,49 @@ def S(papers, edges, who):
     return sindex.compute(papers, edges)["authors"][who]["S"]
 
 
-def test_uncited_quality_papers_count_a_quarter_each():
-    p = lib({"ann": [1.0] * 16})
-    assert math.isclose(S(p, [], "ann"), 2.0, rel_tol=1e-6)
+def test_uncited_quality_papers_count_a_quarter_each_and_only_ten_of_them():
+    assert math.isclose(S(lib({"ann": [1.0] * 4}), [], "ann"), 1.0, rel_tol=1e-6)
+    assert S(lib({"ann": [1.0] * 400}), [], "ann") == S(lib({"ann": [1.0] * 10}), [], "ann")      # volume alone buys nothing more
+    assert S(lib({"ann": [0.5] * 10}), [], "ann") == 0.0                                          # nor does unreviewed work
+
+
+def test_sybil_accounts_with_unreviewed_papers_pass_on_nothing():
+    base = lib({"t": [1.0]})
+    for k in (50, 200):
+        p = base + [{"id": f"s{i}", "owner": f"s{i}", "q": 0.3, "g": 0.0} for i in range(k)]
+        e = [{"src": f"s{i}", "dst": "t-0", "kind": "cites"} for i in range(k)]
+        assert S(p, e, "t") == S(base, [], "t")
+
+
+def test_other_peoples_spam_cannot_move_anyones_score():
+    honest = lib({"a": [1.0, 1.0], "b": [1.0]})
+    e = [{"src": "b-0", "dst": "a-0", "kind": "cites"}]
+    spam = honest + [{"id": f"x{i}", "owner": f"x{i}", "q": 0.2, "g": 0.0} for i in range(100)]
+    assert S(honest, e, "a") == S(spam, e, "a")
+
+
+def test_a_one_way_ring_is_damped_like_a_reciprocal_pair():
+    ring = lib({"a": [1.0] * 5, "b": [1.0] * 5, "c": [1.0] * 5})
+    e = []
+    for x, y in (("a", "b"), ("b", "c"), ("c", "a")):
+        e += [{"src": f"{x}-{i}", "dst": f"{y}-{j}", "kind": "cites"} for i in range(5) for j in range(4)]
+    fair = lib({"a": [1.0] * 5}) + [{"id": f"s{k}", "owner": f"s{k}", "q": 1.0} for k in range(20)]
+    fe = [{"src": f"s{k}", "dst": f"a-{k % 4}", "kind": "cites"} for k in range(20)]
+    assert S(ring, e, "a") - S(ring, [], "a") < 0.3 * (S(fair, fe, "a") - S(fair, [], "a"))
+
+
+def test_an_improvement_counts_more_than_a_citation():
+    p = lib({"par": [1.0], "kid": [1.0]})
+    cite = S(p, [{"src": "kid-0", "dst": "par-0", "kind": "cites"}], "par")
+    imp = S(p, [{"src": "kid-0", "dst": "par-0", "kind": "fork"}, {"src": "kid-0", "dst": "par-0", "kind": "improves"}], "par")
+    assert imp > cite
+
+
+def test_a_deleted_account_stays_one_owner():
+    p = lib({"t": [1.0]}) + [{"id": f"k{i}", "owner": "former:abc", "q": 1.0} for i in range(20)]
+    e = [{"src": f"k{i}", "dst": "t-0", "kind": "cites"} for i in range(20)]
+    one = lib({"t": [1.0]}) + [{"id": "k0", "owner": "former:abc", "q": 1.0}]
+    assert S(p, e, "t") < S(one, e[:1], "t") * 2.5
 
 
 def test_calibrated_like_h_index_n_papers_with_n_independent_citations_each():
@@ -99,4 +139,5 @@ def test_a_landmark_paper_is_rewarded_but_does_not_dominate():
     p = lib({"lm": [1.0], "many": [1.0] * 30}) + [{"id": f"c{k}", "owner": f"c{k}", "q": 1.0} for k in range(30)]
     e = [{"src": f"c{k}", "dst": "lm-0", "kind": "cites"} for k in range(30)]
     s_lm, s_many = S(p, e, "lm"), S(p, e, "many")
-    assert s_lm > s_many and s_lm / s_many < 2.5           # one paper thirty people built on beats thirty nobody did
+    assert s_lm > s_many                                    # one paper thirty people built on beats thirty nobody did
+    assert s_lm < 6.0                                       # and is worth about what thirty citations are (sqrt(30 + 1/4))

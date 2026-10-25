@@ -45,11 +45,22 @@ def test_demo_library_never_on_the_real_site(monkeypatch):
 
 
 def test_improves_needs_a_better_method_on_every_shared_task(tmp_path):
-    (tmp_path / "research.yaml").write_text("metrics:\n  steps: {higher_is_better: false}\n")
+    import io
+    import tarfile
+    from types import SimpleNamespace
+    settings = SimpleNamespace(library_dir=tmp_path / "lib")
+    (settings.library_dir / "lib-2610-00001").mkdir(parents=True)
+    raw = b"metrics:\n  steps: {higher_is_better: false}\n"          # the PARENT's direction decides
+    with tarfile.open(settings.library_dir / "lib-2610-00001" / "source.tar.gz", "w:gz") as tf:
+        info = tarfile.TarInfo("study/research.yaml")
+        info.size = len(raw)
+        tf.addfile(info, io.BytesIO(raw))
+    (tmp_path / "research.yaml").write_text("metrics:\n  steps: {higher_is_better: true}\n")   # what the fork says: ignored
     parent = {"metrics": [{"kind": "method", "task": "a", "metric": "steps", "mean": 100.0},
                           {"kind": "method", "task": "b", "metric": "steps", "mean": 50.0}]}
     better = {"metrics": [{"kind": "method", "task": "a", "metric": "steps", "mean": 60.0},
                           {"kind": "method", "task": "b", "metric": "steps", "mean": 40.0}]}
     mixed = {"metrics": [{"kind": "method", "task": "a", "metric": "steps", "mean": 60.0},
                          {"kind": "method", "task": "b", "metric": "steps", "mean": 70.0}]}
-    assert links.improves(better, parent, tmp_path) and links.improves(mixed, parent, tmp_path) is None
+    parent["id"] = "lib-2610-00001"
+    assert links.improves(better, parent, tmp_path, settings) and links.improves(mixed, parent, tmp_path, settings) is None

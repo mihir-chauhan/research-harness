@@ -451,7 +451,7 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
                 group: str, task: str, seed: int, metrics_file: Path | None,
                 cwd: Path | None = None, config: dict | str | None = None,
                 tags: list[str] | None = None, note: str = "", env: dict | None = None,
-                timeout: float | None = None, project_root: Path | None = None) -> dict:
+                timeout: float | None = None, project_root: Path | None = None, wrap: list[str] | None = None) -> dict:
     """Run cmd, tee output to a log, read metrics_file afterwards, append a registry row.
 
     The row can be checked later (`verify_row`): it carries a hash of the code under method/ and
@@ -483,8 +483,10 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
         lf.write(f"# rh run | {time.ctime(started)}\n# cwd: {rel_path(root, cwd)}\n# cmd: {command}\n\n")
         lf.flush()
         try:
-            proc = subprocess.run(cmd, cwd=cwd, env=full_env, stdout=lf, stderr=subprocess.STDOUT,
-                                  timeout=timeout)
+            # `wrap`: a guard put around the command (a swarm's verifier); it is how the command runs, not what it is,
+            # so the row records the command alone
+            proc = subprocess.run([*(wrap or []), *cmd], cwd=cwd, env=full_env, stdout=lf, stderr=subprocess.STDOUT,
+                                  timeout=timeout, start_new_session=bool(wrap))
             exit_code = proc.returncode
         except subprocess.TimeoutExpired:
             exit_code = -9

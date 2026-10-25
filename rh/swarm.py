@@ -33,6 +33,7 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -122,9 +123,28 @@ def locked(pp: ProjectPaths):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+def _no_hooks() -> None:
+    """Every git command of the swarm runs with no hooks and no fsmonitor: an agent's worktree is model-written, and a hook
+    or a monitor it planted must never run as the platform (the climb's helpers inherit this through the environment)."""
+    os.environ.update({"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null",
+                       "GIT_CONFIG_KEY_1": "core.fsmonitor", "GIT_CONFIG_VALUE_1": "false"})
+
+
 def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    _no_hooks()
     env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
     return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=check, env=env)
+
+
+def _commit(root: Path, msg: str, paths: list[str] | None = None) -> bool:
+    """A commit made by the platform (hooks off); the message is checked like `rh git commit` checks it."""
+    if gitops.guard(msg):
+        raise SystemExit("refusing commit: the message matches a forbidden pattern")
+    _git(root, "add", "-A", "--", *(paths or ["."]))
+    if not _git(root, "diff", "--cached", "--name-only").stdout.strip():
+        return False
+    _git(root, "commit", "-q", "-m", msg)
+    return True
 
 
 PRIVATE = ".swarm_private.json"      # the owner's own words (directions): never committed, never published
@@ -315,16 +335,33 @@ def _worktree(pp: ProjectPaths, aid: str) -> Path:
     return pp.root / DIR / aid
 
 
+def _sound(pp: ProjectPaths, wt: Path) -> bool:
+    """The worktree's .git is still the pointer git wrote (an agent could replace it with a repository of its own,
+    whose hooks or config the platform's git commands would then use)."""
+    g = wt / ".git"
+    if not g.is_file() or g.is_symlink():
+        return False
+    try:
+        line = g.read_text().strip()
+    except OSError:
+        return False
+    want = (pp.root / ".git" / "worktrees" / wt.name).resolve()
+    return line.startswith("gitdir:") and Path(line.split(":", 1)[1].strip()).resolve() == want
+
+
 def _ensure_worktree(pp: ProjectPaths, a: dict) -> Path:
     wt = _worktree(pp, a["id"])
     branch = f"swarm/{a['id']}"
-    if not (wt / ".git").exists():
+    if wt.exists() and not _sound(pp, wt):
+        shutil.rmtree(wt, ignore_errors=True)
+    if not wt.exists():
         wt.parent.mkdir(parents=True, exist_ok=True)
         _git(pp.root, "worktree", "prune", check=False)
         _git(pp.root, "worktree", "add", "-f", "-B", branch, str(wt), a["head"])
-    else:                               # back to the agent's best: whatever an unscored edit left there is dropped
-        _git(wt, "checkout", "-q", "-B", branch, a["head"])
-        restore(wt, a["head"], [s for s in a.get("scope") or [] if s] or list(DEFAULT_SCOPE))
+    else:                               # back to the agent's best: every edit no round kept is dropped, in scope or not
+        _git(wt, "checkout", "-q", "-f", "-B", branch, a["head"])
+        _git(wt, "reset", "-q", "--hard", a["head"])
+        _git(wt, "clean", "-q", "-fdx")
     return wt
 
 
@@ -347,23 +384,82 @@ def _command(template: list[str], seed: int, out: Path) -> list[str]:
     return [t.replace("{seed}", str(seed)).replace("{out}", str(out)) for t in template]
 
 
+SCORE_DIR = "_score"                 # under .swarm/: where a round is scored, a fresh tree per round
+RUN_TIMEOUT_S = 900                  # a verifier run with no timeout of its own is stopped after this
+
+
+def scoring_root(pp: ProjectPaths) -> Path:
+    return pp.root / DIR / SCORE_DIR
+
+
+def _wrap() -> list[str]:
+    """The guard the platform puts around a verifier run (RH_SWARM_VERIFY_GUARD: a JSON list, the prefix that lets the
+    command write only under the scoring folder). Empty when the swarm runs by hand or for the demo agent."""
+    try:
+        w = json.loads(os.environ.get("RH_SWARM_VERIFY_GUARD") or "[]")
+    except ValueError:
+        raise SystemExit("RH_SWARM_VERIFY_GUARD is not a JSON list") from None
+    return [str(x) for x in w] if isinstance(w, list) else []
+
+
+def _scoring_tree(pp: ProjectPaths, st: dict, wt: Path, nid: str) -> Path:
+    """A fresh checkout of the swarm's base commit with only the agent's files in scope copied in: the verifier, the
+    evaluation code, the data and the split are the base commit's, whatever the agent did to its own copies."""
+    tree = scoring_root(pp) / nid
+    if tree.exists():
+        _git(pp.root, "worktree", "remove", "--force", str(tree), check=False)
+        shutil.rmtree(tree, ignore_errors=True)
+    tree.parent.mkdir(parents=True, exist_ok=True)
+    _git(pp.root, "worktree", "prune", check=False)
+    _git(pp.root, "worktree", "add", "-f", "--detach", str(tree), st["nodes"][0]["commit"])
+    for sc in st["scope"]:
+        dst = tree / sc
+        if dst.is_dir() and not dst.is_symlink():
+            shutil.rmtree(dst)
+        elif dst.exists() or dst.is_symlink():
+            dst.unlink()
+        src = wt / sc
+        if src.is_dir() and not src.is_symlink():
+            shutil.copytree(src, dst, symlinks=False, ignore_dangling_symlinks=True,
+                            ignore=lambda d, names: [n for n in names if (Path(d) / n).is_symlink() or n in ("__pycache__", ".git")])
+        elif src.is_file() and not src.is_symlink():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+    (tree / "_out").mkdir(exist_ok=True)
+    return tree
+
+
+def _drop_tree(pp: ProjectPaths, tree: Path) -> None:
+    _git(pp.root, "worktree", "remove", "--force", str(tree), check=False)
+    shutil.rmtree(tree, ignore_errors=True)
+    _git(pp.root, "worktree", "prune", check=False)
+
+
 def _score(pp: ProjectPaths, st: dict, wt: Path, nd: dict) -> dict:
-    """The verifier: the swarm's command on the validation seeds, run in the agent's worktree by the platform;
-    one registry row per seed in the study's registry."""
+    """The verifier: the swarm's command on the validation seeds, run by the platform in a fresh scoring tree (base
+    commit + the agent's in-scope files), behind a guard that lets it write only there; one registry row per seed."""
     rows, t0 = [], time.time()
     raw = pp.results / "raw" / "swarm"
     raw.mkdir(parents=True, exist_ok=True)
-    for seed in st["seeds"]:
-        out = raw / f"{nd['id']}_s{seed}.json"
-        if out.exists():
-            out.unlink()
-        row = registry.run_and_log(pp.runs, pp.logs, _command(st["command"], seed, out), kind="method", name=st["name"],
-                                   group=GROUP, task=st["task"], seed=seed, metrics_file=out, cwd=wt,
-                                   config={"split": "val", "swarm_node": nd["id"], "agent": nd["agent"]},
-                                   tags=["swarm", f"swarm-{nd['id']}", f"agent-{nd['agent']}"],
-                                   note=f"swarm {nd['id']} ({nd['agent']}): {nd.get('change', '')}"[:300],
-                                   env={"RH_SPLIT": "val"}, timeout=st.get("run_timeout_s"), project_root=pp.root)
-        rows.append(row)
+    tree = _scoring_tree(pp, st, wt, nd["id"]) if nd.get("round") else pp.root
+    try:
+        for seed in st["seeds"]:
+            out = (tree / "_out" if nd.get("round") else raw) / f"{nd['id']}_s{seed}.json"
+            if out.exists():
+                out.unlink()
+            row = registry.run_and_log(pp.runs, pp.logs, _command(st["command"], seed, out), kind="method", name=st["name"],
+                                       group=GROUP, task=st["task"], seed=seed, metrics_file=out, cwd=tree,
+                                       config={"split": "val", "swarm_node": nd["id"], "agent": nd["agent"]},
+                                       tags=["swarm", f"swarm-{nd['id']}", f"agent-{nd['agent']}"],
+                                       note=f"swarm {nd['id']} ({nd['agent']}): {nd.get('change', '')}"[:300],
+                                       env={"RH_SPLIT": "val"}, timeout=st.get("run_timeout_s") or RUN_TIMEOUT_S,
+                                       project_root=pp.root, wrap=_wrap() if nd.get("round") else None)
+            rows.append(row)
+            if out.is_file() and out.parent != raw:
+                shutil.copyfile(out, raw / out.name)     # the metrics file stays with the study after the tree goes
+    finally:
+        if nd.get("round"):
+            _drop_tree(pp, tree)
     vals = [float(r["metrics"][st["metric"]]) for r in rows if r["status"] == "ok" and st["metric"] in r["metrics"]]
     ok = len(vals) == len(rows) and bool(vals)
     extra = {}
@@ -406,6 +502,10 @@ def finish(pp: ProjectPaths, nid: str, change: str, *, family: str | None = None
         nd["change"] = change
         head, scope = a["head"], st["scope"]
     wt = _worktree(pp, a["id"])
+    _no_hooks()
+    if not _sound(pp, wt):              # the agent replaced its worktree's .git: nothing of this round is used
+        shutil.rmtree(wt, ignore_errors=True)
+        _ensure_worktree(pp, a)
     files = changed_files(wt, head, scope)
     bad = [p for p, h in _hashes(wt, list(st["locked"])).items() if h != st["locked"][p]]
     fam = re.sub(r"[^a-z0-9_-]", "", (family or a["bias"]["key"]).lower())[:24] or a["bias"]["key"]
@@ -427,14 +527,15 @@ def finish(pp: ProjectPaths, nid: str, change: str, *, family: str | None = None
         nd["artifacts"] = [str(x)[:200] for x in (artifacts or [])][:12]
         prev_best = best_node(st)
         if res["ok"] and better(st, res["score"], a["head_score"]):
-            out = gitops.commit(wt, f"swarm {nid} ({a['id']}, {a['bias']['key']}): {change}"[:200], paths=_existing(wt, scope))
-            commit = _git(wt, "rev-parse", "HEAD").stdout.strip() if out.get("committed") else a["head"]
+            made = _commit(wt, f"swarm {nid} ({a['id']}, {a['bias']['key']}): {change}"[:200], paths=_existing(wt, scope))
+            commit = _git(wt, "rev-parse", "HEAD").stdout.strip() if made else a["head"]
             nd.update({"kept": True, "commit": commit})
             a.update({"head": commit, "head_node": nid, "head_score": res["score"], "wins": a.get("wins", 0) + 1})
             if a.get("first_gain_round") is None:
                 a["first_gain_round"] = a.get("rounds", 1)
         else:
-            restore(wt, head, scope)
+            _git(wt, "reset", "-q", "--hard", head, check=False)
+            _git(wt, "clean", "-q", "-fdx", check=False)
             nd.update({"kept": False})
             if res["run_ids"]:
                 registry.supersede(pp.runs, group=GROUP, name=st["name"], tag=f"swarm-{nid}",
@@ -544,7 +645,7 @@ def init(pp: ProjectPaths, *, command: list[str], metric: str, task: str, seeds:
     _ignore_swarm_dir(root)
     # the whole study as it is (not only the scope): every agent's worktree starts from this commit, so the locked split,
     # the data and the code outside the scope must be in it
-    gitops.commit(root, f"swarm: baseline before round 1 ({metric} on validation)")
+    _commit(root, f"swarm: baseline before round 1 ({metric} on validation)")
     v = lambda x, k: x if x is not None else DEFAULTS[k]       # noqa: E731
     st = {"started": _now(), "name": name, "metric": metric, "higher_is_better": bool(higher_is_better), "task": task,
           "seeds": [int(s) for s in seeds], "command": list(command), "scope": scope, "locked": _hashes(root, lock),
@@ -572,6 +673,22 @@ def init(pp: ProjectPaths, *, command: list[str], metric: str, task: str, seeds:
     return st
 
 
+def _moved_locks(pp: ProjectPaths, st: dict) -> list[str]:
+    """Locked files of the study that differ from the swarm's record OR from the base commit itself (swarm.json is a
+    file in the study; the base commit is in its history, which no round can write)."""
+    import hashlib
+    bad = [p for p, h in _hashes(pp.root, list(st["locked"])).items() if h != st["locked"][p]]
+    base = (st.get("nodes") or [{}])[0].get("commit")
+    for p in st["locked"]:
+        if p in bad or not base:
+            continue
+        r = subprocess.run(["git", "show", f"{base}:{p}"], cwd=pp.root, capture_output=True)
+        here = registry.sha256_file(pp.root / p)
+        if r.returncode != 0 or hashlib.sha256(r.stdout).hexdigest() != here:
+            bad.append(p)
+    return bad
+
+
 def freeze(pp: ProjectPaths) -> dict:
     """Stop the swarm and bring the champion's code into the study itself (only the files in scope), so the main
     experiments run the champion on the locked test split."""
@@ -582,15 +699,15 @@ def freeze(pp: ProjectPaths) -> dict:
         running = [n["id"] for n in st["nodes"] if n.get("state") == "running"]
         if running:
             raise SystemExit(f"round(s) {running} are still running: finish them first")
-        bad = [p for p, h in _hashes(pp.root, list(st["locked"])).items() if h != st["locked"][p]]
+        bad = _moved_locks(pp, st)
         if bad:
             raise SystemExit(f"locked file(s) changed since `rh swarm init`: {bad}. Restore them; the test split is frozen")
         champ = best_node(st)
         restore(pp.root, champ["commit"], st["scope"])
         moved = changed_files(pp.root, _head(pp.root), st["scope"])
         if moved:
-            gitops.commit(pp.root, f"swarm: champion {champ['id']} ({st['metric']} {champ['score']:.6g} on validation)",
-                          paths=_existing(pp.root, st["scope"]))
+            _commit(pp.root, f"swarm: champion {champ['id']} ({st['metric']} {champ['score']:.6g} on validation)",
+                    paths=_existing(pp.root, st["scope"]))
         st["frozen"] = {"t": _now(), "champion": champ["id"], "commit": _head(pp.root), "score": champ["score"],
                         "changed": champ["round"] > 0, "elites": {c: n["id"] for c, n in archive(st).items()}}
         save(pp, st)
@@ -625,6 +742,7 @@ def cleanup(pp: ProjectPaths) -> None:
     for wt in sorted((pp.root / DIR).glob("*")) if (pp.root / DIR).is_dir() else []:
         _git(pp.root, "worktree", "remove", "--force", str(wt), check=False)
     _git(pp.root, "worktree", "prune", check=False)
+    shutil.rmtree(pp.root / DIR, ignore_errors=True)
 
 
 # ------------------------------------------------------------------ reading the swarm
@@ -751,7 +869,7 @@ def check_problems(pp: ProjectPaths, rows: list[dict] | None = None) -> list[str
     if not st.get("frozen"):
         fails.append("the swarm is not frozen: `rh swarm freeze`, then run the main experiments on the test split")
         return fails
-    bad = [p for p, h in _hashes(pp.root, list(st["locked"])).items() if h != st["locked"][p]]
+    bad = _moved_locks(pp, st)
     if bad:
         fails.append(f"locked test-split file(s) changed after the swarm started: {bad}")
     if st["frozen"].get("changed"):
