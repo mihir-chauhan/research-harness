@@ -492,9 +492,13 @@ class Remote:
             if isinstance(ev, dict) and ev.get("message"):
                 self.db.run("INSERT INTO remote_events(job_id, kind, message, phase) VALUES (?,?,?,?)",
                             (jid, str(ev.get("kind") or "log")[:20], str(ev["message"])[:4000], (str(ev["phase"])[:40] if ev.get("phase") else None)))
-        job = self.db.one("SELECT cancel, key FROM remote_jobs WHERE id=?", (jid,))
+        job = self.db.one("SELECT cancel, key, args FROM remote_jobs WHERE id=?", (jid,))
         out = {"cancel": bool(job and job["cancel"])}
-        if job and str(job["key"]).startswith("run:"):     # the owner's directions for the study's research swarm (rhweb/swarm.py)
+        try:
+            swarming = bool(json.loads(job["args"] or "{}").get("swarm")) if job else False
+        except (ValueError, TypeError, AttributeError):
+            swarming = False
+        if job and swarming and str(job["key"]).startswith("run:"):     # the owner's directions for the study's research swarm
             try:
                 from . import swarm
                 steer = swarm.take_steer(self.db, str(job["key"]).split(":", 1)[1])

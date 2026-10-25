@@ -93,6 +93,8 @@ def test_claude_swarm_three_stages(setup):
     one = meters[0]
     assert max(meters) == pytest.approx(one * (2 + len(rounds)), rel=0.02)
     assert any(k == "swarm" for k, _ in events)
+    # CPU: stage A once, every round, every verifier run; never stage A twice
+    assert isinstance(ctx.usage.get("model_usd"), float)
     calls = [json.loads(x) for x in (tmp / "calls.jsonl").read_text().splitlines()]
     round_calls = [c for c in calls if "SWARM_CHANGE" in c["tail"] or "SWARM_CHANGE" in c["prompt"]]
     assert len(round_calls) >= 6

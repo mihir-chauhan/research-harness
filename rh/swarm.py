@@ -332,6 +332,8 @@ def pick(st: dict, free: list[dict]) -> dict:
 
 
 def _worktree(pp: ProjectPaths, aid: str) -> Path:
+    if not AGENT_ID.fullmatch(str(aid)):
+        raise SystemExit(f"not an agent id: {aid!r}")
     return pp.root / DIR / aid
 
 
@@ -362,6 +364,7 @@ def _ensure_worktree(pp: ProjectPaths, a: dict) -> Path:
         _git(wt, "checkout", "-q", "-f", "-B", branch, a["head"])
         _git(wt, "reset", "-q", "--hard", a["head"])
         _git(wt, "clean", "-q", "-fdx")
+    _link_data(pp, wt)
     return wt
 
 
@@ -413,20 +416,30 @@ def _scoring_tree(pp: ProjectPaths, st: dict, wt: Path, nid: str) -> Path:
     _git(pp.root, "worktree", "prune", check=False)
     _git(pp.root, "worktree", "add", "-f", "--detach", str(tree), st["nodes"][0]["commit"])
     for sc in st["scope"]:
-        dst = tree / sc
+        dst, src = tree / sc, wt / sc
+        if not _rel_ok(sc) or not _no_link_between(tree, dst) or not _no_link_between(wt, src):
+            raise SystemExit(f"scope path {sc!r} leads through a symbolic link: refused")
         if dst.is_dir() and not dst.is_symlink():
             shutil.rmtree(dst)
         elif dst.exists() or dst.is_symlink():
             dst.unlink()
-        src = wt / sc
         if src.is_dir() and not src.is_symlink():
             shutil.copytree(src, dst, symlinks=False, ignore_dangling_symlinks=True,
                             ignore=lambda d, names: [n for n in names if (Path(d) / n).is_symlink() or n in ("__pycache__", ".git")])
         elif src.is_file() and not src.is_symlink():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
+    _link_data(pp, tree)
     (tree / "_out").mkdir(exist_ok=True)
     return tree
+
+
+def _link_data(pp: ProjectPaths, tree: Path) -> None:
+    """The study's data/ folder is ignored by git (datasets are not committed), so a fresh tree has none: it gets a link
+    to the study's own (the guard lets a verifier read it, not write it)."""
+    d = pp.root / "data"
+    if d.is_dir() and not d.is_symlink() and not (tree / "data").exists() and not (tree / "data").is_symlink():
+        (tree / "data").symlink_to(d.resolve(), target_is_directory=True)
 
 
 def _drop_tree(pp: ProjectPaths, tree: Path) -> None:
@@ -441,8 +454,11 @@ def _score(pp: ProjectPaths, st: dict, wt: Path, nd: dict) -> dict:
     rows, t0 = [], time.time()
     raw = pp.results / "raw" / "swarm"
     raw.mkdir(parents=True, exist_ok=True)
-    tree = _scoring_tree(pp, st, wt, nd["id"]) if nd.get("round") else pp.root
+    tree = pp.root
     try:
+        if nd.get("round"):
+            tree = scoring_root(pp) / nd["id"]      # dropped below even when making it is refused half way
+            tree = _scoring_tree(pp, st, wt, nd["id"])
         for seed in st["seeds"]:
             out = (tree / "_out" if nd.get("round") else raw) / f"{nd['id']}_s{seed}.json"
             if out.exists():
@@ -453,12 +469,14 @@ def _score(pp: ProjectPaths, st: dict, wt: Path, nd: dict) -> dict:
                                        tags=["swarm", f"swarm-{nd['id']}", f"agent-{nd['agent']}"],
                                        note=f"swarm {nd['id']} ({nd['agent']}): {nd.get('change', '')}"[:300],
                                        env={"RH_SPLIT": "val"}, timeout=st.get("run_timeout_s") or RUN_TIMEOUT_S,
-                                       project_root=pp.root, wrap=_wrap() if nd.get("round") else None)
+                                       project_root=pp.root, wrap=_wrap() if nd.get("round") else None,
+                                       no_links=bool(nd.get("round")))
             rows.append(row)
-            if out.is_file() and out.parent != raw:
-                shutil.copyfile(out, raw / out.name)     # the metrics file stays with the study after the tree goes
+            if out.parent != raw and out.is_file() and not out.is_symlink() and _no_link_between(tree, out):
+                with open(out, "rb", opener=lambda p, f: os.open(p, f | getattr(os, "O_NOFOLLOW", 0))) as fh:
+                    (raw / out.name).write_bytes(fh.read(4 << 20))      # the metrics file stays with the study after the tree goes
     finally:
-        if nd.get("round"):
+        if nd.get("round") and tree != pp.root:
             _drop_tree(pp, tree)
     vals = [float(r["metrics"][st["metric"]]) for r in rows if r["status"] == "ok" and st["metric"] in r["metrics"]]
     ok = len(vals) == len(rows) and bool(vals)
@@ -517,7 +535,11 @@ def finish(pp: ProjectPaths, nid: str, change: str, *, family: str | None = None
         res = {"score": None, "scores": [], "ok": False, "extra": {}, "run_ids": [], "minutes": 0.0}
         nd_upd["note"] = "nothing in scope changed"
     else:
-        res = _score(pp, st, wt, {**nd, "change": change})
+        try:
+            res = _score(pp, st, wt, {**nd, "change": change})
+        except SystemExit as e:             # the platform refused to score it (a link out of the tree, ...): a refused round
+            res = {"score": None, "scores": [], "ok": False, "extra": {}, "run_ids": [], "minutes": 0.0}
+            nd_upd["note"] = f"refused: {e}"[:300]
     with locked(pp):
         st = _open(pp)
         nd, a = node(st, nid), agent(st, nd["agent"])
@@ -604,11 +626,50 @@ def steer(pp: ProjectPaths, nid: str, text: str, action: str = "follow", who: st
 
 
 # ------------------------------------------------------------------ commands
+REL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*(/[A-Za-z0-9_][A-Za-z0-9_.\-]*)*")
+AGENT_ID = re.compile(r"a\d{1,4}")
+NODE_ID = re.compile(r"n\d{1,5}")
+
+
+def _rel_ok(p: str) -> bool:
+    """A path inside the study, as text: relative, no "..", no hidden first part, plain characters."""
+    return bool(REL.fullmatch(p or "")) and ".." not in p.split("/") and not p.startswith(".")
+
+
+def _validate(st: dict) -> dict:
+    """swarm.json is a file in the study that a stage agent can write: every path and id the engine acts on is checked
+    before it is used (the engine is the platform's code and runs outside the sandbox)."""
+    bad = [s for s in st.get("scope") or [] if not _rel_ok(s) or s.startswith(("results", "paper", "reviews"))]
+    bad += [p for p in (st.get("locked") or {}) if not _rel_ok(p)]
+    bad += [a.get("id") for a in st.get("agents") or [] if not AGENT_ID.fullmatch(str(a.get("id")))]
+    bad += [n.get("id") for n in st.get("nodes") or [] if not NODE_ID.fullmatch(str(n.get("id")))]
+    if bad:
+        raise SystemExit(f"results/swarm.json names paths or ids the swarm does not accept: {bad[:5]}")
+    return st
+
+
+def _no_link_between(root: Path, path: Path) -> bool:
+    """True when no part of `path` below `root` is a symbolic link and it resolves inside `root`."""
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return False
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+    try:
+        return root.resolve() in (path.resolve(strict=False), *path.resolve(strict=False).parents)
+    except OSError:
+        return False
+
+
 def _open(pp: ProjectPaths) -> dict:
     st = load(pp)
     if not st:
         raise SystemExit("no swarm: start one with `rh swarm init`")
-    return st
+    return _validate(st)
 
 
 def init(pp: ProjectPaths, *, command: list[str], metric: str, task: str, seeds: list[int], name: str,
@@ -634,9 +695,13 @@ def init(pp: ProjectPaths, *, command: list[str], metric: str, task: str, seeds:
     missing = [p for p in lock if not (root / p).is_file()]
     if missing:
         raise SystemExit(f"--lock files not found: {missing}")
-    scope = list(scope or DEFAULT_SCOPE)
-    if any(s.startswith(("results", "paper", "reviews", DIR)) for s in scope):
+    scope = [x.strip().rstrip("/") for x in (scope or DEFAULT_SCOPE)]
+    if any(not _rel_ok(x) for x in scope) or any(not _rel_ok(p) for p in lock):
+        raise SystemExit("--scope and --lock take paths inside the study: relative, no '..', no hidden folders")
+    if any(x.startswith(("results", "paper", "reviews")) for x in scope):
         raise SystemExit("the swarm scope is code and configs; results/, paper/ and reviews/ are never reverted")
+    if any(_rel_ok(x) and (root / x).is_symlink() for x in scope + list(lock)):
+        raise SystemExit("--scope and --lock paths must not be symbolic links")
     if cur:
         d = pp.results / "swarm_history"
         d.mkdir(parents=True, exist_ok=True)
@@ -646,6 +711,10 @@ def init(pp: ProjectPaths, *, command: list[str], metric: str, task: str, seeds:
     # the whole study as it is (not only the scope): every agent's worktree starts from this commit, so the locked split,
     # the data and the code outside the scope must be in it
     _commit(root, f"swarm: baseline before round 1 ({metric} on validation)")
+    untracked = [p for p in lock if _git(root, "ls-files", "--error-unmatch", "--", p, check=False).returncode != 0]
+    if untracked:                       # an ignored file (data/ is) is not in the commit every round is scored from
+        raise SystemExit(f"--lock files must be tracked by git (they are ignored or new): {untracked}. Keep the split's "
+                         "definition in a tracked file such as experiments/split.json")
     v = lambda x, k: x if x is not None else DEFAULTS[k]       # noqa: E731
     st = {"started": _now(), "name": name, "metric": metric, "higher_is_better": bool(higher_is_better), "task": task,
           "seeds": [int(s) for s in seeds], "command": list(command), "scope": scope, "locked": _hashes(root, lock),
@@ -682,9 +751,11 @@ def _moved_locks(pp: ProjectPaths, st: dict) -> list[str]:
     for p in st["locked"]:
         if p in bad or not base:
             continue
-        r = subprocess.run(["git", "show", f"{base}:{p}"], cwd=pp.root, capture_output=True)
-        here = registry.sha256_file(pp.root / p)
-        if r.returncode != 0 or hashlib.sha256(r.stdout).hexdigest() != here:
+        # (the study's folder may belong to the study's own user: git is told it is safe to read; when git still cannot
+        # answer, the recorded hash above is the check)
+        r = subprocess.run(["git", "-c", f"safe.directory={pp.root}", "-c", "safe.directory=*", "show", f"{base}:{p}"],
+                           cwd=pp.root, capture_output=True)
+        if r.returncode == 0 and hashlib.sha256(r.stdout).hexdigest() != registry.sha256_file(pp.root / p):
             bad.append(p)
     return bad
 
@@ -715,16 +786,17 @@ def freeze(pp: ProjectPaths) -> dict:
     return st
 
 
-def abandon_running(pp: ProjectPaths) -> list[str]:
-    """Close the rounds an interrupted attempt left running (their agent is gone): reverted, with a note, and the
-    agent's worktree put back to its best. Returns their ids."""
+def abandon_running(pp: ProjectPaths, only: str | None = None) -> list[str]:
+    """Close the rounds an interrupted attempt left running (their agent is gone), or the one round `only` whose scoring
+    failed: reverted, with a note, and the agent's worktree put back to its best. Returns their ids."""
     with locked(pp):
         st = load(pp)
         if not st:
             return []
+        _validate(st)
         gone = []
         for nd in st["nodes"]:
-            if nd.get("state") == "running":
+            if nd.get("state") == "running" and (only is None or nd["id"] == only):
                 a = agent(st, nd["agent"])
                 wt = _worktree(pp, a["id"])
                 if (wt / ".git").exists():

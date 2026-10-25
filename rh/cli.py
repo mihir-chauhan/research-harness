@@ -645,7 +645,7 @@ def cmd_swarm(a):
         swarm.cleanup(pp)
         print(swarm.render(st))
     elif a.swarm_cmd == "abandon":
-        gone = swarm.abandon_running(pp)
+        gone = swarm.abandon_running(pp, a.node)
         print("closed interrupted round(s): " + (", ".join(gone) if gone else "none"))
     elif a.swarm_cmd == "digest":
         st = swarm.load(pp)
@@ -867,7 +867,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--action", default="follow", choices=["follow", "adjust", "avoid"])
     ws_.add_parser("freeze", help="end the swarm: the champion's code comes into the study for the main runs")
     ws_.add_parser("digest", help="results/SWARM.md: what the paper is written from")
-    ws_.add_parser("abandon", help="close rounds an interrupted run left running (reverted)")
+    q = ws_.add_parser("abandon", help="close rounds an interrupted run left running (reverted)"); q.add_argument("--node")
     ws_.add_parser("status"); s.set_defaults(fn=cmd_swarm)
     s = sp.add_parser("supersede", help="retire earlier ok rows for (group, name) when a new method version replaces them"); s.add_argument("--group", required=True); s.add_argument("--name", required=True); s.add_argument("--tag"); s.add_argument("--note"); s.set_defaults(fn=cmd_supersede)
     s = sp.add_parser("jobs", help="runs in flight (log without registry row)"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_jobs)

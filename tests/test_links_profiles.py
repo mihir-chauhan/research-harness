@@ -64,3 +64,12 @@ def test_improves_needs_a_better_method_on_every_shared_task(tmp_path):
                          {"kind": "method", "task": "b", "metric": "steps", "mean": 70.0}]}
     parent["id"] = "lib-2610-00001"
     assert links.improves(better, parent, tmp_path, settings) and links.improves(mixed, parent, tmp_path, settings) is None
+
+
+def test_research_consent_turns_on_only_with_a_real_true(make_client):
+    from conftest import sign_in
+    c = make_client()
+    sign_in(c)
+    for bad in ("false", "true", 1, "yes", None):
+        assert c.post("/api/account/research-consent", json={"consent": bad}).json()["consent"] is False
+    assert c.post("/api/account/research-consent", json={"consent": True}).json()["consent"] is True

@@ -838,6 +838,7 @@ class MockBackend:
         ctx.emit("log", "swarm: 5 agents with different biases tune the method on the validation seeds", "experiments")
         swarm_view.Orchestrator(ws, swarm_view.MockAgents(), ctx.emit, ctx.cancel, call=lambda *a: rh(py, ws, *a, check=False),
                                 steering=ctx.steering, parallel=int(getattr(ctx, "swarm_parallel", 3) or 3)).run()
+        rh(py, ws, "swarm", "abandon", check=False)
         f = rh(py, ws, "swarm", "freeze", check=False)
         if f.returncode != 0:
             raise AgentError("swarm freeze failed: " + blind.tail(f.stdout + f.stderr, 400))
@@ -1180,12 +1181,13 @@ class ClaudeBackend:
                 swarm_view.Orchestrator(ctx.workspace, lambda job: self._swarm_round(ctx, job, pool), ctx.emit, ctx.cancel,
                                         call=lambda *a: self._swarm_rh(ctx, *a, pool=pool), steering=ctx.steering,
                                         parallel=int(ctx.swarm_parallel or 3)).run()
+                self._swarm_rh(ctx, "swarm", "abandon", pool=pool)
                 r = self._swarm_rh(ctx, "swarm", "freeze", pool=pool)
                 if r.returncode != 0:
                     raise AgentError("the swarm could not be frozen: " + blind.tail(r.stdout + r.stderr, 400))
             finally:                            # whatever ends the swarm, every session and verifier run it made is charged
                 pool.final()
-                ctx.usage = _add_usage(_add_usage(dict(ctx.usage or {}), used), pool.usage)
+                ctx.usage = _add_usage(dict(used), pool.usage)      # stage A (`used`, a copy of ctx.usage then) once, plus the swarm
                 used = {}
             st = engine.load(pp)
             for line in swarm_view.lines_for(st):
@@ -1209,15 +1211,20 @@ class ClaudeBackend:
         if not jail.enabled():          # macOS: a sandbox of its own around each verifier run (no nesting: the engine runs bare)
             root = engine.scoring_root(ProjectPathsLite(ctx.workspace))
             root.mkdir(parents=True, exist_ok=True)
-            extra["RH_SWARM_VERIFY_GUARD"] = json.dumps(guard_for([root], read=[shim_dir, *_interpreter_home(ctx.python)]))
+            data = [ctx.workspace / "data"] if (ctx.workspace / "data").is_dir() else []     # the study's dataset: read only
+            extra["RH_SWARM_VERIFY_GUARD"] = json.dumps(guard_for([root], read=[shim_dir, *_interpreter_home(ctx.python), *data]))
         env = _claude_env(harness_env({**ctx.env, **extra, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": threads,
                                        "MKL_NUM_THREADS": threads, "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
         cmd = jail_for(ctx.workspace) + [ctx.python, "-P", "-s", "-m", "rh.cli", *args]
         proc = subprocess.Popen(cmd, cwd=ctx.workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 start_new_session=True)
         meter = usage.Meter(proc.pid, ctx.workspace)
+        limit = 3600.0
+        if args[:2] == ("swarm", "finish"):      # every validation seed may take its whole run time limit
+            st = engine.load(ProjectPathsLite(ctx.workspace)) or {}
+            limit = len(st.get("seeds") or [0]) * float(st.get("run_timeout_s") or engine.RUN_TIMEOUT_S) + 600
         try:
-            out, err = proc.communicate(timeout=3600)
+            out, err = proc.communicate(timeout=limit)
             code = proc.returncode
         except subprocess.TimeoutExpired:
             stop_tree(proc.pid)

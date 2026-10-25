@@ -451,7 +451,8 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
                 group: str, task: str, seed: int, metrics_file: Path | None,
                 cwd: Path | None = None, config: dict | str | None = None,
                 tags: list[str] | None = None, note: str = "", env: dict | None = None,
-                timeout: float | None = None, project_root: Path | None = None, wrap: list[str] | None = None) -> dict:
+                timeout: float | None = None, project_root: Path | None = None, wrap: list[str] | None = None,
+                no_links: bool = False) -> dict:
     """Run cmd, tee output to a log, read metrics_file afterwards, append a registry row.
 
     The row can be checked later (`verify_row`): it carries a hash of the code under method/ and
@@ -494,6 +495,8 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
     duration = time.time() - started
     status = "ok" if exit_code == 0 else "failed"
     metrics: dict[str, float] = {}
+    if (wrap or no_links) and metrics_file is not None and metrics_file.is_symlink():   # a guarded run's output is a file, not a link
+        status, note = "failed", (note + " | metrics file is a symbolic link: refused").strip(" |")
     if status == "ok" and metrics_file is not None:
         try:
             metrics = load_metrics_file(metrics_file)

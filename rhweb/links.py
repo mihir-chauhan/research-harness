@@ -114,8 +114,6 @@ def improves(new: dict, parent: dict, ws: Path, settings=None) -> str | None:
         shutil.rmtree(pdir, ignore_errors=True)
     if not metric:
         return None
-    if not metric:
-        return None
     a, b = _method_means(new), _method_means(parent)
     shared = sorted(k for k in a if k in b and k[1] == metric)
     if not shared:

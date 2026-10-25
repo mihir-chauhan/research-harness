@@ -68,8 +68,9 @@ def page_data(db, settings, user: dict, viewer: dict | None) -> dict | None:
     me = lib["authors"].get(user["id"]) or {"S": 0.0, "sum_m": 0.0, "papers": 0, "counted": 0}
     ranked = sorted((a["S"] for o, a in lib["authors"].items() if isinstance(o, int)), reverse=True)   # people, not former accounts
     rank = (ranked.index(me["S"]) + 1) if me["S"] and me["S"] in ranked else None
-    forks_made = db.all("SELECT l.src, l.dst, p.title FROM paper_links l JOIN papers p ON p.id=l.dst JOIN papers q ON q.id=l.src "
-                        "WHERE l.kind='fork' AND q.user_id=?", (user["id"],))
+    shown = links._visible_ids(db, settings)          # hidden and demo papers stay out of every public view
+    forks_made = [r for r in db.all("SELECT l.src, l.dst, p.title FROM paper_links l JOIN papers p ON p.id=l.dst JOIN papers q ON q.id=l.src "
+                                    "WHERE l.kind='fork' AND q.user_id=?", (user["id"],)) if r["src"] in shown and r["dst"] in shown]
     return {"handle": handle(settings, user), "name": public_name(user) or ("You" if own else "An author"),
             "github": user["login"] if user.get("auth") == "github" and user.get("provider") not in HOSTED_PROVIDERS else None, "since": (user.get("created") or "")[:10],
             "own": own, "S": me["S"], "sum_m": me["sum_m"], "counted": me["counted"], "rank": rank, "authors": len(ranked),

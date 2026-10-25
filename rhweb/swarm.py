@@ -128,13 +128,16 @@ def state(db: DB, pid: str) -> dict:
 def public_tree(st: dict) -> dict:
     """What a published paper shows of its swarm: the tree and the agents, no direction text of its owner (an agent a
     direction made carries a fixed label and no prompt)."""
-    agents = []
+    agents, steered = [], set()
     for a in st.get("agents") or []:
         a = {**a, "steered": bool(a.get("steered"))}
         if a["steered"] or (a.get("bias") or {}).get("key") == "steered":
             a["bias"] = {"key": "steered", "label": "Steered by the owner", "prompt": ""}
+            steered.add(a["id"])
         agents.append(a)
-    return {"meta": st.get("meta"), "agents": agents, "nodes": st.get("nodes") or []}
+    # a steered agent's description of its change may repeat the owner's words: the public tree keeps its score, not the text
+    nodes = [{**n, "change": "a change the study's owner asked for"} if n.get("agent") in steered else n for n in st.get("nodes") or []]
+    return {"meta": st.get("meta"), "agents": agents, "nodes": nodes}
 
 
 # ------------------------------------------------------------------ steering
@@ -234,8 +237,9 @@ class Orchestrator:
         if family:
             args += ["--family", re.sub(r"[^a-z0-9_-]", "", str(family).lower())[:24] or "other"]
         code, out = self._rh(*args)
-        if code != 0:
+        if code != 0:                           # the round is closed as reverted, never left running (freeze would refuse)
             log.warning("swarm round %s could not be scored: %s", job["node"], blind.tail(out, 300))
+            self._rh("swarm", "abandon", "--node", job["node"])
         return job["node"]
 
     def _plan(self, k: int) -> tuple[list[dict], str | None]:
@@ -282,6 +286,7 @@ class Orchestrator:
                         if a["id"] == j["agent"] or a.get("follower_of") == nid:
                             self.send({"type": "agent", "agent": compact_agent(a)})
                     self.send({"type": "meta", "meta": meta_of(st)})
+        self._rh("swarm", "abandon")            # nothing is left running when the swarm is frozen
         st = engine.load(self.pp)
         self.send({"type": "meta", "meta": meta_of(st)})
         self.emit("log", f"Swarm finished: {stopped or 'budget used'}", None)
@@ -357,7 +362,7 @@ class MockAgents:
             if m:
                 k = {"lr": "lr_scale", "step": "lr_scale"}.get(m.group(1), m.group(1))
                 cfg[k] = float(m.group(2))
-                why = f"as the owner asked: {k} = {m.group(2)}"
+                why = "as the owner asked"
             else:
                 cfg["beta"] = round(min(0.99, max(0.0, cfg["beta"] + rng.uniform(-0.03, 0.03))), 4)
                 why = "the owner's direction, as a small change of the momentum"

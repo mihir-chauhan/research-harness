@@ -886,7 +886,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         """The account's choice: may the cross-study learner (rhweb/god.py) read the swarm records of its studies?"""
         body = await json_body(request)
         u = require_user(request)
-        on = bool(body.get("consent"))
+        on = body.get("consent") is True        # a privacy switch: only a real `true` turns it on, never a string or a number
         db.run("UPDATE users SET research_consent=? WHERE id=?", (1 if on else 0, u["id"]))
         security.audit("research_consent", request, consent=on)
         return {"ok": True, "consent": on}
@@ -1259,7 +1259,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.post("/api/papers/{paper_id}/fork")
     async def api_fork(request: Request, paper_id: str):
         """Fork a paper: a new study of the signed-in person's that starts from this paper (its code and runs are in
-        the new study's folder under parent/), with their direction as the seed. It is a study like any other: questions,
+        the address in the new study's seed), with their direction as the seed. It is a study like any other: questions,
         brief, approval. Once published, the new paper is linked to this one as its fork."""
         body = await json_body(request)
         u = require_user(request)
@@ -1274,7 +1274,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         spend(request, u, "study")
         welcome(u)
         seed = (f"{direction[:3000]}\n\nThis study is a fork of the {s.brand} paper \"{parent['title'][:300]}\" ({parent['id']}, "
-                f"{base_url(request)}/papers/{parent['id']}). Start from its code and recorded runs (the folder parent/, or "
+                f"{base_url(request)}/papers/{parent['id']}). Start from its code and recorded runs (download "
                 f"{base_url(request)}/papers/{parent['id']}/source.tar.gz), reproduce its main result first, and cite it by its id.")
         try:
             pid = runner.create_project(u, seed[:MAX_SEED])
@@ -1421,7 +1421,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         """The study's research swarm as it runs (rhweb/swarm.py): its agents, every node, the directions given."""
         u, p = own_project(request, pid)
         out = swarm_view.state(db, pid)
-        out["can_steer"] = p["status"] in ("queued", "running") and can_run(u)
+        frozen = bool((out.get("meta") or {}).get("frozen"))
+        out["can_steer"] = p["status"] in ("queued", "running") and can_run(u) and not frozen
         out["media"] = study_media(p)
         return out
 
@@ -1435,6 +1436,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(403, "This account cannot direct studies.")
         if p["status"] not in ("queued", "running"):
             raise HTTPException(409, "The swarm takes directions while the study is running.")
+        if ((swarm_view.state(db, pid).get("meta") or {}).get("frozen")):
+            raise HTTPException(409, "The swarm has finished: the study is running its main experiments with the best result now.")
         if len(db.all("SELECT 1 FROM swarm_steer WHERE project_id=? AND taken IS NULL", (pid,))) >= 10:
             raise HTTPException(429, "Ten directions are waiting already. Give the swarm a moment to take them.")
         try:

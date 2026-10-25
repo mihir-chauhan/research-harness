@@ -236,3 +236,65 @@ def test_a_round_cannot_touch_the_split_the_state_or_another_agent(tmp_path, mon
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+def test_paths_and_ids_the_engine_acts_on_are_checked(ws):
+    r = rh(ws, "swarm", "init", "--metric", "acc", "--task", "toy", "--seeds", "0", "--lock", "data/test.csv", "--scope", "../outside",
+           "--", sys.executable, "method/run.py", "--seed", "{seed}", "--out", "{out}", check=False)
+    assert r.returncode != 0 and "inside the study" in (r.stdout + r.stderr)
+    r = rh(ws, "swarm", "init", "--metric", "acc", "--task", "toy", "--seeds", "0", "--lock", "/etc/hosts",
+           "--", sys.executable, "method/run.py", "--seed", "{seed}", "--out", "{out}", check=False)
+    assert r.returncode != 0
+    init(ws, "--agents", "2", "--rounds", "4")
+    pp = ProjectPaths(ws)
+    st = json.loads((ws / "results" / "swarm.json").read_text())
+    st["scope"] = ["/tmp"]                                       # a stage agent rewrites the state file
+    (ws / "results" / "swarm.json").write_text(json.dumps(st))
+    with pytest.raises(SystemExit):
+        swarm.plan(pp, 1)
+    st["scope"], st["agents"][0]["id"] = ["method"], "../../x"
+    (ws / "results" / "swarm.json").write_text(json.dumps(st))
+    with pytest.raises(SystemExit):
+        swarm.plan(pp, 1)
+
+
+def test_a_symlinked_metrics_file_or_scope_parent_is_refused(ws, tmp_path):
+    init(ws, "--agents", "1", "--rounds", "3")
+    pp = ProjectPaths(ws)
+    secret = tmp_path / "secret.json"
+    secret.write_text('{"acc": 99}')
+    j = swarm.plan(pp, 1)[0]
+    (Path(j["worktree"]) / "method" / "run.py").write_text(
+        "import os, sys\nout = sys.argv[sys.argv.index('--out') + 1]\nos.symlink(%r, out)\n" % str(secret))
+    nd = swarm.finish(pp, j["node"], "links its output to a file it may not read")
+    assert not nd["kept"] and nd["score"] is None
+    assert not any(p.read_text() == '{"acc": 99}' for p in (ws / "results" / "raw" / "swarm").glob("*.json"))
+    # a scope whose parent folder is a link out of the tree
+    j = swarm.plan(pp, 1)[0]
+    wt = Path(j["worktree"])
+    _sh = __import__("shutil")
+    _sh.rmtree(wt / "method")
+    (wt / "method").symlink_to(tmp_path, target_is_directory=True)
+    swarm.finish(pp, j["node"], "method is a link")
+    assert secret.exists() and (tmp_path / "secret.json").read_text() == '{"acc": 99}'     # nothing outside was removed
+
+
+def test_a_failed_scoring_closes_its_round(ws):
+    init(ws, "--agents", "1", "--rounds", "3")
+    pp = ProjectPaths(ws)
+    j = swarm.plan(pp, 1)[0]
+    assert swarm.abandon_running(pp, j["node"]) == [j["node"]]
+    nd = swarm.node(swarm.load(pp), j["node"])
+    assert nd["state"] == "done" and nd["kept"] is False and "interrupted" in nd["note"]
+
+
+def test_lock_files_must_be_tracked(ws):
+    (ws / ".gitignore").write_text((ws / ".gitignore").read_text() if (ws / ".gitignore").exists() else "")
+    with open(ws / ".gitignore", "a") as f:
+        f.write("data/\n")
+    subprocess.run(["git", "rm", "-q", "--cached", "data/test.csv"], cwd=ws, check=True)
+    subprocess.run(["git", "add", ".gitignore"], cwd=ws, check=True)
+    subprocess.run(["git", "commit", "-qm", "ignore data"], cwd=ws, check=True)
+    r = rh(ws, "swarm", "init", "--metric", "acc", "--task", "toy", "--seeds", "0", "--lock", "data/test.csv",
+           "--", sys.executable, "method/run.py", "--seed", "{seed}", "--out", "{out}", check=False)
+    assert r.returncode != 0 and "tracked" in (r.stdout + r.stderr)
