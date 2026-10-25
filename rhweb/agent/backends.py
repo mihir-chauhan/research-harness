@@ -1211,7 +1211,10 @@ class ClaudeBackend:
         if not jail.enabled():          # macOS: a sandbox of its own around each verifier run (no nesting: the engine runs bare)
             root = engine.scoring_root(ProjectPathsLite(ctx.workspace))
             root.mkdir(parents=True, exist_ok=True)
-            data = [ctx.workspace / "data"] if (ctx.workspace / "data").is_dir() else []     # the study's dataset: read only
+            # the study's dataset, read only, and only a real folder of the study: a link named data/ (an agent can make one)
+            # must never widen what a verifier may read
+            d = ctx.workspace / "data"
+            data = [d] if (d.is_dir() and not d.is_symlink() and d.resolve().parent == ctx.workspace.resolve()) else []
             extra["RH_SWARM_VERIFY_GUARD"] = json.dumps(guard_for([root], read=[shim_dir, *_interpreter_home(ctx.python), *data]))
         env = _claude_env(harness_env({**ctx.env, **extra, "RH_PROJECT": str(ctx.workspace), "OMP_NUM_THREADS": threads,
                                        "MKL_NUM_THREADS": threads, "PATH": f"{shim_dir}:{Path(ctx.python).parent}:{os.environ.get('PATH', '')}"}))
@@ -1222,7 +1225,7 @@ class ClaudeBackend:
         limit = 3600.0
         if args[:2] == ("swarm", "finish"):      # every validation seed may take its whole run time limit
             st = engine.load(ProjectPathsLite(ctx.workspace)) or {}
-            limit = len(st.get("seeds") or [0]) * float(st.get("run_timeout_s") or engine.RUN_TIMEOUT_S) + 600
+            limit = min(4 * 3600.0, len(st.get("seeds") or [0]) * float(st.get("run_timeout_s") or engine.RUN_TIMEOUT_S) + 600)
         try:
             out, err = proc.communicate(timeout=limit)
             code = proc.returncode

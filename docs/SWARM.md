@@ -47,6 +47,16 @@ words as the agent's bias), *Stop this line* (the agent is parked). A direction 
 takes it before its next round; on an executor it travels in the heartbeat answer. A direction adds two rounds to the
 budget, so it does not use up the swarm's own.
 
+### Containment (what model-written code can reach)
+
+The engine (`rh swarm`) is the platform's code and checks every path and id it reads from `results/swarm.json`
+(relative paths only, no `..`, no links followed out of a tree, ids and commits in their own formats). A round's agent
+session may write only its own worktree; the verifier runs in a fresh scoring tree (the base commit plus the agent's
+in-scope files, the study's `data/` linked read-only) behind a guard that lets it write only there. On macOS both are
+enforced by the per-run sandbox profile. In the Linux container the jail confines a study to its own user but not to
+one folder of it, so there an agent session could write through its worktree's `data/` link into the study's dataset;
+the verifier still scores the base commit's code and split.
+
 ### Cost
 
 Off by default (`RH_SWARM=off`): with the model backend every round is a short model session. Budget: `RH_SWARM_ROUNDS`

@@ -298,3 +298,45 @@ def test_lock_files_must_be_tracked(ws):
     r = rh(ws, "swarm", "init", "--metric", "acc", "--task", "toy", "--seeds", "0", "--lock", "data/test.csv",
            "--", sys.executable, "method/run.py", "--seed", "{seed}", "--out", "{out}", check=False)
     assert r.returncode != 0 and "tracked" in (r.stdout + r.stderr)
+
+
+def test_an_unsound_worktree_is_removed_not_used_and_links_are_not_read(ws):
+    init(ws, "--agents", "1", "--rounds", "4")
+    pp = ProjectPaths(ws)
+    j = swarm.plan(pp, 1)[0]
+    wt = Path(j["worktree"])
+    os.symlink("/dev/zero", wt / "method" / "zero")            # never read by the engine
+    nd = swarm.finish(pp, j["node"], "a link to a device")
+    assert nd["state"] == "done"
+    j = swarm.plan(pp, 1)[0]
+    wt = Path(j["worktree"])
+    (wt / ".git").unlink()
+    (wt / ".git").mkdir()                                       # its own repository, with config the engine must not obey
+    (wt / ".git" / "config").write_text("[filter \"x\"]\n\tsmudge = touch PWNED\n")
+    assert swarm.abandon_running(pp) == [j["node"]]
+    assert not wt.exists() and not (ws / "PWNED").exists()
+
+
+def test_a_linked_data_folder_does_not_widen_the_verifier_guard(tmp_path, monkeypatch):
+    from rhweb.agent import backends
+    from rhweb.agent.backends import ClaudeBackend, RunContext
+    ws = tmp_path / "data" / "workspaces" / "t" / "s"
+    ws.mkdir(parents=True)
+    secret = tmp_path / "home-secret"
+    secret.mkdir()
+    (ws / "data").symlink_to(secret, target_is_directory=True)
+    seen = {}
+
+    class FakePopen:
+        def __init__(self, cmd, **kw):
+            seen["env"] = kw["env"]
+            self.pid, self.returncode = os.getpid(), 0
+
+        def communicate(self, timeout=None):
+            return "", ""
+    monkeypatch.setattr(backends.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(backends.usage, "Meter", lambda *a, **k: type("M", (), {"stop": lambda self: {}})())
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python=sys.executable, brand="S", emit=lambda *a: None)
+    ClaudeBackend("claude")._swarm_rh(ctx, "swarm", "status")
+    guard = seen["env"].get("RH_SWARM_VERIFY_GUARD", "")
+    assert str(secret) not in guard and str(secret.resolve()) not in guard

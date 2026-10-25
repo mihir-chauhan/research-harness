@@ -75,8 +75,19 @@ def setup(tmp_path, monkeypatch):
     backends.protect(security.protected_paths(ROOT / "data"))
 
 
-def test_claude_swarm_three_stages(setup):
+def test_claude_swarm_three_stages(setup, monkeypatch):
     exe, ws, tmp = setup
+    # every measured process tree (each session, each verifier call) reports 1 CPU-second: the study's total must be
+    # exactly the number of them, stage A counted once
+    measured = []
+
+    class OneSecond:
+        def __init__(self, *a, **k):
+            measured.append(1)
+
+        def stop(self):
+            return {"cpu_seconds": 1.0}
+    monkeypatch.setattr(backends.usage, "Meter", OneSecond)
     events, asked = [], [[{"node": "n0", "action": "follow", "text": "set X to 5"}]]
     ctx = RunContext(project_id="p1", seed="s", brief={}, workspace=ws, python=sys.executable, brand="Stemma",
                      emit=lambda kind, msg, phase=None: events.append((kind, msg)), transcript=tmp / "logs" / "p1.agent.jsonl",
@@ -94,7 +105,7 @@ def test_claude_swarm_three_stages(setup):
     assert max(meters) == pytest.approx(one * (2 + len(rounds)), rel=0.02)
     assert any(k == "swarm" for k, _ in events)
     # CPU: stage A once, every round, every verifier run; never stage A twice
-    assert isinstance(ctx.usage.get("model_usd"), float)
+    assert ctx.usage.get("cpu_seconds") == pytest.approx(float(len(measured)))
     calls = [json.loads(x) for x in (tmp / "calls.jsonl").read_text().splitlines()]
     round_calls = [c for c in calls if "SWARM_CHANGE" in c["tail"] or "SWARM_CHANGE" in c["prompt"]]
     assert len(round_calls) >= 6

@@ -649,9 +649,10 @@ def cmd_swarm(a):
         print("closed interrupted round(s): " + (", ".join(gone) if gone else "none"))
     elif a.swarm_cmd == "digest":
         st = swarm.load(pp)
-        print(swarm.digest(st) if st else "no swarm in this study")
+        print(swarm.digest(swarm._validate(st)) if st else "no swarm in this study")
     else:
-        print(swarm.render(swarm.load(pp)))
+        st = swarm.load(pp)
+        print(swarm.render(swarm._validate(st) if st else None))
 
 
 def cmd_supersede(a):

@@ -73,8 +73,8 @@ pool-relative unit let spam elsewhere inflate everyone (see below).
 
 ## Evidence: synthetic libraries
 
-Computed by `dev/sindex_table.py` with the code above (q = 1 for a verified accepted paper, 0 for junk). Each row is
-also an assertion in `tests/test_sindex.py`.
+Computed by `scripts/sindex_table.py` with the code above (q = 1 for a verified accepted paper, 0 for junk). Every attack row is
+asserted in `tests/test_sindex.py`, as is the h-index calibration.
 
 | Case | S |
 |---|---|

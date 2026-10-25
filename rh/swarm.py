@@ -496,12 +496,29 @@ def _diff_lines(wt: Path, commit: str, scope: list[str]) -> int:
         a, b, *_ = (line.split("\t") + ["0", "0"])[:3]
         n += (int(a) if a.isdigit() else 0) + (int(b) if b.isdigit() else 0)
     untracked = [f for f in _git(wt, "ls-files", "--others", "--exclude-standard", "--", *scope, check=False).stdout.splitlines() if f]
-    for f in untracked:
+    for f in untracked:                 # a regular file of the worktree only, and only its first 4 MB: never a link or a device
+        p = wt / f
+        if p.is_symlink() or not p.is_file() or not _no_link_between(wt, p):
+            continue
         try:
-            n += len((wt / f).read_text(errors="replace").splitlines())
+            with open(p, "rb", opener=lambda q, fl: os.open(q, fl | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))) as fh:
+                n += fh.read(4 << 20).count(b"\n")
         except OSError:
             pass
     return n
+
+
+def _plain_hashes(root: Path, paths: list[str]) -> dict[str, str | None]:
+    """Hashes of files an agent could have touched: a link, a device or anything not a plain file inside `root` hashes
+    to a marker that matches no recorded hash (it counts as changed), and nothing is read through it."""
+    out = {}
+    for p in paths:
+        f = root / p
+        if f.is_symlink() or (f.exists() and not f.is_file()) or not _no_link_between(root, f):
+            out[p] = "not-a-plain-file"
+        else:
+            out[p] = registry.sha256_file(f)
+    return out
 
 
 def finish(pp: ProjectPaths, nid: str, change: str, *, family: str | None = None, artifacts: list | None = None) -> dict:
@@ -525,7 +542,7 @@ def finish(pp: ProjectPaths, nid: str, change: str, *, family: str | None = None
         shutil.rmtree(wt, ignore_errors=True)
         _ensure_worktree(pp, a)
     files = changed_files(wt, head, scope)
-    bad = [p for p, h in _hashes(wt, list(st["locked"])).items() if h != st["locked"][p]]
+    bad = [p for p, h in _plain_hashes(wt, list(st["locked"])).items() if h != st["locked"][p]]
     fam = re.sub(r"[^a-z0-9_-]", "", (family or a["bias"]["key"]).lower())[:24] or a["bias"]["key"]
     nd_upd = {"files": files[:40], "descriptor": {"family": fam, "size": size_bin(_diff_lines(wt, head, scope)) if files else "none"}}
     if bad:
@@ -629,6 +646,7 @@ def steer(pp: ProjectPaths, nid: str, text: str, action: str = "follow", who: st
 REL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*(/[A-Za-z0-9_][A-Za-z0-9_.\-]*)*")
 AGENT_ID = re.compile(r"a\d{1,4}")
 NODE_ID = re.compile(r"n\d{1,5}")
+SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 
 
 def _rel_ok(p: str) -> bool:
@@ -643,6 +661,8 @@ def _validate(st: dict) -> dict:
     bad += [p for p in (st.get("locked") or {}) if not _rel_ok(p)]
     bad += [a.get("id") for a in st.get("agents") or [] if not AGENT_ID.fullmatch(str(a.get("id")))]
     bad += [n.get("id") for n in st.get("nodes") or [] if not NODE_ID.fullmatch(str(n.get("id")))]
+    bad += [x for x in [a.get("head") for a in st.get("agents") or []] + [n.get("commit") for n in st.get("nodes") or []]
+            if x is not None and not SHA.fullmatch(str(x))]
     if bad:
         raise SystemExit(f"results/swarm.json names paths or ids the swarm does not accept: {bad[:5]}")
     return st
@@ -710,11 +730,13 @@ def init(pp: ProjectPaths, *, command: list[str], metric: str, task: str, seeds:
     _ignore_swarm_dir(root)
     # the whole study as it is (not only the scope): every agent's worktree starts from this commit, so the locked split,
     # the data and the code outside the scope must be in it
-    _commit(root, f"swarm: baseline before round 1 ({metric} on validation)")
-    untracked = [p for p in lock if _git(root, "ls-files", "--error-unmatch", "--", p, check=False).returncode != 0]
-    if untracked:                       # an ignored file (data/ is) is not in the commit every round is scored from
-        raise SystemExit(f"--lock files must be tracked by git (they are ignored or new): {untracked}. Keep the split's "
+    _no_hooks()                         # (check-ignore takes no pathspec magic, so not through _git; 1 = not ignored)
+    ignored = [p for p in lock if subprocess.run(["git", "check-ignore", "-q", "--no-index", "--", p], cwd=root,
+                                                 capture_output=True).returncode != 1]
+    if ignored:                         # an ignored file (data/ is) is never in the commit every round is scored from
+        raise SystemExit(f"--lock files must be tracked by git (these are ignored): {ignored}. Keep the split's "
                          "definition in a tracked file such as experiments/split.json")
+    _commit(root, f"swarm: baseline before round 1 ({metric} on validation)")
     v = lambda x, k: x if x is not None else DEFAULTS[k]       # noqa: E731
     st = {"started": _now(), "name": name, "metric": metric, "higher_is_better": bool(higher_is_better), "task": task,
           "seeds": [int(s) for s in seeds], "command": list(command), "scope": scope, "locked": _hashes(root, lock),
@@ -746,16 +768,16 @@ def _moved_locks(pp: ProjectPaths, st: dict) -> list[str]:
     """Locked files of the study that differ from the swarm's record OR from the base commit itself (swarm.json is a
     file in the study; the base commit is in its history, which no round can write)."""
     import hashlib
-    bad = [p for p, h in _hashes(pp.root, list(st["locked"])).items() if h != st["locked"][p]]
+    bad = [p for p, h in _plain_hashes(pp.root, list(st["locked"])).items() if h != st["locked"][p]]
     base = (st.get("nodes") or [{}])[0].get("commit")
     for p in st["locked"]:
         if p in bad or not base:
             continue
         # (the study's folder may belong to the study's own user: git is told it is safe to read; when git still cannot
-        # answer, the recorded hash above is the check)
+        # answer, the lock counts as moved)
         r = subprocess.run(["git", "-c", f"safe.directory={pp.root}", "-c", "safe.directory=*", "show", f"{base}:{p}"],
                            cwd=pp.root, capture_output=True)
-        if r.returncode == 0 and hashlib.sha256(r.stdout).hexdigest() != registry.sha256_file(pp.root / p):
+        if r.returncode != 0 or hashlib.sha256(r.stdout).hexdigest() != registry.sha256_file(pp.root / p):
             bad.append(p)
     return bad
 
@@ -799,8 +821,11 @@ def abandon_running(pp: ProjectPaths, only: str | None = None) -> list[str]:
             if nd.get("state") == "running" and (only is None or nd["id"] == only):
                 a = agent(st, nd["agent"])
                 wt = _worktree(pp, a["id"])
-                if (wt / ".git").exists():
-                    restore(wt, a["head"], st["scope"])
+                if wt.exists() and not _sound(pp, wt):     # a replaced .git: no git command runs in it, the folder goes
+                    shutil.rmtree(wt, ignore_errors=True)
+                elif (wt / ".git").exists():
+                    _git(wt, "reset", "-q", "--hard", a["head"], check=False)
+                    _git(wt, "clean", "-q", "-fdx", check=False)
                 nd.update({"state": "done", "kept": False, "ok": False, "score": None, "scores": [], "finished": _now(),
                            "note": "interrupted: the run stopped before this round was scored"})
                 gone.append(nd["id"])
