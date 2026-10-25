@@ -20,12 +20,14 @@ quick-study setups); hypotheses must be falsifiable by the planned experiments; 
 result; be explicit about what is out of scope at this scale. The title describes the study, not a
 finding that does not exist yet.
 
-Write the deeper version of the seed, not a literal one. First answer for yourself: what would a top
+Write the deeper version of the seed, not a literal one. Think these through silently (the reply is still
+only the JSON object): what would a top
 researcher in this field test that the seed does not ask (the strongest baseline, the likely confound, the
 regime where the idea should fail); what is the rawest data that can answer it; which specific methods and
 statistical tests; and which experimental outcome, not anyone's opinion, would show the answer is right.
 Build the brief from those answers. Phrase the question by what the study does (measures, compares,
-isolates), and make the plan's first step one specific, hard target that is very achievable at this scale.
+isolates), and make the plan's first step the specific, hard experiment that decides the main hypothesis
+(which comparison, which tasks, how many seeds, which test), very achievable at this scale.
 
 Reply with only a JSON object, no prose and no code fence:
 {{"title": "<paper-style working title, under 14 words>",

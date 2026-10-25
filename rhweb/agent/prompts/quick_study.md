@@ -47,12 +47,14 @@ sympy are installed).
 ## Aim high
 The goal behind the brief is a study another researcher can build on: an answer to its question, the
 evidence that decides it, and what to try next. Within the rules above:
-- Before setup, write one specific, hard target into `proposal.md` (for example: beat the strongest
-  baseline on the primary metric on every task, or find the regime where the method breaks). It is very
-  achievable at this scale; if the runs miss it, the paper says so.
+- Before setup, write into `proposal.md` one specific, hard target for what the study will decide (for
+  example: settle H1 on every task with 5 seeds and a paired test against the strongest baseline, or find
+  the regime where the method breaks). It is very achievable at this scale. The target is about the
+  evidence, not about the method winning: it is fixed before any result and never revised or chased after
+  one, and whichever way the result goes is a finding.
 - Choose the baselines a tough reviewer would demand, not the easiest ones to beat.
-- Work from the raw outputs: per-seed results, learning curves and failure cases under `results/raw/`, not
-  only the means. Test the brief's assumptions against them, and report what the brief did not ask about
+- Work from the raw outputs under `results/raw/`: per-seed results, failure cases, and learning curves where
+  the method has them, not only the means. Test the brief's assumptions against them, and report what the brief did not ask about
   (a failure mode, a confound, a regime where the effect flips) in the results and limitations.
 - The judge is outside you: a run that could refute each hypothesis, `rh compare` for significance,
   `rh numbers` and `rh check` for integrity. Rereading your own text never decides that a result holds.
