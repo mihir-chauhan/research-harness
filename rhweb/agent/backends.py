@@ -1434,7 +1434,8 @@ class ClaudeBackend:
             raise AgentError(f"the run stopped with code {proc.returncode}")
         if result.get("status") == "blocked" and round_dir is None:
             raise AgentError("the run reported it was blocked: " + blind.scrub_prose(str(result.get("summary", "")))[:500])
-        result["text"] = final_text[-3000:]     # a swarm round's last words carry its SWARM_CHANGE line
+        if round_dir is not None:
+            result["text"] = final_text[-3000:]     # a swarm round's last words carry its SWARM_CHANGE line
         return result
 
     @staticmethod

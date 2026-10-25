@@ -283,7 +283,7 @@
       }
       if (L.running) svg('line', {class: 'sg-now', x1: G.x(L.maxRound), x2: G.x(L.maxRound), y1: G.axisH - 4, y2: G.height}, ax);
 
-      // lane lines: from where the agent starts to the latest round
+      // lane lines: from where an agent starts to the latest round
       const lanes = svg('g', {'aria-hidden': 'true'}, s);
       L.rows.forEach((row, i) => {
         if (!row.id) return;

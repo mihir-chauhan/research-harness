@@ -197,7 +197,7 @@
     return out;
   }
 
-  // The words of a direction stay out of the swarm's own record (rh swarm keeps them private): the agent says only that
+  // The words of a direction stay out of the swarm's own record (rh swarm keeps them private): each agent record says only that
   // it was steered. They are in this owner's list of directions, taken in the same order the steered agents were made.
   function steeredText(a) {
     if (a.steered && a.steered.text) return a.steered.text;
@@ -272,7 +272,7 @@
     if ((n.scores || []).length) add('Per seed', h('span', {class: 'xp-seeds'}, n.scores.map((v, i) => h('span', {}, h('i', {}, `seed ${seeds[i] !== undefined ? seeds[i] : i + 1} `), fmt(v)))));
     const note = n.note || ({kept: 'Kept: it beat the node it started from on the validation seeds.', reverted: 'Reverted: it did not beat the node it started from, so its agent went back.',
       breakthrough: 'A breakthrough: the best score of the whole swarm when it ran. Followers were sent to build on it.', best: 'The best node so far.',
-      refused: 'Refused by the verifier.', failed: 'The change did not run.', running: 'The agent is working on this change now.'}[oc] || '');
+      refused: 'Refused by the verifier.', failed: 'The change did not run.', running: 'Its agent is working on this change now.'}[oc] || '');
     add('Outcome', note);
     into = more;
     if (n.agent) add('Bias', h('span', {}, b.label || b.key), b.prompt ? h('span', {class: 'xp-prompt', title: 'The prompt this bias gives its agent'}, h('br'), '“' + b.prompt + '”') : null);
@@ -320,7 +320,7 @@
       if (sending || fs.disabled) return;
       const a = act();
       let text = box.value.trim();
-      if (a === 'adjust' && text.length < 3) { msg.className = 'xp-msg bad'; msg.textContent = 'Say how the idea should change: that is what the agent will try.'; box.focus(); return; }
+      if (a === 'adjust' && text.length < 3) { msg.className = 'xp-msg bad'; msg.textContent = 'Say how the idea should change: that is what a new agent will try.'; box.focus(); return; }
       if (a === 'follow' && text.length < 3) text = 'Pursue this path further.';
       sending = true; send.disabled = true; msg.className = 'xp-msg'; msg.textContent = 'Sending';
       let r, body = {};
