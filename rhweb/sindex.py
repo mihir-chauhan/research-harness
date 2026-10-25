@@ -14,8 +14,9 @@ docs/S-INDEX.md; in short:
             - reciprocated pairs are damped by (1 - 0.75 r_uv), r_uv = min(W_uv, W_vu) / max(W_uv, W_vu)
     pi    = (1 - d) t + d W^T pi  (W: damped weights over each paper's raw out-weight; what damping removed and the trust
                                    of papers that link to nothing go back to t; d = 0.85)
-    C_p   = (d sum_j pi_j w_jp / out_j) / (d mean_gated(pi))  citation-equivalents: 1 = one link from a typical paper
-    m_p   = q_p (1 + C_p)                                meaningfulness of p
+    C_p   = (d sum_j pi_j w_jp / out_j) / (d median_gated(pi))  citation-equivalents: 1 = one link from a typical paper
+    m_p   = q_p (1/4 + C_p)                              meaningfulness of p (a verified paper nobody has built on yet
+                                                         is worth a quarter of one citation-equivalent)
     S(a)  = sqrt( sum_{p of a} m_p )                     the author's S-index
 
 Why a square root of a sum: Hirsch observed total citations N ~ a h^2 with a of 3-5, so sqrt(N) tracks h; here an author
@@ -36,6 +37,7 @@ RECIPROCITY = 0.75
 STANDING = {"accepted": 1.0, "submitted": 0.5, "published": 0.5, "revise": 0.5, "revising": 0.5, "rejected": 0.15,
             "rejected_final": 0.1, "withdrawn": 0.0}
 GATE = 0.05                         # below this a paper neither counts nor gives trust
+BASE = 0.25                         # what a verified paper is worth before anyone builds on it, in citation-equivalents
 
 
 def reproducibility(provenance: dict | None) -> float:
@@ -116,13 +118,15 @@ def compute(papers: list[dict], edges: list[dict], d: float = D, iters: int = 20
     received = defaultdict(float)
     for (s, t), w in w_eff.items():
         received[t] += d * pi[s] * w / out[s]
-    # one citation-equivalent: what one link from a typical gated paper (mean trust, a single outgoing link) carries
-    gated = [pi[i] for i in ids if q[i] > 0]
-    unit = d * (sum(gated) / len(gated)) if gated and sum(gated) > 0 else 1.0
+    # one citation-equivalent: what one link from a typical gated paper (median trust, a single outgoing link) carries.
+    # The median, not the mean: a few much-cited papers would otherwise make every citation worth less than one
+    gated = sorted(pi[i] for i in ids if q[i] > 0)
+    mid = (gated[len(gated) // 2] + gated[(len(gated) - 1) // 2]) / 2 if gated else 0.0
+    unit = d * mid if mid > 0 else 1.0
     res, by_owner = {}, defaultdict(list)
     for i in ids:
         c = received[i] / unit if unit else 0.0
-        m = q[i] * (1.0 + c)
+        m = q[i] * (BASE + c)
         res[i] = {"q": round(q[i], 4), "C": round(c, 4), "m": round(m, 4), "received": received[i]}
         by_owner[owner[i]].append(i)
     authors = {}

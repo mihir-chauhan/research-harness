@@ -310,6 +310,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         log.info("%s; %d run(s) at once", limits.describe(s), s.max_concurrent_jobs)
         gitcred.sweep(s)                       # a run's GitHub login a dead server left behind: no run is going, none is in use
         runner.resume_interrupted()            # runs that were in flight when the server stopped
+        from . import demo
+        demo.start(_app)                       # a test copy only (RH_DEMO_SEED=1, the demo agent, an env label): a demo library
         yield
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
         runner.queue.close()
@@ -447,6 +449,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     tpl.env.filters["status_label"] = library.status_label
     tpl.env.filters["http_url"] = security.http_url         # a link built from stored data opens a web address or nothing
     app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
+    app.state.backend, app.state.resolver = backend, resolver
 
     # ------------------------------------------------------------------ helpers
     def base_url(request: Request) -> str:

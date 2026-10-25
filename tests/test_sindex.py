@@ -14,9 +14,9 @@ def S(papers, edges, who):
     return sindex.compute(papers, edges)["authors"][who]["S"]
 
 
-def test_uncited_quality_papers_count_as_the_square_root_of_their_number():
-    p = lib({"ann": [1.0] * 9})
-    assert math.isclose(S(p, [], "ann"), 3.0, rel_tol=1e-6)
+def test_uncited_quality_papers_count_a_quarter_each():
+    p = lib({"ann": [1.0] * 16})
+    assert math.isclose(S(p, [], "ann"), 2.0, rel_tol=1e-6)
 
 
 def test_calibrated_like_h_index_n_papers_with_n_independent_citations_each():
@@ -99,4 +99,4 @@ def test_a_landmark_paper_is_rewarded_but_does_not_dominate():
     p = lib({"lm": [1.0], "many": [1.0] * 30}) + [{"id": f"c{k}", "owner": f"c{k}", "q": 1.0} for k in range(30)]
     e = [{"src": f"c{k}", "dst": "lm-0", "kind": "cites"} for k in range(30)]
     s_lm, s_many = S(p, e, "lm"), S(p, e, "many")
-    assert 2.0 < s_lm and s_lm / s_many < 2.5
+    assert s_lm > s_many and s_lm / s_many < 2.5           # one paper thirty people built on beats thirty nobody did

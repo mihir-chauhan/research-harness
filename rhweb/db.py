@@ -150,7 +150,7 @@ CREATE TABLE IF NOT EXISTS god_proposals (          -- what the cross-study lear
   title TEXT NOT NULL,
   body TEXT NOT NULL,              -- JSON: the proposal, its evidence and the verifier's numbers
   baseline REAL, candidate REAL,   -- the held-out score of the current policy and of the proposal
-  verdict TEXT NOT NULL,           -- kept | reverted (the verifier) 
+  verdict TEXT NOT NULL,           -- kept | reverted (the held-out verifier) | note (a prompt note: nothing to verify, changes nothing) 
   status TEXT NOT NULL,            -- awaiting_review | approved | rejected | reverted
   reviewed_by TEXT, reviewed_at TEXT
 );

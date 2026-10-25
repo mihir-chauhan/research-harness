@@ -175,19 +175,19 @@ def propose(db: DB, settings) -> list[dict]:
                         "note": f"In {x['studies']} studies of {field} the '{b}' lineage never reached the best result "
                                 f"(mean share {x['share']:.2f}). Its prompt may be badly posed for this field, or it should not "
                                 "start swarms here. A change to the prompt is a code change: make it in a pull request."}
-                made.append(_record(db, "prompt", field, f"Bias '{b}' never wins in {field}", body, None, None, True))
+                made.append(_record(db, "prompt", field, f"Bias '{b}' never wins in {field}", body, None, None, True, verdict="note"))
     return made
 
 
-def _record(db: DB, kind: str, scope: str, title: str, body: dict, before, after, kept: bool) -> dict:
+def _record(db: DB, kind: str, scope: str, title: str, body: dict, before, after, kept: bool, verdict: str | None = None) -> dict:
     same = db.one("SELECT id FROM god_proposals WHERE kind=? AND scope=? AND title=? AND status IN ('awaiting_review','approved')",
                   (kind, scope, title))
     if same:
         return {"id": same["id"], "duplicate": True}
     pid = db.run("INSERT INTO god_proposals(created, kind, scope, title, body, baseline, candidate, verdict, status) VALUES (?,?,?,?,?,?,?,?,?)",
-                 (now(), kind, scope, title, json.dumps(body), before, after, "kept" if kept else "reverted",
+                 (now(), kind, scope, title, json.dumps(body), before, after, verdict or ("kept" if kept else "reverted"),
                   "awaiting_review" if kept else "reverted"))
-    return {"id": pid, "kind": kind, "scope": scope, "title": title, "verdict": "kept" if kept else "reverted",
+    return {"id": pid, "kind": kind, "scope": scope, "title": title, "verdict": verdict or ("kept" if kept else "reverted"),
             "baseline": before, "candidate": after}
 
 
