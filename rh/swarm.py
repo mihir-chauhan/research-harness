@@ -364,6 +364,12 @@ def _ensure_worktree(pp: ProjectPaths, a: dict) -> Path:
         _git(wt, "checkout", "-q", "-f", "-B", branch, a["head"])
         _git(wt, "reset", "-q", "--hard", a["head"])
         _git(wt, "clean", "-q", "-fdx")
+        for f in list(wt.rglob("*")):  # what git clean leaves (a named pipe, a socket) goes too; never below a link
+            try:
+                if not f.is_symlink() and f.exists() and not f.is_file() and not f.is_dir() and _no_link_between(wt, f):
+                    f.unlink()
+            except OSError:
+                pass
     _link_data(pp, wt)
     return wt
 
@@ -542,19 +548,23 @@ def finish(pp: ProjectPaths, nid: str, change: str, *, family: str | None = None
         shutil.rmtree(wt, ignore_errors=True)
         _ensure_worktree(pp, a)
     files = changed_files(wt, head, scope)
+    odd = [f for f in files if (wt / f).is_symlink() or ((wt / f).exists() and not (wt / f).is_file())]
     bad = [p for p, h in _plain_hashes(wt, list(st["locked"])).items() if h != st["locked"][p]]
     fam = re.sub(r"[^a-z0-9_-]", "", (family or a["bias"]["key"]).lower())[:24] or a["bias"]["key"]
     nd_upd = {"files": files[:40], "descriptor": {"family": fam, "size": size_bin(_diff_lines(wt, head, scope)) if files else "none"}}
     if bad:
         res = {"score": None, "scores": [], "ok": False, "extra": {}, "run_ids": [], "minutes": 0.0}
         nd_upd["note"] = f"refused: locked test-split file(s) changed: {bad}"
+    elif odd:                           # only plain files are scored, so only plain files may be kept
+        res = {"score": None, "scores": [], "ok": False, "extra": {}, "run_ids": [], "minutes": 0.0}
+        nd_upd["note"] = f"refused: links or special files in scope: {odd[:5]}"
     elif not files:
         res = {"score": None, "scores": [], "ok": False, "extra": {}, "run_ids": [], "minutes": 0.0}
         nd_upd["note"] = "nothing in scope changed"
     else:
         try:
             res = _score(pp, st, wt, {**nd, "change": change})
-        except SystemExit as e:             # the platform refused to score it (a link out of the tree, ...): a refused round
+        except (SystemExit, shutil.Error, OSError) as e:    # the platform refused or could not copy it: a refused round
             res = {"score": None, "scores": [], "ok": False, "extra": {}, "run_ids": [], "minutes": 0.0}
             nd_upd["note"] = f"refused: {e}"[:300]
     with locked(pp):
@@ -731,8 +741,9 @@ def init(pp: ProjectPaths, *, command: list[str], metric: str, task: str, seeds:
     # the whole study as it is (not only the scope): every agent's worktree starts from this commit, so the locked split,
     # the data and the code outside the scope must be in it
     _no_hooks()                         # (check-ignore takes no pathspec magic, so not through _git; 1 = not ignored)
-    ignored = [p for p in lock if subprocess.run(["git", "check-ignore", "-q", "--no-index", "--", p], cwd=root,
-                                                 capture_output=True).returncode != 1]
+    tracked = {p for p in lock if _git(root, "ls-files", "--error-unmatch", "--", p, check=False).returncode == 0}
+    ignored = [p for p in lock if p not in tracked and subprocess.run(["git", "check-ignore", "-q", "--no-index", "--", p], cwd=root,
+                                                                      capture_output=True).returncode != 1]
     if ignored:                         # an ignored file (data/ is) is never in the commit every round is scored from
         raise SystemExit(f"--lock files must be tracked by git (these are ignored): {ignored}. Keep the split's "
                          "definition in a tracked file such as experiments/split.json")

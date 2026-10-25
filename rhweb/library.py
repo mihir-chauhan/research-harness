@@ -165,7 +165,8 @@ def _write_files(ws: Path, dest: Path) -> None:
 def _content(ws: Path, checks: dict) -> dict:
     """The columns of a paper that come from the workspace and its checks (the same for every version)."""
     cit = checks.get("citations", {})
-    provenance = {"runs_ok": checks["runs_ok"], "runs_failed": checks["runs_failed"], "systems": checks["systems"],
+    provenance = {"runs_ok": checks["runs_ok"], "runs_failed": checks["runs_failed"], "runs_superseded": checks.get("runs_superseded", 0),
+                  "systems": checks["systems"],
                   "seeds_per_system_min": checks["seeds"], "compute_seconds": checks["compute_seconds"], "pages": checks.get("pages"),
                   "citations_cited": cit.get("cited", 0), "citations_verified": cit.get("cited_verified", 0),
                   "readiness_check": "READY" if checks["rh_check"]["ready"] else "NOT READY",

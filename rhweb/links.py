@@ -202,17 +202,20 @@ def graph(db: DB, settings) -> dict:
                       "authors": authors[:3], "user": r["user_id"]})
     edges = [{"src": e["src"], "dst": e["dst"], "kind": e["kind"], "note": e["note"] or ""}
              for e in db.all("SELECT src, dst, kind, note FROM paper_links") if e["src"] in vis and e["dst"] in vis]
-    names = {}
-    try:
-        for n in nodes:
-            key = n["subfield"] or n["field"]
-            if key and key not in names:
-                names[key] = (ontology.find(key) or {}).get("name") or key.replace("-", " ").title()
+    names: dict = {}
+    try:                                # the knowledge registry's own names for fields and subfields
+        from rh import knowledge
+        reg = knowledge.load_all()
+        for fid, f in reg.items():
+            names[fid] = f.get("title") or fid
+            for sf in f.get("subfields") or []:
+                if isinstance(sf, dict) and sf.get("id"):
+                    names[sf["id"]] = sf.get("name") or sf["id"]
     except Exception:
         names = {}
     for n in nodes:
         key = n["subfield"] or n["field"]
         n["cluster"] = key or "other"
-        n["cluster_name"] = names.get(key) or (key.replace("-", " ").title() if key else "Other")
+        n["cluster_name"] = (names.get(key) or (key.replace("-", " ").capitalize() if key else "Other")).split(" (")[0]
         n.pop("user", None)
     return {"nodes": nodes, "edges": edges}

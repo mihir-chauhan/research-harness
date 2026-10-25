@@ -339,4 +339,25 @@ def test_a_linked_data_folder_does_not_widen_the_verifier_guard(tmp_path, monkey
     ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python=sys.executable, brand="S", emit=lambda *a: None)
     ClaudeBackend("claude")._swarm_rh(ctx, "swarm", "status")
     guard = seen["env"].get("RH_SWARM_VERIFY_GUARD", "")
+    if not json.loads(guard or "[]"):
+        pytest.skip("no sandbox on this host: nothing to widen")
     assert str(secret) not in guard and str(secret.resolve()) not in guard
+
+
+def test_links_and_pipes_in_scope_are_refused_and_never_kept(ws):
+    init(ws, "--agents", "1", "--rounds", "4")
+    pp = ProjectPaths(ws)
+    j = swarm.plan(pp, 1)[0]
+    wt = Path(j["worktree"])
+    set_x(wt, 4)                                                # a real improvement, but with a link next to it
+    os.symlink("/dev/zero", wt / "method" / "zero")
+    nd = swarm.finish(pp, j["node"], "improvement plus a link")
+    assert not nd["kept"] and "links or special files" in nd["note"]
+    j = swarm.plan(pp, 1)[0]
+    wt = Path(j["worktree"])
+    os.mkfifo(wt / "method" / "pipe")
+    set_x(wt, 4)
+    nd = swarm.finish(pp, j["node"], "a named pipe")
+    assert nd["state"] == "done" and not nd["kept"]
+    j = swarm.plan(pp, 1)[0]                                    # the next round starts clean
+    assert not (Path(j["worktree"]) / "method" / "pipe").exists()

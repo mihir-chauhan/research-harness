@@ -855,7 +855,9 @@ class MockBackend:
         media = ws / "results" / "media"
         media.mkdir(parents=True, exist_ok=True)
         import numpy as np
-        A = np.diag([1.0, 60.0])
+        import math
+        kappa = 30.0                            # a two-dimensional slice with its own condition number, so the replay is readable
+        A, L = np.diag([1.0, kappa]), kappa
         def path(beta, lr, steps=70):
             w, v, out = np.array([-1.6, 0.9]), np.zeros(2), []
             for _ in range(steps):
@@ -863,13 +865,12 @@ class MockBackend:
                 w = w + v
                 out.append([round(float(w[0]), 4), round(float(w[1]), 4)])
             return out
-        cfg = json.loads((ws / "experiments" / "configs" / "momentum.json").read_text())
-        L = 60.0
+        sk = math.sqrt(kappa)
         series = {"Gradient descent": path(0.0, 1 / L), "Momentum (beta 0.9)": path(0.9, 1 / L),
-                  "Momentum (" + ("swarm-tuned" if swarmed else "configured") + ")": path(float(cfg.get("beta", 0.9)), float(cfg.get("lr_scale", 1.0)) / L)}
+                  "Momentum, Polyak's optimal setting": path(((sk - 1) / (sk + 1)) ** 2, 4.0 / (math.sqrt(L) + 1.0) ** 2)}
         (media / "trajectories.json").write_text(json.dumps({
             "kind": "trajectory", "xlabel": "w1 (flat direction)", "ylabel": "w2 (stiff direction)", "bounds": [-1.8, 0.4, -1.0, 1.0],
-            "contours": {"type": "quadratic", "a": 1.0, "b": 60.0}, "series": [{"name": k, "points": v} for k, v in series.items()]}))
+            "contours": {"type": "quadratic", "a": 1.0, "b": kappa}, "series": [{"name": k, "points": v} for k, v in series.items()]}))
         (media / "argument.json").write_text(json.dumps({"kind": "diagram", "nodes": [
             {"id": "q", "label": "Ill-conditioned quadratic (condition number kappa)", "kind": "start"},
             {"id": "g", "label": "Gradient step: progress along the flat direction ~ 1/kappa per step"},
@@ -880,7 +881,7 @@ class MockBackend:
             "edges": [{"from": "q", "to": "g"}, {"from": "g", "to": "m", "label": "add memory"}, {"from": "m", "to": "t", "label": "tune"},
                       {"from": "t", "to": "r"}, {"from": "m", "to": "x", "label": "mistuned"}]}))
         items = [{"file": "trajectories.json", "kind": "trajectory", "title": "Replay: the optimisers on a two-dimensional slice",
-                  "caption": "Each frame is one step; the stiff direction is vertical."},
+                  "caption": "Each frame is one step, on a two-dimensional quadratic with condition number 30; the stiff direction is vertical."},
                  {"file": "argument.json", "kind": "diagram", "title": "Why momentum helps, and where it breaks",
                   "caption": "The argument of the paper as a flow."}]
         if swarmed:
@@ -1225,7 +1226,12 @@ class ClaudeBackend:
         limit = 3600.0
         if args[:2] == ("swarm", "finish"):      # every validation seed may take its whole run time limit
             st = engine.load(ProjectPathsLite(ctx.workspace)) or {}
-            limit = min(4 * 3600.0, len(st.get("seeds") or [0]) * float(st.get("run_timeout_s") or engine.RUN_TIMEOUT_S) + 600)
+            try:
+                per = float(st.get("run_timeout_s") or engine.RUN_TIMEOUT_S)
+                seeds = len(st.get("seeds") or [0])
+            except (TypeError, ValueError):
+                per, seeds = float(engine.RUN_TIMEOUT_S), 3
+            limit = min(4 * 3600.0, max(1, seeds) * max(1.0, per) + 600)
         try:
             out, err = proc.communicate(timeout=limit)
             code = proc.returncode

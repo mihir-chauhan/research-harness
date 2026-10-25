@@ -32,17 +32,17 @@ PAPERS = [
     ("Adaptive Restart Schedules for Heavy-Ball Momentum on Ill-Conditioned Quadratics", "ml-theory-optimization", "", 0, "accepted", 7.6),
     ("Nesterov Look-Ahead Keeps Its Edge at Low Condition Numbers", "ml-theory-optimization", "", 1, "accepted", 7.1),
     ("Polyak Step Sizes Recovered by a Swarm of Biased Agents", "ml-theory-optimization", "", 2, "submitted", None),
-    ("Learning-Rate Warmup as Implicit Preconditioning in Small Transformers", "ml-deep-learning", "", 3, "accepted", 8.2),
-    ("Curriculum on Operand Size for Modular Arithmetic Grokking", "ml-deep-learning", "", 4, "revise", 5.4),
-    ("Weight Decay Controls the Delay of Grokking in Two-Layer Networks", "ml-deep-learning", "", 0, "accepted", 7.9),
+    ("Learning-Rate Warmup as Implicit Preconditioning in Small Transformers", "nlp-llm", "", 3, "accepted", 8.2),
+    ("Curriculum on Operand Size for Modular Arithmetic Grokking", "nlp-llm", "", 4, "revise", 5.4),
+    ("Weight Decay Controls the Delay of Grokking in Two-Layer Networks", "nlp-llm", "", 0, "accepted", 7.9),
     ("Sim-to-Real Gap of a Quadruped Gait under Randomised Friction", "robotics", "", 5, "accepted", 7.3),
     ("Contact-Rich Grasping with Learned Compliance on a Planar Arm", "robotics", "", 1, "submitted", None),
     ("Reservoir Computing Predicts Lorenz-63 Trajectories Beyond Five Lyapunov Times", "physics", "", 2, "accepted", 6.8),
-    ("Coarse-Grained Folding of a Beta-Hairpin with a Go-Like Potential", "life-sciences", "", 3, "accepted", 7.0),
-    ("Benzene Ring Strain under a Minimal Force Field: A Reproducibility Study", "chemistry", "", 4, "rejected", 3.9),
-    ("Mutual Citation as a Signal: A Note on Peer Effects", "social-science", "", 6, "rejected", 2.5),
-    ("Peer Effects Revisited: Another Note", "social-science", "", 7, "rejected", 2.2),
-    ("Peer Effects in Small Groups: Yet Another Note", "social-science", "", 6, "rejected", 2.0),
+    ("Coarse-Grained Folding of a Beta-Hairpin with a Go-Like Potential", "biology", "", 3, "accepted", 7.0),
+    ("Benzene Ring Strain under a Minimal Force Field: A Reproducibility Study", "chemistry-materials", "", 4, "rejected", 3.9),
+    ("Mutual Citation as a Signal: A Note on Peer Effects", "multi-agent", "", 6, "rejected", 2.5),
+    ("Peer Effects Revisited: Another Note", "multi-agent", "", 7, "rejected", 2.2),
+    ("Peer Effects in Small Groups: Yet Another Note", "multi-agent", "", 6, "rejected", 2.0),
 ]
 # (newer index, older index, kind); index 0..13 into PAPERS, -1 is the real study
 LINKS = [(0, -1, "fork"), (0, -1, "improves"), (1, -1, "fork"), (2, -1, "fork"), (2, 0, "cites"), (2, 1, "cites"),
@@ -102,8 +102,9 @@ def run_study(db: DB, settings, runner, ledger, resolver, backend) -> tuple[dict
     if p["status"] != "done":
         raise RuntimeError(f"demo study failed: {p['error']}")
     from pathlib import Path
-    paper = library.publish_workspace(db, settings, Path(p["workspace"]), user=owner, project=p, repo_url=None, field=p["field"] or "",
-                                      subfield=p["subfield"] or "", backend_name=p["backend"], model=backend.model, resolver=resolver,
+    paper = library.publish_workspace(db, settings, Path(p["workspace"]), user=owner, project=p, repo_url=None,
+                                      field="ml-theory-optimization", subfield="",      # the demo agent's own topic
+                                      backend_name=p["backend"], model=backend.model, resolver=resolver,
                                       seed=p["seed"])
     db.update_project(pid, paper_id=paper["id"])
     try:

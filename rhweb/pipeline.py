@@ -810,7 +810,9 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
     ok = df[df.status == "ok"] if not df.empty else df
     main = ok[ok.group == "main"] if not ok.empty else ok
     out["runs_ok"] = int(len(ok))
-    out["runs_failed"] = int(len(df) - len(ok)) if not df.empty else 0
+    # failed: a run that did not finish; superseded: a run replaced by a newer one or a reverted hillclimb/swarm round
+    out["runs_failed"] = int((df.status == "failed").sum()) if not df.empty else 0
+    out["runs_superseded"] = int((df.status == "superseded").sum()) if not df.empty else 0
     out["systems"] = sorted(set(main.name)) if not main.empty else []
     out["seeds"] = int(main.groupby("name").seed.nunique().min()) if not main.empty else 0
     out["compute_seconds"] = round(float(sum((p or {}).get("duration_s") or 0 for p in df.provenance)), 1) if not df.empty else 0.0
