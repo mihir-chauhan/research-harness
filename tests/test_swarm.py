@@ -1,0 +1,176 @@
+"""rh swarm: biased agents in worktrees, an outside verifier, keep/revert, the exploration floor, followers on a
+breakthrough, steering, the locked test split, freeze and the digest the paper is written from."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from rh import registry, swarm
+from rh.paths import ProjectPaths
+
+RUN = """import json, os, sys
+X = {x}
+out = sys.argv[sys.argv.index("--out") + 1]
+seed = int(sys.argv[sys.argv.index("--seed") + 1])
+assert os.environ.get("RH_SPLIT") == "val"
+json.dump({{"acc": -(X - 5) ** 2 + 0.0 * seed}}, open(out, "w"))
+"""
+
+
+def rh(ws, *args, check=True):
+    r = subprocess.run([sys.executable, "-m", "rh.cli", *args], cwd=ws, capture_output=True, text=True,
+                       env={**os.environ, "RH_PROJECT": str(ws), "MPLBACKEND": "Agg"})
+    if check:
+        assert r.returncode == 0, r.stdout + r.stderr
+    return r
+
+
+def set_x(root, x):
+    (Path(root) / "method" / "run.py").write_text(RUN.format(x=x))
+
+
+@pytest.fixture
+def ws(tmp_path):
+    d = tmp_path / "study"
+    r = subprocess.run([sys.executable, "-m", "rh.cli", "init", "Swarm Study", "--direction", "d", "--path", str(d),
+                        "--profile", "quick"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    for c in (["init", "-q", "-b", "main"], ["config", "user.name", "T"], ["config", "user.email", "t@example.com"]):
+        subprocess.run(["git", *c], cwd=d, check=True)
+    (d / "data").mkdir()
+    (d / "data" / "test.csv").write_text("x,y\n1,2\n")
+    set_x(d, 1)
+    rh(d, "git", "commit", "-m", "setup: toy method")
+    return d
+
+
+def init(ws, *extra):
+    return rh(ws, "swarm", "init", "--metric", "acc", "--task", "toy", "--seeds", "0,1", "--lock", "data/test.csv",
+              "--name", "Ours", *extra, "--", sys.executable, "method/run.py", "--seed", "{seed}", "--split", "val",
+              "--out", "{out}")
+
+
+def test_rounds_keep_revert_followers_and_freeze(ws):
+    init(ws, "--agents", "3", "--rounds", "8", "--follow", "2")
+    pp = ProjectPaths(ws)
+    st = swarm.load(pp)
+    assert st["nodes"][0]["score"] == -16 and [a["bias"]["key"] for a in st["agents"]] == ["mechanism", "borrow", "contrarian"]
+    jobs = swarm.plan(pp, 3)
+    assert len(jobs) == 3 and len({j["agent"] for j in jobs}) == 3          # three different agents, at once
+    by = {j["agent"]: j for j in jobs}
+    set_x(by["a1"]["worktree"], 3)               # better than 1
+    set_x(by["a2"]["worktree"], 9)               # worse than the baseline: reverted
+    (Path(by["a3"]["worktree"]) / "data" / "test.csv").write_text("x,y\n9,9\n")      # touches the locked test split
+    set_x(by["a3"]["worktree"], 5)
+    n1 = swarm.finish(pp, by["a1"]["node"], "X from 1 to 3", family="tune")
+    n2 = swarm.finish(pp, by["a2"]["node"], "X from 1 to 9")
+    n3 = swarm.finish(pp, by["a3"]["node"], "X to 5 (and the test file)")
+    assert n1["kept"] and n1["breakthrough"] and n1["score"] == -4
+    assert not n2["kept"] and "X = 1" in (Path(by["a2"]["worktree"]) / "method" / "run.py").read_text()
+    assert not n3["kept"] and "locked" in n3["note"]
+    st = swarm.load(pp)
+    followers = [a for a in st["agents"] if a.get("follower_of") == n1["id"]]
+    assert len(followers) == 2 and all(a["head"] == n1["commit"] for a in followers)
+    # the main study is untouched until the freeze
+    assert "X = 1" in (ws / "method" / "run.py").read_text()
+    # a person steers: a new agent starts on n1 with their words, and takes the next slot
+    rec = swarm.steer(pp, n1["id"], "try X exactly at 5", "follow", who="owner")
+    jobs = swarm.plan(pp, 1)
+    assert jobs[0]["agent"] == rec["agent"] and "try X exactly at 5" in jobs[0]["bias"]["prompt"]
+    set_x(jobs[0]["worktree"], 5)
+    n4 = swarm.finish(pp, jobs[0]["node"], "X to 5 as the owner asked")
+    assert n4["kept"] and n4["breakthrough"] and n4["parent"] == n1["id"]
+    rows = registry.read_rows(pp.runs)
+    sw = [r for r in rows if r.get("group") == "swarm"]
+    assert sw and all(r["config"]["split"] == "val" for r in sw)
+    status = {(r["tags"][1], r["seed"]): r["status"] for r in sw}
+    assert status[(f"swarm-{n2['id']}", 0)] == "superseded" and status[(f"swarm-{n1['id']}", 0)] == "ok"
+    # rh check holds an open swarm
+    assert any("not frozen" in f for f in swarm.check_problems(pp))
+    r = rh(ws, "swarm", "freeze")
+    assert "FROZEN" in r.stdout
+    assert "X = 5" in (ws / "method" / "run.py").read_text()        # the champion's code is in the study now
+    assert not (ws / ".swarm").exists() or not any((ws / ".swarm").iterdir())
+    md = (ws / "results" / "SWARM.md").read_text()
+    assert "champion's lineage" in md and n4["id"] in md and "What did not work" in md and "8 pages" in md
+    assert swarm.check_problems(pp) == []
+    # a main run measured before the freeze would be refused; one after it is fine
+    st = swarm.load(pp)
+    assert st["frozen"]["champion"] == n4["id"] and st["frozen"]["changed"]
+
+
+def test_swarm_rows_are_never_reexecuted(ws):
+    from rhweb.pipeline import pick_reexec_rows
+    init(ws, "--agents", "2", "--rounds", "2")
+    pp = ProjectPaths(ws)
+    j = swarm.plan(pp, 1)[0]
+    set_x(j["worktree"], 4)
+    swarm.finish(pp, j["node"], "X to 4")
+    assert all(r.get("group") != "swarm" for r in pick_reexec_rows(ws, 5))
+
+
+def test_refuses_test_split_and_unlocked(ws):
+    r = rh(ws, "swarm", "init", "--metric", "acc", "--task", "toy", "--seeds", "0", "--lock", "data/test.csv", "--",
+           sys.executable, "method/run.py", "--split", "test", "--seed", "{seed}", "--out", "{out}", check=False)
+    assert r.returncode != 0 and "validation split only" in (r.stdout + r.stderr)
+    r = rh(ws, "swarm", "init", "--metric", "acc", "--task", "toy", "--seeds", "0", "--",
+           sys.executable, "method/run.py", "--seed", "{seed}", "--out", "{out}", check=False)
+    assert r.returncode != 0 and "lock the files" in (r.stdout + r.stderr)
+
+
+def test_budget_stops_planning(ws):
+    init(ws, "--agents", "2", "--rounds", "1")
+    pp = ProjectPaths(ws)
+    swarm.plan(pp, 1)
+    with pytest.raises(swarm.Stopped):
+        swarm.plan(pp, 1)
+
+
+# ------------------------------------------------------------------ the allocator on its own (no git)
+def _state(n_agents=4, floor=0.1):
+    st = {"rng_seed": 7, "floor": floor, "discount": 0.85, "novelty": 0.15, "agents": [], "nodes": [
+        {"id": "n0", "round": 0, "agent": None, "state": "done", "kept": True, "score": 0.0, "descriptor": {"family": "baseline"}}],
+        "allocations": []}
+    for i in range(n_agents):
+        st["agents"].append({"id": f"a{i + 1}", "bias": {"key": f"b{i}"}, "status": "active", "rounds": 0})
+    return st
+
+
+def simulate(st, win, rounds):
+    """Allocate `rounds` rounds; agent a1 always wins, every other agent always loses."""
+    for r in range(1, rounds + 1):
+        a = swarm.pick(st, st["agents"])
+        st["allocations"].append(a["id"])
+        a["rounds"] += 1
+        st["nodes"].append({"id": f"n{r}", "round": r, "agent": a["id"], "state": "done", "kept": win(a["id"]),
+                            "score": 1.0, "descriptor": {"family": a["bias"]["key"]}})
+    return st
+
+
+def test_floor_keeps_losers_alive_and_thompson_favours_the_winner():
+    st = simulate(_state(4, floor=0.1), lambda aid: aid == "a1", 200)
+    counts = {a["id"]: st["allocations"].count(a["id"]) for a in st["agents"]}
+    assert counts["a1"] > 100                                   # the agent that keeps winning gets most rounds
+    for aid in ("a2", "a3", "a4"):
+        assert counts[aid] >= 200 // 10 - 1                     # and nobody is starved below the floor
+    # no gap between two rounds of any agent is longer than ceil(1/floor) + agents
+    for aid in counts:
+        idx = [i for i, x in enumerate(st["allocations"]) if x == aid]
+        assert max(b - a for a, b in zip(idx, idx[1:])) <= 10 + 4
+
+
+def test_late_bloomer_is_reported():
+    st = _state(2)
+    st.update({"higher_is_better": True, "min_delta": 0.0, "metric": "acc", "seeds": [0], "steering": []})
+    st["agents"][1]["first_gain_round"] = 5
+    assert [a["id"] for a in swarm.late_bloomers(st)] == ["a2"]
+    assert swarm.summary(st)["late_bloomers"] == ["a2"]
+
+
+def test_allocations_replay_exactly():
+    a = simulate(_state(5), lambda aid: aid in ("a2", "a4"), 60)["allocations"]
+    b = simulate(_state(5), lambda aid: aid in ("a2", "a4"), 60)["allocations"]
+    assert a == b

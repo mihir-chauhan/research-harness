@@ -492,8 +492,18 @@ class Remote:
             if isinstance(ev, dict) and ev.get("message"):
                 self.db.run("INSERT INTO remote_events(job_id, kind, message, phase) VALUES (?,?,?,?)",
                             (jid, str(ev.get("kind") or "log")[:20], str(ev["message"])[:4000], (str(ev["phase"])[:40] if ev.get("phase") else None)))
-        job = self.db.one("SELECT cancel FROM remote_jobs WHERE id=?", (jid,))
-        return {"cancel": bool(job and job["cancel"])}
+        job = self.db.one("SELECT cancel, key FROM remote_jobs WHERE id=?", (jid,))
+        out = {"cancel": bool(job and job["cancel"])}
+        if job and str(job["key"]).startswith("run:"):     # the owner's directions for the study's research swarm (rhweb/swarm.py)
+            try:
+                from . import swarm
+                steer = swarm.take_steer(self.db, str(job["key"]).split(":", 1)[1])
+            except Exception:
+                log.exception("the swarm directions of job %s could not be read", jid)
+                steer = []
+            if steer:
+                out["steer"] = steer
+        return out
 
     def release(self, jid: str, lease: str) -> bool:
         """The worker gives the job back untouched (its machine is stopping): it is in line again at once, and this

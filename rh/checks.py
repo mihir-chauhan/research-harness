@@ -214,8 +214,9 @@ def run(pp: ProjectPaths, min_seeds: int = 3, profile: str | None = None, waived
     elif texs and profile == "quick":
         fails.append("the paper cites nothing; related work must cite verified references")
     fails += integrity(pp, waived=waived, warns=warns)
-    from . import climb
+    from . import climb, swarm
     fails += climb.check_problems(pp)
+    fails += swarm.check_problems(pp)
     try:
         from . import verdict as _v
         res = _v.compute(pp)

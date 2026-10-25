@@ -30,6 +30,7 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing, blind, compute
+from . import swarm as swarm_view
 from .agent import gitcred, jail
 from .agent.backends import (AgentError, Cancelled, RunContext, _claude_env, default_python, guard_for, harness_env, jail_for, rh,
                              signal_guard, stop_tree)
@@ -381,8 +382,9 @@ def pick_reexec_rows(ws: Path, n: int) -> list[dict]:
 
     import yaml
     pp = ProjectPaths(ws)
+    # a swarm round ran in an agent's own worktree (rh/swarm.py): that code is on the agent's branch, not in this tree
     rows = [r for r in registry.read_rows(pp.runs)
-            if r.get("status") == "ok" and r.get("metrics") and not registry.is_hand_logged(r)]
+            if r.get("status") == "ok" and r.get("metrics") and not registry.is_hand_logged(r) and r.get("group") != "swarm"]
     if n <= 0 or not rows:
         return []
     seed = hashlib.sha256(pp.runs.read_bytes() + (head_sha(ws) or "").encode()).hexdigest()
@@ -1366,6 +1368,15 @@ class Runner:
                 with self.meter_lock:           # the total of this attempt, so it only grows; a new executor attempt starts over
                     self.meters[pid] = usd if got.get("reset") else max(usd, self.meters.get(pid, 0.0))
                 return
+            if kind == "swarm":                 # the research swarm's live state (rhweb/swarm.py): kept for the study page
+                try:
+                    said = swarm_view.record(self.db, pid, message)
+                except Exception:
+                    log.exception("study %s: a swarm line could not be kept", pid)
+                    return
+                if said:
+                    self.db.event(pid, "log", said, "experiments")
+                return
             station = PHASE_TO_STATION.get(phase or "", None)
             self.db.event(pid, kind, message, station)
             if kind == "phase" and station:
@@ -1444,7 +1455,10 @@ class Runner:
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
                                  emit=emit_and_push, cancel=cancel, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
-                                 env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
+                                 env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"},       # the sandbox closes this machine's own port
+                                 steering=lambda: swarm_view.take_steer(self.db, pid),
+                                 swarm=swarm_view.enabled(self.s, getattr(self.backend, "name", "")),
+                                 swarm_parallel=self.s.swarm_parallel, swarm_rounds=self.s.swarm_rounds)
                 if remote_ws:
                     ctx.scaffold = {"answers": p["answers"], "questions": p["questions"], "venue": p["venue"], "repo_url": repo_url,
                                     "user": {"login": user["login"], "name": user.get("name"), "provider": user.get("provider")}}

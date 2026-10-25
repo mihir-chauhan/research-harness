@@ -64,7 +64,9 @@ class RemoteBackend:
         try:
             out = self.rem.call(kind, {"project_id": ctx.project_id, "seed": ctx.seed, "brief": ctx.brief, "brand": ctx.brand,
                                        "env": dict(ctx.env or {}), "resume": bool(ctx.resume),
-                                       "note": ctx.note, "workspace": self._rel(ws), "min_pages": int(self.s.min_pages), **args},
+                                       "note": ctx.note, "workspace": self._rel(ws), "min_pages": int(self.s.min_pages),
+                                       "swarm": bool(getattr(ctx, "swarm", False)), "swarm_parallel": int(getattr(ctx, "swarm_parallel", 3) or 3),
+                                       "swarm_rounds": int(getattr(ctx, "swarm_rounds", 0) or 0), **args},
                                 key=f"{kind}:{ctx.project_id}", tree=tree, back=ws, emit=ctx.emit, cancel=ctx.cancel,
                                 detach=lambda: bool(self.detach(ctx.project_id)), on_claim=claimed,
                                 timeout_s=0)        # no time limit: a lost executor is caught by its lease, a Stop by `cancel`

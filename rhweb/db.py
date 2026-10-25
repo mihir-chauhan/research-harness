@@ -114,12 +114,52 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
   idea TEXT, login TEXT,
   ip TEXT, ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS swarm_items (            -- a study's research swarm as it runs (rh/swarm.py): its agents and every node
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- node | agent | meta
+  item_id TEXT NOT NULL,
+  data TEXT NOT NULL,              -- JSON
+  updated TEXT NOT NULL,
+  PRIMARY KEY (project_id, kind, item_id)
+);
+CREATE TABLE IF NOT EXISTS swarm_steer (            -- a person's direction on a node of the swarm, until the run has taken it
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  node_id TEXT NOT NULL,
+  action TEXT NOT NULL,            -- follow | adjust | avoid
+  text TEXT NOT NULL,
+  user_id INTEGER,
+  created TEXT NOT NULL,
+  taken TEXT                       -- when the run picked it up (NULL: waiting)
+);
+CREATE INDEX IF NOT EXISTS swarm_steer_project ON swarm_steer(project_id, id);
+CREATE TABLE IF NOT EXISTS paper_links (            -- the library as a graph: forks, citations and improvements between papers here
+  src TEXT NOT NULL,               -- the newer paper
+  dst TEXT NOT NULL,               -- the paper it builds on
+  kind TEXT NOT NULL,              -- fork | cites | improves | replicates
+  note TEXT,
+  created TEXT NOT NULL,
+  PRIMARY KEY (src, dst, kind)
+);
+CREATE INDEX IF NOT EXISTS paper_links_dst ON paper_links(dst, kind);
+CREATE TABLE IF NOT EXISTS god_proposals (          -- what the cross-study learner proposes (rhweb/god.py); a person decides
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- priors | prompt
+  scope TEXT,                      -- the field it is for ('*': every field)
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,              -- JSON: the proposal, its evidence and the verifier's numbers
+  baseline REAL, candidate REAL,   -- the held-out score of the current policy and of the proposal
+  verdict TEXT NOT NULL,           -- kept | reverted (the verifier) 
+  status TEXT NOT NULL,            -- awaiting_review | approved | rejected | reverted
+  reviewed_by TEXT, reviewed_at TEXT
+);
 CREATE TABLE IF NOT EXISTS invited_users (         -- accounts that used an invitation code (rhweb/invites.py)
   login TEXT PRIMARY KEY,                          -- GitHub login, lower case
   ts REAL NOT NULL
 );
 """
-JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
+JSON_COLS = {"data", "questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
              "decision", "author", "body", "mirror_state"}
 # Columns added after the first release: (table, column, declaration). Added in place when missing, so a live database upgrades on open.
 BLIND_VERSION = 2       # PRAGMA user_version once blind.migrate has run
@@ -145,7 +185,9 @@ ADDED_COLUMNS.append(("users", "token_expires", "REAL"))  # when the GitHub toke
 ADDED_COLUMNS.append(("users", "refresh_enc", "TEXT"))    # encrypted GitHub refresh token, for an expiring token
 ADDED_COLUMNS.append(("users", "plan", "TEXT"))         # basic (or none) | pro: what the account may run (rhweb/billing.py: PLANS)
 ADDED_COLUMNS.append(("payments", "project_id", "TEXT"))    # the study a payment was made for, when it paid one study's cost
-ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))        # the payment a purchase row stands for ("stripe:<session id>"); unique, so one payment is counted once
+ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))
+ADDED_COLUMNS.append(("projects", "forked_from", "TEXT"))   # the library paper this study is a fork of (POST /api/papers/<id>/fork)
+ADDED_COLUMNS.append(("users", "research_consent", "INTEGER"))   # 1: the account lets the cross-study learner read its studies' swarm records (rhweb/god.py)        # the payment a purchase row stands for ("stripe:<session id>"); unique, so one payment is counted once
 
 
 def now() -> str:

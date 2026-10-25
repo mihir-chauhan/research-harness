@@ -84,13 +84,17 @@ class Site:
                     f.write(chunk)
         return dest
 
-    def beat(self, job_id: str, lease: str, events: list) -> bool:
-        """True: go on. False: stop (the caller asked). Raises Lost when the job is no longer ours."""
+    def beat(self, job_id: str, lease: str, events: list, steer: list | None = None) -> bool:
+        """True: go on. False: stop (the caller asked). Raises Lost when the job is no longer ours. The owner's
+        directions for the study's swarm that came with the answer are added to `steer`."""
         r = self._post(f"/jobs/{job_id}/beat", {"lease": lease, "events": events})
         if r.status_code in (404, 409, 410):
             raise Lost(job_id)
         r.raise_for_status()
-        return not r.json().get("cancel")
+        got = r.json()
+        if steer is not None and isinstance(got.get("steer"), list):
+            steer.extend(x for x in got["steer"] if isinstance(x, dict))
+        return not got.get("cancel")
 
     def send_folder(self, job_id: str, lease: str, src: Path) -> None:
         with src.open("rb") as f:
@@ -130,6 +134,7 @@ class Job:
         self.cancel, self.lost, self.over = threading.Event(), False, threading.Event()
         self.asked = False                      # the site asked for the stop (a person's Stop), not this machine
         self._events: list[dict] = []
+        self.steer: list[dict] = []             # the owner's swarm directions the site sent, until the run takes them
         self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._beat, daemon=True, name=f"beat-{self.id[:8]}")
         self._thread.start()
@@ -142,7 +147,12 @@ class Job:
         with self._lock:
             events, self._events = self._events[:40], self._events[40:]
         try:
-            if not self.site.beat(self.id, self.lease, events):
+            got: list[dict] = []
+            go_on = self.site.beat(self.id, self.lease, events, got)
+            if got:
+                with self._lock:
+                    self.steer.extend(got)
+            if not go_on:
                 self.asked = True
                 self.cancel.set()
         except Lost:
@@ -161,6 +171,11 @@ class Job:
             if time.time() - last >= (2.0 if pending else BEAT_S):
                 last = time.time()
                 self.flush()
+
+    def take_steer(self) -> list[dict]:
+        with self._lock:
+            out, self.steer = self.steer, []
+        return out
 
     def close(self) -> None:
         self.over.set()
@@ -427,7 +442,9 @@ class Executor:
                           python=default_python(self.s), brand=str(a.get("brand") or self.s.brand), emit=job.emit, cancel=job.cancel,
                           env=dict(a.get("env") or {}),       # no time limit, whatever an older site sends
                           resume=bool(a.get("resume")) or resumed, transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl",
-                          note=str(a.get("note") or ""), revision=a.get("revision") or {})
+                          note=str(a.get("note") or ""), revision=a.get("revision") or {},
+                          steering=job.take_steer, swarm=bool(a.get("swarm")), swarm_parallel=int(a.get("swarm_parallel") or 3),
+                          swarm_rounds=int(a.get("swarm_rounds") or 0))
 
     def _checks(self, job: Job, ws: Path) -> dict:
         from .pipeline import require_pages, verify_workspace

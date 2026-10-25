@@ -73,6 +73,11 @@ class RunContext:
     # the model usage of this attempt so far, {"model_usd": tokens at list price}; kept current by the backend, which
     # also sends it as "meter" lines (`report_meter`): what the run is charged for its model work (rhweb/billing.py)
     meter: dict = field(default_factory=dict)
+    # the owner's directions for the research swarm (rhweb/swarm.py): a callable that returns the ones not taken yet
+    steering: object | None = None
+    swarm_parallel: int = 3                         # swarm rounds at once (the site's RH_SWARM_PARALLEL)
+    swarm_rounds: int = 0                           # the swarm's round budget (0: the backend's default)
+    swarm: bool = False                             # run the study as a swarm (rhweb/swarm.py: enabled)
 
 
 METER_EVERY_S = 15.0        # how often a running agent's model usage is sent to the platform at most
@@ -486,8 +491,9 @@ def rh(python: str, workspace: Path, *args: str, env: dict | None = None, check:
 # =============================================================================== mock
 MOCK_TRAIN = r'''"""Gradient descent variants on an ill-conditioned least-squares problem (numpy only).
 
-usage: run.py --system gd|momentum|adam --task cond10|cond1000 --seed S --out metrics.json [--beta 0.9]
-Writes {"final_loss": float, "steps_to_tol": float}.
+usage: run.py --system gd|momentum|adam --task cond10|cond1000 --seed S --out metrics.json [--beta 0.9] [--config cfg.json]
+Writes {"final_loss": float, "steps_to_tol": float}. The config (momentum only) may set beta, lr_scale (the step
+in units of 1/L), nesterov (look-ahead gradient) and restart (reset the velocity when the loss rises).
 """
 import argparse, json
 import numpy as np
@@ -496,7 +502,12 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--system", required=True); ap.add_argument("--task", required=True)
 ap.add_argument("--seed", type=int, required=True); ap.add_argument("--out", required=True)
 ap.add_argument("--beta", type=float, default=0.9); ap.add_argument("--steps", type=int, default=400)
+ap.add_argument("--config", default="")
 a = ap.parse_args()
+cfg = json.load(open(a.config)) if a.config else {}
+beta = float(cfg.get("beta", a.beta))
+lr_scale = float(cfg.get("lr_scale", 1.0))
+nesterov, restart = bool(cfg.get("nesterov", 0)), bool(cfg.get("restart", 0))
 
 rng = np.random.default_rng(a.seed)
 d, n = 20, 200
@@ -520,9 +531,14 @@ for t in range(1, a.steps + 1):
     g = X.T @ (X @ w - y) / n
     if a.system == "gd":
         w = w - (1.0 / L) * g
-    elif a.system == "momentum":                        # heavy ball
-        v = a.beta * v - (1.0 / L) * g
+    elif a.system == "momentum":                        # heavy ball (Nesterov's look-ahead and restarts when the config asks)
+        if nesterov:
+            g = X.T @ (X @ (w + beta * v) - y) / n
+        before = loss(w)
+        v = beta * v - (lr_scale / L) * g
         w = w + v
+        if restart and loss(w) > before:
+            v = np.zeros(d)
     elif a.system == "adam":
         m = 0.9 * m + 0.1 * g; s = 0.999 * s + 0.001 * g * g
         w = w - 0.05 * (m / (1 - 0.9 ** t)) / (np.sqrt(s / (1 - 0.999 ** t)) + 1e-8)
@@ -530,7 +546,8 @@ for t in range(1, a.steps + 1):
         raise SystemExit(f"unknown system {a.system}")
     if hit is None and loss(w) - f_star < tol:
         hit = t
-json.dump({"final_loss": loss(w) - f_star, "steps_to_tol": float(hit if hit is not None else a.steps)}, open(a.out, "w"))
+fl = loss(w) - f_star
+json.dump({"final_loss": fl if np.isfinite(fl) else 1e12, "steps_to_tol": float(hit if hit is not None else a.steps)}, open(a.out, "w"))
 '''
 
 MOCK_REFS = ["1412.6980", "1609.04747", "10.1016/0041-5553(64)90137-5"]

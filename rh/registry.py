@@ -340,8 +340,15 @@ def make_row(kind: str, name: str, group: str, task: str, seed: int, metrics: di
 
 def append(runs_path: Path, row: dict) -> None:
     runs_path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(row) + "\n"
     with runs_path.open("a") as f:
-        f.write(json.dumps(row) + "\n")
+        try:                                # several swarm rounds log at once (rh/swarm.py): one whole line at a time
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            pass
+        f.write(line)
+        f.flush()
 
 
 def supersede(runs_path: Path, *, group: str, name: str, note: str = "", tag: str | None = None) -> dict:
