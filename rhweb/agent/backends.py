@@ -1199,6 +1199,7 @@ class ClaudeBackend:
         from rh import swarm as engine
         st = engine.load(ProjectPathsLite(ctx.workspace))
         a, best = engine.agent(st, job["agent"]), engine.best_node(st)
+        a = {**a, "bias": job.get("bias") or engine.bias_for(ProjectPathsLite(ctx.workspace), a)}     # with the owner's words
         fmt = lambda x: "n/a" if x is None else f"{x:.6g}"      # noqa: E731
         mine = [n for n in st["nodes"] if n.get("agent") == a["id"] and n.get("state") == "done"][-6:]
         history = "\n".join(f"- {n['id']}: {fmt(n.get('score'))} {'kept' if n.get('kept') else 'reverted'}: {n.get('change', '')[:200]}"

@@ -36,6 +36,17 @@ def find(db, settings, h: str) -> dict | None:
     return u if u and handle(settings, u) == h else None
 
 
+def public_name(user: dict) -> str:
+    """The name the page shows. A Google or email account whose name is only its address before the "@" (what sign-in
+    stores when no name was given) shows none: the address must not be read off a public page."""
+    name = " ".join(str(user.get("name") or "").split())
+    if user.get("provider") in HOSTED_PROVIDERS or "--" in str(user.get("login") or ""):
+        squash = lambda x: re.sub(r"[^a-z0-9]", "", str(x).lower())      # noqa: E731
+        if not name or squash(name) == squash(str(user.get("login") or "").split("--")[0]) or "@" in name:
+            return ""
+    return name
+
+
 def page_data(db, settings, user: dict, viewer: dict | None) -> dict | None:
     """What the profile shows, or None when the viewer may not see it."""
     from . import library, links, sindex
@@ -59,7 +70,7 @@ def page_data(db, settings, user: dict, viewer: dict | None) -> dict | None:
     rank = (ranked.index(me["S"]) + 1) if me["S"] and me["S"] in ranked else None
     forks_made = db.all("SELECT l.src, l.dst, p.title FROM paper_links l JOIN papers p ON p.id=l.dst JOIN papers q ON q.id=l.src "
                         "WHERE l.kind='fork' AND q.user_id=?", (user["id"],))
-    return {"handle": handle(settings, user), "name": (user.get("name") or "").strip() or ("you" if own else "An author"),
+    return {"handle": handle(settings, user), "name": public_name(user) or ("You" if own else "An author"),
             "github": user["login"] if handle(settings, user) == user["login"] else None, "since": (user.get("created") or "")[:10],
             "own": own, "S": me["S"], "sum_m": me["sum_m"], "counted": me["counted"], "rank": rank, "authors": len(ranked),
             "papers": rows, "forks_made": [{"id": r["src"], "parent": r["dst"], "parent_title": r["title"]} for r in forks_made],

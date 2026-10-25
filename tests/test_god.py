@@ -38,9 +38,9 @@ def test_only_consented_studies_are_read_and_never_their_words(tmp_path):
 
 def test_a_better_policy_is_kept_for_review_and_applied_only_when_approved(tmp_path, monkeypatch):
     s, db = make(tmp_path)
-    db.run("INSERT INTO users(login, auth, created, research_consent) VALUES ('yes','dev',?,1)", (now(),))
-    for k in range(40):           # in physics the 'theory' lineage always wins; the default order starts with mechanism
-        add_study(db, f"{k:012x}", 1, "physics", "theory", losers=("mechanism", "borrow", "contrarian"))
+    for k in range(120):          # in physics the 'theory' lineage always wins; the default order starts with mechanism
+        db.run("INSERT INTO users(login, auth, created, research_consent) VALUES (?,'dev',?,1)", (f"u{k}", now()))
+        add_study(db, f"{k:012x}", k + 1, "physics", "theory", losers=("mechanism", "borrow", "contrarian"))
     monkeypatch.setattr(god, "K", 1)                     # one starting bias: the default (mechanism) never reaches the best
     made = god.propose(db, s)
     kept = [m for m in made if m.get("kind") == "priors" and m["verdict"] == "kept"]
@@ -48,7 +48,27 @@ def test_a_better_policy_is_kept_for_review_and_applied_only_when_approved(tmp_p
     assert god.biases_for(s, "physics") is None                       # nothing applied yet
     god.decide(db, s, kept[0]["id"], True, "admin")
     assert god.biases_for(s, "physics")[0] == "theory"
-    assert god.propose(db, s) == [] or all(m.get("duplicate") or m["kind"] != "priors" or m["scope"] != "physics" for m in god.propose(db, s))
+    assert all(m.get("duplicate") or m["kind"] != "priors" or m["scope"] != "physics" for m in god.propose(db, s))
+
+
+def test_noise_is_not_kept_and_one_account_cannot_carry_it(tmp_path, monkeypatch):
+    import random
+    s, db = make(tmp_path)
+    monkeypatch.setattr(god, "K", 1)
+    rng = random.Random(3)
+    keys = ["mechanism", "borrow", "contrarian", "simplify", "scale", "theory"]
+    for k in range(60):                                  # the winner is random: no bias is really better
+        db.run("INSERT INTO users(login, auth, created, research_consent) VALUES (?,'dev',?,1)", (f"u{k}", now()))
+        four = rng.sample(keys, 4)
+        add_study(db, f"{k:012x}", k + 1, "physics", four[0], losers=tuple(four[1:]))
+    kept = [m for m in god.propose(db, s) if m.get("kind") == "priors" and m.get("verdict") == "kept"]
+    assert kept == []
+    # one account with 50 identical studies counts as three
+    s2, db2 = make(tmp_path / "b")
+    db2.run("INSERT INTO users(login, auth, created, research_consent) VALUES ('big','dev',?,1)", (now(),))
+    for k in range(50):
+        add_study(db2, f"{k:012x}", 1, "physics", "theory")
+    assert len(god.studies(db2)) == 3
 
 
 def test_a_proposal_that_does_not_beat_the_current_order_is_reverted(tmp_path, monkeypatch):

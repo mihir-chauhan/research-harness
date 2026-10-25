@@ -127,11 +127,32 @@ def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
     return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=check, env=env)
 
 
+PRIVATE = ".swarm_private.json"      # the owner's own words (directions): never committed, never published
+
+
 def _ignore_swarm_dir(root: Path) -> None:
     gi = root / ".gitignore"
     have = gi.read_text() if gi.exists() else ""
     if f"{DIR}/" not in have.split():
-        gi.write_text(have + ("" if not have or have.endswith("\n") else "\n") + f"{DIR}/\nresults/.swarm.lock\n")
+        gi.write_text(have + ("" if not have or have.endswith("\n") else "\n") + f"{DIR}/\nresults/.swarm.lock\nresults/{PRIVATE}\n")
+
+
+def _private(pp: ProjectPaths) -> dict:
+    try:
+        return json.loads((pp.results / PRIVATE).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def bias_for(pp: ProjectPaths, a: dict) -> dict:
+    """An agent's bias as its agent reads it: a direction's words come from the private file, not from swarm.json
+    (which is committed and published with the paper)."""
+    b = dict(a.get("bias") or {})
+    ref = b.pop("private", None)
+    if ref:
+        text = _private(pp).get(str(ref), "")
+        b["prompt"] = b.get("prompt", "") + (f" The owner's words: {text}" if text else "")
+    return b
 
 
 # ------------------------------------------------------------------ verdicts and scores
@@ -317,7 +338,7 @@ def _open_round(pp: ProjectPaths, st: dict, a: dict) -> dict:
     st["nodes"].append(nd)
     st.setdefault("allocations", []).append(a["id"])
     a["rounds"] = a.get("rounds", 0) + 1
-    return {"node": nid, "agent": a["id"], "parent": a["head_node"], "worktree": str(wt), "bias": a["bias"],
+    return {"node": nid, "agent": a["id"], "parent": a["head_node"], "worktree": str(wt), "bias": bias_for(pp, a),
             "parent_commit": a["head"]}
 
 
@@ -454,7 +475,12 @@ def steer(pp: ProjectPaths, nid: str, text: str, action: str = "follow", who: st
     with locked(pp):
         st = _open(pp)
         nd = node(st, nid)
-        rec = {"t": _now(), "node": nid, "action": action, "text": text, "who": who[:60]}
+        sid = f"s{len(st.get('steering') or []) + 1}"
+        rec = {"t": _now(), "node": nid, "action": action, "id": sid}       # the words stay out of swarm.json
+        if text:
+            priv = _private(pp)
+            priv[sid] = text
+            (pp.results / PRIVATE).write_text(json.dumps(priv, indent=2) + "\n")
         st.setdefault("steering", []).append(rec)
         if action == "avoid":
             a = agent(st, nd["agent"])
@@ -465,8 +491,9 @@ def steer(pp: ProjectPaths, nid: str, text: str, action: str = "follow", who: st
             if len(st["agents"]) >= st["max_agents"] + 4:       # people may add a few beyond the swarm's own cap, not without end
                 raise SystemExit("this swarm has as many agents as it can take; park one first")
             what = "Pursue this direction" if action == "follow" else "Adjust this idea"
-            bias = {"key": "steered", "label": f"Steered: {text[:60]}",
-                    "prompt": f"{what}, as the study's owner asked: {text}" if text else f"{what}: the owner chose this node."}
+            bias = {"key": "steered", "label": "Steered by the owner",
+                    "prompt": f"{what}, as the study's owner asked." if text else f"{what}: the owner chose this node.",
+                    **({"private": sid} if text else {})}
             a = _new_agent(st, bias, start, steered=rec)
             rec["agent"] = a["id"]
             # a few more rounds so the person's direction does not come out of the swarm's own budget
@@ -680,8 +707,9 @@ def digest(st: dict) -> str:
         out.append("")
     if s["late_bloomers"]:
         out += [f"Late bloomers (first gain after 2+ reverted rounds): {', '.join(s['late_bloomers'])}.", ""]
-    if st.get("steering"):
-        out += ["## Directions from the owner", ""] + [f"- {r['t']} on {r['node']} ({r['action']}): {r['text']}" for r in st["steering"]] + [""]
+    if st.get("steering"):              # when and where; the words are the owner's and stay private
+        out += ["## Directions from the owner", ""] + [f"- {r['t']} on {r['node']} ({r['action']}) -> agent {r.get('agent', '-')}"
+                                                       for r in st["steering"]] + [""]
     out += ["## Writing the paper from this", "",
             "Report the champion on the locked test split (main runs after the freeze), the lineage above as the method's "
             "development, one table of elites as the design space, and the agents that never improved as negative results. "

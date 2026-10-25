@@ -28,6 +28,9 @@ def test_profile_handle_never_contains_an_email(tmp_path):
     assert profiles.find(db, s, "ada.lovelace--g") is None            # the login itself is not an address of the page
     assert profiles.page_data(db, s, g, None) is None                  # no public paper: no public page
     assert profiles.page_data(db, s, g, g)["own"] is True             # but its owner sees it
+    db.run("INSERT INTO users(login, name, auth, provider, created) VALUES ('john.q.smith1987--e','john.q.smith1987','email','email',?)", (now(),))
+    e = db.one("SELECT * FROM users WHERE login='john.q.smith1987--e'")
+    assert profiles.public_name(e) == "" and profiles.public_name(g) == "Ada" and profiles.public_name(gh) == "Octo"
 
 
 def test_demo_library_never_on_the_real_site(monkeypatch):

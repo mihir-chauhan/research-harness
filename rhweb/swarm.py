@@ -125,9 +125,15 @@ def state(db: DB, pid: str) -> dict:
 
 
 def public_tree(st: dict) -> dict:
-    """What a published paper shows of its swarm: the tree and the agents, no direction text of its owner."""
-    return {"meta": st.get("meta"), "agents": [{**a, "steered": bool(a.get("steered"))} for a in st.get("agents") or []],
-            "nodes": st.get("nodes") or []}
+    """What a published paper shows of its swarm: the tree and the agents, no direction text of its owner (an agent a
+    direction made carries a fixed label and no prompt)."""
+    agents = []
+    for a in st.get("agents") or []:
+        a = {**a, "steered": bool(a.get("steered"))}
+        if a["steered"] or (a.get("bias") or {}).get("key") == "steered":
+            a["bias"] = {"key": "steered", "label": "Steered by the owner", "prompt": ""}
+        agents.append(a)
+    return {"meta": st.get("meta"), "agents": agents, "nodes": st.get("nodes") or []}
 
 
 # ------------------------------------------------------------------ steering

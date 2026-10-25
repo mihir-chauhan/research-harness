@@ -144,13 +144,15 @@ def clone_library(db: DB, settings, source: dict, project: dict) -> list[str]:
                   "demo: steps_to_tol on cond1000" if kind == "improves" else "")
     # swarm records for the learner: the real study's tree, with the winning bias moved around per field
     st_rows = db.all("SELECT kind, item_id, data FROM swarm_items WHERE project_id=?", (project["id"],))
-    fields = ["ml-theory-optimization"] * 12 + ["robotics"] * 12
+    # one record per (demo) account: the learner splits by account and counts at most three studies of one
+    fields = ["ml-theory-optimization"] * 60 + ["robotics"] * 60
     for k, f in enumerate(fields):
-        owner = users[k % 6]
+        owner = _user(db, f"demo-swarm-{k:03d}", f"Demo swarm account {k + 1}")
         fake = f"demo{k:08x}"[:12]
         db.run("INSERT OR IGNORE INTO projects(id, user_id, seed, title, field, status, backend, created, updated) VALUES (?,?,?,?,?,?,?,?,?)",
                (fake, owner["id"], "(demo swarm record)", f"Demo swarm record {k + 1}", f, "done", "mock", now(), now()))
-        winner = "theory" if f == "ml-theory-optimization" else rng.choice(["mechanism", "scale"])
+        # optimisation: the theory-guided lineage wins (a real pattern to learn); robotics: a coin flip (noise to reject)
+        winner = "theory" if f == "ml-theory-optimization" else rng.choice(["mechanism", "scale", "contrarian", "borrow"])
         for r in st_rows:
             d = r["data"]
             if r["kind"] == "node" and d.get("round"):

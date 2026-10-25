@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -34,7 +35,9 @@ from .db import DB, now
 
 HOLDOUT = 0.3
 MARGIN = 0.02
-MIN_HOLDOUT = 3
+MIN_HOLDOUT = 20                    # held-out studies a proposal must be judged on (fewer: not enough evidence, reverted)
+ALPHA = 0.05                        # the sign test's level, divided by the number of proposals judged in one run
+PER_OWNER = 3                       # studies one account contributes at most (one prolific account cannot steer the priors)
 K = 4                               # biases a swarm starts with
 REACH = 0.9                         # a lineage "reaches" the best when its best gain is at least 90% of the study's
 
@@ -60,13 +63,14 @@ def biases_for(settings, field: str, n: int = K) -> list[str] | None:
 
 
 # ------------------------------------------------------------------ reading
-def _holdout(pid: str) -> bool:
-    return int(hashlib.sha256(f"god-split:{pid}".encode()).hexdigest()[:8], 16) / 0xFFFFFFFF < HOLDOUT
+def _holdout(owner) -> bool:
+    """Split by account, not by study: one person's studies are alike, so they all fall on one side."""
+    return int(hashlib.sha256(f"god-split:{owner}".encode()).hexdigest()[:8], 16) / 0xFFFFFFFF < HOLDOUT
 
 
 def studies(db: DB) -> list[dict]:
     """One record per consented study with a swarm: {"pid", "field", "holdout", "lineages": {bias: share of best}}."""
-    rows = db.all("SELECT p.id, p.field, p.subfield FROM projects p JOIN users u ON u.id=p.user_id "
+    rows = db.all("SELECT p.id, p.user_id, p.field, p.subfield FROM projects p JOIN users u ON u.id=p.user_id "
                   "WHERE u.research_consent=1 OR p.id IN (SELECT project_id FROM papers WHERE json_extract(ai, '$.origin')='seed-corpus')")
     out = []
     for r in rows:
@@ -102,16 +106,19 @@ def studies(db: DB) -> list[dict]:
         best = max(by_bias.values(), default=0.0)
         if best <= 0:
             continue
-        out.append({"pid": r["id"], "field": r["field"] or "*", "holdout": _holdout(r["id"]), "best": best, "late": late,
+        out.append({"pid": r["id"], "owner": r["user_id"], "field": r["field"] or "*", "holdout": _holdout(r["user_id"]), "best": best, "late": late,
                     "tried": dict(tried), "share": {k: max(0.0, v) / best for k, v in by_bias.items()}})
-    return out
+    per: dict = defaultdict(list)
+    for r in sorted(out, key=lambda r: hashlib.sha256(r["pid"].encode()).hexdigest()):
+        per[r["owner"]].append(r)
+    return [r for rs in per.values() for r in rs[:PER_OWNER]]
 
 
 def aggregate(recs: list[dict]) -> dict:
     """Per field and bias: studies where it ran, how often its lineage reached the best, its mean share of the best."""
     agg: dict = defaultdict(lambda: defaultdict(lambda: {"studies": 0, "reached": 0, "share": 0.0, "rounds": 0}))
     for r in recs:
-        for f in (r["field"], "*"):
+        for f in {r["field"], "*"}:            # a study without a field is counted once in "*"
             for b, n in r["tried"].items():
                 x = agg[f][b]
                 x["studies"] += 1
@@ -127,14 +134,28 @@ def aggregate(recs: list[dict]) -> dict:
 
 
 # ------------------------------------------------------------------ the verifier
+def _reach(policy: list[str], r: dict) -> float:
+    return max((r["share"].get(b, 0.0) for b in policy[:K]), default=0.0)
+
+
 def replay_score(policy: list[str], recs: list[dict]) -> float | None:
     """Mean over held-out studies of the best share the policy's first K biases reached (only biases the study ran count;
     a study that ran none of them scores 0 for the policy, so a policy cannot win by naming biases nobody tried)."""
     held = [r for r in recs if r["holdout"]]
     if not held:
         return None
-    vals = [max((r["share"].get(b, 0.0) for b in policy[:K]), default=0.0) for r in held]
-    return sum(vals) / len(vals)
+    return sum(_reach(policy, r) for r in held) / len(held)
+
+
+def sign_test(cand: list[str], cur: list[str], recs: list[dict]) -> tuple[int, int, float]:
+    """Paired, on the held-out studies: how many the candidate does better on, worse on, and the one-sided p-value of
+    that split under "no difference" (ties dropped)."""
+    held = [r for r in recs if r["holdout"]]
+    up = sum(1 for r in held if _reach(cand, r) > _reach(cur, r) + 1e-12)
+    down = sum(1 for r in held if _reach(cand, r) < _reach(cur, r) - 1e-12)
+    n = up + down
+    p = sum(math.comb(n, k) for k in range(up, n + 1)) / 2 ** n if n else 1.0
+    return up, down, p
 
 
 def default_policy() -> list[str]:
@@ -152,21 +173,31 @@ def propose(db: DB, settings) -> list[dict]:
     stats = aggregate(train)
     made = []
     known = {b["key"] for b in engine.BIASES}
+    todo = []
     for field, bs in stats.items():
         ranked = sorted((b for b in bs if b in known), key=lambda b: (-bs[b]["rate"], -bs[b]["share"], b))
         if len(ranked) < 2:
             continue
         cand = ranked + [b for b in default_policy() if b not in ranked]
         cur = current_policy(settings, field)
-        if cand[:K] == cur[:K]:
-            continue
+        if cand[:K] != cur[:K]:
+            todo.append((field, bs, ranked, cand, cur))
+    for field, bs, ranked, cand, cur in todo:
         scope = [r for r in recs if r["field"] == field or field == "*"]
         before, after = replay_score(cur, scope), replay_score(cand, scope)
         held = len([r for r in scope if r["holdout"]])
-        kept = before is not None and after is not None and held >= MIN_HOLDOUT and after > before + MARGIN
+        up, down, p = sign_test(cand, cur, scope)
+        level = ALPHA / max(1, len(todo))          # Bonferroni: every field judged in this run is a test
+        kept = (before is not None and after is not None and held >= MIN_HOLDOUT and after > before + MARGIN and p < level)
+        why = ("" if kept else "not enough held-out studies" if held < MIN_HOLDOUT else
+               "no better than the current order on the held-out studies" if not (after is not None and before is not None
+                                                                                 and after > before + MARGIN) else
+               f"not significant (sign test p = {p:.3g} >= {level:.3g})")
         body = {"field": field, "policy": cand[:K], "current": cur[:K], "evidence": {b: bs[b] for b in ranked},
                 "train_studies": len([r for r in train if r["field"] == field or field == "*"]), "holdout_studies": held,
-                "verifier": "replay on held-out studies (share of each study's best gain the first biases reached)"}
+                "sign_test": {"better": up, "worse": down, "p": p, "level": level}, "why_reverted": why,
+                "verifier": "replay on held-out studies (share of each study's best gain the first biases reached), "
+                            "split by account, at most 3 studies per account, paired sign test with a Bonferroni level"}
         made.append(_record(db, "priors", field, f"Start swarms in {field} with {', '.join(cand[:K])}", body, before, after, kept))
     for field, bs in stats.items():                       # biases that never win: a note for a person, never applied
         for b, x in bs.items():
@@ -180,8 +211,9 @@ def propose(db: DB, settings) -> list[dict]:
 
 
 def _record(db: DB, kind: str, scope: str, title: str, body: dict, before, after, kept: bool, verdict: str | None = None) -> dict:
-    same = db.one("SELECT id FROM god_proposals WHERE kind=? AND scope=? AND title=? AND status IN ('awaiting_review','approved')",
-                  (kind, scope, title))
+    same = db.one("SELECT id FROM god_proposals WHERE kind=? AND scope=? AND title=? AND (status IN ('awaiting_review','approved') "
+                  "OR (status IN ('reverted','rejected') AND created > ?))",
+                  (kind, scope, title, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7 * 86400))))
     if same:
         return {"id": same["id"], "duplicate": True}
     pid = db.run("INSERT INTO god_proposals(created, kind, scope, title, body, baseline, candidate, verdict, status) VALUES (?,?,?,?,?,?,?,?,?)",
