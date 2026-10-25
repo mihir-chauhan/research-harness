@@ -73,3 +73,9 @@ def test_research_consent_turns_on_only_with_a_real_true(make_client):
     for bad in ("false", "true", 1, "yes", None):
         assert c.post("/api/account/research-consent", json={"consent": bad}).json()["consent"] is False
     assert c.post("/api/account/research-consent", json={"consent": True}).json()["consent"] is True
+
+
+def test_graph_cluster_labels_are_short():
+    assert links.short_name("Machine learning for chemistry and materials science") == "Chemistry and materials science"
+    assert links.short_name("Machine learning theory, optimisation and reliability") == "Optimisation and reliability"
+    assert len(links.short_name("Natural language processing and large language models")) <= 32

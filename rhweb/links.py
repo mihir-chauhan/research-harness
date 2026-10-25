@@ -185,6 +185,13 @@ def around(db: DB, settings, pid: str) -> dict:
     return {"forks": forks, "cited_by": cited, "builds_on": builds_on, "forks_in_progress": studies}
 
 
+def short_name(name: str, most: int = 32) -> str:
+    """A field's name as a graph label: no "Machine learning for", no parenthesis, at most `most` characters."""
+    name = re.sub(r"^machine learning (for |theory, )?", "", name.split(" (")[0].strip(), flags=re.I)
+    name = name[:1].upper() + name[1:]
+    return name if len(name) <= most else name[:most - 1].rsplit(" ", 1)[0].rstrip(",;") + "…"
+
+
 def graph(db: DB, settings) -> dict:
     """The whole library as nodes and edges, for the fields graph (and /api/v1/graph)."""
     from . import ontology
@@ -216,6 +223,6 @@ def graph(db: DB, settings) -> dict:
     for n in nodes:
         key = n["subfield"] or n["field"]
         n["cluster"] = key or "other"
-        n["cluster_name"] = (names.get(key) or (key.replace("-", " ").capitalize() if key else "Other")).split(" (")[0]
+        n["cluster_name"] = short_name(names.get(key) or (key.replace("-", " ").capitalize() if key else "Other"))
         n.pop("user", None)
     return {"nodes": nodes, "edges": edges}
