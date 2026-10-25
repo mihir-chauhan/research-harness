@@ -44,6 +44,24 @@ sympy are installed).
    machine and a pattern matches more than you expect. Stop only a process you started yourself, by the PID
    you saved (`cmd & pid=$!; ...; kill $pid`). Signals to anything outside this job are blocked.
 
+## Aim high
+The goal behind the brief is a study another researcher can build on: an answer to its question, the
+evidence that decides it, and what to try next. Within the rules above:
+- Before setup, write into `proposal.md` one specific, hard target for what the study will decide (for
+  example: settle H1 on every task with 5 seeds and a paired test against the strongest baseline, or find
+  the regime where the method breaks). It is very achievable at this scale. The target is about the
+  evidence, not about the method winning: it is fixed before any result and never revised or chased after
+  one, and whichever way the result goes is a finding.
+- Choose the baselines a tough reviewer would demand, not the easiest ones to beat.
+- Work from the raw outputs under `results/raw/`: per-seed results, failure cases, and learning curves where
+  the method has them, not only the means. Test the brief's assumptions against them, and report what the brief did not ask about
+  (a failure mode, a confound, a regime where the effect flips) in the results and limitations.
+- The judge is outside you: a run that could refute each hypothesis, `rh compare` for significance,
+  `rh numbers` and `rh check` for integrity. Rereading your own text never decides that a result holds.
+- Borrow techniques from other fields, not their voice: probe the method the way a referee hunting for a
+  confound would, recompute a headline number the way a replication auditor would.
+- The conclusion names the next experiment you would run and why.
+
 ## Compute budget
 CPU only, this machine is shared. Export `OMP_NUM_THREADS=2 MKL_NUM_THREADS=2` and call
 `torch.set_num_threads(2)`. Keep each run under {max_run_minutes} minutes and all experiments
