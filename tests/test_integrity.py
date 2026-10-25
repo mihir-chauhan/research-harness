@@ -637,6 +637,18 @@ def test_the_study_prompt_states_the_number_rules_and_still_formats():
         assert needle in " ".join(text.split()), needle
 
 
+def test_the_study_and_brief_prompts_aim_high_and_still_format():
+    study = (backends.PROMPTS / "quick_study.md").read_text().format(brand="B", python="/usr/bin/python3", max_run_minutes=10, max_total_minutes=45)
+    study = " ".join(study.split())
+    for needle in ("## Aim high", "specific, hard target", "The judge is outside you", "replication auditor", "next experiment"):
+        assert needle in study, needle
+    assert study.index("## Aim high") < study.index("## Compute budget")
+    brief = (backends.PROMPTS / "brief.md").read_text().format(brand="B", seed="s", answers="a", registry="r", max_total_minutes=45, compute="")
+    brief = " ".join(brief.split())
+    for needle in ("deeper version of the seed", "rawest data", "not anyone's opinion", "Reply with only a JSON object"):
+        assert needle in brief, needle
+
+
 def test_declared_wall_clock_metrics_are_listed_not_compared(tmp_path):
     from rhweb import pipeline
     ws = tmp_path / "ws"
