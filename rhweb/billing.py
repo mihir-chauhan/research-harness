@@ -14,10 +14,10 @@ Two kinds of credits, kept apart in the ledger's `pool` column:
     paid   credits that were bought (or granted as paid by the owner). They pay for anything.
 A CPU study spends free credits first and paid credits after.
 
-Plans (`PLANS`): Basic is every account: the free allowance, and credit packs to buy for more CPU studies.
-Pro is "coming soon" and cannot be bought; it is what will allow GPU studies. Buying credits does NOT unlock
-GPU studies: a GPU study needs the Pro plan and a connected GPU host (rhweb/compute.py), and is then held
-against paid credits alone, so the free allowance can never rent a GPU (`study_class`, `Ledger.hold`).
+Plans (`PLANS`): Basic is every account: the free allowance, and credits to buy. Pro is a monthly Stripe subscription
+that adds paid credits each month. GPU studies are for paying accounts (`entitlement`: Pro, or bought credits) with a
+connected GPU host (rhweb/compute.py, rhweb/gpu.py), and are held against paid credits alone, so the free allowance can
+never rent a GPU (`study_class`, `Ledger.hold`, `Ledger.move_hold`).
 
 Buying credits: `StripeCheckout` (Stripe's hosted Checkout page and a signed webhook) when the Stripe keys
 are in the environment, in test mode unless live is switched on. Without keys `TestCheckout` adds credits
@@ -41,14 +41,37 @@ log = logging.getLogger("rhweb.billing")
 
 CENTS_PER_CREDIT = 1
 
-# credits per hour of the machine a run occupies (illustrative cost-plus prices, not quotes)
+# credits per hour of the machine a run occupies. CPU is the platform's own machine; a GPU tier is what the GPU host
+# (rhweb/gpu.py, Modal) charges for it, list price read 2026-10-12 incl. ~0.15 USD/h of CPU and memory, times the
+# margin (RH_GPU_MARGIN, default 1.4: `set_gpu_margin`). Check the provider's page before changing a price.
+GPU_USD_PER_HOUR = {"gpu-t4": 0.59 + 0.15, "gpu-l4": 0.80 + 0.15, "gpu-a100": 2.50 + 0.15, "gpu-h100": 3.95 + 0.15}
+GPU_MARGIN = 1.4
 COMPUTE_RATES = {
     "cpu":      {"label": "CPU (8 vCPU)", "credits_per_hour": 20},
-    "gpu-t4":   {"label": "GPU T4 16 GB", "credits_per_hour": 60},
-    "gpu-l4":   {"label": "GPU L4 24 GB", "credits_per_hour": 100},
-    "gpu-a100": {"label": "GPU A100 80 GB", "credits_per_hour": 280},
-    "gpu-h100": {"label": "GPU H100 80 GB", "credits_per_hour": 450},
+    "gpu-t4":   {"label": "GPU T4 16 GB", "credits_per_hour": 0},
+    "gpu-l4":   {"label": "GPU L4 24 GB", "credits_per_hour": 0},
+    "gpu-a100": {"label": "GPU A100 80 GB", "credits_per_hour": 0},
+    "gpu-h100": {"label": "GPU H100 80 GB", "credits_per_hour": 0},
 }
+
+
+def set_gpu_margin(margin: float) -> None:
+    """GPU tiers' credits per hour = the provider's cost x `margin` (never below cost), rounded up to a whole credit."""
+    global GPU_MARGIN
+    GPU_MARGIN = max(1.0, float(margin))
+    for k, usd in GPU_USD_PER_HOUR.items():
+        COMPUTE_RATES[k]["credits_per_hour"] = math.ceil(round(usd * 100 * GPU_MARGIN / CENTS_PER_CREDIT, 6))   # (round: no float noise)
+
+
+set_gpu_margin(GPU_MARGIN)
+
+
+def gpu_credits(hardware: str, seconds: float) -> int:
+    """What `seconds` of a GPU tier cost, rounded up to a whole credit (0 for no time)."""
+    rate = COMPUTE_RATES[hardware_key(hardware)]["credits_per_hour"]
+    return math.ceil(rate * max(0.0, float(seconds or 0)) / 3600) if seconds and seconds > 0 else 0
+
+
 DEFAULT_GPU = "gpu-t4"      # a brief that says "gpu" without a tier is priced as the entry tier
 _GPU_WORD = re.compile(r"(?<![a-z])(gpus?|cuda|nvidia|tesla|[rg]tx|t4|l4|l40s?|v100|a10g?|a100|h100|a[456]000)(?![a-z])|(?<!\d)[2345]0[6789]0(?!\d)")
 
@@ -85,18 +108,31 @@ PACKS = [
 # What an account can be on. `buy` says whether anything can be bought for it today.
 PLANS = [
     {"id": "basic", "name": "Basic", "buy": True, "status": "open", "price": "$0", "per": "pay as you go",
-     "what": "CPU studies. Free welcome credits, and credits when you want to run more.",
-     "features": ["CPU studies", "Pay only for what a run uses"]},
-    {"id": "pro", "name": "Pro", "buy": False, "status": "coming soon", "price": "Soon", "per": "",
-     "what": "GPU studies. Not available yet: it cannot be bought, and buying credits does not unlock it.",
-     "features": ["Everything in Basic", "GPU studies, T4 to H100"]},
+     "what": "CPU studies. Free welcome credits, and credits when you want to run more. Bought credits also run GPU studies.",
+     "features": ["CPU studies", "GPU studies on bought credits", "Pay only for what a run uses"]},
+    {"id": "pro", "name": "Pro", "buy": True, "status": "open", "price": "$20", "per": "a month",
+     "what": "GPU studies, with 2000 credits added every month and two GPUs at once.",
+     "features": ["Everything in Basic", "2000 credits a month", "GPU studies, T4 to H100", "Two GPU jobs at once"]},
 ]
+PRO_ACTIVE = ("active", "trialing", "past_due")     # a subscription in these states keeps the Pro plan (past_due: Stripe is still retrying)
 
 
 def plan_of(db: DB, user_id: int) -> str:
-    """The account's plan: `basic` unless its row says `pro`. Nothing on the site sets `pro` yet."""
+    """The account's plan: `pro` while its row says so (set and cleared by the Stripe subscription's webhooks), else `basic`."""
     row = db.one("SELECT plan FROM users WHERE id=?", (user_id,))
     return "pro" if row and row["plan"] == "pro" else "basic"
+
+
+GPU_PAID_KINDS = ("purchase", "grant_paid", "subscription")     # money that really came in (not a no-card test top-up)
+
+
+def entitlement(db: DB, user_id: int) -> str:
+    """What may run GPU studies: `pro` (the plan), `paid` (the account has bought credits or was granted paid ones),
+    or `basic` (free credits only: CPU studies). Decided here, on the server, at every start (compute.check)."""
+    if plan_of(db, user_id) == "pro":
+        return "pro"
+    row = db.one("SELECT 1 AS x FROM ledger WHERE user_id=? AND delta > 0 AND kind IN (?,?,?) LIMIT 1", (user_id, *GPU_PAID_KINDS))
+    return "paid" if row else "basic"
 
 
 MAX_RUN_USD = 100_000.0     # a model-usage figure above this (or not a finite number) is not believed
@@ -193,9 +229,9 @@ def confirm(estimate, confirmed) -> None:
 FREE, PAID = "free", "paid"
 OWNER_GRANT_NOTE = "manual grant by Mihir"      # the note of a grant the owner makes by hand or through the settings
 WELCOME = "welcome credits"     # the note of the welcome grant's ledger row: how it is told from the owner's grants
-PAID_KINDS = ("purchase", "purchase_test", "grant_paid")
+PAID_KINDS = ("purchase", "purchase_test", "grant_paid", "subscription")
 # the pool of a ledger row; rows written before the column existed have none and are read by their kind
-_POOL = "COALESCE(pool, CASE WHEN kind IN ('purchase','purchase_test','grant_paid') THEN 'paid' ELSE 'free' END)"
+_POOL = "COALESCE(pool, CASE WHEN kind IN ('purchase','purchase_test','grant_paid','subscription') THEN 'paid' ELSE 'free' END)"
 _INSERT = "INSERT INTO ledger(user_id, ts, delta, kind, project_id, note, pool) VALUES (?,?,?,?,?,?,?)"
 _WELCOMED = "SELECT 1 AS x FROM ledger WHERE user_id=? AND kind='grant' AND (note=? OR (delta > 0 AND ref IS NULL AND lower(note) LIKE ?))"
 
@@ -327,6 +363,30 @@ class Ledger:
                 if c.in_transaction:
                     c.execute("ROLLBACK")
                 raise
+
+    def move_hold(self, user_id: int, src: str, dst: str, credits: int) -> int:
+        """Hold `credits` of paid credits under `dst` (a GPU job), taken first from what `src` (its study) holds in the
+        paid pool, then from the paid balance: a study's confirmed hold pays for its GPU jobs without being held twice.
+        Raises InsufficientCredits and moves nothing when the two together are short. -> credits moved from `src`."""
+        credits = max(1, int(credits))
+        with self.db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                row = c.execute(f"SELECT COALESCE(SUM(delta), 0) AS h FROM ledger WHERE project_id=? AND kind IN ('hold','release') "
+                                f"AND {_POOL}='paid'", (src,)).fetchone()
+                from_src = min(credits, max(0, -int(row["h"])))
+                bal = self._balances(c, user_id)
+                if from_src + max(0, bal["paid"]) < credits:
+                    raise InsufficientCredits(from_src + max(0, bal["paid"]), credits, True)
+                if from_src:
+                    c.execute(_INSERT, (user_id, now(), from_src, "release", src, f"moved to {dst}", PAID))
+                c.execute(_INSERT, (user_id, now(), -credits, "hold", dst, "GPU job held: it runs at most as long as this buys", PAID))
+                c.execute("COMMIT")
+            except BaseException:
+                if c.in_transaction:
+                    c.execute("ROLLBACK")
+                raise
+        return from_src
 
     def held(self, project_id: str) -> int:
         """Credits this project holds right now (0 when it holds none)."""
@@ -475,7 +535,7 @@ def _item(pack_id, credits=None) -> dict | None:
 
 def _what(row: dict) -> str:
     """A payment's row in words: "the lab pack", "the study payment"."""
-    return {STUDY: "the study payment", CREDITS: "the credit purchase"}.get(row["pack"]) or f"the {row['pack']} pack"
+    return {STUDY: "the study payment", CREDITS: "the credit purchase", "pro": "the Pro month"}.get(row["pack"]) or f"the {row['pack']} pack"
 
 
 def _meta(obj: dict) -> dict:
@@ -506,6 +566,7 @@ class StripeCheckout:
         self._post, self.tax = post, tax
         self.publishable_key, self._http = publishable_key or "", http
         self._synced: dict[str, float] = {}
+        self.pro_cents, self.pro_credits = 2000, 2000      # the Pro plan's monthly price and credits (the app sets them from the settings)
 
     @property
     def inpage(self) -> bool:
@@ -790,7 +851,9 @@ class StripeCheckout:
         step = {"payment_intent.succeeded": self._intent, "checkout.session.completed": self._paid, "checkout.session.async_payment_succeeded": self._paid,
                 "checkout.session.async_payment_failed": self._not_paid, "checkout.session.expired": self._not_paid,
                 "charge.succeeded": self._charge, "charge.refunded": self._refunded,
-                "charge.dispute.created": self._disputed, "charge.dispute.closed": self._dispute_closed}.get(kind)
+                "charge.dispute.created": self._disputed, "charge.dispute.closed": self._dispute_closed,
+                "invoice.paid": self._invoice_paid, "customer.subscription.created": self._sub_changed,
+                "customer.subscription.updated": self._sub_changed, "customer.subscription.deleted": self._sub_changed}.get(kind)
         if step:
             # when Stripe made the event (its own clock; ours if it does not say), kept on the object for a later replay
             obj["_at"] = event["created"] if isinstance(event.get("created"), int) and not isinstance(event.get("created"), bool) else int(time.time())
@@ -801,12 +864,140 @@ class StripeCheckout:
         db.run("INSERT OR IGNORE INTO stripe_events(id, type, ts) VALUES (?,?,?)", (eid[:255], kind[:80], now()))
         return {"handled": kind if credits is not None else "ignored", "credits": credits or 0}
 
+    # ---- the Pro plan: a monthly Stripe subscription (Checkout mode=subscription, price sent inline: nothing to set up
+    # in the dashboard). Its webhooks decide the plan; each paid invoice adds the month's credits once (ref stripe:inv:<id>).
+    def subscribe(self, user_id: int, base_url: str) -> str:
+        """The address of Stripe's page that starts the Pro plan. Raises PaymentError (also when the account already has it)."""
+        if not self.ready:
+            raise PaymentError("Card payments are not connected yet.")
+        if self.subscription_of(user_id, active=True):
+            raise PaymentError("This account is already on the Pro plan.")
+        back = f"{base_url}/credits"
+        form = {"mode": "subscription", "client_reference_id": str(user_id),
+                "success_url": f"{back}?pro=1", "cancel_url": f"{back}?pro=0",
+                "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "usd",
+                "line_items[0][price_data][unit_amount]": str(self.pro_cents),
+                "line_items[0][price_data][recurring][interval]": "month",
+                "line_items[0][price_data][product_data][name]": "Stemma Pro",
+                "metadata[user_id]": str(user_id), "metadata[plan]": "pro",
+                "subscription_data[metadata][user_id]": str(user_id), "subscription_data[metadata][plan]": "pro"}
+        cus = self.customer(user_id, create=True)
+        if cus:
+            form["customer"] = cus
+        body = self._api("POST", "checkout/sessions", form, idem=f"pro:{user_id}:{int(time.time() // 600)}")   # a double click opens one page
+        url = str(body.get("url") or "")
+        if not url.startswith("https://checkout.stripe.com/"):
+            raise PaymentError("The payment page could not be opened.")
+        return url
+
+    def subscription_of(self, user_id: int, active: bool = False) -> dict | None:
+        """The account's latest subscription in this mode (only one in PRO_ACTIVE states when `active`)."""
+        q = "SELECT * FROM subscriptions WHERE user_id=? AND livemode=?" + (" AND status IN ('active','trialing','past_due')" if active else "")
+        return self.ledger.db.one(q + " ORDER BY updated DESC LIMIT 1", (user_id, int(self.live)))
+
+    def cancel(self, user_id: int, resume: bool = False) -> dict:
+        """Cancel the Pro plan at the end of the paid month (or undo that: `resume`). The plan stays until Stripe says
+        the subscription has ended (customer.subscription.deleted); nothing is refunded and credits already added stay."""
+        sub = self.subscription_of(user_id, active=True)
+        if not sub:
+            raise PaymentError("This account has no Pro plan to change.")
+        body = self._api("POST", f"subscriptions/{sub['id']}", {"cancel_at_period_end": "false" if resume else "true"})
+        self._sub_changed(body, "api")
+        return self.subscription_of(user_id) or sub
+
+    def _sub_user(self, obj: dict) -> int:
+        meta = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
+        uid = str(meta.get("user_id") or "")
+        row = self.ledger.db.one("SELECT user_id FROM subscriptions WHERE id=?", (str(obj.get("id") or ""),))
+        if row:
+            return int(row["user_id"])
+        return int(uid) if uid.isdigit() and self.ledger.db.one("SELECT 1 AS x FROM users WHERE id=?", (int(uid),)) else 0
+
+    def _sub_checkout(self, obj: dict) -> int | None:
+        """The Pro page was completed: note the subscription; the plan and the credits come with its own events."""
+        sub, meta = str(obj.get("subscription") or ""), _meta(obj)
+        uid = str(meta.get("user_id") or "")
+        if not sub.startswith("sub_") or not uid.isdigit() or meta.get("plan") != "pro":
+            return None
+        self._sub_row(sub, int(uid), "incomplete", False, None)
+        return 0
+
+    def _sub_row(self, sub: str, user_id: int, status: str, cancel: bool, period_end) -> None:
+        db = self.ledger.db
+        db.run("INSERT INTO subscriptions(id, user_id, status, cancel_at_period_end, period_end, livemode, created, updated) VALUES (?,?,?,?,?,?,?,?) "
+               "ON CONFLICT(id) DO UPDATE SET status=CASE WHEN excluded.status='incomplete' THEN subscriptions.status ELSE excluded.status END, "
+               "cancel_at_period_end=excluded.cancel_at_period_end, period_end=COALESCE(excluded.period_end, subscriptions.period_end), updated=excluded.updated",
+               (sub, user_id, status, int(bool(cancel)), period_end, int(self.live), now(), now()))
+        # the plan follows the account's subscriptions: Pro while any is in PRO_ACTIVE, Basic once none is
+        on = db.one("SELECT 1 AS x FROM subscriptions WHERE user_id=? AND livemode=? AND status IN ('active','trialing','past_due')", (user_id, int(self.live)))
+        db.run("UPDATE users SET plan=? WHERE id=?", ("pro" if on else "basic", user_id))
+
+    def _sub_changed(self, obj: dict, kind: str) -> int | None:
+        """customer.subscription.created / updated / deleted (and our own cancel call): the plan follows Stripe's status."""
+        sub = str(obj.get("id") or "")
+        if not sub.startswith("sub_"):
+            return None
+        meta = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
+        if meta.get("plan") not in (None, "pro"):
+            return None
+        uid = self._sub_user(obj)
+        if not uid:
+            raise PaymentError("subscription for an unknown account")   # 500: Stripe retries, by then the Checkout event may be in
+        status = "canceled" if kind == "customer.subscription.deleted" else str(obj.get("status") or "incomplete")
+        items = ((obj.get("items") or {}).get("data") or [{}]) if isinstance(obj.get("items"), dict) else [{}]
+        end = obj.get("current_period_end") or (items[0] or {}).get("current_period_end")
+        self._sub_row(sub, uid, status[:30], bool(obj.get("cancel_at_period_end")), end if isinstance(end, int) else None)
+        return 0
+
+    def _invoice_paid(self, obj: dict, kind: str) -> int | None:
+        """A Pro invoice was paid: the month's credits (paid pool), once per invoice, when it is our price in USD."""
+        inv = str(obj.get("id") or "")
+        det = ((obj.get("parent") or {}).get("subscription_details") or obj.get("subscription_details") or {})
+        sub = str(obj.get("subscription") or det.get("subscription") or "")
+        meta = det.get("metadata") if isinstance(det.get("metadata"), dict) else {}
+        if not inv.startswith("in_") or not sub.startswith("sub_") or meta.get("plan") not in (None, "pro"):
+            return None
+        uid = self._sub_user({"id": sub, "metadata": meta})
+        if not uid:
+            raise PaymentError("invoice for an unknown account")
+        if obj.get("amount_paid") != self.pro_cents or str(obj.get("currency")).lower() != "usd":
+            log.error("stripe: PAID BUT NOT FULFILLED invoice=%s amount=%s %s (Pro is %s usd): settle by hand", inv[:40],
+                      obj.get("amount_paid"), str(obj.get("currency"))[:5], self.pro_cents)
+            return _UNFULFILLED
+        if not self.subscription_of(uid, active=True):
+            self._sub_row(sub, uid, "active", False, None)
+        # the invoice's PaymentIntent, so a refund or dispute of this month takes its credits back like a pack's (_reconcile)
+        pays = ((obj.get("payments") or {}).get("data") or [{}]) if isinstance(obj.get("payments"), dict) else [{}]
+        pi = str(obj.get("payment_intent") or ((pays[0] or {}).get("payment") or {}).get("payment_intent") or "")
+        if not pi.startswith("pi_"):            # API 2025-03-31.basil and later: the invoice's payments are asked for
+            try:
+                got = self._api("GET", "invoice_payments", {"invoice": inv, "limit": "3"})
+                for ip in got.get("data") or []:
+                    cand = str(((ip or {}).get("payment") or {}).get("payment_intent") or "")
+                    if cand.startswith("pi_"):
+                        pi = cand
+                        break
+            except PaymentError:
+                pass
+            if not pi.startswith("pi_"):
+                log.error("stripe: invoice %s has no PaymentIntent: its credits cannot be taken back by a refund; check it by hand", inv[:40])
+        ref = f"stripe:pi:{pi}" if pi.startswith("pi_") else f"stripe:inv:{inv}"
+        if pi.startswith("pi_"):
+            self.ledger.db.run("INSERT OR IGNORE INTO payments(id, user_id, pack, credits, amount, payment_intent, status, livemode, created, updated) "
+                               "VALUES (?,?,?,?,?,?,?,?,?,?)", (f"inv:{inv}"[:64], uid, "pro", self.pro_credits, self.pro_cents, pi, "paid", int(self.live), now(), now()))
+        got = self.ledger.record(uid, self.pro_credits, "subscription", ref, "Pro plan: the month's credits")
+        if pi.startswith("pi_"):
+            self._unpark(pi)                    # a refund or dispute that arrived before this invoice
+        return self.pro_credits if got else 0
+
     def fulfil(self, event: dict) -> int:
         return self.handle(event)["credits"]
 
     def _paid(self, obj: dict, kind: str) -> int | None:
         """A Checkout Session was paid: the pack's credits, once per session, and only when the session is a paid
         one-off purchase of one of our packs at the pack's price, for the account that opened it."""
+        if obj.get("mode") == "subscription":
+            return self._sub_checkout(obj)
         meta = _meta(obj)
         pack = _item(meta.get("pack"), meta.get("credits"))       # a pack, or a study's cost
         sid = str(obj.get("id") or "")
@@ -929,7 +1120,7 @@ class StripeCheckout:
                     c.execute(f"UPDATE stripe_disputes SET {col}=MAX(COALESCE({col}, 0), ?), lost=MAX(lost, ?) WHERE id=?", (int(at), int(what == "lost"), did))
                 d = c.execute("SELECT COALESCE(MAX(lost), 0) AS lost, COALESCE(MAX(opened_at IS NOT NULL AND (closed_at IS NULL OR opened_at > closed_at)), 0) AS open "
                               "FROM stripe_disputes WHERE pay=?", (pay,)).fetchone()
-                granted = (c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind='purchase'", (self._ref(row),)).fetchone()
+                granted = (c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind IN ('purchase','subscription')", (self._ref(row),)).fetchone()
                            if row["session_id"] or row["payment_intent"] else None)
                 level = min(row["credits"], max(int(row["refunded"] or 0), int(refunded or 0)))
                 state = row["status"]

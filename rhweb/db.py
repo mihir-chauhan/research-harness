@@ -71,6 +71,21 @@ CREATE TABLE IF NOT EXISTS stripe_disputes (       -- what Stripe has said about
   id TEXT PRIMARY KEY, pay TEXT NOT NULL, opened_at INTEGER, closed_at INTEGER, lost INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS stripe_disputes_pay ON stripe_disputes(pay);
+CREATE TABLE IF NOT EXISTS subscriptions (         -- the Pro plan's Stripe subscription, one row per subscription (rhweb/billing.py)
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, status TEXT NOT NULL, cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+  period_end INTEGER, livemode INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, updated TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS subscriptions_user ON subscriptions(user_id);
+CREATE TABLE IF NOT EXISTS gpu_jobs (              -- one row per GPU box rented for a study (rhweb/gpu.py)
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, project_id TEXT, idem TEXT UNIQUE,
+  provider TEXT NOT NULL, instance TEXT, tier TEXT NOT NULL, rate INTEGER NOT NULL,   -- credits per GPU-hour, fixed at launch
+  status TEXT NOT NULL,            -- pending | running | succeeded | failed | timeout | capped | cancelled | reaped
+  hold INTEGER NOT NULL, max_seconds REAL NOT NULL, command TEXT,
+  created REAL NOT NULL, started REAL, ended REAL, deadline REAL,
+  gpu_seconds REAL, charged INTEGER, settled INTEGER NOT NULL DEFAULT 0, exit_code INTEGER, error TEXT
+);
+CREATE INDEX IF NOT EXISTS gpu_jobs_user ON gpu_jobs(user_id, created);
+CREATE INDEX IF NOT EXISTS gpu_jobs_status ON gpu_jobs(status);
 CREATE TABLE IF NOT EXISTS stripe_customers (      -- the Stripe customer that keeps an account's saved cards, one per mode (test, live)
   user_id INTEGER NOT NULL, livemode INTEGER NOT NULL, customer TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY (user_id, livemode)
 );

@@ -206,6 +206,16 @@
   }
 
   window.stemmaCredits = {open};
+  // the Pro plan: start it on Stripe's page, or cancel / resume it at the end of the paid month
+  document.querySelectorAll('[data-pro]').forEach(b => b.addEventListener('click', async () => {
+    const say = document.getElementById('pro-msg');
+    b.disabled = true;
+    const r = await call('/api/plan/' + b.dataset.pro, b.dataset.pro === 'cancel' ? {resume: b.dataset.resume === '1'} : {});
+    if (r.ok && r.body.url) { location.href = r.body.url; return; }
+    if (r.ok) { location.reload(); return; }
+    b.disabled = false;
+    if (say) say.textContent = r.body.error || 'That did not work. Nothing was charged.';
+  }));
   // any button marked data-add-credits on the page opens the window
   document.querySelectorAll('[data-add-credits]').forEach(b => b.addEventListener('click', () => open({onPaid: () => setTimeout(() => location.reload(), 1200)})));
 })();

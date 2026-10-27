@@ -15,16 +15,13 @@ Users pay for the compute a study uses. Reading the library, the registry and th
     executor) is charged its agent minutes at the measured rate instead (`AGENT_USD_PER_MINUTE`, $0.10 a minute at list price:
     finished studies used $5.4-6.0 in 60-73 minutes, Oct 2026).
   - Compute: machine time x the hourly rate of the hardware the run occupies (`COMPUTE_RATES`):
-    CPU 20, T4 60, L4 100, A100 280, H100 450 credits per hour. These are cost-plus placeholders,
-    to be replaced by the real provider prices plus a margin when GPU capacity is connected.
-- **Plans** (`PLANS`).
-  - **Basic**: every account. The free welcome credits, and credit packs to buy for more **CPU studies**.
-  - **Pro**: "coming soon". It cannot be bought and no account has it. It is what will allow **GPU studies**.
-  - **Buying credits does not unlock GPU studies.** A GPU study (class `gpu`: any brief whose `hardware` names a
-    GPU) starts only for an account on the Pro plan (`users.plan = 'pro'`, which nothing on the site sets yet)
-    **and** where a GPU host is connected (`RH_GPU_BACKEND` naming a dispatcher that exists in
-    `rhweb/compute.py: GPU_BACKENDS`; none does: the main server has no GPU). Today every GPU start is refused
-    (HTTP 409, "GPU studies are not open yet: they come with the Pro plan..."), whatever the balance.
+    CPU 20 credits per hour; GPU tiers are Modal's price x `RH_GPU_MARGIN` (T4 104, L4 133, A100 371, H100 574 at 1.4),
+    billed per GPU-second by the study's GPU jobs (docs/GPU.md), not for the whole run.
+- **Plans** (`PLANS`). **Basic**: every account; free welcome credits and bought credits. **Pro**: $20 a month by
+  Stripe subscription, 2000 paid credits per paid invoice, two GPU jobs at once (docs/GPU.md).
+  - **GPU studies are for paying accounts**: the Pro plan, or bought (or owner-granted paid) credits
+    (`billing.entitlement`). Free credits never rent a GPU: a GPU study is held against paid credits alone. A GPU host
+    must also be connected (`RH_GPU_BACKEND=modal` with its keys). How GPU jobs run, are capped and billed: docs/GPU.md.
 - **Two kinds of credits** (the ledger's `pool` column).
   - *Free*: the welcome credits and the owner's ordinary grants.
   - *Paid*: credits that were bought, or granted as paid by the owner.
@@ -277,7 +274,7 @@ environment is an allow-list and drops every name with SECRET in it, so a study 
 
 - Invoices with a buyer's company details (Stripe can make them; it charges for it).
 - A page for the owner listing payments: use the Stripe dashboard and `rhweb balance <login>`.
-- Per-account spending limits and a low-balance warning before long GPU runs.
+- A low-balance warning before long GPU runs (per-job and per-day GPU caps exist: docs/GPU.md).
 
 ## A deleted account (`rhweb/account.py`)
 

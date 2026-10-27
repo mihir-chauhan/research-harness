@@ -5,13 +5,13 @@ cpu-mac     on the platform's own CPUs, on a Mac (the executor, docs/EXECUTOR.md
 cpu-linux   on a CPU worker with NVIDIA's software on Linux, for what does not run on a Mac (Isaac Sim, Isaac
             Lab, Isaac Gym, Omniverse, ROS/Gazebo, CARLA, Habitat and the like). Every account, once such a
             worker exists and RH_STUDY_CLASSES names it. None exists: closed.
-gpu         on a GPU host, paid by the second. Three things must all be true, and today none is:
+gpu         on a GPU host, paid by the second (rhweb/gpu.py). Three things must all be true:
               1. RH_STUDY_CLASSES names it;
-              2. the account is on the Pro plan (rhweb/billing.py: PLANS). Pro is "coming soon": it cannot be
-                 bought, and buying credits does not give it. No account has it;
-              3. a GPU host is connected: a dispatcher is written, registered in GPU_BACKENDS and named in
-                 RH_GPU_BACKEND. The main server has no GPU.
-            Until then a GPU study cannot start, whatever the account's balance.
+              2. the account pays: the Pro plan, or credits it bought / was granted as paid
+                 (billing.entitlement). Free (welcome) credits never rent a GPU: GPU holds come from paid credits;
+              3. a GPU host is connected: RH_GPU_BACKEND names a dispatcher in GPU_BACKENDS (`modal`, or `fake`
+                 for tests) and its keys are set.
+            Checked on the server at every start (Pipeline._hold) and at every GPU job (gpu.GpuJobs.run).
 
 RH_STUDY_CLASSES is the capability list (default `cpu-mac`). A class that is not open is never offered: the
 questions and the brief are written for the open classes only (the model is told so, and the server takes
@@ -29,9 +29,9 @@ CLASSES = {
 }
 DEFAULT_CLASSES = ("cpu-mac",)
 
-# name -> dispatcher that runs a study's experiments on that provider. Empty on purpose: naming a
-# provider in RH_GPU_BACKEND opens nothing until its dispatcher exists here.
+# name -> the provider class that rents a GPU for a study's experiments (rhweb/gpu.py fills it in)
 GPU_BACKENDS: dict[str, object] = {}
+PAYING = ("pro", "paid")    # billing.entitlement values that may run GPU studies
 
 # what only a GPU gives: an option or a brief that asks for one of these is a GPU study
 _GPU = re.compile(r"(?<![a-z0-9])(multi-?gpus?|gpus?|cuda|tpus?|nvidia\s+(?:rtx|tesla)|[abhv][1-3]00s?|rtx\s*\d{4})(?![a-z0-9])", re.I)
@@ -52,9 +52,11 @@ class ClassUnavailable(Exception):
 
 
 class GpuUnavailable(ClassUnavailable):
-    def __init__(self):
-        super().__init__("GPU studies are not open yet: they come with the Pro plan, which is coming soon. "
-                         "Buying credits does not unlock them. Change the setup to a CPU study to run it now.", "gpu")
+    def __init__(self, unpaid: bool = False):
+        self.unpaid = unpaid
+        super().__init__("GPU studies are for paying accounts: the Pro plan, or credits you have bought. Free credits cover "
+                         "CPU studies only. Add credits or go Pro to run it, or change the setup to a CPU study."
+                         if unpaid else "GPU studies are not open yet on this site. Change the setup to a CPU study to run it now.", "gpu")
 
 
 def listed(settings) -> tuple[str, ...]:
@@ -66,13 +68,17 @@ def listed(settings) -> tuple[str, ...]:
 
 def gpu_ready(settings) -> bool:
     """A GPU host is connected."""
+    if not GPU_BACKENDS:
+        from . import gpu  # noqa: F401  (registers the providers)
     name = (getattr(settings, "gpu_backend", "") or "").strip().lower()
-    return bool(name) and name in GPU_BACKENDS
+    cls = GPU_BACKENDS.get(name) if name else None
+    return cls is not None and bool(getattr(cls, "configured", lambda _s: True)(settings))
 
 
 def gpu_allowed(settings, plan: str) -> bool:
-    """This account may start a GPU study: GPU studies are on the list, it is on the Pro plan and a GPU host is connected."""
-    return "gpu" in listed(settings) and plan == "pro" and gpu_ready(settings)
+    """This account may start a GPU study: GPU studies are on the list, it pays (`plan` is billing.entitlement: pro or
+    paid) and a GPU host is connected."""
+    return "gpu" in listed(settings) and plan in PAYING and gpu_ready(settings)
 
 
 def open_classes(settings, plan: str) -> tuple[str, ...]:
@@ -148,7 +154,7 @@ def check(settings, plan: str, cls: str, names: list[str] | None = None) -> None
     if cls in open_classes(settings, plan):
         return
     if cls == "gpu":
-        raise GpuUnavailable()
+        raise GpuUnavailable(unpaid=plan not in PAYING and "gpu" in listed(settings) and gpu_ready(settings))
     raise ClassUnavailable(cls=cls, names=names)
 
 

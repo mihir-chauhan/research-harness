@@ -33,21 +33,43 @@
     </li>
     {% endfor %}
   </ul>
-  <p class="note center">Credits pay for CPU studies.{% if not gpu_open %} GPU studies are not open yet: they come with Pro, and buying credits does not unlock them.{% endif %}</p>
+  <section id="pro" class="pro-card" aria-label="Pro plan">
+    {% if pro_return == '1' %}<p class="alert ok" role="status">Thank you. Your Pro plan starts as soon as Stripe confirms the payment, usually within seconds.</p>
+    {% elif pro_return == '0' %}<p class="alert" role="status">The Pro plan was not started. Nothing was charged.</p>{% endif %}
+    {% if plan == 'pro' and sub %}
+      <p><strong>Pro</strong>: {{ sub.status | replace('_', ' ') }}{% if sub.period_end %}, {% if sub.cancel_at_period_end %}ends{% else %}renews{% endif %} on <span class="mono">{{ sub.period_end | int | datetime }}</span>{% endif %}.</p>
+      {% if sub.cancel_at_period_end %}<button class="btn ghost small" type="button" data-pro="cancel" data-resume="1">Keep Pro</button>
+      {% else %}<button class="btn ghost small" type="button" data-pro="cancel">Cancel Pro at the end of the month</button>{% endif %}
+      <p class="note">Cancelling keeps Pro until the paid month ends and keeps every credit already added. Nothing is refunded.</p>
+    {% elif plan == 'pro' %}<p><strong>Pro</strong> (set by the owner).</p>
+    {% elif pro_open %}<button class="btn" type="button" data-pro="pro">Go Pro: {{ pro_price }} a month</button>
+      <p class="note">GPU studies, {{ pro_credits }} credits added every month, two GPU jobs at once. Cancel any time.</p>
+    {% endif %}
+    <p class="note" id="pro-msg" role="status"></p>
+  </section>
+  <p class="note center">Free credits pay for CPU studies. GPU studies run on purchased credits or Pro.{% if not gpu_on %} GPU studies are not open on this site yet.{% endif %}</p>
 
   <h2>What a study costs</h2>
   <p>A quick CPU study is about <span class="mono">{{ quick.total }}</span> credits (${{ '%.2f' % quick.usd }}): {{ quick.research_fee }} for the model's work and {{ quick.compute }} for 30 minutes of compute. The estimate is held when a run starts. You pay for what the run really uses, its compute time and the model's work, so a longer run costs more and a shorter one less: what it does not use comes back, and past the estimate the rest comes from your balance. A study whose credits run out stops, and continues when you add credits and run it again.</p>
   <div class="scroll-x" tabindex="0" role="region" aria-label="Rates"><table>
     <thead><tr><th>Hardware</th><th>Credits per hour</th><th>USD per hour</th><th>Plan</th></tr></thead>
-    <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td><td>{% if k == 'cpu' %}Basic{% else %}Pro{% if not gpu_open %} (coming soon){% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for k, r in rates.items() %}<tr><td>{{ r.label }}</td><td class="mono">{{ r.credits_per_hour }}</td><td class="mono">${{ '%.2f' % (r.credits_per_hour / 100) }}</td><td>{% if k == 'cpu' %}Everyone{% else %}Purchased credits or Pro{% if not gpu_on %} (not open yet){% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
-  <p class="note">The model's work is charged by the tokens a run really uses: about {{ model_per_min }} credits a minute for a typical study. GPU rates are placeholders until GPU studies open.</p>
+  <p class="note">The model's work is charged by the tokens a run really uses: about {{ model_per_min }} credits a minute for a typical study. A GPU is billed by the second it is up, from purchased credits only. Each GPU job is capped ({{ job_cap }} credits) and so is a day's GPU spending ({{ day_cap }} credits).</p>
+
+  {% if gpu_jobs %}
+  <h2>GPU usage</h2>
+  <div class="scroll-x" tabindex="0" role="region" aria-label="GPU jobs"><table>
+    <thead><tr><th>Started</th><th>GPU</th><th>Study</th><th>Seconds</th><th>Credits</th><th>Status</th></tr></thead>
+    <tbody>{% for j in gpu_jobs %}<tr><td class="mono">{{ j.created | int | datetime }}</td><td>{{ rates[j.tier].label }}</td><td>{% if j.project_id %}<a href="/p/{{ j.project_id }}" class="mono">{{ j.project_id[:6] }}</a>{% endif %}</td><td class="mono">{{ '%.0f' % (j.gpu_seconds or 0) }}</td><td class="mono">{{ j.charged if j.charged is not none else j.hold ~ ' held' }}</td><td>{{ j.status }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
 
   {% if payments %}
   <h2>Card payments</h2>
   <div class="scroll-x" tabindex="0" role="region" aria-label="Card payments"><table>
     <thead><tr><th>When</th><th>For</th><th>Paid</th><th>Credits</th><th>Status</th><th>Receipt</th></tr></thead>
-    <tbody>{% for q in payments %}<tr><td class="mono">{{ q.created[:16].replace('T', ' ') }}</td><td>{% if q.pack == 'study' %}{% if q.project_id %}<a href="/p/{{ q.project_id }}">One study</a>{% else %}One study{% endif %}{% elif q.pack == 'credits' %}Credits{% else %}{{ q.pack | capitalize }} pack{% endif %}</td><td class="mono">${{ '%.2f' % (q.amount / 100) }}</td><td class="mono">{{ q.credits }}</td><td>{{ q.status | replace('_', ' ') }}{% if q.refunded and q.status != 'refunded' %} ({{ q.refunded }} credits refunded){% endif %}</td><td>{% if q.receipt_url %}<a href="{{ q.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for q in payments %}<tr><td class="mono">{{ q.created[:16].replace('T', ' ') }}</td><td>{% if q.pack == 'study' %}{% if q.project_id %}<a href="/p/{{ q.project_id }}">One study</a>{% else %}One study{% endif %}{% elif q.pack == 'credits' %}Credits{% elif q.pack == 'pro' %}Pro month{% else %}{{ q.pack | capitalize }} pack{% endif %}</td><td class="mono">${{ '%.2f' % (q.amount / 100) }}</td><td class="mono">{{ q.credits }}</td><td>{{ q.status | replace('_', ' ') }}{% if q.refunded and q.status != 'refunded' %} ({{ q.refunded }} credits refunded){% endif %}</td><td>{% if q.receipt_url %}<a href="{{ q.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% endif %}
 

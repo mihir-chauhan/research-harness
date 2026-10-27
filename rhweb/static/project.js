@@ -76,7 +76,9 @@
         : 'Add credits to start it.'),
       h('div', {class: 'actions'},
         cards ? h('button', {class: 'btn', type: 'button', onclick: opened({})}, 'Add credits') : h('a', {class: 'btn', href: '/credits'}, 'Add credits'),
-        cards ? h('button', {class: 'btn ghost', type: 'button', onclick: opened({project: pid, cents: pay.credits, credits: pay.cost, extra: pay.extra})}, `Pay $${pay.usd} for this study`) : null));
+        cards ? h('button', {class: 'btn ghost', type: 'button', onclick: opened({project: pid, cents: pay.credits, credits: pay.cost, extra: pay.extra})}, `Pay $${pay.usd} for this study`) : null,
+        (s.start_blocked || {}).gpu ? h('a', {class: 'btn ghost', href: '/credits#pro'}, 'Go Pro') : null),
+      (s.start_blocked || {}).gpu ? h('p', {class: 'note'}, s.start_blocked.message) : null);
   }
 
   // ------------------------------------------------------------------ the cost, confirmed before anything is held
