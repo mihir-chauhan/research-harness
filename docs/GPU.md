@@ -116,5 +116,9 @@ If `RH_PRO_PRICE_CENTS` / `RH_PRO_MONTHLY_CREDITS` change, also change the Pro c
   charge; refund with `rhweb grant <login> <n> --paid --note "..."`.
 - Provider down: jobs fail at launch, nothing is charged (no box, no seconds); the study's own log shows the error.
 
+**One process.** The reaper treats every unsettled job that this server process is not running as an orphan (that is how a
+restart's jobs are ended at once), so the site must run as one process (it does: docs/ARCHITECTURE.md). Several workers
+would need a per-process owner column first.
+
 **Not built yet.** RunPod backend; per-account custom caps; a low-balance warning before a long GPU run; GPU studies
 on the executor (a remote Mac) send their jobs through the site the same way, but this was tested only on the main server.

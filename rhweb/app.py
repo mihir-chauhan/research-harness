@@ -1847,22 +1847,25 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             except queue_mod.Full:                  # nobody is reading fast enough: drop output, never block the job's loop
                 pass
 
+        def put_last(item):                         # the end of the stream; nobody left to read it after a disconnect
+            try:
+                lines.put(item, timeout=0 if gone.is_set() else 60)
+            except queue_mod.Full:
+                pass
+
         def work():
             try:
                 out = gpujobs.run(p["user_id"], pid, cmd, tier, files, on_line=say,
                                   idem=idem, cancel=runner.cancels.get(pid), env={"RH_METRICS_FILE": metrics}, stop=gone)
                 out["results"] = base64.b64encode(out.get("results") or b"").decode()
-                lines.put({"done": out}, timeout=60)
+                put_last({"done": out})
             except gpu.GpuRefused as e:
-                lines.put({"refused": str(e), "status": e.status}, timeout=60)
+                put_last({"refused": str(e), "status": e.status})
             except Exception as e:
                 log.exception("gpu run for %s", pid)
-                lines.put({"refused": f"The GPU job failed here ({type(e).__name__}).", "status": 500}, timeout=60)
+                put_last({"refused": f"The GPU job failed here ({type(e).__name__}).", "status": 500})
             finally:
-                try:
-                    lines.put(None, timeout=60)
-                except queue_mod.Full:
-                    pass
+                put_last(None)
         threading.Thread(target=work, daemon=True, name=f"gpu-{pid}").start()
 
         def stream():

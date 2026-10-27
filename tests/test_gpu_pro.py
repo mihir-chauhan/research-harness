@@ -304,6 +304,9 @@ class ProStripeAPI(FakeStripeAPI):
         if method == "POST" and path == "checkout/sessions":
             self.calls.append((method, path, dict(form)))
             return 200, {"id": "cs_test_pro", "url": "https://checkout.stripe.com/c/pay/cs_test_pro"}
+        if method == "GET" and path.startswith("invoice_payments"):
+            self.calls.append((method, path, dict(form)))
+            return 200, {"data": [{"id": "inpay_1", "payment": {"type": "payment_intent", "payment_intent": "pi_basil"}}]}
         if method == "POST" and path.startswith("subscriptions/"):
             self.calls.append((method, path, dict(form)))
             return 200, {"id": path.split("/")[1], "object": "subscription", "status": "active", "metadata": {"plan": "pro"},
@@ -431,3 +434,16 @@ def test_a_closed_connection_ends_the_job(env):
     stop.set()
     t.join(10)
     assert got["status"] == "cancelled" and not env.fake.boxes
+
+
+def test_a_basil_invoice_without_payment_intent_is_still_refundable(shop):
+    c = shop()
+    c.stripe._http = ProStripeAPI()
+    db, led = c.app_ref.state.db, c.app_ref.state.ledger
+    uid = db.one("SELECT id FROM users")["id"]
+    meta = {"user_id": str(uid), "plan": "pro"}
+    hook(c, ev("evt_b1", "customer.subscription.created", {"id": "sub_b", "status": "active", "metadata": meta}))
+    inv = {"id": "in_b", "amount_paid": 2000, "currency": "usd", "parent": {"subscription_details": {"subscription": "sub_b", "metadata": meta}}}
+    assert hook(c, ev("evt_b2", "invoice.paid", inv)).json()["credits"] == 2000
+    ch = {"id": "ch_b", "object": "charge", "payment_intent": "pi_basil", "amount": 2000, "amount_refunded": 2000, "refunded": True}
+    assert hook(c, ev("evt_b3", "charge.refunded", ch)).json()["credits"] == -2000 and led.balances(uid)["paid"] == 0

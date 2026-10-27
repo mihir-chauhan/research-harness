@@ -69,7 +69,7 @@
   <h2>Card payments</h2>
   <div class="scroll-x" tabindex="0" role="region" aria-label="Card payments"><table>
     <thead><tr><th>When</th><th>For</th><th>Paid</th><th>Credits</th><th>Status</th><th>Receipt</th></tr></thead>
-    <tbody>{% for q in payments %}<tr><td class="mono">{{ q.created[:16].replace('T', ' ') }}</td><td>{% if q.pack == 'study' %}{% if q.project_id %}<a href="/p/{{ q.project_id }}">One study</a>{% else %}One study{% endif %}{% elif q.pack == 'credits' %}Credits{% else %}{{ q.pack | capitalize }} pack{% endif %}</td><td class="mono">${{ '%.2f' % (q.amount / 100) }}</td><td class="mono">{{ q.credits }}</td><td>{{ q.status | replace('_', ' ') }}{% if q.refunded and q.status != 'refunded' %} ({{ q.refunded }} credits refunded){% endif %}</td><td>{% if q.receipt_url %}<a href="{{ q.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for q in payments %}<tr><td class="mono">{{ q.created[:16].replace('T', ' ') }}</td><td>{% if q.pack == 'study' %}{% if q.project_id %}<a href="/p/{{ q.project_id }}">One study</a>{% else %}One study{% endif %}{% elif q.pack == 'credits' %}Credits{% elif q.pack == 'pro' %}Pro month{% else %}{{ q.pack | capitalize }} pack{% endif %}</td><td class="mono">${{ '%.2f' % (q.amount / 100) }}</td><td class="mono">{{ q.credits }}</td><td>{{ q.status | replace('_', ' ') }}{% if q.refunded and q.status != 'refunded' %} ({{ q.refunded }} credits refunded){% endif %}</td><td>{% if q.receipt_url %}<a href="{{ q.receipt_url }}" rel="noopener">Receipt</a>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% endif %}
 

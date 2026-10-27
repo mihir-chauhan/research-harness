@@ -19,6 +19,7 @@ key `gpu:<id>` and its row's `settled` flag, so a second settlement (the reaper 
 from __future__ import annotations
 
 import base64
+import collections
 import hashlib
 import hmac
 import io
@@ -178,12 +179,10 @@ class ModalProvider(Provider):
         self._lines: dict = {}
 
     @staticmethod
-    def _pump(stream, got: list) -> None:
+    def _pump(stream, got) -> None:
         try:
             for line in stream:
-                got.append(str(line).rstrip("\n"))
-                if len(got) > 20000:
-                    del got[:10000]
+                got.append(str(line).rstrip("\n"))     # (a deque: appends and poplefts are thread-safe)
         except Exception:
             pass
 
@@ -202,7 +201,7 @@ class ModalProvider(Provider):
             if p.wait() != 0:
                 raise RuntimeError("the study folder could not be unpacked in the box")
             proc = self._procs[sb.object_id] = sb.exec(*command, workdir="/work", timeout=int(timeout_s))
-            got = self._lines[sb.object_id] = []
+            got = self._lines[sb.object_id] = collections.deque(maxlen=20000)
             for stream in (proc.stdout, proc.stderr):    # read beside the job's loop, which never waits on a quiet command
                 threading.Thread(target=self._pump, args=(stream, got), daemon=True).start()
             self._metrics[sb.object_id] = env.get("RH_METRICS_FILE") or "metrics.json"
@@ -215,8 +214,9 @@ class ModalProvider(Provider):
         got = self._lines.get(box)
         if not got:
             return []
-        out = got[:]
-        del got[:len(out)]
+        out = []
+        while got:
+            out.append(got.popleft())
         return out
 
     def poll(self, box):

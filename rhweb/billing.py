@@ -969,6 +969,18 @@ class StripeCheckout:
         # the invoice's PaymentIntent, so a refund or dispute of this month takes its credits back like a pack's (_reconcile)
         pays = ((obj.get("payments") or {}).get("data") or [{}]) if isinstance(obj.get("payments"), dict) else [{}]
         pi = str(obj.get("payment_intent") or ((pays[0] or {}).get("payment") or {}).get("payment_intent") or "")
+        if not pi.startswith("pi_"):            # API 2025-03-31.basil and later: the invoice's payments are asked for
+            try:
+                got = self._api("GET", "invoice_payments", {"invoice": inv, "limit": "3"})
+                for ip in got.get("data") or []:
+                    cand = str(((ip or {}).get("payment") or {}).get("payment_intent") or "")
+                    if cand.startswith("pi_"):
+                        pi = cand
+                        break
+            except PaymentError:
+                pass
+            if not pi.startswith("pi_"):
+                log.error("stripe: invoice %s has no PaymentIntent: its credits cannot be taken back by a refund; check it by hand", inv[:40])
         ref = f"stripe:pi:{pi}" if pi.startswith("pi_") else f"stripe:inv:{inv}"
         if pi.startswith("pi_"):
             self.ledger.db.run("INSERT OR IGNORE INTO payments(id, user_id, pack, credits, amount, payment_intent, status, livemode, created, updated) "
