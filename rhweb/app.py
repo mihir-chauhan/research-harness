@@ -1868,19 +1868,28 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 put_last(None)
         threading.Thread(target=work, daemon=True, name=f"gpu-{pid}").start()
 
-        def stream():
+        async def stream():
+            # async, so that a closed connection cancels it here (and runs `finally`) rather than whenever it is collected
+            quiet = 0
             try:
                 while True:
                     try:
-                        item = lines.get(timeout=15)
+                        item = await run_in_threadpool(lines.get, True, 5)
                     except queue_mod.Empty:
-                        yield '{"beat": 1}\n'     # a quiet command: keep proxies from closing the stream
+                        if await request.is_disconnected():
+                            return
+                        quiet += 5
+                        if quiet >= 15:
+                            quiet = 0
+                            yield '{"beat": 1}\n'     # a quiet command: keep proxies from closing the stream
                         continue
+                    quiet = 0
                     if item is None:
                         return
                     yield json.dumps(item) + "\n"
             finally:
-                gone.set()                          # finished, or the client went away: either way nothing more is read
+                gone.set()                          # finished, or the client went away: the job ends, its box is torn down
+
         return StreamingResponse(stream(), media_type="application/x-ndjson")
 
     @app.post("/stripe/webhook")

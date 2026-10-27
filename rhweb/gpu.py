@@ -121,8 +121,8 @@ class FakeProvider(Provider):
         b = self.boxes.get(box)
         if not b:
             return []
-        if b["proc"].poll() is None and time.time() > b["die"]:
-            b["proc"].kill()                    # the provider's own timeout
+        if b["proc"].poll() is None and time.time() > b["die"] + 3:
+            b["proc"].kill()                    # the provider's own timeout (a moment after ours, as at a real provider)
         b["log"].flush()
         with open(b["work"] / ".box.log") as f:
             f.seek(b["pos"])

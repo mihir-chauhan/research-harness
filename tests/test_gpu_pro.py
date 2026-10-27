@@ -447,3 +447,45 @@ def test_a_basil_invoice_without_payment_intent_is_still_refundable(shop):
     assert hook(c, ev("evt_b2", "invoice.paid", inv)).json()["credits"] == 2000
     ch = {"id": "ch_b", "object": "charge", "payment_intent": "pi_basil", "amount": 2000, "amount_refunded": 2000, "refunded": True}
     assert hook(c, ev("evt_b3", "charge.refunded", ch)).json()["credits"] == -2000 and led.balances(uid)["paid"] == 0
+
+
+def test_a_closed_connection_to_the_gpu_endpoint_stops_the_job(gpu_site, monkeypatch):
+    """Over a real server socket: the client goes away after the first line, the box is torn down within seconds."""
+    import socket
+    import uvicorn
+    c = gpu_site
+    db, led = c.app_ref.state.db, c.app_ref.state.ledger
+    pid = to_approval(c)
+    uid = db.project(pid)["user_id"]
+    led.grant(uid, 10000, paid=True)
+    make_gpu(c, pid)
+    db.update_project(pid, status="running")
+    tk = run_ticket(c, pid)["RH_GPU_TICKET"]
+    srv = uvicorn.Server(uvicorn.Config(c.app_ref, host="127.0.0.1", port=0, log_level="error", lifespan="off"))
+    th = threading.Thread(target=srv.run, daemon=True)
+    th.start()
+    for _ in range(100):
+        if srv.started:
+            break
+        time.sleep(0.05)
+    port = srv.servers[0].sockets[0].getsockname()[1]
+    body = json.dumps({"command": [PY, "-c", "print('up', flush=True); import time; time.sleep(120)"], "files_b64": base64.b64encode(tgz({})).decode()}).encode()
+    s = socket.create_connection(("127.0.0.1", port))
+    s.sendall(b"POST /api/gpu/run HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nX-Stemma-Project: " + pid.encode() +
+              b"\r\nX-Stemma-Ticket: " + tk.encode() + b"\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+    got = b""
+    while b"up" not in got:
+        chunk = s.recv(4096)
+        assert chunk, got
+        got += chunk
+    s.close()
+    try:
+        for _ in range(300):
+            j = db.one("SELECT * FROM gpu_jobs WHERE project_id=?", (pid,))
+            if j and j["settled"]:
+                break
+            time.sleep(0.1)
+        assert j["settled"] == 1 and j["status"] == "cancelled" and not gpu.FakeProvider.boxes
+    finally:
+        srv.should_exit = True
+        th.join(10)
