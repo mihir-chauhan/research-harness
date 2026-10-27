@@ -1,5 +1,5 @@
 """Credits: a free allowance that pays for CPU studies only, paid credits for GPU studies, and GPU
-studies closed until a GPU host is connected (rhweb/billing.py, rhweb/compute.py)."""
+studies for paying accounts once a GPU host is connected (rhweb/billing.py, rhweb/compute.py; tests/test_gpu_pro.py)."""
 from __future__ import annotations
 
 import sqlite3
@@ -187,7 +187,7 @@ def make_gpu(client, pid, hardware="gpu-t4"):
 
 
 def make_pro(client):
-    """Put every account on the Pro plan (nothing on the site can do this yet: Pro is "coming soon")."""
+    """Put every account on the Pro plan (on the site the Stripe subscription's webhooks do this)."""
     client.app_ref.state.db.run("UPDATE users SET plan='pro'")
 
 
@@ -257,7 +257,7 @@ def test_with_a_gpu_host_a_gpu_study_needs_paid_credits_and_is_charged_to_them(c
     assert ledger.balances(uid) == {"free": 5500, "paid": est - charged, "total": 5500 + est - charged}
 
 
-def test_buying_credits_does_not_unlock_gpu_studies(client, gpu_host):
+def test_test_topup_credits_do_not_unlock_gpu_studies_but_real_paid_credits_do(client, gpu_host):
     sign_in(client)
     client.app_ref.state.settings.gpu_backend = gpu_host     # even with a GPU host connected
     pid = to_approval(client)
@@ -265,23 +265,29 @@ def test_buying_credits_does_not_unlock_gpu_studies(client, gpu_host):
     ledger, db = client.app_ref.state.ledger, client.app_ref.state.db
     uid = db.project(pid)["user_id"]
     assert client.post("/api/credits/checkout", json={"pack": "group"}).status_code == 200      # 24000 bought credits (test top-up)
-    ledger.grant(uid, 100000, paid=True)
-    assert billing.plan_of(db, uid) == "basic" and ledger.balances(uid)["paid"] == 124000
-    state = client.get(f"/api/projects/{pid}").json()
-    assert state["start_blocked"]["reason"] == "gpu_closed" and "Buying credits does not unlock" in state["start_blocked"]["message"]
+    assert billing.plan_of(db, uid) == "basic" and ledger.balances(uid)["paid"] == 24000
+    state = client.get(f"/api/projects/{pid}").json()       # the no-card test top-up is not money: still a free account
+    assert state["start_blocked"]["reason"] == "credits" and state["start_blocked"]["gpu"] and "paying accounts" in state["start_blocked"]["message"]
     r = client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid))
-    assert r.status_code == 409 and "Pro plan" in r.json()["error"] and "coming soon" in r.json()["error"]
-    assert db.project(pid)["status"] == "awaiting_approval" and rows(ledger, pid) == [] and ledger.balances(uid)["paid"] == 124000
+    assert r.status_code == 409 and "paying accounts" in r.json()["error"]
+    assert db.project(pid)["status"] == "awaiting_approval" and rows(ledger, pid) == [] and ledger.balances(uid)["paid"] == 24000
+    ledger.grant(uid, 100000, paid=True)                    # paid credits (the owner's paid grant): a paying account
+    assert "start_blocked" not in client.get(f"/api/projects/{pid}").json()
+    assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
+    assert rows(ledger, pid)[0] == ("hold", "paid", -db.project(pid)["est_credits"])     # held against paid credits alone
+    client.post(f"/api/projects/{pid}/cancel", json={})
+    assert client.app_ref.state.runner.wait_idle(60)
 
 
-def test_the_pro_plan_is_shown_as_coming_soon_and_cannot_be_bought(shop, client):
-    assert [(p["id"], p["buy"]) for p in billing.PLANS] == [("basic", True), ("pro", False)]
+def test_the_pro_plan_is_a_subscription_not_a_credit_pack(shop, client):
+    assert [(p["id"], p["buy"]) for p in billing.PLANS] == [("basic", True), ("pro", True)]
     assert not any("pro" in p["id"] for p in billing.PACKS)
     for c in (shop(), client):
         sign_in(c)
         page = c.get("/credits").text
-        assert "<strong>Pro</strong>" in page and "Coming soon" in page and "buying credits does not unlock" in page
-        assert 'data-pack="pro"' not in page and "Cannot be bought yet" not in page and "Your plan" in page
+        assert "<strong>Pro</strong>" in page and "GPU studies run on purchased credits or Pro" in page
+        assert 'data-pack="pro"' not in page and "Your plan" in page
+        assert ('data-pro="pro"' in page) == (c is not client)      # the Go Pro button only where Stripe is connected
         for pack in ("pro", "Pro", "plan-pro"):
             r = c.post("/api/credits/checkout", json={"pack": pack})
             assert r.status_code == 400 and "url" not in r.json()
@@ -337,16 +343,15 @@ def test_a_gpu_brief_waits_for_its_owner_and_its_confirmed_start_is_refused_with
     monkeypatch.setattr(runner.backend, "run", lambda ctx: ran.append(ctx.project_id))
     github_users(c, "gina")
     uid = db.one("SELECT id FROM users WHERE login='gina'")["id"]
-    ledger.grant(uid, 100000, paid=True)                    # bought credits and a connected host: still Basic
-    pid, r = answer(c)
-    assert r.status_code == 409 and "GPU studies are not open yet" in r.json()["error"] and "Pro plan" in r.json()["error"]
+    pid, r = answer(c)                                      # free credits only and a connected host: no GPU run
+    assert r.status_code == 409 and "paying accounts" in r.json()["error"]
     state = c.get(f"/api/projects/{pid}").json()
-    assert state["status"] == "awaiting_approval" and state["start_blocked"]["reason"] == "gpu_closed"
+    assert state["status"] == "awaiting_approval" and state["start_blocked"]["reason"] == "credits" and state["start_blocked"]["gpu"]
     p = db.project(pid)
     hw = billing.hardware_key("one A100")                  # the price row the agent's words mean: a GPU, never the CPU's
     assert p["brief"]["hardware"] == hw != "cpu" and p["est_credits"] == billing.estimate("quick", hw, p["brief"].get("est_minutes", 30))["total"]
     assert rows(ledger, pid) == [] and not ran and not p["charged_credits"]        # nothing held, nothing run, nothing charged
-    assert ledger.balances(uid) == {"free": 5000, "paid": 100000, "total": 105000}
+    assert ledger.balances(uid) == {"free": 5000, "paid": 0, "total": 5000}
 
 
 def test_with_pro_and_a_gpu_host_a_confirmed_gpu_study_is_held_against_paid_credits_alone(site, github_users, monkeypatch, gpu_host):
@@ -477,7 +482,7 @@ def test_the_credits_page_shows_both_balances(client):
     uid = client.app_ref.state.db.one("SELECT id FROM users")["id"]
     client.app_ref.state.ledger.grant(uid, 250, paid=True)
     page = client.get("/credits").text
-    assert 'id="bal-free">500<' in page and 'id="bal-paid">250<' in page and "Credits pay for CPU studies" in page
+    assert 'id="bal-free">500<' in page and 'id="bal-paid">250<' in page and "Free credits pay for CPU studies" in page
     r = client.post("/api/credits/checkout", json={"pack": "starter"})
     assert r.status_code == 200 and r.json()["balances"] == {"free": 500, "paid": 1250, "total": 1750}     # bought credits are paid credits
 

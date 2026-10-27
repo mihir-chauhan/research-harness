@@ -964,7 +964,7 @@ class Runner:
 
     def open_classes(self, user_id: int) -> tuple[str, ...]:
         """The study classes this account may be offered and may start (rhweb/compute.py)."""
-        return compute.open_classes(self.s, billing.plan_of(self.db, user_id))
+        return compute.open_classes(self.s, billing.entitlement(self.db, user_id))
 
     def submit_answers(self, pid: str, answers: dict) -> bool:
         """The answers are in: the brief, and with it the real estimate, is written now. Nothing is held and nothing
@@ -1166,7 +1166,8 @@ class Runner:
             started = agent_began = max(float(began), started)
         with self.meter_lock:
             model_usd = self.meters.get(pid)
-        return billing.actual((p["brief"] or {}).get("hardware", "cpu"), time.time() - started, model_usd,
+        # a GPU study's GPU time is billed by its GPU jobs (rhweb/gpu.py, from this hold); the run itself is the agent's CPU machine
+        return billing.actual("cpu", time.time() - started, model_usd,
                               agent_seconds=time.time() - agent_began if agent_began else 0.0)
 
     def _used_safely(self, pid: str, p: dict, started: float, agent_began: float | None) -> int:
@@ -1255,6 +1256,17 @@ class Runner:
             out["eta_minutes"] = round(avg * (pos / max(1, out["capacity"])), 1)
         return out
 
+    def _gpu_env(self, pid: str, p: dict) -> dict:
+        """What lets a GPU study's `rh run` send its experiments to a rented GPU (rh/gpuexec.py -> /api/gpu/run): the
+        address, the study's own ticket (good for this study only, checked again with the account's entitlement and
+        caps at every job) and the tier. Nothing for a CPU study, or while no GPU host is connected."""
+        hw = (p.get("brief") or {}).get("hardware")
+        if billing.study_class(hw) != "gpu" or not compute.gpu_ready(self.s) or not self.s.public_url:
+            return {}
+        from . import gpu
+        return {"RH_GPU_URL": self.s.public_url + "/api/gpu/run", "RH_GPU_PROJECT": pid,
+                "RH_GPU_TICKET": gpu.ticket(self.s.token_key, pid), "RH_GPU_TIER": billing.hardware_key(hw)}
+
     def _hold(self, p: dict) -> None:
         """The gate of every run. Only a study class that is open for the account starts (rhweb/compute.py: today a CPU
         study on a Mac). A CPU study may use the free allowance. A GPU study starts only where GPU studies are listed,
@@ -1265,7 +1277,7 @@ class Runner:
         b = p["brief"] or {}
         gpu = billing.study_class(b.get("hardware")) == "gpu"
         cls = "gpu" if gpu else (b.get("compute") if b.get("compute") in compute.CLASSES else "cpu-mac")
-        compute.check(self.s, billing.plan_of(self.db, p["user_id"]), cls, b.get("compute_needs"))
+        compute.check(self.s, billing.entitlement(self.db, p["user_id"]), cls, b.get("compute_needs"))
         self.ledger.hold(p["user_id"], p["id"], int(p["est_credits"] or 0), paid_only=gpu)
 
     def start(self, pid: str, confirmed: int | None = None) -> None:
@@ -1308,6 +1320,8 @@ class Runner:
         ev = self.cancels.get(pid)
         if ev:
             ev.set()
+        if getattr(self, "gpujobs", None) is not None:     # its GPU boxes are torn down within seconds (rhweb/gpu.py)
+            self.gpujobs.stop_project(pid)
         p = self.db.project(pid)
         if p and p["status"] == "queued":
             self.queue.withdraw(pid)            # out of the line at once: the runs behind it move up
@@ -1444,7 +1458,7 @@ class Runner:
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
                                  emit=emit_and_push, cancel=cancel, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
-                                 env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
+                                 env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}", **self._gpu_env(pid, p)})       # the sandbox closes this machine's own port
                 if remote_ws:
                     ctx.scaffold = {"answers": p["answers"], "questions": p["questions"], "venue": p["venue"], "repo_url": repo_url,
                                     "user": {"login": user["login"], "name": user.get("name"), "provider": user.get("provider")}}
@@ -1660,7 +1674,7 @@ class Runner:
                         self.db, self.s, self.backend, paper, ws, python=python, emit=emit_and_push, cancel=cancel,
                         resolver=self.resolver, resume=resume, project=p,
                         transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", credential=credential,
-                        env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
+                        env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}", **self._gpu_env(pid, p)})       # the sandbox closes this machine's own port
                 except venue.RevisionFailed as e:
                     self._push(pid, gh, ws, clone_url)
                     final = dict(status="failed", phase="publish", checks=e.checks,

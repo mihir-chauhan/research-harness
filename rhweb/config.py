@@ -72,6 +72,16 @@ class Settings:
     stripe_live: bool = False              # a live key takes real money: it is ignored unless this is set (RH_STRIPE_LIVE=1)
     pending_grants: str = ""               # "login=credits,..." the owner's grants applied once at start (RH_PENDING_GRANTS; docs/BILLING.md)
     gpu_backend: str = ""                  # the GPU host GPU studies run on; empty = GPU studies are closed (rhweb/compute.py)
+    gpu_margin: float = 1.4                # GPU price = the provider's cost x this (RH_GPU_MARGIN; docs/GPU.md)
+    gpu_job_cap: int = 5000                # credits one GPU job may use at most ($50; RH_GPU_JOB_CAP)
+    gpu_user_daily_cap: int = 20000        # credits one account's GPU jobs may use per UTC day ($200; RH_GPU_USER_DAILY_CAP)
+    gpu_max_seconds: int = 4 * 3600        # longest GPU job (RH_GPU_MAX_SECONDS); the provider kills the box at this too
+    gpu_max_per_user: int = 1              # GPUs at once per account (Pro: twice this; RH_GPU_MAX_PER_USER)
+    gpu_max_total: int = 4                 # GPUs at once across the site (RH_GPU_MAX_TOTAL)
+    gpu_image: str = "pytorch/pytorch:2.4.1-cuda12.1-cudnn9-runtime"    # the container a GPU job runs in (RH_GPU_IMAGE)
+    modal_app: str = "stemma-gpu"          # the Modal app GPU sandboxes are made under (RH_MODAL_APP); keys: MODAL_TOKEN_ID/SECRET
+    pro_price_cents: int = 2000            # the Pro plan, per month (RH_PRO_PRICE_CENTS)
+    pro_monthly_credits: int = 2000        # paid credits each paid Pro invoice adds (RH_PRO_MONTHLY_CREDITS)
     study_classes: tuple = ("cpu-mac",)    # the capability list (RH_STUDY_CLASSES): cpu-mac, cpu-linux, gpu; only these are ever offered
     show_demo_papers: bool = False         # list papers produced by the mock backend in the library
     hidden_papers: frozenset = frozenset() # paper ids kept out of every public view; nothing of them is deleted (RH_HIDDEN_PAPERS)
@@ -258,6 +268,16 @@ def load_settings(env: dict | None = None) -> Settings:
         public_url=(e.get("RH_PUBLIC_URL") or "").rstrip("/"),
         signup_credits=int(e.get("RH_SIGNUP_CREDITS", "500")),
         gpu_backend=(e.get("RH_GPU_BACKEND") or "").strip().lower(),
+        gpu_margin=max(1.0, float(e.get("RH_GPU_MARGIN", "1.4"))),
+        gpu_job_cap=int(e.get("RH_GPU_JOB_CAP", "5000")),
+        gpu_user_daily_cap=int(e.get("RH_GPU_USER_DAILY_CAP", "20000")),
+        gpu_max_seconds=int(e.get("RH_GPU_MAX_SECONDS", str(4 * 3600))),
+        gpu_max_per_user=int(e.get("RH_GPU_MAX_PER_USER", "1")),
+        gpu_max_total=int(e.get("RH_GPU_MAX_TOTAL", "4")),
+        gpu_image=(e.get("RH_GPU_IMAGE") or "pytorch/pytorch:2.4.1-cuda12.1-cudnn9-runtime").strip(),
+        modal_app=(e.get("RH_MODAL_APP") or "stemma-gpu").strip(),
+        pro_price_cents=int(e.get("RH_PRO_PRICE_CENTS", "2000")),
+        pro_monthly_credits=int(e.get("RH_PRO_MONTHLY_CREDITS", "2000")),
         study_classes=tuple(c for c in ("cpu-mac", "cpu-linux", "gpu") if c in _split(e.get("RH_STUDY_CLASSES") or "cpu-mac")) or ("cpu-mac",),
         pending_grants=(e.get("RH_PENDING_GRANTS") or "").strip(),
         stripe_secret_key=(e.get("RH_STRIPE_SECRET_KEY") or "").strip(),

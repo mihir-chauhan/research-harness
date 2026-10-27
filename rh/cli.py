@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import os
 import sys
 from pathlib import Path
 
@@ -194,6 +195,8 @@ def cmd_run(a):
         cmd = cmd[1:]
     if not cmd:
         raise SystemExit("usage: rh run [opts] -- <command ...>")
+    if os.environ.get("RH_GPU_URL") and os.environ.get("RH_GPU_TICKET"):     # a GPU study: the command runs on a rented GPU
+        cmd = [sys.executable, "-m", "rh.gpuexec", "--", *cmd]                  # (rh/gpuexec.py; the log and metrics come back here)
     mf = Path(a.metrics_file) if a.metrics_file else None
     if mf and mf.exists() and not a.keep_metrics:
         mf.unlink()  # never read a stale metrics file

@@ -3,6 +3,8 @@ endpoints. `create_app()` wires settings, storage, the agent backend and the bac
 from __future__ import annotations
 
 import asyncio
+import base64
+import queue as queue_mod
 import gzip
 import hmac
 import json
@@ -24,7 +26,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
@@ -35,7 +37,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from rh import knowledge, venues
 
 from . import admin, agents, billing, blind, compute, github, google, invites, library, mail, mirror, security, track, venue
-from . import account, emailpin, modelstatus, ontology, pennames
+from . import account, emailpin, gpu, modelstatus, ontology, pennames
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
@@ -251,6 +253,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     checkout = billing.TestCheckout(ledger)
     stripe = billing.StripeCheckout(ledger, s.stripe_secret_key, s.stripe_webhook_secret, s.stripe_live, tax=s.stripe_tax,
                                     publishable_key=s.stripe_publishable_key)
+    stripe.pro_cents, stripe.pro_credits = s.pro_price_cents, s.pro_monthly_credits
+    billing.set_gpu_margin(s.gpu_margin)                # GPU tiers' prices: the provider's cost x the margin
+    gpujobs = gpu.GpuJobs(db, s, ledger)
+    runner.gpujobs = gpujobs
     if s.stripe_secret_key and not stripe.ready:
         log.warning("Stripe is not switched on: %s", "a live key needs RH_STRIPE_LIVE=1" if s.stripe_webhook_secret else "RH_STRIPE_WEBHOOK_SECRET is missing")
     elif stripe.ready and not stripe.inpage:
@@ -308,6 +314,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         log.info("%s; %d run(s) at once", limits.describe(s), s.max_concurrent_jobs)
         gitcred.sweep(s)                       # a run's GitHub login a dead server left behind: no run is going, none is in use
         runner.resume_interrupted()            # runs that were in flight when the server stopped
+        if compute.gpu_ready(s):               # GPU boxes a dead server left up are torn down now, then every minute
+            await run_in_threadpool(gpujobs.reap)
+            gpujobs.start_reaper()
         yield
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
         runner.queue.close()
@@ -443,8 +452,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=str(HERE / "templates"))
     tpl.env.filters["status_label"] = library.status_label
+    tpl.env.filters["datetime"] = lambda t: time.strftime("%Y-%m-%d %H:%M", time.gmtime(int(t))) if t else ""     # epoch seconds, UTC
     tpl.env.filters["http_url"] = security.http_url         # a link built from stored data opens a web address or nothing
     app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
+    app.state.gpujobs, app.state.stripe = gpujobs, stripe
 
     # ------------------------------------------------------------------ helpers
     def base_url(request: Request) -> str:
@@ -1253,6 +1264,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             closed = class_closed(u, p)
             if p["status"] not in ("awaiting_approval", "failed", "cancelled"):
                 pass                                # nothing to start: a run in progress has its hold already
+            elif closed and getattr(closed, "unpaid", False):     # a GPU study on free credits: paying (credits or Pro) opens it
+                out["start_blocked"] = {"reason": "credits", "gpu": True, "needed": p["est_credits"] or 0, "balance": bal["paid"],
+                                        "message": str(closed)}
             elif closed:
                 out["start_blocked"] = {"reason": "gpu_closed" if closed.cls == "gpu" else "class_closed", "message": str(closed)}
             elif (bal["paid"] if gpu else bal["total"]) < (p["est_credits"] or 0):
@@ -1324,7 +1338,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         b = p["brief"] or {}
         cls = "gpu" if billing.study_class(b.get("hardware")) == "gpu" else (b.get("compute") if b.get("compute") in compute.CLASSES else "cpu-mac")
         try:
-            compute.check(s, billing.plan_of(db, u["id"]), cls, b.get("compute_needs"))
+            compute.check(s, billing.entitlement(db, u["id"]), cls, b.get("compute_needs"))
         except compute.ClassUnavailable as e:
             return e
         return None
@@ -1464,8 +1478,9 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(409, "This study is not waiting to be started.")
         gpu = bool(p["brief"]) and billing.study_class(p["brief"].get("hardware")) == "gpu"
         closed = class_closed(u, p) if p["brief"] else None
-        if closed:
-            raise HTTPException(409, str(closed))   # no payment opens a GPU study, or one that needs a machine there is none of
+        if closed and not getattr(closed, "unpaid", False):
+            raise HTTPException(409, str(closed))   # no payment opens a study that needs a machine there is none of (a GPU study on
+                                                    # free credits is opened by paying: bought credits make the account a paying one)
         cost, bal = study_cost(p), ledger.balances(u["id"])
         if (bal["paid"] if gpu else bal["total"]) >= cost:
             raise HTTPException(409, "You have enough credits for this study. Nothing was charged.")
@@ -1653,7 +1668,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                     history=ledger.history(u["id"]), quick=billing.estimate("quick", "cpu", 30),
                     balances=ledger.balances(u["id"]), plans=billing.PLANS, plan=billing.plan_of(db, u["id"]),
                     welcome_credits=s.signup_credits if can_run(u) else 0,
-                    gpu_open=compute.gpu_allowed(s, billing.plan_of(db, u["id"])))
+                    gpu_open=compute.gpu_allowed(s, billing.entitlement(db, u["id"])), gpu_on=compute.gpu_ready(s) and "gpu" in compute.listed(s),
+                    sub=stripe.subscription_of(u["id"]) if stripe.ready else None, pro_open=stripe.ready and can_run(u),
+                    pro_return=request.query_params.get("pro"), pro_price=f"${s.pro_price_cents / 100:.0f}", pro_credits=s.pro_monthly_credits,
+                    gpu_jobs=gpujobs.jobs(u["id"], 20), job_cap=s.gpu_job_cap, day_cap=s.gpu_user_daily_cap)
 
     @app.post("/api/credits/checkout")
     async def api_checkout(request: Request):
@@ -1746,6 +1764,97 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         out["credits"], out["usd"] = item["credits"], item["usd"]
         return out
 
+    # ------------------------------------------------------------------ the Pro plan and GPU jobs (docs/GPU.md)
+    @app.post("/api/plan/pro")
+    async def api_pro(request: Request):
+        """Start the Pro plan: the address of Stripe's subscription page. The plan comes with Stripe's webhook, never from here."""
+        await json_body(request)
+        u = require_user(request)
+        if not can_run(u):
+            raise HTTPException(403, "This account cannot start studies.")
+        if not stripe.ready:
+            raise HTTPException(403, "Card payments are not open yet.")
+        spend(request, u, "card")
+        try:
+            return {"url": await run_in_threadpool(stripe.subscribe, u["id"], base_url(request))}
+        except billing.PaymentError as e:
+            quotas.give_back(u, "card")
+            raise HTTPException(409 if "already" in str(e) else 502, str(e))
+
+    @app.post("/api/plan/cancel")
+    async def api_pro_cancel(request: Request):
+        """Cancel the Pro plan at the end of the paid month ({"resume": true} undoes that). Credits already added stay."""
+        body = await json_body(request)
+        u = require_user(request)
+        if not stripe.ready:
+            raise HTTPException(403, "Card payments are not open yet.")
+        try:
+            sub = await run_in_threadpool(stripe.cancel, u["id"], bool(body.get("resume")))
+        except billing.PaymentError as e:
+            raise HTTPException(409 if "no Pro plan" in str(e) else 502, str(e))
+        security.audit("pro_cancel", request, login=u["login"], resume=bool(body.get("resume")))
+        return {"ok": True, "status": sub["status"], "cancel_at_period_end": bool(sub["cancel_at_period_end"]), "period_end": sub["period_end"]}
+
+    @app.get("/api/billing/usage")
+    def api_usage(request: Request):
+        """The account's plan, balances, Pro subscription and GPU jobs (the usage part of /credits)."""
+        u = require_user(request)
+        sub = stripe.subscription_of(u["id"]) if stripe.ready else None
+        return {"plan": billing.plan_of(db, u["id"]), "entitlement": billing.entitlement(db, u["id"]), "balances": ledger.balances(u["id"]),
+                "subscription": {k: sub[k] for k in ("status", "cancel_at_period_end", "period_end")} if sub else None,
+                "gpu_jobs": gpujobs.jobs(u["id"]), "gpu_open": compute.gpu_allowed(s, billing.entitlement(db, u["id"])),
+                "rates": {k: v["credits_per_hour"] for k, v in billing.COMPUTE_RATES.items()}}
+
+    @app.post("/api/gpu/run")
+    async def api_gpu_run(request: Request):
+        """One experiment of a running GPU study on a rented GPU (rh run in the study's sandbox sends it: rh/gpuexec.py).
+        Signed by the study's own ticket, not a session. Answers newline-delimited JSON: {"log"} lines while it runs,
+        then {"done": {...}} with the exit code and the results (base64 tar.gz). Nothing is held or started on a refusal."""
+        pid = request.headers.get("x-stemma-project", "")[:64]
+        if not gpu.ticket_ok(s.token_key, pid, request.headers.get("x-stemma-ticket", "")):
+            security.audit("gpu_ticket_refused", request, project=pid)
+            raise HTTPException(403, "Not allowed.")
+        raw = await request.body()
+        if len(raw) > gpu.MAX_UPLOAD * 4 // 3 + 65536:
+            raise HTTPException(413, "The study folder is too large to send to a GPU.")
+        try:
+            body = json.loads(raw)
+            cmd = [str(x) for x in body["command"]][:200]
+            files = base64.b64decode(body.get("files_b64") or "", validate=True)
+            metrics = str(body.get("metrics") or "metrics.json")[:200]
+        except Exception:
+            raise HTTPException(400, "Bad request.")
+        if metrics.startswith(("/", "~")) or ".." in metrics.split("/") or not re.fullmatch(r"[\w./-]+", metrics):
+            raise HTTPException(400, "Bad metrics path.")
+        p = db.project(pid)
+        if not p or p["status"] != "running":
+            raise HTTPException(409, "GPU jobs run only inside a running study.")
+        tier = str(body.get("tier") or (p["brief"] or {}).get("hardware") or "gpu")[:40]
+        idem = f"{pid}:{str(body.get('idem') or '')[:64]}" if body.get("idem") else ""
+        lines: "queue_mod.Queue" = queue_mod.Queue(maxsize=10000)
+
+        def work():
+            try:
+                out = gpujobs.run(p["user_id"], pid, cmd, tier, files, on_line=lambda line: lines.put({"log": str(line)[:4000]}),
+                                  idem=idem, cancel=runner.cancels.get(pid), env={"RH_METRICS_FILE": metrics})
+                out["results"] = base64.b64encode(out.get("results") or b"").decode()
+                lines.put({"done": out})
+            except gpu.GpuRefused as e:
+                lines.put({"refused": str(e), "status": e.status})
+            except Exception as e:
+                log.exception("gpu run for %s", pid)
+                lines.put({"refused": f"The GPU job failed here ({type(e).__name__}).", "status": 500})
+            lines.put(None)
+        threading.Thread(target=work, daemon=True, name=f"gpu-{pid}").start()
+
+        def stream():
+            while True:
+                item = lines.get()
+                if item is None:
+                    return
+                yield json.dumps(item) + "\n"
+        return StreamingResponse(stream(), media_type="application/x-ndjson")
+
     @app.post("/stripe/webhook")
     async def stripe_webhook(request: Request):
         """Stripe tells the site a payment went through. No session and no origin check: the signature is what
@@ -1757,7 +1866,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         except billing.PaymentError as e:
             security.audit("stripe_webhook_refused", request, why=str(e))
             raise HTTPException(400, "Signature check failed.")
-        done = await run_in_threadpool(stripe.handle, event)
+        try:
+            done = await run_in_threadpool(stripe.handle, event)
+        except billing.PaymentError as e:           # not actionable yet (an account not known yet): not marked done, Stripe retries
+            log.warning("stripe: event %s not handled yet: %s", str(event.get("id", ""))[:64], e)
+            return JSONResponse({"ok": False, "retry": True}, status_code=500)
         if done["credits"]:
             security.audit("stripe_credits", request, credits=done["credits"], what=done["handled"], stripe_event=str(event.get("id", ""))[:64])
         return {"ok": True, **done}
