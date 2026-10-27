@@ -1814,9 +1814,16 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if not gpu.ticket_ok(s.token_key, pid, request.headers.get("x-stemma-ticket", "")):
             security.audit("gpu_ticket_refused", request, project=pid)
             raise HTTPException(403, "Not allowed.")
-        raw = await request.body()
-        if len(raw) > gpu.MAX_UPLOAD * 4 // 3 + 65536:
+        limit = gpu.MAX_UPLOAD * 4 // 3 + 65536
+        if not str(request.headers.get("content-length", "")).isdigit() or int(request.headers["content-length"]) > limit:
             raise HTTPException(413, "The study folder is too large to send to a GPU.")
+        chunks, size = [], 0
+        async for chunk in request.stream():        # read with a running cap: a lying Content-Length gets no further
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(413, "The study folder is too large to send to a GPU.")
+            chunks.append(chunk)
+        raw = b"".join(chunks)
         try:
             body = json.loads(raw)
             cmd = [str(x) for x in body["command"]][:200]
@@ -1829,30 +1836,48 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         p = db.project(pid)
         if not p or p["status"] != "running":
             raise HTTPException(409, "GPU jobs run only inside a running study.")
-        tier = str(body.get("tier") or (p["brief"] or {}).get("hardware") or "gpu")[:40]
+        tier = str((p["brief"] or {}).get("hardware") or "gpu")[:40]       # the brief's GPU, never one the request names
         idem = f"{pid}:{str(body.get('idem') or '')[:64]}" if body.get("idem") else ""
         lines: "queue_mod.Queue" = queue_mod.Queue(maxsize=10000)
+        gone = threading.Event()                    # the caller's connection closed: the job ends and its box is torn down
+
+        def say(line):
+            try:
+                lines.put_nowait({"log": str(line)[:4000]})
+            except queue_mod.Full:                  # nobody is reading fast enough: drop output, never block the job's loop
+                pass
 
         def work():
             try:
-                out = gpujobs.run(p["user_id"], pid, cmd, tier, files, on_line=lambda line: lines.put({"log": str(line)[:4000]}),
-                                  idem=idem, cancel=runner.cancels.get(pid), env={"RH_METRICS_FILE": metrics})
+                out = gpujobs.run(p["user_id"], pid, cmd, tier, files, on_line=say,
+                                  idem=idem, cancel=runner.cancels.get(pid), env={"RH_METRICS_FILE": metrics}, stop=gone)
                 out["results"] = base64.b64encode(out.get("results") or b"").decode()
-                lines.put({"done": out})
+                lines.put({"done": out}, timeout=60)
             except gpu.GpuRefused as e:
-                lines.put({"refused": str(e), "status": e.status})
+                lines.put({"refused": str(e), "status": e.status}, timeout=60)
             except Exception as e:
                 log.exception("gpu run for %s", pid)
-                lines.put({"refused": f"The GPU job failed here ({type(e).__name__}).", "status": 500})
-            lines.put(None)
+                lines.put({"refused": f"The GPU job failed here ({type(e).__name__}).", "status": 500}, timeout=60)
+            finally:
+                try:
+                    lines.put(None, timeout=60)
+                except queue_mod.Full:
+                    pass
         threading.Thread(target=work, daemon=True, name=f"gpu-{pid}").start()
 
         def stream():
-            while True:
-                item = lines.get()
-                if item is None:
-                    return
-                yield json.dumps(item) + "\n"
+            try:
+                while True:
+                    try:
+                        item = lines.get(timeout=15)
+                    except queue_mod.Empty:
+                        yield '{"beat": 1}\n'     # a quiet command: keep proxies from closing the stream
+                        continue
+                    if item is None:
+                        return
+                    yield json.dumps(item) + "\n"
+            finally:
+                gone.set()                          # finished, or the client went away: either way nothing more is read
         return StreamingResponse(stream(), media_type="application/x-ndjson")
 
     @app.post("/stripe/webhook")

@@ -18,10 +18,11 @@ from pathlib import Path
 
 SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", "node_modules", ".beads", "outputs", ".mypy_cache", ".pytest_cache"}
 MAX_FILE = 50 * 1024 * 1024
+MAX_TOTAL = 150 * 1024 * 1024       # the whole folder, before compression (the site refuses more than 200 MB compressed)
 
 
 def pack(root: Path) -> bytes:
-    buf = io.BytesIO()
+    buf, total = io.BytesIO(), 0
     with tarfile.open(fileobj=buf, mode="w:gz") as t:
         for dirpath, dirs, files in os.walk(root):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
@@ -29,6 +30,9 @@ def pack(root: Path) -> bytes:
                 p = Path(dirpath) / f
                 if p.is_symlink() or not p.is_file() or p.stat().st_size > MAX_FILE:
                     continue
+                total += p.stat().st_size
+                if total > MAX_TOTAL:
+                    raise SystemExit(f"[gpu] the study folder is over {MAX_TOTAL // 2**20} MB: download data inside the command instead")
                 t.add(p, arcname=str(p.relative_to(root)))
     return buf.getvalue()
 
@@ -69,6 +73,8 @@ def main(argv: list[str] | None = None, post=None) -> int:
         if not raw:
             continue
         msg = json.loads(raw)
+        if "beat" in msg:
+            continue
         if "log" in msg:
             print(msg["log"], flush=True)
         elif "refused" in msg:

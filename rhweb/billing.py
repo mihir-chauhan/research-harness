@@ -535,7 +535,7 @@ def _item(pack_id, credits=None) -> dict | None:
 
 def _what(row: dict) -> str:
     """A payment's row in words: "the lab pack", "the study payment"."""
-    return {STUDY: "the study payment", CREDITS: "the credit purchase"}.get(row["pack"]) or f"the {row['pack']} pack"
+    return {STUDY: "the study payment", CREDITS: "the credit purchase", "pro": "the Pro month"}.get(row["pack"]) or f"the {row['pack']} pack"
 
 
 def _meta(obj: dict) -> dict:
@@ -964,8 +964,19 @@ class StripeCheckout:
             log.error("stripe: PAID BUT NOT FULFILLED invoice=%s amount=%s %s (Pro is %s usd): settle by hand", inv[:40],
                       obj.get("amount_paid"), str(obj.get("currency"))[:5], self.pro_cents)
             return _UNFULFILLED
-        self._sub_row(sub, uid, "active", False, None) if not self.subscription_of(uid, active=True) else None
-        return self.pro_credits if self.ledger.record(uid, self.pro_credits, "subscription", f"stripe:inv:{inv}", "Pro plan: the month's credits") else 0
+        if not self.subscription_of(uid, active=True):
+            self._sub_row(sub, uid, "active", False, None)
+        # the invoice's PaymentIntent, so a refund or dispute of this month takes its credits back like a pack's (_reconcile)
+        pays = ((obj.get("payments") or {}).get("data") or [{}]) if isinstance(obj.get("payments"), dict) else [{}]
+        pi = str(obj.get("payment_intent") or ((pays[0] or {}).get("payment") or {}).get("payment_intent") or "")
+        ref = f"stripe:pi:{pi}" if pi.startswith("pi_") else f"stripe:inv:{inv}"
+        if pi.startswith("pi_"):
+            self.ledger.db.run("INSERT OR IGNORE INTO payments(id, user_id, pack, credits, amount, payment_intent, status, livemode, created, updated) "
+                               "VALUES (?,?,?,?,?,?,?,?,?,?)", (f"inv:{inv}"[:64], uid, "pro", self.pro_credits, self.pro_cents, pi, "paid", int(self.live), now(), now()))
+        got = self.ledger.record(uid, self.pro_credits, "subscription", ref, "Pro plan: the month's credits")
+        if pi.startswith("pi_"):
+            self._unpark(pi)                    # a refund or dispute that arrived before this invoice
+        return self.pro_credits if got else 0
 
     def fulfil(self, event: dict) -> int:
         return self.handle(event)["credits"]
@@ -1097,7 +1108,7 @@ class StripeCheckout:
                     c.execute(f"UPDATE stripe_disputes SET {col}=MAX(COALESCE({col}, 0), ?), lost=MAX(lost, ?) WHERE id=?", (int(at), int(what == "lost"), did))
                 d = c.execute("SELECT COALESCE(MAX(lost), 0) AS lost, COALESCE(MAX(opened_at IS NOT NULL AND (closed_at IS NULL OR opened_at > closed_at)), 0) AS open "
                               "FROM stripe_disputes WHERE pay=?", (pay,)).fetchone()
-                granted = (c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind='purchase'", (self._ref(row),)).fetchone()
+                granted = (c.execute("SELECT 1 FROM ledger WHERE ref=? AND kind IN ('purchase','subscription')", (self._ref(row),)).fetchone()
                            if row["session_id"] or row["payment_intent"] else None)
                 level = min(row["credits"], max(int(row["refunded"] or 0), int(refunded or 0)))
                 state = row["status"]

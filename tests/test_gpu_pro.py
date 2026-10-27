@@ -374,3 +374,60 @@ def test_credits_page_shows_pro_and_gpu_usage(gpu_site):
     db.run("UPDATE users SET plan='pro'")
     page = c.get("/credits").text
     assert "GPU usage" in page and "GPU L4 24 GB" in page and "Cancel Pro at the end of the month" in page and "renews on" in page
+
+
+def test_a_refunded_or_disputed_pro_month_takes_its_credits_back(shop):
+    c = shop()
+    db, led = c.app_ref.state.db, c.app_ref.state.ledger
+    uid = db.one("SELECT id FROM users")["id"]
+    meta = {"user_id": str(uid), "plan": "pro"}
+    hook(c, ev("evt_r1", "customer.subscription.created", {"id": "sub_r", "status": "active", "metadata": meta}))
+    inv = {"id": "in_r", "amount_paid": 2000, "currency": "usd", "payment_intent": "pi_inv1",
+           "parent": {"subscription_details": {"subscription": "sub_r", "metadata": meta}}}
+    assert hook(c, ev("evt_r2", "invoice.paid", inv)).json()["credits"] == 2000
+    ch = {"id": "ch_r", "object": "charge", "payment_intent": "pi_inv1", "amount": 2000, "amount_refunded": 2000, "refunded": True}
+    assert hook(c, ev("evt_r3", "charge.refunded", ch)).json()["credits"] == -2000
+    assert led.balances(uid)["paid"] == 0
+    # a dispute that arrives before its invoice is kept, then acted on when the invoice comes
+    inv2 = {**inv, "id": "in_r2", "payment_intent": "pi_inv2"}
+    hook(c, ev("evt_r4", "charge.dispute.created", {"id": "dp_1", "object": "dispute", "payment_intent": "pi_inv2", "charge": "ch_2", "amount": 2000}))
+    hook(c, ev("evt_r5", "invoice.paid", inv2))
+    assert led.balances(uid)["paid"] == 0
+
+
+def test_after_a_restart_unsettled_jobs_are_torn_down_and_settled_at_once(env):
+    env.ledger.hold(2, "gpu:old", 500, paid_only=True)
+    box = env.fake.launch("old", "gpu-t4", "img", [PY, "-c", "import time; time.sleep(60)"], tgz({}), 60, {})
+    t0 = time.time() - 30                                       # well inside its deadline, but no process here runs it
+    env.db.run("INSERT INTO gpu_jobs(id, user_id, provider, instance, tier, rate, status, hold, max_seconds, created, started, deadline) "
+               "VALUES ('old', 2, 'fake', ?, 'gpu-t4', 104, 'running', 500, 3600, ?, ?, ?)", (box, t0, t0, t0 + 3600))
+    env.jobs.reap()
+    j = env.jobs.job("old")
+    assert not env.fake.boxes and j["status"] == "reaped" and j["settled"] == 1 and 0 < j["charged"] <= 2
+
+
+def test_same_request_twice_at_once_starts_one_box(env):
+    got = []
+    t = threading.Thread(target=lambda: got.append(env.jobs.run(2, "s", [PY, "-c", "import time; time.sleep(1)"], "gpu-t4", tgz({}), idem="dup")))
+    t.start()
+    for _ in range(100):
+        if env.fake.launched:
+            break
+        time.sleep(0.02)
+    with pytest.raises(gpu.GpuRefused) as e:
+        env.jobs.run(2, "s", OK_CMD, "gpu-t4", tgz({}), idem="dup")
+    t.join(10)
+    assert e.value.status == 409 and len(env.fake.launched) == 1 and got[0]["status"] == "succeeded"
+
+
+def test_a_closed_connection_ends_the_job(env):
+    stop, got = threading.Event(), {}
+    t = threading.Thread(target=lambda: got.update(env.jobs.run(2, "s", [PY, "-c", "import time; time.sleep(60)"], "gpu-t4", tgz({}), stop=stop)))
+    t.start()
+    for _ in range(100):
+        if env.fake.boxes:
+            break
+        time.sleep(0.05)
+    stop.set()
+    t.join(10)
+    assert got["status"] == "cancelled" and not env.fake.boxes

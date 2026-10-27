@@ -48,6 +48,10 @@ END = ("succeeded", "failed", "timeout", "capped", "cancelled", "reaped")
 MODAL_GPU = {"gpu-t4": "T4", "gpu-l4": "L4", "gpu-a100": "A100-80GB", "gpu-h100": "H100"}
 
 
+class _Ended(Exception):
+    """A job that was stopped while its box was starting."""
+
+
 class GpuRefused(Exception):
     """A GPU job that may not start: `status` is the HTTP answer (402 credits, 403 not paying, 409 closed, 429 a cap)."""
 
@@ -171,6 +175,17 @@ class ModalProvider(Provider):
         self.modal, self.app = modal, modal.App.lookup(app_name, create_if_missing=True)
         self._procs: dict = {}
         self._metrics: dict = {}
+        self._lines: dict = {}
+
+    @staticmethod
+    def _pump(stream, got: list) -> None:
+        try:
+            for line in stream:
+                got.append(str(line).rstrip("\n"))
+                if len(got) > 20000:
+                    del got[:10000]
+        except Exception:
+            pass
 
     def _sb(self, box):
         return self.modal.Sandbox.from_id(box)
@@ -186,7 +201,10 @@ class ModalProvider(Provider):
             p.stdin.drain()
             if p.wait() != 0:
                 raise RuntimeError("the study folder could not be unpacked in the box")
-            self._procs[sb.object_id] = sb.exec(*command, workdir="/work", timeout=int(timeout_s))
+            proc = self._procs[sb.object_id] = sb.exec(*command, workdir="/work", timeout=int(timeout_s))
+            got = self._lines[sb.object_id] = []
+            for stream in (proc.stdout, proc.stderr):    # read beside the job's loop, which never waits on a quiet command
+                threading.Thread(target=self._pump, args=(stream, got), daemon=True).start()
             self._metrics[sb.object_id] = env.get("RH_METRICS_FILE") or "metrics.json"
         except BaseException:
             sb.terminate()
@@ -194,18 +212,11 @@ class ModalProvider(Provider):
         return sb.object_id
 
     def logs(self, box):
-        p = self._procs.get(box)
-        if p is None:
+        got = self._lines.get(box)
+        if not got:
             return []
-        out = []
-        for stream in (p.stdout, p.stderr):
-            try:
-                for line in stream:         # reads what is there; ends when the process does
-                    out.append(str(line).rstrip("\n"))
-                    if len(out) > 500:
-                        break
-            except Exception:
-                break
+        out = got[:]
+        del got[:len(out)]
         return out
 
     def poll(self, box):
@@ -216,13 +227,17 @@ class ModalProvider(Provider):
 
     def results(self, box):
         m = shlex.quote(self._metrics.get(box, "metrics.json"))
-        p = self._sb(box).exec("bash", "-c", f"cd /work && tar cz outputs $(ls {m} 2>/dev/null) | base64", text=True)
-        data = p.stdout.read()
+        p = self._sb(box).exec("bash", "-c", f"cd /work && tar cz outputs $(ls {m} 2>/dev/null) | head -c {MAX_RESULTS + 1} | base64 -w0", text=True)
+        data = p.stdout.read()                  # at most MAX_RESULTS + 1 bytes, base64: cut in the box, not here
         p.wait()
-        return base64.b64decode(data)
+        out = base64.b64decode(data)
+        if len(out) > MAX_RESULTS:
+            raise RuntimeError("results larger than the limit: keep checkpoints out of outputs/")
+        return out
 
     def terminate(self, box):
         self._procs.pop(box, None)
+        self._lines.pop(box, None)
         try:
             self._sb(box).terminate()
         except Exception as e:              # gone already is fine; anything else the reaper retries
@@ -253,6 +268,7 @@ class GpuJobs:
         self.db, self.s, self.ledger = db, settings, ledger
         self._provider = provider
         self._lock = threading.Lock()           # the caps are checked and the job row written as one step
+        self._mine: set[str] = set()            # jobs this process is running: any other unsettled job is an orphan (a restart)
 
     @property
     def provider(self) -> Provider:
@@ -278,6 +294,8 @@ class GpuJobs:
         with self._lock:
             if idem:
                 old = self.db.one("SELECT * FROM gpu_jobs WHERE idem=?", (idem,))
+                if old and old["status"] in ("pending", "running"):
+                    raise GpuRefused("This GPU job is already running.", 409)     # the same request twice at once: one box
                 if old:
                     return old
             mine = self.db.one("SELECT COUNT(*) AS n FROM gpu_jobs WHERE user_id=? AND status IN ('pending','running')", (user_id,))["n"]
@@ -305,6 +323,7 @@ class GpuJobs:
                 else:
                     raise GpuRefused(e.message("This GPU job"), 402) from None
             max_s = min(float(self.s.gpu_max_seconds), hold * 3600.0 / rate)
+            self._mine.add(jid)                 # (before its row exists: the reaper never takes it for an orphan)
             self.db.run("INSERT INTO gpu_jobs(id, user_id, project_id, idem, provider, tier, rate, status, hold, max_seconds, created) "
                         "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (jid, user_id, project_id, idem or None, self.s.gpu_backend, tier, rate,
                                                            "pending", hold, max_s, time.time()))
@@ -319,7 +338,7 @@ class GpuJobs:
 
     # --- one job, start to end
     def run(self, user_id: int, project_id: str, command: list[str], tier: str, files: bytes, on_line=None,
-            idem: str = "", cancel: threading.Event | None = None, env: dict | None = None) -> dict:
+            idem: str = "", cancel: threading.Event | None = None, env: dict | None = None, stop: threading.Event | None = None) -> dict:
         """Run `command` on a GPU and return {"job", "status", "exit_code", "results" (tar.gz bytes), "charged"}.
         Raises GpuRefused before anything is held or started."""
         if not command or len(files) > MAX_UPLOAD:
@@ -328,14 +347,18 @@ class GpuJobs:
         if j["status"] != "pending":                   # the same request again: what the first one did
             return {"job": j["id"], "status": j["status"], "exit_code": j["exit_code"], "results": b"", "charged": j["charged"], "repeat": True}
         jid, cancel, say = j["id"], cancel or threading.Event(), on_line or (lambda line: None)
+        stop = stop or threading.Event()        # the caller went away (its connection closed): end the job as cancelled
         box, status, code, results, error = None, "failed", None, b"", None
         started = time.time()
+        self._mine.add(jid)
         try:
             box = self.provider.launch(jid, j["tier"], self.s.gpu_image, list(command), files,
                                        int(math.ceil(j["max_seconds"])), dict(env or {}))
             started = time.time()
-            self.db.run("UPDATE gpu_jobs SET instance=?, status='running', started=?, deadline=?, command=? WHERE id=?",
-                        (box, started, started + j["max_seconds"], " ".join(command)[:2000], jid))
+            if not self.db.changed("UPDATE gpu_jobs SET instance=?, status='running', started=?, deadline=?, command=? "
+                                   "WHERE id=? AND status='pending' AND settled=0",
+                                   (box, started, started + j["max_seconds"], " ".join(command)[:2000], jid)):
+                raise _Ended()                  # stopped (or reaped) while the box was starting: tear it down now
             say(f"[gpu] {billing.COMPUTE_RATES[j['tier']]['label']} started (job {jid}); at most {int(j['max_seconds'])} s, {j['hold']} credits")
             while True:
                 for line in self.provider.logs(box):
@@ -346,7 +369,7 @@ class GpuJobs:
                         say(line)
                     status = "succeeded" if code == 0 else "failed"
                     break
-                if cancel.is_set():
+                if cancel.is_set() or stop.is_set():
                     status = "cancelled"
                     break
                 if time.time() - started >= j["max_seconds"]:
@@ -367,12 +390,15 @@ class GpuJobs:
                     error = f"results could not be fetched ({type(e).__name__})"
         except GpuRefused:
             raise
+        except _Ended:
+            status = "cancelled"
         except Exception as e:
             log.exception("gpu job %s broke", jid)
             status, error = "failed", f"{type(e).__name__}: {str(e)[:200]}"
         finally:
             self._teardown(jid, box)
             self._settle(jid, status, code, error, started if box else None)
+            self._mine.discard(jid)
         j = self.job(jid)
         say(f"[gpu] {j['status']}: {j['gpu_seconds'] or 0:.0f} GPU-seconds, {j['charged'] or 0} credits")
         return {"job": jid, "status": j["status"], "exit_code": code, "results": results, "charged": j["charged"], "error": error}
@@ -424,18 +450,17 @@ class GpuJobs:
         if live is not None:
             for box, jid in live:
                 j = self.job(jid) if jid else None
-                if j and j["status"] == "running" and (j["deadline"] or 0) + GRACE_S > now_ and j["instance"] == box:
-                    continue
-                if j and j["status"] == "pending" and j["created"] > now_ - 15 * 60:
-                    continue                    # just launched: its row learns the box's id in a moment
+                if jid in self._mine and j and (j["deadline"] or now_ + 1) + GRACE_S > now_:
+                    continue                    # running here, inside its time (a pending one learns its box's id in a moment)
                 log.warning("gpu reaper: tearing down orphan box %s (job %s, %s)", box, jid or "-", j["status"] if j else "unknown")
                 if self._teardown(jid or "-", box):
                     done["boxes"] += 1
                 if j and not j["settled"]:
                     self._settle(jid, "reaped", None, "torn down by the reaper", j["started"], min(now_, (j["deadline"] or now_)))
                     done["jobs"] += 1
-        stale = self.db.all("SELECT * FROM gpu_jobs WHERE settled=0 AND ((deadline IS NOT NULL AND deadline < ?) OR (started IS NULL AND created < ?))",
-                            (now_ - GRACE_S, now_ - 15 * 60))
+        # unsettled jobs nobody here is running (the server restarted mid-job), or past their time
+        stale = [j for j in self.db.all("SELECT * FROM gpu_jobs WHERE settled=0")
+                 if j["id"] not in self._mine or (j["deadline"] and j["deadline"] < now_ - GRACE_S)]
         for j in stale:
             if j["instance"]:
                 self._teardown(j["id"], j["instance"])
