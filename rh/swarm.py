@@ -151,10 +151,14 @@ PRIVATE = ".swarm_private.json"      # the owner's own words (directions): never
 
 
 def _ignore_swarm_dir(root: Path) -> None:
+    """Every name the swarm keeps out of git, each added if missing (a study whose .gitignore already had `.swarm/` still
+    gets the private file's line)."""
     gi = root / ".gitignore"
     have = gi.read_text() if gi.exists() else ""
-    if f"{DIR}/" not in have.split():
-        gi.write_text(have + ("" if not have or have.endswith("\n") else "\n") + f"{DIR}/\nresults/.swarm.lock\nresults/{PRIVATE}\nresults/.swarm_platform.json\n")
+    want = [f"{DIR}/", "results/.swarm.lock", f"results/{PRIVATE}", "results/.swarm_platform.json"]
+    missing = [w for w in want if w not in have.split()]
+    if missing:
+        gi.write_text(have + ("" if not have or have.endswith("\n") else "\n") + "\n".join(missing) + "\n")
 
 
 def _private(pp: ProjectPaths) -> dict:
@@ -168,6 +172,9 @@ STEERED_CHANGE = "a change the study's owner asked for"
 
 
 def _write_private(pp: ProjectPaths, key: str, text: str) -> None:
+    _ignore_swarm_dir(pp.root)          # never committed, whatever the .gitignore had before
+    if _git(pp.root, "ls-files", "--error-unmatch", f"results/{PRIVATE}", check=False).returncode == 0:
+        _git(pp.root, "rm", "-q", "--cached", f"results/{PRIVATE}", check=False)       # tracked by hand once: not any more
     priv = _private(pp)
     priv[key] = text
     (pp.results / PRIVATE).write_text(json.dumps(priv, indent=2) + "\n")

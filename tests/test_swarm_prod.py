@@ -392,3 +392,28 @@ def test_the_spend_cap_stops_a_session_that_is_going(tmp_path, monkeypatch):
     monkeypatch.setattr(backends, "report_meter", lambda *a, **k: None)
     ClaudeBackend("claude")._swarm_round(ctx, {"node": "n1", "agent": "a1", "worktree": str(ws_), "bias": {"key": "mechanism"}}, pool)
     assert stopped["after"] < 6                                          # stopped near $2, not at the 20-minute limit
+
+
+# ------------------------------------------------------------------ gate round 1 (QA)
+def test_the_private_file_is_ignored_even_when_gitignore_had_the_swarm_folder(ws):  # noqa: F811
+    (ws / ".gitignore").write_text(".swarm/\n")                          # an older swarm wrote only this line
+    subprocess.run(["git", "add", ".gitignore"], cwd=ws, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "ignore"], cwd=ws, check=True)
+    init(ws, "--agents", "2", "--rounds", "4")
+    swarm.steer(ProjectPaths(ws), "n0", "the secret words go here", "follow")
+    subprocess.run(["git", "add", "-A"], cwd=ws, check=True)
+    staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=ws, capture_output=True, text=True).stdout
+    assert swarm.PRIVATE not in staged and ".swarm_platform.json" not in staged
+
+
+def test_a_halt_switch_that_raises_stops_the_verifier(tmp_path, monkeypatch):
+    ws_ = tmp_path / "data" / "workspaces" / "t" / "s"
+    ws_.mkdir(parents=True)
+    _slow_verifier(monkeypatch)
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws_, python=sys.executable, brand="S", emit=lambda *a: None)
+
+    def broken():
+        raise RuntimeError("database locked")
+    t0 = time.time()
+    r = ClaudeBackend("claude")._swarm_rh(ctx, "swarm", "finish", "n1", "x", halt=broken)
+    assert time.time() - t0 < 15 and r.returncode == 130

@@ -1345,7 +1345,7 @@ class ClaudeBackend:
                     code = proc.returncode
                 except subprocess.TimeoutExpired:
                     # only a verifier run is cut short; the engine's own bookkeeping (plan, abandon, freeze) finishes
-                    halted = stoppable and (ctx.cancel.is_set() or (halt is not None and bool(halt())))
+                    halted = stoppable and (ctx.cancel.is_set() or (halt is not None and _asked(halt)))
                     if halted or time.time() - started > limit:
                         stop_tree(proc.pid)
                         out, err = proc.communicate()
