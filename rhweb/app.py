@@ -1320,7 +1320,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if p["status"] == "queued":
             out["queue"] = runner.queue_state(p["id"])     # {"position", "waiting", "running", "capacity"}
         if p["brief"]:
-            out["estimate"] = est = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
+            # at the exploration level the owner chose: the breakdown on the page adds up to the number they confirm
+            out["estimate"] = est = swarm_view.estimate_for(p["brief"], swarm_view.level_of(p))
             # why a start would be refused for lack of credits or of an open study class, in the words the start itself would use
             bal, gpu = ledger.balances(u["id"]), est["study_class"] == "gpu"
             out["balances"] = bal

@@ -831,7 +831,7 @@ class MockBackend:
         from .. import swarm as swarm_view
         rounds = int(getattr(ctx, "swarm_rounds", 0) or 0) or 14
         n = max(1, min(5, int(getattr(ctx, "swarm_agents", 0) or 5)))
-        biases = list(dict.fromkeys([*(ctx.swarm_biases or []), "contrarian", "mechanism", "borrow", "scale", "theory"]))[:n]
+        biases = list(dict.fromkeys([*(ctx.swarm_biases or []), "mechanism", "theory", "contrarian", "borrow", "scale"]))[:n]
         r = rh(py, ws, "swarm", "init", "--metric", "steps_to_tol", "--task", "cond1000", "--seeds", "100,101",
                "--lock", "experiments/split.json", "--name", "Momentum", "--agents", str(n),
                "--biases", ",".join(biases), "--rounds", str(rounds),
