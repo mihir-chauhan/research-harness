@@ -57,10 +57,21 @@ def page_data(db, settings, user: dict, viewer: dict | None) -> dict | None:
     if not papers and not own:
         return None
     lib = sindex.for_library(db, settings)
+    shown = links._visible_ids(db, settings)          # hidden and demo papers stay out of every public view
+    # forks and citations of every paper of the page in one query (not one set of queries per paper)
+    counts: dict = {}
+    mine = [p["id"] for p in papers]
+    for i in range(0, len(mine), 500):
+        part = mine[i:i + 500]
+        for r in db.all("SELECT src, dst, kind FROM paper_links WHERE kind IN ('fork','cites') AND dst IN (%s)" % ",".join("?" * len(part)),
+                        tuple(part)):
+            if r["src"] in shown:
+                c = counts.setdefault(r["dst"], {"fork": 0, "cites": 0})
+                c[r["kind"]] += 1
     rows = []
     for p in papers:
         x = lib["papers"].get(p["id"]) or {}
-        around = links.around(db, settings, p["id"])
+        around = {"forks": [None] * counts.get(p["id"], {}).get("fork", 0), "cited_by": [None] * counts.get(p["id"], {}).get("cites", 0)}
         rows.append({"id": p["id"], "title": p["title"], "status": library.status_label(p) if p.get("status") else "",
                      "date": (p["published_at"] or "")[:10], "q": x.get("q", 0.0), "C": x.get("C", 0.0), "m": x.get("m", 0.0),
                      "reproducibility": x.get("reproducibility"), "standing": x.get("standing"),
@@ -68,7 +79,6 @@ def page_data(db, settings, user: dict, viewer: dict | None) -> dict | None:
     me = lib["authors"].get(user["id"]) or {"S": 0.0, "sum_m": 0.0, "papers": 0, "counted": 0}
     ranked = sorted((a["S"] for o, a in lib["authors"].items() if isinstance(o, int)), reverse=True)   # people, not former accounts
     rank = (ranked.index(me["S"]) + 1) if me["S"] and me["S"] in ranked else None
-    shown = links._visible_ids(db, settings)          # hidden and demo papers stay out of every public view
     forks_made = [r for r in db.all("SELECT l.src, l.dst, p.title FROM paper_links l JOIN papers p ON p.id=l.dst JOIN papers q ON q.id=l.src "
                                     "WHERE l.kind='fork' AND q.user_id=?", (user["id"],)) if r["src"] in shown and r["dst"] in shown]
     return {"handle": handle(settings, user), "name": public_name(user) or ("You" if own else "An author"),
