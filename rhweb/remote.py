@@ -507,6 +507,13 @@ class Remote:
                 steer = []
             if steer:
                 out["steer"] = steer
+            try:                                # the kill switch reaches a swarm on an executor in its next heartbeat
+                from . import swarm
+                if swarm.halted(self.db):
+                    out["swarm_halt"] = True
+            except Exception:
+                log.exception("the swarm switch could not be read for job %s", jid)
+                out["swarm_halt"] = True
         return out
 
     def release(self, jid: str, lease: str) -> bool:

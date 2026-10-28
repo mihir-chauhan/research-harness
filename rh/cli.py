@@ -644,6 +644,8 @@ def cmd_swarm(a):
         st = swarm.freeze(pp)
         swarm.cleanup(pp)
         print(swarm.render(st))
+    elif a.swarm_cmd == "discard":
+        print(swarm.discard(pp, a.why))
     elif a.swarm_cmd == "abandon":
         gone = swarm.abandon_running(pp, a.node)
         print("closed interrupted round(s): " + (", ".join(gone) if gone else "none"))
@@ -867,6 +869,8 @@ def build_parser() -> argparse.ArgumentParser:
     q = ws_.add_parser("steer", help="a direction on a node: follow | adjust | avoid"); q.add_argument("node"); q.add_argument("text")
     q.add_argument("--action", default="follow", choices=["follow", "adjust", "avoid"])
     ws_.add_parser("freeze", help="end the swarm: the champion's code comes into the study for the main runs")
+    q = ws_.add_parser("discard", help="the platform gives up on a swarm that cannot be frozen: its record is kept aside, the study goes on without it")
+    q.add_argument("why")
     ws_.add_parser("digest", help="results/SWARM.md: what the paper is written from")
     q = ws_.add_parser("abandon", help="close rounds an interrupted run left running (reverted)"); q.add_argument("--node")
     ws_.add_parser("status"); s.set_defaults(fn=cmd_swarm)

@@ -811,7 +811,8 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
     main = ok[ok.group == "main"] if not ok.empty else ok
     out["runs_ok"] = int(len(ok))
     # failed: a run that did not finish; superseded: a run replaced by a newer one or a reverted hillclimb/swarm round
-    out["runs_failed"] = int((df.status == "failed").sum()) if not df.empty else 0
+    # anything neither ok nor superseded (failed, or a status this code does not know) counts as failed
+    out["runs_failed"] = int(len(df) - len(ok) - (df.status == "superseded").sum()) if not df.empty else 0
     out["runs_superseded"] = int((df.status == "superseded").sum()) if not df.empty else 0
     out["systems"] = sorted(set(main.name)) if not main.empty else []
     out["seeds"] = int(main.groupby("name").seed.nunique().min()) if not main.empty else 0
@@ -885,6 +886,14 @@ class _Place:
 
 class Runner:
     """Background execution. One instance per app."""
+
+    def _explore(self, p: dict) -> dict:
+        """How this run explores: the level its owner chose and confirmed (rhweb/swarm.py: LEVELS). Exploring needs the
+        site's RH_SWARM=on; with it off, or with the kill switch on, the run is a single pass whatever was chosen."""
+        level = swarm_view.level_of(p)
+        if level != "single" and (not swarm_view.enabled(self.s) or swarm_view.halted(self.db)):
+            level = "single"
+        return swarm_view.run_plan(self.s, level)
 
     def __init__(self, settings, db: DB, backend, github_for, resolver=None):
         self.s, self.db, self.backend, self.github_for, self.resolver = settings, db, backend, github_for, resolver
@@ -1009,7 +1018,7 @@ class Runner:
             b, (cls, names) = again, compute.brief_class(again)
         b["hardware"] = billing.hardware_key(b.get("hardware"))     # one of our price rows, whatever word the brief used
         b["compute"], b["compute_needs"] = cls, names[:5]
-        return b, billing.estimate("quick", b["hardware"], b.get("est_minutes", 30))
+        return b, swarm_view.estimate_for(b, swarm_view.level_of(p))       # at the exploration level the owner chose
 
     def _brief(self, pid: str) -> None:
         with self.intake:
@@ -1460,8 +1469,8 @@ class Runner:
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
                                  env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"},       # the sandbox closes this machine's own port
                                  steering=lambda: swarm_view.take_steer(self.db, pid),
-                                 swarm=swarm_view.enabled(self.s, getattr(self.backend, "name", "")),
-                                 swarm_parallel=self.s.swarm_parallel, swarm_rounds=self.s.swarm_rounds,
+                                 **self._explore(p),
+                                 swarm_halt=swarm_view.Halt(self.db),
                                  swarm_biases=god.biases_for(self.s, p.get("field") or ""))
                 if remote_ws:
                     ctx.scaffold = {"answers": p["answers"], "questions": p["questions"], "venue": p["venue"], "repo_url": repo_url,

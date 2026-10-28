@@ -335,7 +335,7 @@ def check_problems(pp: ProjectPaths, rows: list[dict] | None = None) -> list[str
         last = max(freezes)
         rows = registry.read_rows(pp.runs) if rows is None else rows
         early = [r["run_id"] for r in rows if r.get("status") == "ok" and r.get("group") == "main"
-                 and r.get("name") == st["name"] and str(r.get("logged") or "") < last]
+                 and r.get("name") == st["name"] and str(r.get("logged") or "") <= last]      # same second: counts as before (fail safe)
         if early:
             fails.append(f"{len(early)} main run(s) of {st['name']} were measured before the climb was frozen "
                          f"({last}): supersede and re-run them with the champion ({early[:5]})")

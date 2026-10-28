@@ -67,7 +67,9 @@ class RemoteBackend:
                                        "note": ctx.note, "workspace": self._rel(ws), "min_pages": int(self.s.min_pages),
                                        "swarm": bool(getattr(ctx, "swarm", False)), "swarm_parallel": int(getattr(ctx, "swarm_parallel", 3) or 3),
                                        "swarm_rounds": int(getattr(ctx, "swarm_rounds", 0) or 0),
-                                       "swarm_biases": list(getattr(ctx, "swarm_biases", None) or []), **args},
+                                       "swarm_biases": list(getattr(ctx, "swarm_biases", None) or []),
+                                       "climb": bool(getattr(ctx, "climb", False)), "swarm_agents": int(getattr(ctx, "swarm_agents", 0) or 0),
+                                       "swarm_max_usd": float(getattr(ctx, "swarm_max_usd", 0) or 0), **args},
                                 key=f"{kind}:{ctx.project_id}", tree=tree, back=ws, emit=ctx.emit, cancel=ctx.cancel,
                                 detach=lambda: bool(self.detach(ctx.project_id)), on_claim=claimed,
                                 timeout_s=0)        # no time limit: a lost executor is caught by its lease, a Stop by `cancel`

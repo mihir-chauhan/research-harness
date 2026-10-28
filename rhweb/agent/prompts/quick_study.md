@@ -70,9 +70,9 @@ rh values --list [--group G]                         # keys for \rhval{{<key>}}:
 rh const add <name> <value> --why "<what it is>"     # a setup constant the text may state (never a result)
 rh numbers                                           # traces every number in the paper; must end with ALL NUMBERS TRACED
 rh paper build                                       # copies tables (.tex) and figures (.pdf) to paper/generated/, writes the \rhval values, compiles paper/main.pdf
-rh climb init [--rounds 4 --minutes M --lock <test files>] -- <cmd with {{seed}} {{out}}>   # validation-split hillclimb, round 0
+<!--climb-->rh climb init [--rounds 4 --minutes M --lock <test files>] -- <cmd with {{seed}} {{out}}>   # validation-split hillclimb, round 0
 rh climb try "<change>" | rh climb revert | rh climb freeze | rh climb status   # keep if the score rises, else revert; freeze before main runs
-rh verdict | rh check | rh git commit -m "<phase>: <summary>"
+<!--/climb-->rh verdict | rh check | rh git commit -m "<phase>: <summary>"
 ```
 Metric directions come from `research.yaml` (`metrics: {{name: {{higher_is_better: false}}}}`); the method's display name is
 `method.name` there and must equal the `--name` used for its runs. Your own matplotlib figures are fine: save a PDF
@@ -100,7 +100,7 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
    writes a flat JSON `{{"metric": value}}`. Baselines are reimplemented here: name them after the
    published method and say "reimplemented" in the paper. Smoke-test one run with
    `rh run --kind sanity ...`. Write `method/DESIGN.md` (what was built, hyperparameters).
-   **Climb before you measure** (default whenever the method has a design choice or setting that a score
+<!--climb-->   **Climb before you measure** (default whenever the method has a design choice or setting that a score
    can judge; skip it only when there is nothing to choose). Split the data (or the generator seeds) into
    train / validation / test in setup and write the split into `experiments/PROTOCOL.md`; the files or seed
    list that define the test split (data files, or a small `experiments/splits.json` naming the test seeds)
@@ -116,7 +116,7 @@ from files your runs wrote under `results/raw/`. Tables in the paper: wrap the g
    test split; the main experiments after the freeze are the test result. Give the baselines the same
    validation tuning budget or say in the limitations that they used published defaults. The paper states
    how many rounds were tried and kept (`rh climb status`) and that every choice was made on validation.
-3. **baselines** and 4. **experiments**. Write `experiments/PROTOCOL.md` (tasks, splits, seeds,
+<!--/climb-->3. **baselines** and 4. **experiments**. Write `experiments/PROTOCOL.md` (tasks, splits, seeds,
    metrics, tuning budget, hardware). For every system x task x seed:
    `rh run --kind method|baseline --name "<display name>" --group main --task <task> --seed <s> --metrics-file results/raw/<file>.json -- {python} method/run.py ...`
 5. **ablations**. At least one ablation group (`--kind ablation --group abl_<what>`, a component

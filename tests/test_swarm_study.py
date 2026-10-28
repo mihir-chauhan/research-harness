@@ -13,6 +13,13 @@ def test_swarm_study_end_to_end(make_client):
     sign_in(client)
     pid = start_project(client)
     to_approval(client, pid)
+    single = client.get(f"/api/projects/{pid}").json()
+    levels = {lv["key"]: lv for lv in single["explore"]["levels"]}
+    assert single["explore"]["level"] == "single" and all(lv["available"] for lv in levels.values())
+    assert levels["single"]["credits"] < levels["focused"]["credits"] < levels["balanced"]["credits"] < levels["wide"]["credits"]
+    r = client.post(f"/api/projects/{pid}/explore", json={"level": "wide"})
+    assert r.status_code == 200 and r.json()["credits"] == levels["wide"]["credits"]
+    assert client.get(f"/api/projects/{pid}").json()["confirm"]["credits"] == levels["wide"]["credits"]     # what is confirmed and held
     assert client.post(f"/api/projects/{pid}/start", json=confirmed(client, pid)).status_code == 200
     # wait until the swarm has a scored round, then steer at the best node
     end, sw = time.time() + 240, {}

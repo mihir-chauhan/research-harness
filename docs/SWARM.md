@@ -7,7 +7,37 @@ researchers run far more experiments than the paper can hold and then cut down t
 run many attempts, in several directions at once, judged by a verifier the agents cannot move, and writes the paper from
 that record.
 
-## How a study runs as a swarm (`RH_SWARM=on`)
+## Who decides, and what bounds it (production rules, Oct 28 2026)
+
+`RH_SWARM=on` does not turn every study into a swarm: it **offers** the owner of each study a choice of how widely it
+explores, on the study page before the estimate is confirmed (`rhweb/swarm.py: LEVELS`, `POST /api/projects/<id>/explore`):
+
+| Level | What runs | Added to the estimate | Spend cap of its sessions (list price) |
+|---|---|---|---|
+| Single pass (default) | one agent, as before | nothing | - |
+| Focused | one agent + `rh climb` (4 validation rounds) | 15 agent minutes | - |
+| Balanced | swarm, 3 agents, 8 rounds, 2 at once | 45 agent minutes | $9 |
+| Wide | swarm, 3 agents (+ followers on each new best), 16 rounds, 3 at once | 100 agent minutes | $20 (and never above `RH_SWARM_MAX_USD`) |
+
+The estimate the owner confirms (and the hold) is the one for the chosen level. The default study prompt has no
+hillclimb; it is added only at Focused. Limits the platform enforces whatever `results/swarm.json` says (a stage agent
+wrote that file): the level's round budget (`Orchestrator.max_rounds`, plus at most 8 rounds from directions), the spend
+cap (no new round once the swarm's sessions used it), `RH_SWARM_DAILY` swarm studies per account per 24 h (Pro: five
+times as many), `RH_SWARM_MAX_ACTIVE` swarm studies queued or running on the site, and 30 directions per study, one
+every 5 seconds.
+
+**Kill switch.** Admin, tab *Learner*: "Switch every swarm off now" (or `rhweb swarm off|on|status` on the site's host).
+It is a row in `site_flags`, read at run time: no exploring level is offered or started; a running swarm gives out no new
+round, its round sessions and verifiers are stopped (on an executor at its next heartbeat, `swarm_halt`), and the study
+goes on to its main experiments with the best result so far. An unreadable switch counts as off. `RH_SWARM=off` plus a
+restart is the hard version.
+
+**Failure isolation.** A round that breaks is closed as reverted and the swarm goes on. A swarm that breaks, or cannot be
+frozen, is put aside (`rh swarm discard`: `results/swarm_discarded.json` keeps the record, the worktrees go) and the
+study continues as a single-agent study; the swarm never fails its study. Stop, credits running out, a lost lease and
+the kill switch end a verifier run at once (`_swarm_rh` polls them each second).
+
+## How a study runs as a swarm
 
 1. **Groundwork (stage A).** One agent does the literature and the setup, makes a validation split separate from the
    test split, and starts the swarm: `rh swarm init --metric M --task T --seeds <validation seeds> --lock <files that
@@ -82,16 +112,20 @@ otherwise recorded as reverted. Kept proposals wait for a person on the admin pa
 `<data>/god/priors.json` and used by the next swarms of that field. Notes about biases that never win are only notes:
 changing a prompt is a code change through a pull request and the ship gate.
 
-**Privacy and terms (to decide before production):** the consent text on the profile page is the only notice today.
-The privacy policy should say what the learner reads (structure only, opt-in) before this goes live, and published
-papers' swarm trees are public on the paper page (`/papers/<id>/swarm.json`, change descriptions included, the owner's
-direction texts removed): authors should be told that publishing makes the search tree public.
+**Privacy.** The privacy policy (Oct 28 2026) says what the learner reads (structure only, opt-in), that studies' content
+goes to the AI model providers to run them (by category: the site names no model vendor, docs/REVIEW.md; the names on request), that a wider level sends more, and that publishing makes the
+search tree public (`/papers/<id>/swarm.json`): change descriptions included, except a steered agent's, which are kept in
+`results/.swarm_private.json` (never committed, excluded from the source download) with a placeholder everywhere else.
 
 ## Settings
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RH_SWARM` | off | on: every study runs as a swarm |
-| `RH_SWARM_ROUNDS` | 0 (backend default) | round budget per study |
-| `RH_SWARM_PARALLEL` | 3 | rounds at once in one study |
+| `RH_SWARM` | off | on: owners may choose an exploring level (the table above); off: every study is a single pass |
+| `RH_SWARM_LEVELS` | all | comma list of the levels offered (`single` is always offered) |
+| `RH_SWARM_ROUNDS` | 0 (the level's) | an upper bound on any level's round budget |
+| `RH_SWARM_PARALLEL` | 3 | an upper bound on rounds at once in one study |
+| `RH_SWARM_DAILY` | 1 | swarm studies one account may start in 24 h; Pro five times as many; 0: no limit |
+| `RH_SWARM_MAX_ACTIVE` | 3 | swarm studies queued or running at once on the site; 0: no limit |
+| `RH_SWARM_MAX_USD` | 25 | the most one swarm's sessions may use at list price, whatever its level |
 | `RH_DEMO_SEED` | unset | 1 on a test copy (demo agent + env label + not stemma.pub): seed a demo library on an empty disk |

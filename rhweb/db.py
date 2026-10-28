@@ -133,6 +133,19 @@ CREATE TABLE IF NOT EXISTS swarm_steer (            -- a person's direction on a
   taken TEXT                       -- when the run picked it up (NULL: waiting)
 );
 CREATE INDEX IF NOT EXISTS swarm_steer_project ON swarm_steer(project_id, id);
+CREATE TABLE IF NOT EXISTS site_flags (             -- switches the owner flips at run time, without a deploy (rhweb/swarm.py: the kill switch)
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  note TEXT
+);
+CREATE TABLE IF NOT EXISTS swarm_starts (           -- every start of a study that explores as a swarm: the daily limit per account
+  user_id INTEGER NOT NULL,
+  project_id TEXT NOT NULL,
+  level TEXT NOT NULL,
+  at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS swarm_starts_user ON swarm_starts(user_id, at);
 CREATE TABLE IF NOT EXISTS paper_links (            -- the library as a graph: forks, citations and improvements between papers here
   src TEXT NOT NULL,               -- the newer paper
   dst TEXT NOT NULL,               -- the paper it builds on
@@ -189,6 +202,7 @@ ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))        # the payment a purchase 
 ADDED_COLUMNS.append(("projects", "forked_from", "TEXT"))   # the library paper this study is a fork of (POST /api/papers/<id>/fork)
 ADDED_COLUMNS.append(("papers", "former_owner", "TEXT"))    # a coded form of the deleted account a kept paper was by (rhweb/sindex.py)
 ADDED_COLUMNS.append(("users", "research_consent", "INTEGER"))   # 1: the account lets the cross-study learner read its studies' swarm records (rhweb/god.py)
+ADDED_COLUMNS.append(("projects", "explore", "TEXT"))   # how widely the study explores, the owner's choice: single | focused | balanced | wide (rhweb/swarm.py: LEVELS)
 
 
 def now() -> str:

@@ -97,7 +97,13 @@ def test_claude_swarm_three_stages(setup, monkeypatch):
     st = engine.load(ProjectPaths(ws))
     assert st["frozen"] and st["frozen"]["score"] == 1.0          # the steered agent found X = 5 (loss 1)
     rounds = [n for n in st["nodes"] if n["round"]]
-    assert len(rounds) >= 6 and all(n["change"].startswith("X to") for n in rounds if n.get("ok"))
+    steered_ids = {a["id"] for a in st["agents"] if engine.steered(a)}
+    assert len(rounds) >= 6 and all(n["change"].startswith("X to") for n in rounds if n.get("ok") and n["agent"] not in steered_ids)
+    # a steered agent's own descriptions stay private: swarm.json, the registry, the commits and SWARM.md carry a placeholder
+    mine = [n for n in rounds if n["agent"] in steered_ids]
+    assert mine and all(n["change"] == engine.STEERED_CHANGE for n in mine)
+    priv = json.loads((ws / "results" / engine.PRIVATE).read_text())
+    assert any(k.startswith("change:") for k in priv)
     assert "X = 5" in (ws / "method" / "run.py").read_text()        # the champion is in the study
     meters = [json.loads(m)["model_usd"] for k, m in events if k == "meter"]
     # every session costs the same here (same token counts): stage A + every round + stage C, added up, not overwritten

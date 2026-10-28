@@ -83,10 +83,22 @@ def main(argv=None) -> None:
     s.add_argument("action", nargs="?", choices=["status", "check", "codex-login", "claude-login"], default="status")
     s = sp.add_parser("mirror", help="check the study repositories against the platform's copy and overwrite outside changes")
     s.add_argument("project_id", nargs="?")
+    s = sp.add_parser("swarm", help="the kill switch for every research swarm on this site: on | off | status (docs/SWARM.md)")
+    s.add_argument("state", choices=["on", "off", "status"])
     a = ap.parse_args(argv)
 
     from .config import load_settings
     settings = load_settings()
+    if a.cmd == "swarm":
+        from . import swarm as swarm_view
+        from .db import DB
+        db = DB(settings.db_path)
+        if a.state != "status":
+            swarm_view.set_halt(db, a.state == "off", "cli")
+        st = swarm_view.admin_status(db, settings)
+        print(f"swarms: {'not offered (RH_SWARM off)' if not st['enabled'] else ('switched OFF' if st['halted'] else 'on')}; "
+              f"going now {st['active']}, started in 24 h {st['starts_24h']}")
+        return 0
     if a.cmd == "blind":
         from . import blind, library, venue
         from .db import BLIND_VERSION, DB

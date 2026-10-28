@@ -141,3 +141,13 @@ def test_a_landmark_paper_is_rewarded_but_does_not_dominate():
     s_lm, s_many = S(p, e, "lm"), S(p, e, "many")
     assert s_lm > s_many                                    # one paper thirty people built on beats thirty nobody did
     assert s_lm < 6.0                                       # and is worth about what thirty citations are (sqrt(30 + 1/4))
+
+
+def test_one_paper_citing_many_papers_of_one_owner_is_capped():
+    # a reviewed paper (q=1) citing 400 unreviewed papers of one owner (q=0.3): worth about sqrt(400) links, not 400
+    p = lib({"spam": [0.3] * 400, "fan": [1.0]})
+    e = [{"src": "fan-0", "dst": f"spam-{i}", "kind": "cites"} for i in range(400)]
+    many = S(p, e, "spam")
+    one = S(lib({"spam": [0.3], "fan": [1.0]}), [{"src": "fan-0", "dst": "spam-0", "kind": "cites"}], "spam")
+    assert many < 3.0, many                                  # it was ~10.95 before the fan-out split (now sqrt(0.3 x 20))
+    assert many <= one * math.sqrt(math.sqrt(400)) + 1e-6    # sqrt(d) links' worth in total, spread over the d papers

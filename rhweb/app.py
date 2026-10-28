@@ -1332,6 +1332,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                                         "message": billing.InsufficientCredits(have, p["est_credits"] or 0, gpu).message()}
             # what the owner confirms before anything is held: this estimate, in credits (`start` takes it back)
             out["confirm"] = {"credits": int(p["est_credits"] or 0), "note": billing.HOLD_NOTE, "usage": billing.USAGE_NOTE}
+            out["explore"] = explore_choice(u, p)
         elif p["status"] == "awaiting_answers":
             # an account that cannot pay the smallest study is told before it types its answers
             need, have = billing.estimate("quick", "cpu", 30)["total"], out["balance"]
@@ -1400,6 +1401,18 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return e
         return None
 
+    def explore_choice(u: dict, p: dict) -> dict | None:
+        """How widely the study may explore (rhweb/swarm.py: LEVELS), each level with its estimate and whether this
+        account may choose it now. None where only the single pass is offered (RH_SWARM off): the page shows nothing new."""
+        if not swarm_view.enabled(s):
+            return None
+        why = swarm_view.levels_for(db, s, u, billing.plan_of(db, u["id"]), p["id"])
+        level = swarm_view.level_of(p)
+        return {"level": level, "halted": swarm_view.halted(db),
+                "levels": [{"key": k, "label": lv["label"], "what": lv["what"], "swarm": lv["swarm"],
+                            "credits": swarm_view.estimate_for(p["brief"], k)["total"], "available": why[k] is None,
+                            "reason": why[k]} for k, lv in swarm_view.LEVELS.items()]}
+
     def study_cost(p: dict) -> int:
         """What a run of this study holds: its brief's estimate, or the smallest study's before there is a brief."""
         return int(p["est_credits"] or 0) if p["brief"] else billing.estimate("quick", "cpu", 30)["total"]
@@ -1440,6 +1453,11 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(409, "The swarm has finished: the study is running its main experiments with the best result now.")
         if len(db.all("SELECT 1 FROM swarm_steer WHERE project_id=? AND taken IS NULL", (pid,))) >= 10:
             raise HTTPException(429, "Ten directions are waiting already. Give the swarm a moment to take them.")
+        given = db.all("SELECT created FROM swarm_steer WHERE project_id=? ORDER BY id DESC LIMIT ?", (pid, swarm_view.STEER_PER_STUDY))
+        if len(given) >= swarm_view.STEER_PER_STUDY:
+            raise HTTPException(429, f"This study has had {swarm_view.STEER_PER_STUDY} directions, the most one study takes.")
+        if given and given[0]["created"] >= time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - swarm_view.STEER_GAP_S)):
+            raise HTTPException(429, f"One direction every {swarm_view.STEER_GAP_S} seconds, please.")
         try:
             sid = swarm_view.add_steer(db, pid, str(body.get("node") or ""), str(body.get("action") or "follow"),
                                        str(body.get("text") or ""), u["id"])
@@ -1536,6 +1554,25 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 chatting.discard(pid)
         return {"ok": True, "messages": db.messages(pid)}
 
+    @app.post("/api/projects/{pid}/explore")
+    async def api_explore(request: Request, pid: str):
+        """The owner chooses how widely the study explores before starting it: the estimate is made again for that
+        level, and the page shows it to be confirmed (nothing is held here)."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"] or p["paper_id"]:
+            raise HTTPException(409, "The exploration level is chosen before the study starts.")
+        level = str(body.get("level") or "")
+        if level not in swarm_view.LEVELS:
+            raise HTTPException(400, "Choose single, focused, balanced or wide.")
+        if level != "single":
+            why = swarm_view.levels_for(db, s, u, billing.plan_of(db, u["id"]), pid).get(level)
+            if why:
+                raise HTTPException(409, f"{swarm_view.LEVELS[level]['label']} is not available: {why}.")
+        est = swarm_view.estimate_for(p["brief"], level)
+        db.update_project(pid, explore=level, est_credits=est["total"])
+        return {"ok": True, "level": level, "credits": est["total"]}
+
     @app.post("/api/projects/{pid}/start")
     async def api_start(request: Request, pid: str):
         """The owner confirmed the estimated cost (`confirm_credits`, the number they were shown): hold it and queue the run."""
@@ -1555,6 +1592,13 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             quotas.room(u)                          # as many at work as one account may have: this one waits its turn
         except security.QuotaExceeded as e:
             raise HTTPException(429, str(e))
+        level = swarm_view.level_of(p)
+        if level != "single":                       # the switch, the daily limit and the places, again at the moment of the start
+            why = (swarm_view.levels_for(db, s, u, billing.plan_of(db, u["id"]), pid).get(level)
+                   if swarm_view.enabled(s) else "not offered on this site")
+            if why:
+                raise HTTPException(409, f"{swarm_view.LEVELS[level]['label']} is not available just now: {why}. "
+                                         "Choose another level (Single pass always works).")
         # every start counts, the first one and each restart of a failed or stopped run: a study is not a ticket to
         # an unlimited number of runs (each one sets the author agent to work)
         spend(request, u, "start")
@@ -1575,6 +1619,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         except Exception:
             quotas.give_back(u, "start")
             raise
+        swarm_view.note_start(db, u["id"], pid, level)
         return {"ok": True}
 
     def study_charge(u: dict, p: dict) -> dict:

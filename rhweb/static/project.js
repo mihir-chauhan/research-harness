@@ -256,12 +256,36 @@
     approveBtn = btn;
     const held = s.confirm ? s.confirm.credits : e.total;
     return [
+      s.status !== 'awaiting_approval' && s.status !== 'failed' && s.status !== 'cancelled' ? null : explorePicker(s),
       h('p', {class: 'cost'}, `Estimated cost: ${held} credits ($${(held / 100).toFixed(2)}): ${e.research_fee} for the model's work and ${e.compute} for about ${e.minutes} minutes of ${e.hardware_label || 'CPU'}. You have ${s.balance} credits${s.balances && e.study_class === 'gpu' ? `, ${s.balances.paid} of them purchased` : ''}. Nothing is held until you confirm; then the estimate is held and what the run does not use is returned. You pay for what it really uses: a longer run costs more, a shorter one less.`),
       blocked && blocked.reason === 'credits' ? paywall(s, blocked.needed === undefined ? e.total : blocked.needed, blocked.balance === undefined ? s.balance : blocked.balance)
         : blocked && blocked.message ? h('p', {class: 'alert', role: 'status'}, blocked.message) : null,
       h('div', {class: 'actions'}, blocked && blocked.reason === 'github_login' ? h('a', {class: 'btn', href: blocked.login || '/login'}, 'Sign in with GitHub again') : btn,
         s.status === 'awaiting_approval' ? h('button', {class: 'btn ghost', type: 'button', onclick: () => { show('setup'); $('revise-note').focus(); }}, 'Change the setup') : null),
     ];
+  }
+
+  // how widely the study explores (rhweb/swarm.py: LEVELS): each level with its own estimate; choosing one makes the
+  // estimate again on the server, and that is the number the owner then confirms
+  function explorePicker(s) {
+    const x = s.explore;
+    if (!x || !(x.levels || []).length) return null;
+    const box = h('fieldset', {class: 'explore'}, h('legend', {}, 'How widely should it explore?'));
+    for (const lv of x.levels) {
+      const id = 'explore-' + lv.key;
+      const input = h('input', {type: 'radio', name: 'explore', id, value: lv.key, checked: lv.key === x.level, disabled: !lv.available && lv.key !== x.level,
+        onchange: async () => {
+          box.querySelectorAll('input').forEach(i => { i.disabled = true; });
+          const r = await post('/explore', {level: lv.key});
+          signature = ''; await tick();
+          if (!r.ok) { const b = document.querySelector('fieldset.explore'); if (b) problem(b, r.body.error || 'Could not change the level.'); }
+        }});
+      box.append(h('label', {for: id, class: 'explore-row' + (lv.available ? '' : ' off')}, input,
+        h('span', {class: 'explore-name'}, `${lv.label}: ${lv.credits} credits`),
+        h('span', {class: 'explore-what'}, lv.available ? lv.what : `${lv.what} Not available: ${lv.reason}.`)));
+    }
+    if (x.halted) box.append(h('p', {class: 'note'}, 'Swarms are switched off on the site just now; Single pass still works.'));
+    return box;
   }
 
   function briefFolded(s) {
@@ -584,12 +608,14 @@
     const rv = s.review || {};
     const sig = [s.status, s.paper_id, s.error, s.has_pdf, (s.table_md || '').length, (s.figures || []).length, JSON.stringify(s.brief || '').length,
       JSON.stringify(s.answers || '').length, !!s.checks, s.balance, (s.start_blocked || {}).reason, (s.confirm || {}).credits, (s.pay || {}).usd, (s.queue || {}).position, (s.queue || {}).capacity,
+      JSON.stringify(s.explore || null),
       rv.status, rv.round, rv.version, rv.in_progress, rv.error, rv.waiting_for_direction, rv.can_start_review, (rv.reviews || []).length].join('|');
     if (sig !== signature) { signature = sig; render(s); }
     appendEvents(s.events || [], s.status);
     if (!seenStatus && s.status === 'briefing') askWhenReady = true;      // (a reload while the brief was being written)
     seenStatus = s.status;
     if (askWhenReady && s.status === 'awaiting_approval' && s.confirm && !s.start_blocked && !s.paper_id && approveBtn && approveBtn.isConnected
+        && !s.explore                                // with levels to choose from, the owner chooses first, then starts
         && !document.querySelector('dialog[open]')) {
       askWhenReady = false;
       startRun(s, approveBtn);

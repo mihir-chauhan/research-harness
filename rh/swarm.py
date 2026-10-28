@@ -164,6 +164,25 @@ def _private(pp: ProjectPaths) -> dict:
         return {}
 
 
+STEERED_CHANGE = "a change the study's owner asked for"
+
+
+def _write_private(pp: ProjectPaths, key: str, text: str) -> None:
+    priv = _private(pp)
+    priv[key] = text
+    (pp.results / PRIVATE).write_text(json.dumps(priv, indent=2) + "\n")
+
+
+def steered(a: dict) -> bool:
+    """An agent a person's direction made: what it says about its changes may repeat that person's words."""
+    return bool(a.get("steered")) or (a.get("bias") or {}).get("key") == "steered"
+
+
+def change_text(pp: ProjectPaths, nd: dict) -> str:
+    """A round's description as its own agent wrote it: for a steered agent that is kept in the private file only."""
+    return _private(pp).get(f"change:{nd.get('id')}") or str(nd.get("change") or "")
+
+
 def bias_for(pp: ProjectPaths, a: dict) -> dict:
     """An agent's bias as its agent reads it: a direction's words come from the private file, not from swarm.json
     (which is committed and published with the paper)."""
@@ -356,8 +375,10 @@ def _ensure_worktree(pp: ProjectPaths, a: dict) -> Path:
     branch = f"swarm/{a['id']}"
     if wt.exists() and not _sound(pp, wt):
         shutil.rmtree(wt, ignore_errors=True)
+    if wt.is_symlink():                 # a link at the worktree's name is removed, never followed
+        wt.unlink()
     if not wt.exists():
-        wt.parent.mkdir(parents=True, exist_ok=True)
+        real_dir(pp.root, DIR)
         _git(pp.root, "worktree", "prune", check=False)
         _git(pp.root, "worktree", "add", "-f", "-B", branch, str(wt), a["head"])
     else:                               # back to the agent's best: every edit no round kept is dropped, in scope or not
@@ -401,6 +422,35 @@ def scoring_root(pp: ProjectPaths) -> Path:
     return pp.root / DIR / SCORE_DIR
 
 
+def real_dir(root: Path, *parts: str) -> Path:
+    """`root/parts...` as real folders of the study, made where missing: a link, file or device a stage agent put at
+    any of those names is removed (never followed, never written through) before the folder is made, and the result must
+    resolve inside `root`. The platform grants a verifier write access to `.swarm/_score`, so that name must never lead
+    out of the study (another workspace, the platform's own files)."""
+    cur = Path(root)
+    for part in parts:
+        if part in ("", ".", "..") or "/" in part:
+            raise SystemExit(f"not a folder name: {part!r}")
+        cur = cur / part
+        if cur.is_symlink() or (cur.exists() and not cur.is_dir()):
+            cur.unlink()
+        cur.mkdir(exist_ok=True)
+        if cur.is_symlink() or not cur.is_dir():
+            raise SystemExit(f"{cur} is not a folder of the study: refused")
+    try:
+        inside = Path(root).resolve() in cur.resolve().parents
+    except OSError:
+        inside = False
+    if not inside:
+        raise SystemExit(f"{cur} leads out of the study: refused")
+    return cur
+
+
+def safe_scoring_root(pp: ProjectPaths) -> Path:
+    """The scoring folder, checked and made (`real_dir`); what the platform names in a verifier's guard."""
+    return real_dir(pp.root, DIR, SCORE_DIR)
+
+
 def _wrap() -> list[str]:
     """The guard the platform puts around a verifier run (RH_SWARM_VERIFY_GUARD: a JSON list, the prefix that lets the
     command write only under the scoring folder). Empty when the swarm runs by hand or for the demo agent."""
@@ -414,11 +464,12 @@ def _wrap() -> list[str]:
 def _scoring_tree(pp: ProjectPaths, st: dict, wt: Path, nid: str) -> Path:
     """A fresh checkout of the swarm's base commit with only the agent's files in scope copied in: the verifier, the
     evaluation code, the data and the split are the base commit's, whatever the agent did to its own copies."""
-    tree = scoring_root(pp) / nid
+    tree = safe_scoring_root(pp) / nid
+    if tree.is_symlink():
+        tree.unlink()
     if tree.exists():
         _git(pp.root, "worktree", "remove", "--force", str(tree), check=False)
         shutil.rmtree(tree, ignore_errors=True)
-    tree.parent.mkdir(parents=True, exist_ok=True)
     _git(pp.root, "worktree", "prune", check=False)
     _git(pp.root, "worktree", "add", "-f", "--detach", str(tree), st["nodes"][0]["commit"])
     for sc in st["scope"]:
@@ -540,6 +591,9 @@ def finish(pp: ProjectPaths, nid: str, change: str, *, family: str | None = None
         if nd.get("state") != "running":
             raise SystemExit(f"{nid} is not a running round")
         a = agent(st, nd["agent"])
+        if steered(a):                  # the words stay out of swarm.json, the registry, the commits and SWARM.md
+            _write_private(pp, f"change:{nid}", change)
+            change = STEERED_CHANGE
         nd["change"] = change
         head, scope = a["head"], st["scope"]
     wt = _worktree(pp, a["id"])
@@ -586,7 +640,7 @@ def finish(pp: ProjectPaths, nid: str, change: str, *, family: str | None = None
             _git(wt, "reset", "-q", "--hard", head, check=False)
             _git(wt, "clean", "-q", "-fdx", check=False)
             nd.update({"kept": False})
-            if res["run_ids"]:
+            if True:                    # also rows a verifier logged before it failed part way (run_ids is then empty)
                 registry.supersede(pp.runs, group=GROUP, name=st["name"], tag=f"swarm-{nid}",
                                    note="swarm round reverted" if res["ok"] else "swarm round failed")
         nd["state"], nd["finished"] = "done", _now()
@@ -628,9 +682,7 @@ def steer(pp: ProjectPaths, nid: str, text: str, action: str = "follow", who: st
         sid = f"s{len(st.get('steering') or []) + 1}"
         rec = {"t": _now(), "node": nid, "action": action, "id": sid}       # the words stay out of swarm.json
         if text:
-            priv = _private(pp)
-            priv[sid] = text
-            (pp.results / PRIVATE).write_text(json.dumps(priv, indent=2) + "\n")
+            _write_private(pp, sid, text)
         st.setdefault("steering", []).append(rec)
         if action == "avoid":
             a = agent(st, nd["agent"])
@@ -839,10 +891,30 @@ def abandon_running(pp: ProjectPaths, only: str | None = None) -> list[str]:
                     _git(wt, "clean", "-q", "-fdx", check=False)
                 nd.update({"state": "done", "kept": False, "ok": False, "score": None, "scores": [], "finished": _now(),
                            "note": "interrupted: the run stopped before this round was scored"})
+                # rows a verifier logged before it was stopped part way are not this round's result
+                registry.supersede(pp.runs, group=GROUP, name=st["name"], tag=f"swarm-{nd['id']}", note="swarm round interrupted")
                 gone.append(nd["id"])
         if gone:
             save(pp, st)
         return gone
+
+
+def discard(pp: ProjectPaths, why: str) -> str:
+    """A swarm the platform could not finish (it broke, or nothing in it could be scored): its state goes to
+    results/swarm_discarded.json, kept as a record, and its worktrees go, so the study goes on as a single-agent study
+    on its own code (and `rh check` does not wait for a freeze that will never come)."""
+    with locked(pp):
+        try:
+            st = load(pp)
+        except SystemExit:              # a state file that is not JSON any more is discarded as well
+            st = {"unreadable": True}
+        if not st:
+            return "no swarm in this study"
+        st["discarded"] = {"t": _now(), "why": " ".join(str(why or "").split())[:300]}
+        (pp.results / "swarm_discarded.json").write_text(json.dumps(st, indent=2, default=str) + "\n")
+        state_path(pp).unlink(missing_ok=True)
+    cleanup(pp)
+    return f"swarm discarded: {st['discarded']['why']}"
 
 
 def cleanup(pp: ProjectPaths) -> None:
@@ -983,7 +1055,7 @@ def check_problems(pp: ProjectPaths, rows: list[dict] | None = None) -> list[str
     if st["frozen"].get("changed"):
         rows = registry.read_rows(pp.runs) if rows is None else rows
         early = [r["run_id"] for r in rows if r.get("status") == "ok" and r.get("group") == "main"
-                 and r.get("name") == st["name"] and str(r.get("logged") or "") < st["frozen"]["t"]]
+                 and r.get("name") == st["name"] and str(r.get("logged") or "") <= st["frozen"]["t"]]   # same second: before (fail safe)
         if early:
             fails.append(f"{len(early)} main run(s) of {st['name']} were measured before the swarm was frozen: re-run them "
                          f"with the champion ({early[:5]})")

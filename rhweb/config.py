@@ -79,6 +79,10 @@ class Settings:
     swarm: str = "off"                     # the research swarm (rh/swarm.py, rhweb/swarm.py): on | off (RH_SWARM; staging: on)
     swarm_rounds: int = 0                  # the swarm's round budget per study (0: the backend's default)
     swarm_parallel: int = 3                # swarm rounds that run at once inside one study
+    swarm_daily: int = 1                   # swarm studies one account may start in 24 h (Pro: five times as many; 0: no limit)
+    swarm_max_active: int = 3              # swarm studies queued or running at once on the whole site (0: no limit)
+    swarm_max_usd: float = 25.0            # the most one study's swarm sessions may use, at list price (its level may cap lower)
+    swarm_levels: frozenset = frozenset()  # exploration levels offered (empty: all of rhweb/swarm.py LEVELS)
     # ---- the venue's review (rhweb/review.py); docs/REVIEW.md
     accept_threshold: float = 7.0          # mean overall score of the panel needed to accept
     revise_floor: float = 5.0              # round 1: at or above is "revise", below is "reject" (both get one revision)
@@ -278,6 +282,10 @@ def load_settings(env: dict | None = None) -> Settings:
         swarm=(e.get("RH_SWARM") or "off").strip().lower(),
         swarm_rounds=int(e.get("RH_SWARM_ROUNDS", "0") or 0),
         swarm_parallel=max(1, min(8, int(e.get("RH_SWARM_PARALLEL", "3") or 3))),
+        swarm_daily=max(0, int(e.get("RH_SWARM_DAILY", "1") or 0)),
+        swarm_max_active=max(0, int(e.get("RH_SWARM_MAX_ACTIVE", "3") or 0)),
+        swarm_max_usd=max(0.0, float(e.get("RH_SWARM_MAX_USD", "25") or 0)),
+        swarm_levels=frozenset(_split(e.get("RH_SWARM_LEVELS")) | ({"single"} if e.get("RH_SWARM_LEVELS") else set())),
         rate_read=max(0, int(e.get("RH_RATE_READ", "300"))),
         rate_write=max(0, int(e.get("RH_RATE_WRITE", "40"))),
         accept_threshold=float(e.get("RH_ACCEPT_THRESHOLD", "7.0")),

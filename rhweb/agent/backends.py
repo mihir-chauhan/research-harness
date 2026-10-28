@@ -79,6 +79,10 @@ class RunContext:
     swarm_rounds: int = 0                           # the swarm's round budget (0: the backend's default)
     swarm: bool = False                             # run the study as a swarm (rhweb/swarm.py: enabled)
     swarm_biases: list | None = None                # the starting biases a person approved for the study's field (rhweb/god.py)
+    climb: bool = False                             # the study agent hillclimbs on validation (`rh climb`): exploration "focused"
+    swarm_agents: int = 0                           # starting agents of the swarm (0: the backend's default)
+    swarm_max_usd: float = 0.0                      # the swarm's model spend cap at list price (0: none of its own)
+    swarm_halt: object | None = None                # a callable: True when the owner of the platform switched swarms off
 
 
 METER_EVERY_S = 15.0        # how often a running agent's model usage is sent to the platform at most
@@ -826,22 +830,36 @@ class MockBackend:
         the real verifier on the validation seeds, then the champion is frozen into the study. False when it could not start."""
         from .. import swarm as swarm_view
         rounds = int(getattr(ctx, "swarm_rounds", 0) or 0) or 14
+        n = max(1, min(5, int(getattr(ctx, "swarm_agents", 0) or 5)))
+        biases = list(dict.fromkeys([*(ctx.swarm_biases or []), "contrarian", "mechanism", "borrow", "scale", "theory"]))[:n]
         r = rh(py, ws, "swarm", "init", "--metric", "steps_to_tol", "--task", "cond1000", "--seeds", "100,101",
-               "--lock", "experiments/split.json", "--name", "Momentum", "--agents", "5",
-               "--biases", ",".join(ctx.swarm_biases or ["contrarian", "mechanism", "borrow", "scale", "theory"]), "--rounds", str(rounds),
+               "--lock", "experiments/split.json", "--name", "Momentum", "--agents", str(n),
+               "--biases", ",".join(biases), "--rounds", str(rounds),
                "--parallel", str(int(getattr(ctx, "swarm_parallel", 3) or 3)), "--follow", "2",
                "--", py, "method/run.py", "--system", "momentum", "--task", "cond1000", "--seed", "{seed}",
                "--config", "experiments/configs/momentum.json", "--out", "{out}", check=False)
         if r.returncode != 0:
             ctx.emit("log", "swarm: could not start: " + blind.tail(r.stdout + r.stderr, 300), "experiments")
             return False
-        ctx.emit("log", "swarm: 5 agents with different biases tune the method on the validation seeds", "experiments")
-        swarm_view.Orchestrator(ws, swarm_view.MockAgents(), ctx.emit, ctx.cancel, call=lambda *a: rh(py, ws, *a, check=False),
-                                steering=ctx.steering, parallel=int(getattr(ctx, "swarm_parallel", 3) or 3)).run()
+        ctx.emit("log", f"swarm: {n} agents with different biases tune the method on the validation seeds", "experiments")
+        broke = None
+        try:
+            swarm_view.Orchestrator(ws, swarm_view.MockAgents(), ctx.emit, ctx.cancel, call=lambda *a: rh(py, ws, *a, check=False),
+                                    steering=ctx.steering, parallel=int(getattr(ctx, "swarm_parallel", 3) or 3), max_rounds=rounds,
+                                    halt=getattr(ctx, "swarm_halt", None)).run()
+        except Cancelled:
+            raise
+        except Exception as e:                  # the swarm broke: the study does not (the same rule as the model backend)
+            if ctx.cancel.is_set():
+                raise Cancelled("cancelled") from None
+            broke = f"{type(e).__name__}: {str(e)[:200]}"
         rh(py, ws, "swarm", "abandon", check=False)
         f = rh(py, ws, "swarm", "freeze", check=False)
         if f.returncode != 0:
-            raise AgentError("swarm freeze failed: " + blind.tail(f.stdout + f.stderr, 400))
+            why = broke or "it could not be frozen: " + blind.tail(f.stdout + f.stderr, 200)
+            rh(py, ws, "swarm", "discard", why, check=False)
+            ctx.emit("log", f"swarm: put aside ({why[:200]}); the study goes on without it", "experiments")
+            return False
         from rh import swarm as engine
         st = engine.load(ProjectPathsLite(ws))
         for line in swarm_view.lines_for(st):
@@ -973,6 +991,33 @@ elites cover, and what did not work. A figure of the swarm's search made from th
 welcome. Keep the main text to at most 8 pages. `rh check` holds the swarm to its freeze.
 """
 
+SWARM_DISCARDED = """
+
+## The swarm was put aside
+The platform could not finish this study's swarm and put it aside (`results/swarm_discarded.json` keeps its record; its
+rows of group `swarm` in the registry are validation rounds, not results). Continue from the first unfinished phase as a
+single-agent study on the code in this folder: the baselines, the main experiments on the TEST split, results, paper.
+Do not start a new swarm. You may say in the paper that a search was attempted and set aside; report no number from it.
+"""
+
+
+def _asked(halt) -> bool:
+    """The kill switch, read safely: one that cannot be read counts as switched off."""
+    try:
+        return bool(halt())
+    except Exception:
+        return True
+
+
+_CLIMB = re.compile(r"<!--climb-->(.*?)<!--/climb-->", re.S)
+
+
+def study_prompt(climb: bool = False) -> str:
+    """The study agent's prompt. The validation hillclimb (`rh climb`, more rounds of model work and compute) is in it
+    only when the owner chose that exploration level (rhweb/swarm.py: LEVELS); by default the study runs as before."""
+    text = (PROMPTS / "quick_study.md").read_text()
+    return _CLIMB.sub(lambda m: m.group(1) if climb else "", text)
+
 
 class _MeterPool:
     """Model usage and compute of a swarm's parallel sessions, added up: each round reports its own running total, the
@@ -1006,6 +1051,11 @@ class _MeterPool:
     def add(self, used: dict) -> None:
         with self.lock:
             self.usage = _add_usage(self.usage, used)
+
+    def swarm_usd(self) -> float:
+        """What the swarm's own sessions used so far, at list price (the spend cap reads it)."""
+        with self.lock:
+            return sum(self.rounds.values())
 
     def final(self) -> None:
         with self.lock:
@@ -1159,37 +1209,72 @@ class ClaudeBackend:
         """Three stages. A: one agent does the literature and the setup and starts the swarm (`rh swarm init`). B: the
         swarm's rounds, each a short session of its own in its agent's worktree, a few at once, every change scored by
         the platform. C: one agent, on the frozen champion, runs the main experiments on the test split and writes the
-        paper from the swarm's record. A resume picks up at the stage the study had reached."""
+        paper from the swarm's record. A resume picks up at the stage the study had reached.
+
+        The swarm is an extra on top of the study, never a way for it to fail: a swarm that cannot be set up, breaks
+        part way or cannot be frozen is put aside (`rh swarm discard`, its record kept) and the study goes on as a
+        single-agent study. The platform's limits hold whatever the stage agent wrote into results/swarm.json: the
+        round budget, the spend cap and the kill switch (rhweb/swarm.py: Orchestrator)."""
         from rh import swarm as engine
 
         from .. import swarm as swarm_view
         pp = ProjectPathsLite(ctx.workspace)
-        st = engine.load(pp)
+        if (pp.results / "swarm_discarded.json").exists():      # put aside on an earlier attempt: the single-agent study
+            return self._on_a_tier(ctx, self._run_prompt)
+        try:
+            st = engine.load(pp)
+        except SystemExit:
+            st = None
+            self._swarm_rh(ctx, "swarm", "discard", "the swarm's state file could not be read")
+            return self._single_after_swarm(ctx, "its state file could not be read")
         used: dict = {}
+        halt = getattr(ctx, "swarm_halt", None)
         if not (st and st.get("frozen")):
             if not st:
+                if halt is not None and _asked(halt):      # switched off before it began: the study runs as one agent
+                    ctx.emit("log", "Swarms are switched off on this site just now; the study runs with a single agent", None)
+                    return self._on_a_tier(ctx, self._run_prompt)
+                n = max(1, int(getattr(ctx, "swarm_agents", 0) or 4))
+                pool_keys = [b for b in (ctx.swarm_biases or []) if b] + [b["key"] for b in engine.BIASES]
+                biases = list(dict.fromkeys(pool_keys))[:n]
                 self._on_a_tier(ctx, lambda c: self._run_prompt(c) + SWARM_SETUP.format(
-                    rounds=int(ctx.swarm_rounds or 12), parallel=int(ctx.swarm_parallel or 3),
-                    biases=",".join(ctx.swarm_biases or [b["key"] for b in engine.BIASES[:4]])))
+                    rounds=int(ctx.swarm_rounds or 12), parallel=int(ctx.swarm_parallel or 3), biases=",".join(biases)))
                 used = dict(ctx.usage or {})
-                st = engine.load(pp)
+                try:
+                    st = engine.load(pp)
+                except SystemExit:
+                    st = None
                 if not st:                      # the agent could not set one up: the study goes on with one agent, as before
                     ctx.emit("log", "The swarm could not be set up for this study; it continues with a single agent", None)
                     ctx.resume, ctx.note = True, ""
                     return self._on_a_tier(ctx, self._run_prompt)
             pool = _MeterPool(ctx)
+            broke = None
             try:
-                swarm_view.Orchestrator(ctx.workspace, lambda job: self._swarm_round(ctx, job, pool), ctx.emit, ctx.cancel,
-                                        call=lambda *a: self._swarm_rh(ctx, *a, pool=pool), steering=ctx.steering,
-                                        parallel=int(ctx.swarm_parallel or 3)).run()
+                try:
+                    swarm_view.Orchestrator(ctx.workspace, lambda job: self._swarm_round(ctx, job, pool), ctx.emit, ctx.cancel,
+                                            call=lambda *a: self._swarm_rh(ctx, *a, pool=pool, halt=halt), steering=ctx.steering,
+                                            parallel=int(ctx.swarm_parallel or 3), max_rounds=int(ctx.swarm_rounds or 12), halt=halt,
+                                            spent=pool.swarm_usd, max_usd=float(getattr(ctx, "swarm_max_usd", 0) or 0)).run()
+                except (Cancelled, ModelUnavailable, LimitHit):
+                    raise
+                except Exception as e:          # the swarm broke: the study does not
+                    if ctx.cancel.is_set():
+                        raise Cancelled("cancelled") from None
+                    logging.getLogger("rhweb.agent").exception("study %s: the swarm broke", ctx.project_id)
+                    broke = f"{type(e).__name__}: {str(e)[:200]}"
                 self._swarm_rh(ctx, "swarm", "abandon", pool=pool)
                 r = self._swarm_rh(ctx, "swarm", "freeze", pool=pool)
-                if r.returncode != 0:
-                    raise AgentError("the swarm could not be frozen: " + blind.tail(r.stdout + r.stderr, 400))
             finally:                            # whatever ends the swarm, every session and verifier run it made is charged
                 pool.final()
                 ctx.usage = _add_usage(dict(used), pool.usage)      # stage A (`used`, a copy of ctx.usage then) once, plus the swarm
                 used = {}
+            if r.returncode != 0:               # nothing scored, a moved test split, a broken state: put aside, go on alone
+                why = broke or ("it could not be frozen: " + blind.tail(r.stdout + r.stderr, 200))
+                self._swarm_rh(ctx, "swarm", "discard", why)
+                return self._single_after_swarm(ctx, why)
+            if broke:
+                ctx.emit("log", f"The swarm stopped early ({broke}); the study goes on with the best result it had", None)
             st = engine.load(pp)
             for line in swarm_view.lines_for(st):
                 ctx.emit("swarm", json.dumps(line, default=str), None)
@@ -1199,7 +1284,16 @@ class ClaudeBackend:
         ctx.usage = _add_usage(dict(ctx.usage or {}), used)       # every session of the study is charged
         return out
 
-    def _swarm_rh(self, ctx: RunContext, *args: str, pool: "_MeterPool | None" = None) -> subprocess.CompletedProcess:
+    def _single_after_swarm(self, ctx: RunContext, why: str) -> dict:
+        """The study after its swarm was put aside: one agent, from where the study is, told what happened."""
+        ctx.emit("log", f"The swarm was put aside ({why[:200]}); the study continues with a single agent", None)
+        used = dict(ctx.usage or {})
+        ctx.resume, ctx.note = True, ""
+        out = self._on_a_tier(ctx, lambda c: self._run_prompt(c) + SWARM_DISCARDED)
+        ctx.usage = _add_usage(dict(ctx.usage or {}), used)
+        return out
+
+    def _swarm_rh(self, ctx: RunContext, *args: str, pool: "_MeterPool | None" = None, halt=None) -> subprocess.CompletedProcess:
         """`rh swarm ...` for the platform, with the study's own Python and the `rh` shim on the path. The engine is the
         platform's code; what it runs that a model wrote (the verifier on an agent's files) it runs in a fresh scoring
         tree behind the guard named in RH_SWARM_VERIFY_GUARD, which lets that command write only there. Its CPU is metered
@@ -1210,8 +1304,10 @@ class ClaudeBackend:
         threads = str(max(1, int(getattr(self.settings, "run_threads", 2) or 2)))
         extra = {}
         if not jail.enabled():          # macOS: a sandbox of its own around each verifier run (no nesting: the engine runs bare)
-            root = engine.scoring_root(ProjectPathsLite(ctx.workspace))
-            root.mkdir(parents=True, exist_ok=True)
+            try:                        # a link a stage agent put at .swarm or .swarm/_score is removed, never granted
+                root = engine.safe_scoring_root(ProjectPathsLite(ctx.workspace))
+            except (SystemExit, OSError) as e:
+                return subprocess.CompletedProcess(list(args), 2, "", f"the scoring folder is not sound: {e}")
             # the study's dataset, read only, and only a real folder of the study: a link named data/ (an agent can make one)
             # must never widen what a verifier may read
             d = ctx.workspace / "data"
@@ -1224,7 +1320,8 @@ class ClaudeBackend:
                                 start_new_session=True)
         meter = usage.Meter(proc.pid, ctx.workspace)
         limit = 3600.0
-        if args[:2] == ("swarm", "finish"):      # every validation seed may take its whole run time limit
+        stoppable = args[:2] == ("swarm", "finish")
+        if stoppable:      # every validation seed may take its whole run time limit
             st = engine.load(ProjectPathsLite(ctx.workspace)) or {}
             try:
                 per = float(st.get("run_timeout_s") or engine.RUN_TIMEOUT_S)
@@ -1232,13 +1329,20 @@ class ClaudeBackend:
             except (TypeError, ValueError):
                 per, seeds = float(engine.RUN_TIMEOUT_S), 3
             limit = min(4 * 3600.0, max(1, seeds) * max(1.0, per) + 600)
-        try:
-            out, err = proc.communicate(timeout=limit)
-            code = proc.returncode
-        except subprocess.TimeoutExpired:
-            stop_tree(proc.pid)
-            out, err = proc.communicate()
-            code, err = 124, (err or "") + " timed out"
+        started, out, err, code = time.time(), "", "", None
+        try:                            # a Stop, credits running out, a lost lease or the kill switch end a scoring run at once
+            while code is None:
+                try:
+                    out, err = proc.communicate(timeout=1.0)
+                    code = proc.returncode
+                except subprocess.TimeoutExpired:
+                    # only a verifier run is cut short; the engine's own bookkeeping (plan, abandon, freeze) finishes
+                    halted = stoppable and (ctx.cancel.is_set() or (halt is not None and bool(halt())))
+                    if halted or time.time() - started > limit:
+                        stop_tree(proc.pid)
+                        out, err = proc.communicate()
+                        why = "stopped" if halted else "timed out"
+                        code, err = (124 if why == "timed out" else 130), (err or "") + " " + why
         finally:
             used = meter.stop()
             if pool is not None and used:
@@ -1254,7 +1358,8 @@ class ClaudeBackend:
         a = {**a, "bias": job.get("bias") or engine.bias_for(ProjectPathsLite(ctx.workspace), a)}     # with the owner's words
         fmt = lambda x: "n/a" if x is None else f"{x:.6g}"      # noqa: E731
         mine = [n for n in st["nodes"] if n.get("agent") == a["id"] and n.get("state") == "done"][-6:]
-        history = "\n".join(f"- {n['id']}: {fmt(n.get('score'))} {'kept' if n.get('kept') else 'reverted'}: {n.get('change', '')[:200]}"
+        pp = ProjectPathsLite(ctx.workspace)
+        history = "\n".join(f"- {n['id']}: {fmt(n.get('score'))} {'kept' if n.get('kept') else 'reverted'}: {engine.change_text(pp, n)[:200]}"
                             for n in mine) or "- (none yet: this is your first round)"
         top = sorted((n for n in st["nodes"] if n.get("kept") and n.get("score") is not None and n["round"] > 0),
                      key=lambda n: n["score"], reverse=st["higher_is_better"])[:5]
@@ -1268,9 +1373,11 @@ class ClaudeBackend:
         limit = float(os.environ.get("RH_SWARM_ROUND_MINUTES") or 20) * 60
         started = time.time()
 
+        halt = getattr(ctx, "swarm_halt", None)
+
         def watch():
             while not stop.is_set():
-                if ctx.cancel.is_set() or time.time() - started > limit:
+                if ctx.cancel.is_set() or time.time() - started > limit or (halt is not None and _asked(halt)):
                     stop.set()
                     return
                 time.sleep(1)
@@ -1324,7 +1431,8 @@ class ClaudeBackend:
         raise ModelUnavailable("no Claude login is available right now; the study waits")
 
     def _run_prompt(self, ctx: RunContext) -> str:
-        prompt = (PROMPTS / "quick_study.md").read_text().format(brand=ctx.brand, python=ctx.python, max_run_minutes=10, max_total_minutes=45)
+        prompt = study_prompt(bool(getattr(ctx, "climb", False))).format(brand=ctx.brand, python=ctx.python, max_run_minutes=10,
+                                                                          max_total_minutes=45)
         if ctx.resume:
             prompt += ("\n\nThis run was interrupted earlier. Read `rh status`, `git log --oneline | head -20` and the files already "
                        "here, then continue from the first unfinished phase. Do not redo finished work.")

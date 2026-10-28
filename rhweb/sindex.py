@@ -10,6 +10,7 @@ attacks it was hardened against are in docs/S-INDEX.md; in short:
     w_jp  = what j -> p (cites, forks, improves on, replicates) is worth, after
             - links between papers of one owner are dropped,
             - each ordered pair of owners u -> v is paid sqrt(number of u's papers that link to v's), not the number,
+              and one paper of u that links to d papers of v passes sqrt(d) links' worth to them together, not d,
             - a pair whose credit comes back to u, directly or through one other owner, is damped by (1 - 0.9 r_uv)
               (r_uv: the returned share, capped at 1),
             - an improvement or a replication counts 1.5 (a fork or a citation 1)
@@ -105,7 +106,12 @@ def compute(papers: list[dict], edges: list[dict]) -> dict:
     scale = {}
     for (u, v), n in n_uv.items():
         scale[(u, v)] = (math.sqrt(n) / n) * (1.0 - RECIPROCITY * returned(u, v))
-    w = {(s, t): k * scale[(owner[s], owner[t])] for (s, t), k in link.items()}
+    # one citing paper's share of a pair is split over the owner's papers it links to (sqrt(d) in total, not d): one
+    # reviewed paper that cites 400 papers of one owner is worth 20 links to that owner, not 400
+    fan: dict[tuple, int] = defaultdict(int)
+    for (s, t) in link:
+        fan[(s, owner[t])] += 1
+    w = {(s, t): k * scale[(owner[s], owner[t])] / math.sqrt(fan[(s, owner[t])]) for (s, t), k in link.items()}
     # 3. one level of "who cites matters": a citing paper's own citations raise its link's worth, capped
     c0 = defaultdict(float)
     for (s, t), x in w.items():

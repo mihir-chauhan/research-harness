@@ -181,3 +181,12 @@
   .xp-ledger .xp-wrap dd { font-size: 0.86rem; }
   .xp-tree-head p { font-size: 0.8rem; }
 }
+
+/* the exploration level of a study, chosen before it starts (project.js: explorePicker) */
+fieldset.explore { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 0.6rem 0.9rem 0.8rem; margin: 1.2rem 0 0; max-width: var(--measure); }
+fieldset.explore legend { font-weight: 600; padding: 0 0.3rem; }
+.explore-row { display: grid; grid-template-columns: auto 1fr; column-gap: 0.6rem; align-items: start; padding: 0.45rem 0; cursor: pointer; }
+.explore-row input { margin-top: 0.25rem; grid-row: span 2; }
+.explore-name { font-weight: 600; }
+.explore-what { font-size: 0.88rem; color: var(--muted, #555); }
+.explore-row.off { opacity: 0.6; cursor: default; }

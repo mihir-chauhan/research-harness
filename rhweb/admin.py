@@ -1182,7 +1182,21 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
         proposals its held-out verifier kept, waiting for a decision here."""
         from . import god
         row = need(request)
-        return view(request, row, "learner", "learner.html", d=god.overview(db, s), msg=request.query_params.get("msg", "")[:200])
+        from . import swarm as swarm_view
+        return view(request, row, "learner", "learner.html", d=god.overview(db, s), sw=swarm_view.admin_status(db, s),
+                    msg=request.query_params.get("msg", "")[:200])
+
+    @app.post("/learner/switch")
+    async def swarm_switch(request: Request):
+        """The kill switch for every research swarm on the site (rhweb/swarm.py: halted): takes effect at the next
+        round of each running swarm (its next heartbeat on an executor), no deploy."""
+        from . import swarm as swarm_view
+        row = need(request)
+        form = await form_of(request, row)
+        off = str(form.get("swarms", "")) == "off"
+        swarm_view.set_halt(db, off, "admin")
+        audit("swarm_switch", request, "off" if off else "on")
+        return RedirectResponse(f"/learner?msg=Swarms+{'switched+off' if off else 'switched+on'}", status_code=303)
 
     @app.post("/learner/run")
     async def learner_run(request: Request):

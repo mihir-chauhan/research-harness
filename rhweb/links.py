@@ -217,7 +217,7 @@ def graph(db: DB, settings) -> dict:
             names[fid] = f.get("title") or fid
             for sf in f.get("subfields") or []:
                 if isinstance(sf, dict) and sf.get("id"):
-                    names[sf["id"]] = sf.get("name") or sf["id"]
+                    names.setdefault(sf["id"], sf.get("name") or sf["id"])     # a field's own name wins over a subfield of the same id
     except Exception:
         names = {}
     for n in nodes:

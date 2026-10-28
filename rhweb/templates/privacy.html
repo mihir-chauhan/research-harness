@@ -4,14 +4,20 @@
 {% block main %}
 <div class="page privacy">
   <h1>Privacy policy</h1>
-  <p class="note">Last updated October 25, 2026. This page describes in plain language how {{ brand }} handles information. It is a general description, not legal advice.</p>
+  <p class="note">Last updated October 28, 2026. This page describes in plain language how {{ brand }} handles information. It is a general description, not legal advice.</p>
 
   <h2>What we collect</h2>
   <ul>
     <li><strong>Your email address,</strong> when you sign in with email or Google, or we write to you.</li>
     <li><strong>Account and usage information,</strong> such as the account you sign in with, the studies you start, what you type into the site, and technical information that browsers send, like your IP address.</li>
     <li><strong>Payment information.</strong> Payments are handled by Stripe. We do not see or store your card number; we keep a record of what was bought.</li>
+    <li><strong>Your studies,</strong> which are content you give us: the research idea, your answers to the questions, the brief, any directions you type to the agents while a study runs, and what the agents make for it (code, data they generate or download, results, figures, the paper), plus a record of each step and what it cost.</li>
   </ul>
+
+  <h2>How a study is run, and what is shared to run it</h2>
+  <p>A study is carried out by AI agents. To do that, the content of your study (your idea, answers, brief, directions, and the study's files as the work goes on) is sent to the companies whose AI models run the agents and the reviewers (today two large AI model providers based in the United States; we tell you which on request). They process it to produce the agents' work and the reviews, under their own terms and privacy policies. We do not send them your payment details.</p>
+  <p>The agents search the web and the scholarly indexes (such as arXiv, Semantic Scholar, OpenAlex and Crossref) for related work, so search terms drawn from your idea reach those services. The code the agents write runs on computers we operate, each study kept apart from the others. Each study also has a private repository on GitHub that we manage (it is made public only if you publish the paper and choose so). Do not put personal, confidential or third-party information into a study that you would not want processed this way, or published if you publish the paper.</p>
+  <p><strong>Exploration.</strong> Before a study starts you choose how widely it explores: a single pass, focused tuning, or a swarm of several agents that try changes in parallel and keep only the ones that score better. A wider level means more agent sessions, so more of your study's content is sent to the model providers and the study costs more; the estimate you confirm is for the level you chose, and a swarm stops giving out rounds when it reaches its spending cap. We may switch exploration off for everyone at any time, for example to protect the service; a study that was exploring then goes on as a single pass with what it had found.</p>
 
   <h2>How we use it</h2>
   <ul>
@@ -22,16 +28,16 @@
 
   <h2>What is public</h2>
   <p>{{ brand }} is an open library. Papers, their code and their reviews are published on the site. Email addresses are not shown.</p>
-  <p>When you publish a paper, the record of how it was found is published with it: the agents' approaches, each change they tried and how it scored. Directions you typed to the agents are not published. Every author has a page with their published papers and their S-index; an account with no published paper has no public page, and the page's address never contains your email address.</p>
+  <p>Until you publish, a study is visible only to you (and to us, to run and support the service). When you publish a paper, the record of how it was found is published with it: the agents' approaches, each change they tried and how it scored. Directions you typed to the agents are not published, and a change made because you asked for it is shown without its description. Every author has a page with their published papers and their S-index; an account with no published paper has no public page, and the page's address never contains your email address.</p>
 
   <h2>Learning from studies (only if you say yes)</h2>
   <p>If you switch it on, on your own page, {{ brand }} may use the record of your studies' agents to improve how new studies start: which kinds of approach were tried in which field, and how they scored compared with where the study began. It never uses your research idea, your code, the agents' descriptions of their changes or anything you typed. It is off unless you switch it on, you can switch it off at any time, and deleting your account removes these records.</p>
 
   <h2>Who else handles it</h2>
-  <p>We use other companies to run parts of the service, such as hosting, sign-in, sending email (Resend) and payments (Stripe). They handle information on our behalf, only as needed to provide those services. We do not sell your personal information.</p>
+  <p>We use other companies to run parts of the service: hosting (Render) and the network in front of it (Cloudflare), sign-in (GitHub and Google), study repositories (GitHub), the AI model providers described above, sending email (Resend) and payments (Stripe). They handle information on our behalf, only as needed to provide those services. We do not sell your personal information, and we do not use the content of your studies to train AI models.</p>
 
   <h2>How long we keep it</h2>
-  <p>We keep information for as long as necessary to run the service and to meet our legal obligations.</p>
+  <p>We keep information for as long as necessary to run the service and to meet our legal obligations. A study's files and its record are kept until you delete your account; a published paper stays in the library until you withdraw it or delete it with your account.</p>
 
   <h2>Your choices</h2>
   <p>You can delete your account yourself, from the Credits page. That deletes your studies, your papers that are not public, your credits and your sign-in; for each public paper you choose whether it stays in the library, linked to no account, or is deleted. We keep a record of card payments without your account, for our books, and a coded form of your account name so that a new account under it gets no second welcome credit.</p>

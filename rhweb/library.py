@@ -116,7 +116,7 @@ def _source_tarball(ws: Path, dest: Path) -> None:
     """Snapshot of the committed repository (git archive), so nothing untracked or ignored leaks."""
     # plain tar from git, compressed here: the repository's own config (tar.<format>.command, hooks,
     # fsmonitor) is agent-writable and must not choose a program for the server to run
-    r = study_git(["archive", "--format=tar", "HEAD", "--", ".", f":(exclude){TRANSCRIPT}"], ws)
+    r = study_git(["archive", "--format=tar", "HEAD", "--", ".", f":(exclude){TRANSCRIPT}", ":(exclude)results/.swarm_private.json"], ws)
     if r.returncode == 0:
         raw = gzip.compress(r.stdout)
         keep = dest.with_name(ORIGINAL)         # what the checks ran on, byte for byte: for the reviewers' copies, never for download

@@ -43,7 +43,8 @@ nothing, however many there are (Sybil resistance, axiom 3).
 - links between papers of the same owner are dropped (a paper kept after its account was deleted still belongs to
   that former account);
 - for each ordered pair of owners u → v, with n_uv of u's papers linking to v's papers, the pair is paid √n_uv
-  (one admirer whose forty papers cite you counts like six citations);
+  (one admirer whose forty papers cite you counts like six citations), and one paper of u that links to d of v's papers
+  passes √d links' worth to them together (one paper citing 400 of yours counts like 20 citations, spread over the 400);
 - a pair whose credit comes back to u, directly (v → u) or through one other owner (v → x → u), is damped by
   (1 − 0.9·r_uv), where r_uv is the returned share, capped at 1: reciprocal pairs and one-way rings alike.
 

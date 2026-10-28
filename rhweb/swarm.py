@@ -33,12 +33,156 @@ ACTIONS = ("follow", "adjust", "avoid")
 NODE_KEYS = ("id", "round", "agent", "parent", "bias", "state", "change", "score", "scores", "ok", "kept", "breakthrough",
              "descriptor", "note", "artifacts", "minutes", "started", "finished", "extra", "files")
 STEER_MAX = 600
+STEER_PER_STUDY = 30                    # directions one study takes in all (each may add rounds: Orchestrator.STEER_BONUS_MAX)
+STEER_GAP_S = 5                         # seconds between two directions on one study
 
 
 def enabled(settings, backend_name: str = "") -> bool:
-    """`RH_SWARM=on` runs every study as a swarm. Off by default: with a model backend every round is a model session,
-    so switching it on is a decision about cost (docs/SWARM.md)."""
+    """`RH_SWARM=on` offers the exploring levels (LEVELS) to the owners of studies. Off by default: with a model backend
+    every round is a model session, so switching it on is a decision about cost (docs/SWARM.md). Nothing runs as a
+    swarm unless its owner chose a level that does and confirmed the estimate for it."""
     return str(getattr(settings, "swarm", "off") or "off").lower() in ("on", "1", "true", "yes")
+
+
+# ------------------------------------------------------------------ how widely a study explores (the owner's choice)
+# extra_minutes: agent minutes the level adds to the estimate (billing.estimate prices them like the study's own);
+# spend cap: the swarm stops giving out rounds once its sessions used `cap_factor` x those minutes at list price
+LEVELS = {
+    "single":   {"label": "Single pass", "swarm": False, "climb": False, "rounds": 0, "agents": 0, "parallel": 0,
+                 "extra_minutes": 0,
+                 "what": "One agent designs, runs and writes the study. The cheapest."},
+    "focused":  {"label": "Focused", "swarm": False, "climb": True, "rounds": 4, "agents": 1, "parallel": 1,
+                 "extra_minutes": 15,
+                 "what": "One agent, plus up to 4 tuning rounds on a validation split before the main runs: "
+                         "each change is kept only if the score improves."},
+    "balanced": {"label": "Balanced", "swarm": True, "climb": False, "rounds": 8, "agents": 3, "parallel": 2,
+                 "extra_minutes": 45,
+                 "what": "A swarm of 3 agents with different starting ideas, 8 scored rounds. You can watch it and steer it."},
+    # 3 starting agents, not 5: on 300 synthetic landscapes 3 reached more of the best gain in 16 rounds than 5 (validation
+    # 0.36 vs 0.30; locked test split, scored once: 0.35 vs 0.30); breadth then comes from followers on each new best
+    "wide":     {"label": "Wide", "swarm": True, "climb": False, "rounds": 16, "agents": 3, "parallel": 3,
+                 "extra_minutes": 100,
+                 "what": "A swarm of 3 agents with different starting ideas and 16 scored rounds, 3 at once; each new best "
+                         "gets agents of its own that push it further. The widest search."},
+}
+DEFAULT_LEVEL = "single"
+SWARM_LEVELS = tuple(k for k, v in LEVELS.items() if v["swarm"])
+CAP_FACTOR = 2.0                        # a swarm's sessions may use at most twice the minutes its level was priced at
+HALT_KEY = "swarm_halt"
+
+
+def level_of(p) -> str:
+    v = (p.get("explore") if isinstance(p, dict) else None) or DEFAULT_LEVEL
+    return v if v in LEVELS else DEFAULT_LEVEL
+
+
+def estimate_for(brief: dict | None, level: str, mult=None) -> dict:
+    """The study's estimate at an exploration level: its own minutes plus what the level adds."""
+    from . import billing
+    b = brief or {}
+    lv = LEVELS.get(level) or LEVELS[DEFAULT_LEVEL]
+    est = billing.estimate("quick", b.get("hardware", "cpu"), float(b.get("est_minutes", 30) or 30) + lv["extra_minutes"], mult)
+    est["level"] = level if level in LEVELS else DEFAULT_LEVEL
+    return est
+
+
+def spend_cap_usd(settings, level: str) -> float:
+    """The most a study's swarm sessions may use, at list price: its level's priced minutes x CAP_FACTOR, and never more
+    than RH_SWARM_MAX_USD."""
+    from . import billing
+    lv = LEVELS.get(level) or LEVELS[DEFAULT_LEVEL]
+    cap = lv["extra_minutes"] * billing.AGENT_USD_PER_MINUTE * CAP_FACTOR
+    most = float(getattr(settings, "swarm_max_usd", 25.0) or 0)
+    return round(min(cap, most) if most > 0 else cap, 2)
+
+
+def halted(db: DB) -> bool:
+    """The kill switch: the owner of the platform switched every swarm off (admin page, `rhweb swarm off`). New studies
+    are offered no exploring level, and running swarms give out no new round, stop the ones going and freeze."""
+    try:
+        row = db.one("SELECT value FROM site_flags WHERE key=?", (HALT_KEY,))
+    except Exception:                       # an unreadable switch is an off switch: never run a swarm we cannot stop
+        log.exception("the swarm switch could not be read")
+        return True
+    return bool(row and row["value"] == "1")
+
+
+def set_halt(db: DB, on: bool, note: str = "") -> None:
+    db.run("INSERT INTO site_flags(key, value, updated, note) VALUES (?,?,?,?) "
+           "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated, note=excluded.note",
+           (HALT_KEY, "1" if on else "0", now(), str(note or "")[:200]))
+
+
+class Halt:
+    """`halted(db)` read at most every few seconds: the orchestrator asks between rounds and while a round runs."""
+
+    def __init__(self, db: DB, every_s: float = 5.0):
+        self.db, self.every_s, self.at, self.value = db, every_s, 0.0, False
+
+    def __call__(self) -> bool:
+        if time.time() - self.at >= self.every_s:
+            self.value, self.at = halted(self.db), time.time()
+        return self.value
+
+
+def daily_limit(settings, plan: str) -> int:
+    """Swarm studies one account may start in 24 hours: RH_SWARM_DAILY, five times that on Pro (0: no limit)."""
+    n = int(getattr(settings, "swarm_daily", 1) or 0)
+    return n * 5 if (n and plan == "pro") else n
+
+
+def levels_for(db: DB, settings, user: dict, plan: str = "basic", project_id: str | None = None) -> dict:
+    """What this account may choose now: {level: None (available) or the reason it is not}."""
+    out: dict = {}
+    on, stopped = enabled(settings), halted(db)
+    offered = set(getattr(settings, "swarm_levels", None) or LEVELS)
+    used = active = 0
+    if on and not stopped:
+        used = (db.one("SELECT COUNT(DISTINCT project_id) AS n FROM swarm_starts WHERE user_id=? AND at>? AND project_id<>?",
+                       (user["id"], time.time() - 86400, project_id or "")) or {"n": 0})["n"]
+        active = (db.one("SELECT COUNT(*) AS n FROM projects WHERE explore IN (%s) AND status IN ('queued','running') AND id<>?"
+                         % ",".join("?" * len(SWARM_LEVELS)), (*SWARM_LEVELS, project_id or "")) or {"n": 0})["n"]
+    limit, most = daily_limit(settings, plan), int(getattr(settings, "swarm_max_active", 3) or 0)
+    for k, lv in LEVELS.items():
+        if k == "single":
+            out[k] = None
+        elif not on or k not in offered:
+            out[k] = "not offered on this site"
+        elif stopped:
+            out[k] = "switched off for now; Single pass still works"
+        elif lv["swarm"] and limit and used >= limit:
+            out[k] = (f"{limit} swarm {'study' if limit == 1 else 'studies'} a day on your plan; the next one opens 24 hours "
+                      "after your last start" + ("" if plan == "pro" else ". Pro has five times as many"))
+        elif lv["swarm"] and most and active >= most:
+            out[k] = "every swarm place is taken right now; try again in a while"
+        else:
+            out[k] = None
+    return out
+
+
+def note_start(db: DB, user_id: int, project_id: str, level: str) -> None:
+    if level in SWARM_LEVELS:
+        db.run("INSERT INTO swarm_starts(user_id, project_id, level, at) VALUES (?,?,?,?)", (user_id, project_id, level, time.time()))
+
+
+def admin_status(db: DB, settings) -> dict:
+    active = (db.one("SELECT COUNT(*) AS n FROM projects WHERE explore IN (%s) AND status IN ('queued','running')"
+                     % ",".join("?" * len(SWARM_LEVELS)), SWARM_LEVELS) or {"n": 0})["n"]
+    starts = (db.one("SELECT COUNT(*) AS n FROM swarm_starts WHERE at>?", (time.time() - 86400,)) or {"n": 0})["n"]
+    offered = [LEVELS[k]["label"] for k in LEVELS if k in (getattr(settings, "swarm_levels", None) or LEVELS)]
+    return {"enabled": enabled(settings), "halted": halted(db), "active": active, "starts_24h": starts, "levels": offered,
+            "daily": daily_limit(settings, "basic"), "daily_pro": daily_limit(settings, "pro"),
+            "max_active": int(getattr(settings, "swarm_max_active", 0) or 0), "max_usd": float(getattr(settings, "swarm_max_usd", 0) or 0)}
+
+
+def run_plan(settings, level: str) -> dict:
+    """What a run at `level` is told (RunContext fields)."""
+    lv = LEVELS.get(level) or LEVELS[DEFAULT_LEVEL]
+    rounds = int(getattr(settings, "swarm_rounds", 0) or 0)
+    return {"swarm": bool(lv["swarm"]), "climb": bool(lv["climb"]),
+            "swarm_rounds": min(rounds, lv["rounds"]) if rounds else lv["rounds"],
+            "swarm_parallel": max(1, min(int(getattr(settings, "swarm_parallel", 3) or 3), lv["parallel"] or 1)),
+            "swarm_agents": lv["agents"], "swarm_max_usd": spend_cap_usd(settings, level) if lv["swarm"] else 0.0}
 
 
 # ------------------------------------------------------------------ what the page sees
@@ -174,11 +318,40 @@ class Orchestrator:
     agent wrote, steering, closing) go through `call` (`rh swarm ...` behind the same guard as every model-written
     command); this process only reads the state file to show it."""
 
+    STEER_BONUS_MAX = 8                 # rounds the owner's directions may add to the platform's budget, at most
+
     def __init__(self, ws: Path, propose, emit, cancel: threading.Event, *, call, steering=None, parallel: int = 3,
-                 poll_s: float = 0.5):
+                 poll_s: float = 0.5, max_rounds: int = 0, halt=None, spent=None, max_usd: float = 0.0):
         self.ws, self.pp = Path(ws), ProjectPaths(Path(ws))
         self.propose, self.emit, self.cancel, self.call = propose, emit, cancel, call
         self.steering, self.parallel, self.poll_s = steering, max(1, int(parallel)), poll_s
+        # the platform's own limits, whatever results/swarm.json says (a stage agent wrote that file): rounds given out,
+        # the kill switch, and the model spend of the swarm's sessions
+        self.max_rounds, self.halt, self.spent, self.max_usd = int(max_rounds or 0), halt, spent, float(max_usd or 0)
+        self.given, self.bonus = 0, 0
+
+    def _halted(self) -> bool:
+        try:
+            return bool(self.halt and self.halt())
+        except Exception:                       # a switch that cannot be read stops the swarm (never the study)
+            log.exception("the swarm switch could not be read")
+            return True
+
+    def _limit(self) -> str | None:
+        """Why the platform gives out no more rounds, or None."""
+        if self._halted():
+            return "swarms were switched off on this site"
+        if self.max_rounds and self.given >= self.max_rounds + self.bonus:
+            return f"round budget used ({self.given}/{self.max_rounds + self.bonus})"
+        if self.max_usd and self.spent is not None:
+            try:
+                used = float(self.spent() or 0)
+            except Exception:
+                log.exception("the swarm's spend could not be read")
+                return "its spend could not be read"
+            if used >= self.max_usd:
+                return f"spend cap reached (${used:.2f} of ${self.max_usd:.2f} at list price)"
+        return None
 
     def send(self, d: dict) -> None:
         try:
@@ -264,9 +437,19 @@ class Orchestrator:
                     raise Cancelled("cancelled")
                 if self._steer():
                     stopped = None              # a direction adds rounds: the swarm may go on
+                    self.bonus = min(self.STEER_BONUS_MAX, self.bonus + 2)
+                cap = self._limit()
+                if cap and cap != stopped:
+                    # with the kill switch the backend's `halt` also stops the rounds going now (their sessions and verifiers)
+                    self.emit("log", f"Swarm: no new rounds: {cap}", None)
+                if cap:
+                    stopped = cap
                 room = self.parallel - len(running)
+                if self.max_rounds:
+                    room = min(room, max(0, self.max_rounds + self.bonus - self.given))
                 if room > 0 and stopped is None:
                     jobs, stopped = self._plan(room)
+                    self.given += len(jobs)
                     st = engine.load(self.pp)
                     for j in jobs:
                         running[ex.submit(self._round, j)] = j
@@ -279,7 +462,17 @@ class Orchestrator:
                 done, _ = wait(list(running), timeout=self.poll_s, return_when=FIRST_COMPLETED)
                 for f in done:
                     j = running.pop(f)
-                    nid = f.result()
+                    try:
+                        nid = f.result()
+                    except Cancelled:
+                        raise
+                    except Exception as e:      # one round that breaks is closed as reverted; the swarm goes on
+                        if self.cancel.is_set():
+                            raise Cancelled("cancelled") from None
+                        log.exception("swarm round %s broke", j["node"])
+                        self.emit("log", f"Swarm: round {j['node']} could not be completed ({type(e).__name__}); it counts as reverted", None)
+                        self._rh("swarm", "abandon", "--node", j["node"])
+                        nid = j["node"]
                     st = engine.load(self.pp)
                     self.send({"type": "node", "node": compact_node(engine.node(st, nid))})
                     for a in st["agents"]:      # the round's agent, and any followers its breakthrough made
