@@ -1293,7 +1293,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/p/{pid}", response_class=HTMLResponse)
     def project_page(request: Request, pid: str):
         u, p = own_project(request, pid)
-        return page(request, "project.html", p=p, stations=[(k, STATION_LABELS[k]) for k in STATIONS])
+        # the Exploration tab: where the site offers exploring levels, or for a study that has a swarm record already
+        explore_on = swarm_view.enabled(s) or bool(db.one("SELECT 1 FROM swarm_items WHERE project_id=? LIMIT 1", (p["id"],)))
+        return page(request, "project.html", p=p, stations=[(k, STATION_LABELS[k]) for k in STATIONS], explore_on=explore_on,
+                    explore_level=swarm_view.level_of(p))
 
     def project_state(u: dict, p: dict, after: int) -> dict:
         idx = STATIONS.index(p["phase"]) if p["phase"] in STATIONS else 0

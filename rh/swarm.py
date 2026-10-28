@@ -154,7 +154,7 @@ def _ignore_swarm_dir(root: Path) -> None:
     gi = root / ".gitignore"
     have = gi.read_text() if gi.exists() else ""
     if f"{DIR}/" not in have.split():
-        gi.write_text(have + ("" if not have or have.endswith("\n") else "\n") + f"{DIR}/\nresults/.swarm.lock\nresults/{PRIVATE}\n")
+        gi.write_text(have + ("" if not have or have.endswith("\n") else "\n") + f"{DIR}/\nresults/.swarm.lock\nresults/{PRIVATE}\nresults/.swarm_platform.json\n")
 
 
 def _private(pp: ProjectPaths) -> dict:

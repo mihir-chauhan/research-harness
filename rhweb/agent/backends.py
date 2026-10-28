@@ -1001,6 +1001,12 @@ Do not start a new swarm. You may say in the paper that a search was attempted a
 """
 
 
+def swarm_view_ledger(ws: Path) -> dict:
+    """What earlier attempts of this study's swarm spent (rhweb/swarm.py: LEDGER)."""
+    from .. import swarm as swarm_view
+    return swarm_view.read_ledger(ProjectPathsLite(ws))
+
+
 def _asked(halt) -> bool:
     """The kill switch, read safely: one that cannot be read counts as switched off."""
     try:
@@ -1027,6 +1033,7 @@ class _MeterPool:
         self.ctx, self.base = ctx, float(ctx.meter.get("model_usd") or 0.0)
         self.rounds: dict[str, float] = {}
         self.usage: dict = {}
+        self.prior = 0.0                        # what earlier attempts' swarm sessions used (the spend cap counts it)
         self.lock = threading.Lock()
 
     def emitter(self, node: str):
@@ -1249,6 +1256,7 @@ class ClaudeBackend:
                     ctx.resume, ctx.note = True, ""
                     return self._on_a_tier(ctx, self._run_prompt)
             pool = _MeterPool(ctx)
+            pool.prior = float(swarm_view_ledger(ctx.workspace).get("usd", 0.0) or 0.0)    # earlier attempts' swarm spend
             broke = None
             try:
                 try:
@@ -1374,10 +1382,13 @@ class ClaudeBackend:
         started = time.time()
 
         halt = getattr(ctx, "swarm_halt", None)
+        cap = float(getattr(ctx, "swarm_max_usd", 0) or 0)
+        def over_cap() -> bool:                 # the spend cap stops the sessions going too, not only new rounds
+            return bool(cap) and pool.prior + pool.swarm_usd() >= cap
 
         def watch():
             while not stop.is_set():
-                if ctx.cancel.is_set() or time.time() - started > limit or (halt is not None and _asked(halt)):
+                if ctx.cancel.is_set() or time.time() - started > limit or (halt is not None and _asked(halt)) or over_cap():
                     stop.set()
                     return
                 time.sleep(1)

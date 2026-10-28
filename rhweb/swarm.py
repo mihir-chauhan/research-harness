@@ -69,6 +69,15 @@ DEFAULT_LEVEL = "single"
 SWARM_LEVELS = tuple(k for k, v in LEVELS.items() if v["swarm"])
 CAP_FACTOR = 2.0                        # a swarm's sessions may use at most twice the minutes its level was priced at
 HALT_KEY = "swarm_halt"
+LEDGER = ".swarm_platform.json"         # results/: rounds given out, the directions' bonus and the spend, across attempts
+
+
+def read_ledger(pp) -> dict:
+    try:
+        d = json.loads((pp.results / LEDGER).read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def level_of(p) -> str:
@@ -328,7 +337,31 @@ class Orchestrator:
         # the platform's own limits, whatever results/swarm.json says (a stage agent wrote that file): rounds given out,
         # the kill switch, and the model spend of the swarm's sessions
         self.max_rounds, self.halt, self.spent, self.max_usd = int(max_rounds or 0), halt, spent, float(max_usd or 0)
-        self.given, self.bonus = 0, 0
+        # what earlier attempts of this study gave out and spent (a lost lease, a restart): the budget is for the study,
+        # not for each attempt. Kept in a file of the platform's, beside swarm.json (no round session can write there)
+        self.ledger = self.pp.results / LEDGER
+        prior = read_ledger(self.pp)
+        self.given, self.bonus, self.usd_before = int(prior.get("given", 0)), int(prior.get("bonus", 0)), float(prior.get("usd", 0.0))
+
+    def used_usd(self) -> float:
+        try:
+            now_ = float(self.spent() or 0) if self.spent is not None else 0.0
+        except Exception:
+            log.exception("the swarm's spend could not be read")
+            raise
+        return self.usd_before + now_
+
+    def save_ledger(self) -> None:
+        try:
+            usd = self.used_usd()
+        except Exception:
+            usd = self.usd_before
+        try:
+            tmp = self.ledger.with_name(self.ledger.name + ".tmp")
+            tmp.write_text(json.dumps({"given": self.given, "bonus": self.bonus, "usd": round(usd, 4), "t": now()}) + "\n")
+            tmp.replace(self.ledger)
+        except OSError:
+            log.exception("the swarm's ledger could not be written")
 
     def _halted(self) -> bool:
         try:
@@ -345,9 +378,8 @@ class Orchestrator:
             return f"round budget used ({self.given}/{self.max_rounds + self.bonus})"
         if self.max_usd and self.spent is not None:
             try:
-                used = float(self.spent() or 0)
+                used = self.used_usd()
             except Exception:
-                log.exception("the swarm's spend could not be read")
                 return "its spend could not be read"
             if used >= self.max_usd:
                 return f"spend cap reached (${used:.2f} of ${self.max_usd:.2f} at list price)"
@@ -438,6 +470,7 @@ class Orchestrator:
                 if self._steer():
                     stopped = None              # a direction adds rounds: the swarm may go on
                     self.bonus = min(self.STEER_BONUS_MAX, self.bonus + 2)
+                    self.save_ledger()
                 cap = self._limit()
                 if cap and cap != stopped:
                     # with the kill switch the backend's `halt` also stops the rounds going now (their sessions and verifiers)
@@ -450,6 +483,8 @@ class Orchestrator:
                 if room > 0 and stopped is None:
                     jobs, stopped = self._plan(room)
                     self.given += len(jobs)
+                    if jobs:
+                        self.save_ledger()
                     st = engine.load(self.pp)
                     for j in jobs:
                         running[ex.submit(self._round, j)] = j
@@ -479,6 +514,7 @@ class Orchestrator:
                         if a["id"] == j["agent"] or a.get("follower_of") == nid:
                             self.send({"type": "agent", "agent": compact_agent(a)})
                     self.send({"type": "meta", "meta": meta_of(st)})
+        self.save_ledger()
         self._rh("swarm", "abandon")            # nothing is left running when the swarm is frozen
         st = engine.load(self.pp)
         self.send({"type": "meta", "meta": meta_of(st)})

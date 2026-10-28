@@ -486,6 +486,15 @@
   function drawNone() {
     const before = ['clarifying', 'awaiting_answers', 'briefing', 'awaiting_approval', ''].includes(status);
     const running = ACTIVE.includes(status);
+    const level = (root.dataset.level || 'single');
+    const swarming = level === 'balanced' || level === 'wide';
+    if (!swarming) {                                 // a single pass or Focused: no swarm to wait for
+      none.replaceChildren(h('h2', {}, before ? 'This study is set to run without a swarm' : 'This study ran without a swarm'),
+        h('p', {}, before
+          ? 'To have a swarm of agents explore it, choose Balanced or Wide under "How widely should it explore?" in the conversation before you start. The estimate changes with the level.'
+          : 'There is no search tree to show. The results and the paper are in their own tabs.'));
+      return;
+    }
     const title = before ? 'The exploration starts when the study runs' : running ? 'Setting up the baseline' : 'This study ran without a swarm';
     const text = before
       ? ['Once you approve the brief, the study sets up its method and a baseline. Then a swarm of agents, each with its own bias (theory first, contrarian, borrow from another field, refine the best), tries changes side by side, and every attempt appears here as a point in a tree with its score.',

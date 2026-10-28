@@ -351,3 +351,44 @@ def test_the_estimate_follows_the_level_and_the_cap_follows_the_estimate():
     assert swarm_view.spend_cap_usd(s, "balanced") == pytest.approx(45 * 0.10 * 2)
     assert swarm_view.spend_cap_usd(s, "wide") == pytest.approx(20.0)
     assert swarm_view.spend_cap_usd(type("S", (), {"swarm_max_usd": 5.0})(), "wide") == 5.0
+
+
+# ------------------------------------------------------------------ gate round 1 (review)
+def test_the_budget_and_the_spend_hold_across_attempts(ws):  # noqa: F811
+    init(ws, "--agents", "3", "--rounds", "100")                        # an oversized swarm.json
+    st, _ = _orchestrate(ws, max_rounds=4, spent=lambda: 2.0, max_usd=5.0)
+    assert swarm.tries(st) == 4
+    led = swarm_view.read_ledger(ProjectPaths(ws))
+    assert led["given"] == 4 and led["usd"] == 2.0
+    st, events = _orchestrate(ws, max_rounds=4)                          # a resumed attempt: no fresh allowance
+    assert swarm.tries(st) == 4 and any("round budget used (4/4)" in m for k, m in events if k == "log")
+    st, events = _orchestrate(ws, max_rounds=10, spent=lambda: 3.5, max_usd=5.0)      # 2.0 before + 3.5 now is over 5
+    assert swarm.tries(st) == 4 and any("spend cap reached" in m for k, m in events if k == "log")
+    assert ".swarm_platform.json" in (ws / ".gitignore").read_text()
+
+
+def test_the_spend_cap_stops_a_session_that_is_going(tmp_path, monkeypatch):
+    ws_ = tmp_path / "data" / "workspaces" / "t" / "s"
+    ws_.mkdir(parents=True)
+    stopped = {}
+
+    def fake_tier(self, sub, make_prompt, round_dir=None):
+        t0 = time.time()
+        while not sub.cancel.is_set() and time.time() - t0 < 20:      # a session that keeps spending
+            sub.emit("meter", json.dumps({"model_usd": 1.0 + time.time() - t0}))
+            time.sleep(0.2)
+        stopped["after"] = time.time() - t0
+        raise backends.Cancelled("cancelled")
+    monkeypatch.setattr(ClaudeBackend, "_on_a_tier", fake_tier)
+    from rh import swarm as engine
+    monkeypatch.setattr(engine, "load", lambda pp: {"agents": [{"id": "a1", "bias": {"key": "mechanism"}, "head_score": 0}],
+                                                    "nodes": [], "metric": "m", "higher_is_better": True, "task": "t", "seeds": [0],
+                                                    "command": ["x"], "scope": ["method"]})
+    monkeypatch.setattr(engine, "agent", lambda st, aid: st["agents"][0])
+    monkeypatch.setattr(engine, "best_node", lambda st: None)
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws_, python=sys.executable, brand="S", emit=lambda *a: None,
+                     swarm_max_usd=2.0)
+    pool = backends._MeterPool(ctx)
+    monkeypatch.setattr(backends, "report_meter", lambda *a, **k: None)
+    ClaudeBackend("claude")._swarm_round(ctx, {"node": "n1", "agent": "a1", "worktree": str(ws_), "bias": {"key": "mechanism"}}, pool)
+    assert stopped["after"] < 6                                          # stopped near $2, not at the 20-minute limit

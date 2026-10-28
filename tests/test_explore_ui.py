@@ -8,7 +8,16 @@ from conftest import sign_in, wait_for
 STATIC = Path(__file__).resolve().parents[1] / "rhweb" / "static"
 
 
-def test_study_page_has_the_exploration_tab_and_its_scripts(client):
+def test_without_the_swarm_the_study_page_has_no_exploration_tab(client):
+    sign_in(client)
+    r = client.post("/api/projects", json={"seed": "Does heavy-ball momentum help on badly conditioned least squares problems?"})
+    pid = r.json()["id"]
+    html = client.get(f"/p/{pid}").text
+    assert 'id="tab-exploration"' not in html and 'id="panel-exploration"' not in html and "/static/explore.js" not in html
+
+
+def test_study_page_has_the_exploration_tab_and_its_scripts(make_client):
+    client = make_client(swarm="on")
     sign_in(client)
     r = client.post("/api/projects", json={"seed": "Does heavy-ball momentum help on badly conditioned least squares problems?"})
     pid = r.json()["id"]
@@ -17,6 +26,7 @@ def test_study_page_has_the_exploration_tab_and_its_scripts(client):
     assert re.search(r'role="tab" id="tab-exploration" data-tab="exploration" aria-controls="panel-exploration" aria-selected="false"', html)
     panel = html[html.index('id="panel-exploration"'):html.index('id="panel-results"')]
     assert 'role="tabpanel" aria-labelledby="tab-exploration"' in panel and f'id="explore" data-pid="{pid}"' in panel
+    assert 'data-level="single"' in panel                          # the empty state says a single pass runs no swarm
     assert 'style="' not in panel                                   # the CSP blocks inline styles
     for src in ("swarmgraph.js", "explore.js"):
         assert f'<script src="/static/{src}?v=' in html

@@ -277,6 +277,8 @@
         onchange: async () => {
           box.querySelectorAll('input').forEach(i => { i.disabled = true; });
           const r = await post('/explore', {level: lv.key});
+          const ex = document.getElementById('explore');
+          if (r.ok && ex) ex.dataset.level = lv.key;          // the Exploration tab says what this level will show
           signature = ''; await tick();
           if (!r.ok) { const b = document.querySelector('fieldset.explore'); if (b) problem(b, r.body.error || 'Could not change the level.'); }
         }});
