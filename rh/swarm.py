@@ -97,9 +97,12 @@ def load(pp: ProjectPaths) -> dict | None:
     if not p.exists():
         return None
     try:
-        return json.loads(p.read_text())
+        state = json.loads(p.read_text())
     except ValueError:
         raise SystemExit(f"{p} is not valid JSON: restore it from git (`git checkout -- results/swarm.json`)") from None
+    if not isinstance(state, dict):
+        raise SystemExit(f"{p} must contain a JSON object")
+    return state
 
 
 def save(pp: ProjectPaths, st: dict) -> None:
@@ -916,7 +919,7 @@ def discard(pp: ProjectPaths, why: str) -> str:
         except SystemExit:              # a state file that is not JSON any more is discarded as well
             st = {"unreadable": True}
         if not st:
-            return "no swarm in this study"
+            st = {}                     # failed setup may never have created state; remember fallback on resume
         st["discarded"] = {"t": _now(), "why": " ".join(str(why or "").split())[:300]}
         (pp.results / "swarm_discarded.json").write_text(json.dumps(st, indent=2, default=str) + "\n")
         state_path(pp).unlink(missing_ok=True)

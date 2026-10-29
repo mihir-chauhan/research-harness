@@ -1264,18 +1264,26 @@ class ClaudeBackend:
 
                 watcher = threading.Thread(target=watch_setup, daemon=True, name="swarm-setup")
                 watcher.start()
+                setup_failed = None
                 try:
                     self._on_a_tier(setup, lambda c: self._run_prompt(c) + SWARM_SETUP.format(
                         rounds=int(ctx.swarm_rounds or 12), parallel=int(ctx.swarm_parallel or 3), biases=",".join(biases)))
                 except Cancelled:
                     if ctx.cancel.is_set() or not setup_halted.is_set():
                         raise
+                except (ModelUnavailable, LimitHit):
+                    raise                       # pause/retry semantics belong to the study runner
+                except AgentError as exc:
+                    setup_failed = f"setup failed: {str(exc)[:200]}"
                 finally:
                     setup_done.set()
                     watcher.join()
                     ctx.usage = _add_usage(dict(setup.usage or {}), dict(ctx.usage or {}))
                 if ctx.cancel.is_set():
                     raise Cancelled("cancelled")
+                if setup_failed:
+                    self._swarm_rh(ctx, "swarm", "discard", setup_failed)
+                    return self._single_after_swarm(ctx, setup_failed)
                 if setup_halted.is_set() or (halt is not None and _asked(halt)):
                     self._swarm_rh(ctx, "swarm", "discard", "swarms were switched off during setup")
                     return self._single_after_swarm(ctx, "swarms were switched off during setup")

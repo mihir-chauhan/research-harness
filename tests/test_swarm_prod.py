@@ -494,3 +494,65 @@ def test_setup_halt_and_bad_output_leave_a_usable_single_study(ws, monkeypatch, 
         assert ClaudeBackend("claude")._swarm_study(ctx)["summary"] == "single study completed"
         assert len(calls) == 2 and ctx.usage["cpu_seconds"] == 2.0
         assert not ctx.cancel.is_set()
+
+
+@pytest.mark.parametrize("raw", ['[1]', '[]', '"broken"', '1', 'null', 'false'])
+@pytest.mark.parametrize("resume", [False, True])
+def test_nonobject_state_is_discarded_during_setup_and_resume(ws, monkeypatch, raw, resume):
+    pp = ProjectPaths(ws)
+    state = swarm.state_path(pp)
+    if resume:
+        state.write_text(raw)
+    calls = []
+    backend = ClaudeBackend("unused")
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python=sys.executable,
+                     brand="S", emit=lambda *a: None, swarm=True, resume=resume)
+
+    def tier(sub, prompt, round_dir=None):
+        calls.append(prompt(sub))
+        if not resume and len(calls) == 1:
+            state.write_text(raw)
+            return {}
+        assert not state.exists()
+        assert swarm.check_problems(pp) == []
+        return {"summary": "fallback completed"}
+    monkeypatch.setattr(backend, "_on_a_tier", tier)
+    assert backend._swarm_study(ctx)["summary"] == "fallback completed"
+    assert len(calls) == (1 if resume else 2)
+    assert (pp.results / "swarm_discarded.json").exists()
+
+
+def test_real_setup_process_error_falls_back_once_and_resume_stays_single(ws, monkeypatch):
+    backend = ClaudeBackend("unused")
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python=sys.executable,
+                     brand="S", emit=lambda *a: None, swarm=True)
+    calls = []
+    monkeypatch.setattr(backend, "run_command", lambda *a, **k: [sys.executable, "-c", "raise SystemExit(7)"])
+    monkeypatch.setattr(backends, "_claude_env", lambda extra=None, **k: {**os.environ, **(extra or {})})
+
+    def tier(sub, prompt, round_dir=None):
+        text = prompt(sub)
+        calls.append(text)
+        if len(calls) == 1:
+            return backend._agent(sub, text, backends.fallback.SUBSCRIPTION)
+        assert "Set the study up for the research swarm" not in text
+        return {"summary": "fallback completed"}
+    monkeypatch.setattr(backend, "_on_a_tier", tier)
+    assert backend._swarm_study(ctx)["summary"] == "fallback completed"
+    assert len(calls) == 2
+    record = json.loads((ws / "results" / "swarm_discarded.json").read_text())
+    assert "code 7" in record["discarded"]["why"]
+    assert backend._swarm_study(ctx)["summary"] == "fallback completed"
+    assert len(calls) == 3 and "rh swarm init" not in calls[-1]
+
+
+def test_model_unavailability_during_setup_still_waits(ws, monkeypatch):
+    backend = ClaudeBackend("unused")
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python=sys.executable,
+                     brand="S", emit=lambda *a: None, swarm=True)
+    def unavailable(*a, **k):
+        raise backends.ModelUnavailable("model login unavailable")
+    monkeypatch.setattr(backend, "_on_a_tier", unavailable)
+    with pytest.raises(backends.ModelUnavailable):
+        backend._swarm_study(ctx)
+    assert not (ws / "results" / "swarm_discarded.json").exists()
