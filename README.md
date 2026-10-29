@@ -147,6 +147,8 @@ rh init <slug> --path DIR --profile quick       # standalone project in its own 
 rh verdict | budget | jobs | tick | reopen <phase>   # loop machinery
 rh iter new "<hypothesis>" --prediction "..." --move <type> | iter close <n> --outcome ... | iter list
 rh supersede --group G --name N                  # retire the old champion's rows (append-only)
+rh climb init --metric M --task T --lock <test files> -- <cmd {seed} {out}> | climb try "<change>" | climb freeze | climb status
+                                                 # validation-split hillclimb: keep if better, revert if not, budget, locked test
 rh git init [--create NAME | --remote URL] | git commit -m MSG --push | git status | git guard MSG
 rh check [--min-seeds 3]                        # readiness report; READY required to finish
 ```

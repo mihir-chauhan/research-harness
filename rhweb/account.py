@@ -241,13 +241,19 @@ def purge_rows(db: DB, key: str, user: dict, chosen: dict[str, str], working=())
             for p in gone:
                 c.execute("DELETE FROM reviews WHERE paper_id=?", (p,))
                 c.execute("DELETE FROM papers WHERE id=? AND user_id=?", (p, uid))
-            for p in kept:                      # public, as it is; no longer anyone's
-                c.execute("UPDATE papers SET user_id=NULL, project_id=NULL WHERE id=? AND user_id=?", (p, uid))
+                if _has_table(c, "paper_links"):  # a deleted paper is no longer a node of the library graph
+                    c.execute("DELETE FROM paper_links WHERE src=? OR dst=?", (p, p))
+            former = login_hash(key, login)
+            for p in kept:                      # public, as it is; no longer anyone's (a coded former owner keeps the S-index honest)
+                c.execute("UPDATE papers SET user_id=NULL, project_id=NULL, former_owner=? WHERE id=? AND user_id=?", (former, p, uid))
             c.execute("UPDATE papers SET project_id=NULL WHERE project_id IN (SELECT id FROM projects WHERE user_id=?)", (uid,))
             jobs = set()
             for pid in pids:
                 c.execute("DELETE FROM events WHERE project_id=?", (pid,))
                 c.execute("DELETE FROM messages WHERE project_id=?", (pid,))
+                for table in ("swarm_items", "swarm_steer"):     # the study's research swarm, and the directions given to it
+                    if _has_table(c, table):
+                        c.execute(f"DELETE FROM {table} WHERE project_id=?", (pid,))
             if _has_table(c, "remote_jobs"):    # the executor's jobs for the account's own studies (rhweb/remote.py): `<kind>:<study id>`
                 for pid in pids:
                     for j in c.execute("SELECT id, key FROM remote_jobs WHERE key LIKE ? AND state NOT IN ('queued','claimed')", (f"%:{pid}",)).fetchall():

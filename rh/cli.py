@@ -572,6 +572,91 @@ def cmd_iter(a):
         print(f"\nconsecutive non-improving iterations: {streak}")
 
 
+def cmd_climb(a):
+    from . import climb
+    pp = _pp(a)
+    if a.climb_cmd == "init":
+        cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
+        ry = yaml.safe_load(pp.research_yaml.read_text()) if pp.research_yaml.exists() else {}
+        hi = _metric_dirs(pp, None, None)
+        seeds = [int(s) for s in a.seeds.split(",")] if a.seeds else [int(s) for s in (ry.get("seeds") or [0, 1, 2])[:3]]
+        st = climb.init(pp, command=cmd, metric=a.metric, task=a.task, seeds=seeds, name=a.name or _ours(pp),
+                        higher_is_better=bool(a.higher) or (not a.lower and (a.metric in hi or a.metric not in _all_metrics(pp))),
+                        lock=a.lock or [], scope=a.scope.split(",") if a.scope else None, max_rounds=a.rounds,
+                        max_minutes=a.minutes, patience=a.patience, min_delta=a.min_delta, target=a.target,
+                        run_timeout_s=a.timeout)
+        print(climb.render(st))
+    elif a.climb_cmd == "try":
+        try:
+            st, rd = climb.try_round(pp, a.change)
+        except climb.Stopped as e:
+            print(f"STOP: {e}. No round was run; `rh climb revert` drops an unscored change, then `rh climb freeze`")
+            sys.exit(climb.STOP_EXIT)
+        vs = rd["vs"]
+        verdict_ = "KEPT (new champion)" if rd["kept"] else ("FAILED, reverted" if not rd["ok"] else "REVERTED (no gain)")
+        print(f"round {rd['n']}: {verdict_}; score {rd['score']} vs champion round {vs['round']} {vs['score']}")
+        why = climb.stop_reason(st)
+        if why:
+            print(f"STOP: {why}; next: `rh climb freeze`")
+            sys.exit(climb.STOP_EXIT)
+    elif a.climb_cmd == "revert":
+        files = climb.revert(pp)
+        print("restored from the champion: " + (", ".join(files) if files else "nothing to restore"))
+    elif a.climb_cmd == "freeze":
+        print(climb.render(climb.freeze(pp)))
+    else:
+        print(climb.render(climb.load(pp)))
+
+
+def cmd_swarm(a):
+    from . import swarm
+    pp = _pp(a)
+    if a.swarm_cmd == "init":
+        cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
+        ry = yaml.safe_load(pp.research_yaml.read_text()) if pp.research_yaml.exists() else {}
+        hi = _metric_dirs(pp, None, None)
+        seeds = [int(s) for s in a.seeds.split(",")] if a.seeds else [int(s) for s in (ry.get("seeds") or [0, 1, 2])[:3]]
+        biases = None
+        if a.biases:
+            pool = {b["key"]: b for b in swarm.BIASES}
+            biases = [pool[k] for k in a.biases.split(",") if k in pool] or None
+        st = swarm.init(pp, command=cmd, metric=a.metric, task=a.task, seeds=seeds, name=a.name or _ours(pp),
+                        higher_is_better=bool(a.higher) or (not a.lower and (a.metric in hi or a.metric not in _all_metrics(pp))),
+                        lock=a.lock or [], scope=a.scope.split(",") if a.scope else None, agents=a.agents, biases=biases,
+                        max_rounds=a.rounds, max_minutes=a.minutes, max_parallel=a.parallel, floor=a.floor, follow=a.follow,
+                        min_delta=a.min_delta, target=a.target, run_timeout_s=a.timeout)
+        print(swarm.render(st))
+    elif a.swarm_cmd == "plan":
+        try:
+            jobs = swarm.plan(pp, a.k)
+        except swarm.Stopped as e:
+            print(f"STOP: {e}; next: `rh swarm freeze`")
+            sys.exit(swarm.STOP_EXIT)
+        print(json.dumps(jobs, indent=2))
+    elif a.swarm_cmd == "finish":
+        nd = swarm.finish(pp, a.node, a.change, family=a.family)
+        verdict_ = ("KEPT" + (" (new best of the swarm)" if nd.get("breakthrough") else "")) if nd["kept"] else \
+            ("FAILED, reverted" if not nd.get("ok") else "REVERTED (no gain over the agent's best)")
+        print(f"{nd['id']} ({nd['agent']}): {verdict_}; score {nd.get('score')}" + (f"; {nd['note']}" if nd.get("note") else ""))
+    elif a.swarm_cmd == "steer":
+        print(json.dumps(swarm.steer(pp, a.node, a.text, a.action), indent=2))
+    elif a.swarm_cmd == "freeze":
+        st = swarm.freeze(pp)
+        swarm.cleanup(pp)
+        print(swarm.render(st))
+    elif a.swarm_cmd == "discard":
+        print(swarm.discard(pp, a.why))
+    elif a.swarm_cmd == "abandon":
+        gone = swarm.abandon_running(pp, a.node)
+        print("closed interrupted round(s): " + (", ".join(gone) if gone else "none"))
+    elif a.swarm_cmd == "digest":
+        st = swarm.load(pp)
+        print(swarm.digest(swarm._validate(st)) if st else "no swarm in this study")
+    else:
+        st = swarm.load(pp)
+        print(swarm.render(swarm._validate(st) if st else None))
+
+
 def cmd_supersede(a):
     pp = _pp(a)
     row = registry.supersede(pp.runs, group=a.group, name=a.name, note=a.note or "", tag=a.tag)
@@ -749,6 +834,46 @@ def build_parser() -> argparse.ArgumentParser:
     q = its.add_parser("new"); q.add_argument("hypothesis"); q.add_argument("--prediction"); q.add_argument("--move", help="mechanism|regime|theory|efficiency|scale|combine|tune|pivot")
     q = its.add_parser("close"); q.add_argument("n", type=int); q.add_argument("--outcome", required=True, choices=["improved", "no_change", "worse", "failed", "pivot"]); q.add_argument("--note")
     its.add_parser("list"); s.set_defaults(fn=cmd_iter)
+    s = sp.add_parser("climb", help="hillclimb the method on the validation split: init | try | freeze | status")
+    cs = s.add_subparsers(dest="climb_cmd", required=True)
+    q = cs.add_parser("init", help="lock the test split, score the current code (round 0); command after --, with {seed} and {out}")
+    q.add_argument("--metric", required=True); q.add_argument("--task", required=True); q.add_argument("--seeds", help="e.g. 0,1,2")
+    q.add_argument("--name", help="system name (default: method.name)"); q.add_argument("--lock", nargs="+", help="files that define the test split")
+    q.add_argument("--scope", help="comma list of paths a round may change and a revert restores (default method,experiments/configs)")
+    q.add_argument("--rounds", type=int, help="max rounds after round 0 (default 4)"); q.add_argument("--minutes", type=float, help="max verifier minutes (default 20)")
+    q.add_argument("--patience", type=int, help="stop after this many rounds without a gain (default 2)")
+    q.add_argument("--min-delta", type=float, help="a round must beat the champion by more than this (default 0)")
+    q.add_argument("--target", type=float, help="stop once the champion reaches this score")
+    q.add_argument("--higher", action="store_true"); q.add_argument("--lower", action="store_true")
+    q.add_argument("--timeout", type=float, help="seconds per verifier run"); q.add_argument("cmd", nargs=argparse.REMAINDER)
+    q = cs.add_parser("try", help="score the change in scope; keep it if it beats the champion, else restore the champion")
+    q.add_argument("change", help="one line: what this round changed")
+    cs.add_parser("revert", help="drop changes in scope that no round scored (restore the champion's code)")
+    cs.add_parser("freeze", help="end the climb: the champion is the method for the main experiments on the test split")
+    cs.add_parser("status"); s.set_defaults(fn=cmd_climb)
+    s = sp.add_parser("swarm", help="several biased agents hillclimb together: init | plan | finish | steer | freeze | digest | status")
+    ws_ = s.add_subparsers(dest="swarm_cmd", required=True)
+    q = ws_.add_parser("init", help="lock the test split, score the current code (node n0), make the agents; command after --")
+    q.add_argument("--metric", required=True); q.add_argument("--task", required=True); q.add_argument("--seeds", help="validation seeds, e.g. 100,101")
+    q.add_argument("--name", help="system name (default: method.name)"); q.add_argument("--lock", nargs="+", help="files that define the test split")
+    q.add_argument("--scope", help="comma list of paths a round may change (default method,experiments/configs)")
+    q.add_argument("--agents", type=int, help="starting agents (default 4)"); q.add_argument("--biases", help="comma list of bias keys: " + ",".join(b["key"] for b in __import__("rh.swarm", fromlist=["BIASES"]).BIASES))
+    q.add_argument("--rounds", type=int, help="round budget (default 24)"); q.add_argument("--minutes", type=float, help="verifier minutes (default 90)")
+    q.add_argument("--parallel", type=int, help="rounds at once (default 3)"); q.add_argument("--floor", type=float, help="exploration floor (default 0.1)")
+    q.add_argument("--follow", type=int, help="followers per new best (default 2)"); q.add_argument("--min-delta", type=float)
+    q.add_argument("--target", type=float); q.add_argument("--higher", action="store_true"); q.add_argument("--lower", action="store_true")
+    q.add_argument("--timeout", type=float, help="seconds per verifier run"); q.add_argument("cmd", nargs=argparse.REMAINDER)
+    q = ws_.add_parser("plan", help="allocate the next rounds (JSON: node, agent, worktree, bias)"); q.add_argument("-k", type=int, default=1)
+    q = ws_.add_parser("finish", help="score the change an agent made in its worktree; keep or revert")
+    q.add_argument("node"); q.add_argument("change"); q.add_argument("--family", help="approach family of the change (MAP-Elites cell)")
+    q = ws_.add_parser("steer", help="a direction on a node: follow | adjust | avoid"); q.add_argument("node"); q.add_argument("text")
+    q.add_argument("--action", default="follow", choices=["follow", "adjust", "avoid"])
+    ws_.add_parser("freeze", help="end the swarm: the champion's code comes into the study for the main runs")
+    q = ws_.add_parser("discard", help="the platform gives up on a swarm that cannot be frozen: its record is kept aside, the study goes on without it")
+    q.add_argument("why")
+    ws_.add_parser("digest", help="results/SWARM.md: what the paper is written from")
+    q = ws_.add_parser("abandon", help="close rounds an interrupted run left running (reverted)"); q.add_argument("--node")
+    ws_.add_parser("status"); s.set_defaults(fn=cmd_swarm)
     s = sp.add_parser("supersede", help="retire earlier ok rows for (group, name) when a new method version replaces them"); s.add_argument("--group", required=True); s.add_argument("--name", required=True); s.add_argument("--tag"); s.add_argument("--note"); s.set_defaults(fn=cmd_supersede)
     s = sp.add_parser("jobs", help="runs in flight (log without registry row)"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_jobs)
     s = sp.add_parser("budget", help="gpu-hours, iterations, patience vs research.yaml ambition; exit 3 if exhausted"); s.set_defaults(fn=cmd_budget)

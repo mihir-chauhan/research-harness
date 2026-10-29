@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Learner: {{ brand }} admin{% endblock %}
+{% block main %}
+{% if msg %}<p class="note" role="status">{{ msg }}</p>{% endif %}
+<section class="card">
+  <h2>Research swarms on the site</h2>
+  <p class="note">{% if not sw.enabled %}Not offered (RH_SWARM is off): every study is a single pass.{% elif sw.halted %}<strong>Switched off</strong>: no study may choose an exploring level, and running swarms stop at their next round and go on as single-agent studies.{% else %}<strong>On</strong>: owners may choose {{ sw.levels | join(', ') }}.{% endif %}
+  Limits: {{ sw.daily }} swarm study a day per account (Pro {{ sw.daily_pro }}), {{ sw.max_active }} at once on the site, at most ${{ '%.2f' % sw.max_usd }} of model use (list price) per swarm.</p>
+  <section class="tiles">
+    <div class="tile"><span class="k">Swarm studies going now</span><span class="n">{{ sw.active }}</span></div>
+    <div class="tile"><span class="k">Swarm starts in 24 h</span><span class="n">{{ sw.starts_24h }}</span></div>
+  </section>
+  {% if sw.enabled %}<form method="post" action="/learner/switch"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="swarms" value="{{ 'on' if sw.halted else 'off' }}">
+    <button class="btn small{{ '' if sw.halted else ' ghost' }}" type="submit">{{ 'Switch swarms back on' if sw.halted else 'Switch every swarm off now' }}</button></form>{% endif %}
+</section>
+<section class="tiles">
+  <div class="tile"><span class="k">Studies it may read</span><span class="n">{{ d.studies }}</span></div>
+  <div class="tile"><span class="k">Held out (verifier only)</span><span class="n">{{ d.holdout }}</span></div>
+  <div class="tile"><span class="k">Accounts that said yes</span><span class="n">{{ d.consenting_accounts }}</span></div>
+  <div class="tile"><span class="k">Swarms in all</span><span class="n">{{ d.swarms_total }}</span></div>
+  <div class="tile"><span class="k">Late bloomers seen</span><span class="n">{{ d.late_bloomers }}</span></div>
+</section>
+<section class="card">
+  <h2>What it is</h2>
+  <p class="note">The learner reads the research swarms of studies whose owners said yes on their profile page (and the platform's own
+  seed-corpus studies): only field, bias, kept or reverted, and scores relative to each study's baseline. Never a seed, code,
+  change text or a person's direction. It proposes the order of starting biases per field; a held-out set of studies scores
+  each proposal (replay) and only one that beats the current order is kept for you here. Approving priors changes how new
+  swarms start in that field. Approving a prompt note changes nothing: a prompt change is a pull request through the ship gate.</p>
+  <form method="post" action="/learner/run"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small" type="submit">Learn from the swarms now</button></form>
+</section>
+<section class="card">
+  <h2>Proposals</h2>
+  <div class="scroll"><table><thead><tr><th>When</th><th>Kind</th><th>Field</th><th>Proposal</th><th>Held-out score now / proposed</th><th>Verifier</th><th>Status</th><th></th></tr></thead>
+  <tbody>{% for p in d.proposals %}<tr>
+    <td class="nw">{{ p.created[:16].replace('T', ' ') }}</td><td>{{ p.kind }}</td><td>{{ p.scope }}</td>
+    <td class="long">{{ p.title }}{% if p.body and p.body.note %}<br><span class="note">{{ p.body.note }}</span>{% endif %}</td>
+    <td class="nw">{% if p.baseline is not none %}{{ '%.3f' % p.baseline }} / {{ '%.3f' % p.candidate }}{% else %}n/a{% endif %}</td>
+    <td>{{ p.verdict }}</td><td><span class="tag">{{ p.status.replace('_', ' ') }}</span></td>
+    <td class="nw">{% if p.status == 'awaiting_review' %}
+      <form method="post" action="/learner/{{ p.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="decision" value="approve"><button class="btn small" type="submit">Approve</button></form>
+      <form method="post" action="/learner/{{ p.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="decision" value="reject"><button class="btn ghost small" type="submit">Reject</button></form>
+    {% endif %}</td></tr>
+  {% else %}<tr><td colspan="8" class="note">No proposals yet. They appear once enough consented swarms have run.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<section class="card">
+  <h2>Starting biases by field (all readable studies)</h2>
+  <div class="scroll"><table><thead><tr><th>Field</th><th>Bias</th><th>Studies</th><th>Rounds</th><th>Reached the best</th><th>Mean share of the best</th></tr></thead>
+  <tbody>{% for f, bs in d.stats.items() %}{% for b, x in bs.items() %}<tr><td>{{ f }}</td><td>{{ b }}</td><td>{{ x.studies }}</td><td>{{ x.rounds }}</td><td>{{ x.reached }}</td><td>{{ '%.2f' % x.share }}</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="6" class="note">No consented swarms yet.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<section class="card">
+  <h2>Approved priors in use</h2>
+  {% if d.priors and d.priors.fields %}<ul>{% for f, ks in d.priors.fields.items() %}<li>{{ f }}: {{ ks | join(', ') }}</li>{% endfor %}</ul>
+  {% else %}<p class="note">None: new swarms start with the default biases.</p>{% endif %}
+</section>
+{% endblock %}

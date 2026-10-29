@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ p.title or 'New study' }}: {{ brand }}{% endblock %}
 {% block body_class %}workspace{% endblock %}
+{% block head %}{% if explore_on %}<link rel="stylesheet" href="/static/explore.css?v={{ v }}">{% endif %}{% endblock %}
 {% block main %}
 {# The study workspace. project.js fills it: the conversation (seed, questions, brief, approval, progress,
    chat) and one panel each for the results, the paper, the setup, the reviews and publishing. #}
@@ -16,7 +17,7 @@
       </ol>
     </header>
     <div class="tabs" role="tablist" aria-label="Parts of this study">
-      {% for id, label in [('conversation', 'Conversation'), ('results', 'Results'), ('paper', 'Paper'), ('setup', 'Setup'), ('reviews', 'Reviews'), ('publish', 'Publish')] %}
+      {% for id, label in [('conversation', 'Conversation'), ('exploration', 'Exploration'), ('results', 'Results'), ('paper', 'Paper'), ('setup', 'Setup'), ('reviews', 'Reviews'), ('publish', 'Publish')] if explore_on or id != 'exploration' %}
       <button type="button" role="tab" id="tab-{{ id }}" data-tab="{{ id }}" aria-controls="panel-{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ label }}</button>
       {% endfor %}
     </div>
@@ -41,6 +42,14 @@
         <p class="hint" id="chatnote" role="status">{% if can_run %}The assistant reads this study and answers questions about it. It cannot change the study.{% else %}The assistant is available to accounts that can run studies.{% endif %}</p>
       </form>
     </section>
+
+    {% if explore_on %}
+    <section class="panel xp-panel" id="panel-exploration" role="tabpanel" aria-labelledby="tab-exploration" tabindex="0" hidden>
+      {# The live view of the study's research swarm: explore.js draws it from GET /api/projects/{pid}/swarm. #}
+      {% set brief = p.brief if p.brief is mapping else {} %}
+      <div id="explore" data-pid="{{ p.id }}" data-status="{{ p.status }}" data-field="{{ p.field or brief.get('field') or '' }}" data-subfield="{{ p.subfield or brief.get('subfield') or '' }}" data-level="{{ explore_level }}"><p class="empty">Loading the exploration</p></div>
+    </section>
+    {% endif %}
 
     <section class="panel" id="panel-results" role="tabpanel" aria-labelledby="tab-results" tabindex="0" hidden>
       <div id="results-body"><p class="empty">No results yet. They appear here when the experiments have run.</p></div>
@@ -71,4 +80,4 @@
   </div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/credits.js?v={{ v }}"></script><script src="/static/project.js?v={{ v }}"></script>{% endblock %}
+{% block scripts %}<script src="/static/credits.js?v={{ v }}"></script><script src="/static/project.js?v={{ v }}"></script><script src="/static/viewers.js?v={{ v }}"></script>{% if explore_on %}<script src="/static/swarmgraph.js?v={{ v }}"></script><script src="/static/explore.js?v={{ v }}"></script>{% endif %}{% endblock %}

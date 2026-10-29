@@ -1,8 +1,9 @@
-"""SQLite storage. One connection per call (WAL mode), plain SQL, JSON columns as text."""
+"""SQLite storage. Connections per call or explicit synchronous scope; WAL, plain SQL and JSON text."""
 from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -114,12 +115,65 @@ CREATE TABLE IF NOT EXISTS access_requests (       -- people who asked to be inv
   idea TEXT, login TEXT,
   ip TEXT, ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS swarm_items (            -- a study's research swarm as it runs (rh/swarm.py): its agents and every node
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- node | agent | meta
+  item_id TEXT NOT NULL,
+  data TEXT NOT NULL,              -- JSON
+  updated TEXT NOT NULL,
+  PRIMARY KEY (project_id, kind, item_id)
+);
+CREATE TABLE IF NOT EXISTS swarm_steer (            -- a person's direction on a node of the swarm, until the run has taken it
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  node_id TEXT NOT NULL,
+  action TEXT NOT NULL,            -- follow | adjust | avoid
+  text TEXT NOT NULL,
+  user_id INTEGER,
+  created TEXT NOT NULL,
+  taken TEXT                       -- when the run picked it up (NULL: waiting)
+);
+CREATE INDEX IF NOT EXISTS swarm_steer_project ON swarm_steer(project_id, id);
+CREATE TABLE IF NOT EXISTS site_flags (             -- switches the owner flips at run time, without a deploy (rhweb/swarm.py: the kill switch)
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  note TEXT
+);
+CREATE TABLE IF NOT EXISTS swarm_starts (           -- every start of a study that explores as a swarm: the daily limit per account
+  user_id INTEGER NOT NULL,
+  project_id TEXT NOT NULL,
+  level TEXT NOT NULL,
+  at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS swarm_starts_user ON swarm_starts(user_id, at);
+CREATE TABLE IF NOT EXISTS paper_links (            -- the library as a graph: forks, citations and improvements between papers here
+  src TEXT NOT NULL,               -- the newer paper
+  dst TEXT NOT NULL,               -- the paper it builds on
+  kind TEXT NOT NULL,              -- fork | cites | improves | replicates
+  note TEXT,
+  created TEXT NOT NULL,
+  PRIMARY KEY (src, dst, kind)
+);
+CREATE INDEX IF NOT EXISTS paper_links_dst ON paper_links(dst, kind);
+CREATE TABLE IF NOT EXISTS god_proposals (          -- what the cross-study learner proposes (rhweb/god.py); a person decides
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- priors | prompt
+  scope TEXT,                      -- the field it is for ('*': every field)
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,              -- JSON: the proposal, its evidence and the verifier's numbers
+  baseline REAL, candidate REAL,   -- the held-out score of the current policy and of the proposal
+  verdict TEXT NOT NULL,           -- kept | reverted (the held-out verifier) | note (a prompt note: nothing to verify, changes nothing) 
+  status TEXT NOT NULL,            -- awaiting_review | approved | rejected | reverted
+  reviewed_by TEXT, reviewed_at TEXT
+);
 CREATE TABLE IF NOT EXISTS invited_users (         -- accounts that used an invitation code (rhweb/invites.py)
   login TEXT PRIMARY KEY,                          -- GitHub login, lower case
   ts REAL NOT NULL
 );
 """
-JSON_COLS = {"questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
+JSON_COLS = {"data", "questions", "answers", "brief", "checks", "authors", "keywords", "metrics", "citations", "provenance", "ai",
              "decision", "author", "body", "mirror_state"}
 # Columns added after the first release: (table, column, declaration). Added in place when missing, so a live database upgrades on open.
 BLIND_VERSION = 2       # PRAGMA user_version once blind.migrate has run
@@ -146,6 +200,10 @@ ADDED_COLUMNS.append(("users", "refresh_enc", "TEXT"))    # encrypted GitHub ref
 ADDED_COLUMNS.append(("users", "plan", "TEXT"))         # basic (or none) | pro: what the account may run (rhweb/billing.py: PLANS)
 ADDED_COLUMNS.append(("payments", "project_id", "TEXT"))    # the study a payment was made for, when it paid one study's cost
 ADDED_COLUMNS.append(("ledger", "ref", "TEXT"))        # the payment a purchase row stands for ("stripe:<session id>"); unique, so one payment is counted once
+ADDED_COLUMNS.append(("projects", "forked_from", "TEXT"))   # the library paper this study is a fork of (POST /api/papers/<id>/fork)
+ADDED_COLUMNS.append(("papers", "former_owner", "TEXT"))    # a coded form of the deleted account a kept paper was by (rhweb/sindex.py)
+ADDED_COLUMNS.append(("users", "research_consent", "INTEGER"))   # 1: the account lets the cross-study learner read its studies' swarm records (rhweb/god.py)
+ADDED_COLUMNS.append(("projects", "explore", "TEXT"))   # how widely the study explores, the owner's choice: single | focused | balanced | wide (rhweb/swarm.py: LEVELS)
 
 
 def now() -> str:
@@ -154,6 +212,7 @@ def now() -> str:
 
 class DB:
     def __init__(self, path: Path):
+        self._scoped = threading.local()
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.conn() as c:
@@ -190,7 +249,29 @@ class DB:
                 logging.getLogger("rhweb.db").warning("blind migration not applied by this process: %s", e)
 
     @contextmanager
+    def connection_scope(self):
+        """Reuse one connection during a synchronous operation on this thread.
+
+        This is not a transaction or a data cache: each query sees committed updates.
+        Never hold this scope across an await. Nested scopes share the outer owner;
+        that owner closes the connection and clears the thread state even on error.
+        """
+        if getattr(self._scoped, "connection", None) is not None:
+            yield
+            return
+        with self.conn() as c:
+            self._scoped.connection = c
+            try:
+                yield
+            finally:
+                del self._scoped.connection
+
+    @contextmanager
     def conn(self):
+        existing = getattr(self._scoped, "connection", None)
+        if existing is not None:
+            yield existing
+            return
         c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA journal_mode=WAL")

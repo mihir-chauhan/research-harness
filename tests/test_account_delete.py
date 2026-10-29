@@ -146,7 +146,10 @@ def test_the_account_and_everything_of_it_goes_and_kept_papers_stay_public_as_th
     # the paper kept: public, as it was, and no one's
     after = db.one("SELECT * FROM papers WHERE id=?", (keep,))
     assert after["user_id"] is None and after["project_id"] is None
-    assert {k: v for k, v in after.items() if k not in ("user_id", "project_id")} == {k: v for k, v in before.items() if k not in ("user_id", "project_id")}
+    assert {k: v for k, v in after.items() if k not in ("user_id", "project_id", "former_owner")} == \
+        {k: v for k, v in before.items() if k not in ("user_id", "project_id", "former_owner")}
+    # a coded former owner, so the S-index still treats the kept papers as one (deleted) author's; never the login
+    assert after["former_owner"] and len(after["former_owner"]) == 64 and "tester" not in after["former_owner"].lower()
     assert db.review_rows(keep) and (Path(settings.library_dir) / keep / "metadata.json").is_file()
     assert client.get(f"/papers/{keep}").status_code == 200 and "Ada Person" in client.get(f"/papers/{keep}").text
     # files of the study

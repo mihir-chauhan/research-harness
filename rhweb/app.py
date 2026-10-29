@@ -32,10 +32,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from rh import knowledge, venues
+from rh import knowledge
 
 from . import admin, agents, billing, blind, compute, github, google, invites, library, mail, mirror, security, track, venue
 from . import account, emailpin, modelstatus, ontology, pennames
+from . import links, media, profiles
+from . import swarm as swarm_view
 from .agent import backends, gitcred, limits
 from .agent.backends import make_backend
 from .config import Settings, load_settings
@@ -308,6 +310,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         log.info("%s; %d run(s) at once", limits.describe(s), s.max_concurrent_jobs)
         gitcred.sweep(s)                       # a run's GitHub login a dead server left behind: no run is going, none is in use
         runner.resume_interrupted()            # runs that were in flight when the server stopped
+        from . import demo
+        demo.start(_app)                       # a test copy only (RH_DEMO_SEED=1, the demo agent, an env label): a demo library
         yield
         runner.shutdown()                      # stop the agents with the server; their runs resume on the next start
         runner.queue.close()
@@ -445,6 +449,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     tpl.env.filters["status_label"] = library.status_label
     tpl.env.filters["http_url"] = security.http_url         # a link built from stored data opens a web address or nothing
     app.state.settings, app.state.db, app.state.runner, app.state.ledger = s, db, runner, ledger
+    app.state.backend, app.state.resolver = backend, resolver
 
     # ------------------------------------------------------------------ helpers
     def base_url(request: Request) -> str:
@@ -848,6 +853,44 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         return {"ok": True}
 
     # ------------------------------------------------------------------ field graph (page and public API)
+    @app.get("/fields/graph", response_class=HTMLResponse)
+    def fields_graph_page(request: Request):
+        """The library as a graph of papers: forks, citations and improvements between them, clustered by subfield."""
+        return page(request, "graph.html", graph=library.script_json(links.graph(db, s)))
+
+    @app.get("/u/{handle}", response_class=HTMLResponse)
+    def profile_page(request: Request, handle: str):
+        u = profiles.find(db, s, handle)
+        data = profiles.page_data(db, s, u, current_user(request)) if u else None
+        if not data:
+            raise HTTPException(404, "No such author.")
+        return page(request, "profile.html", prof=data)
+
+    @app.get("/me")
+    def my_profile(request: Request):
+        u = require_user(request)
+        return RedirectResponse(f"/u/{profiles.handle(s, u)}", status_code=303)
+
+    @app.get("/api/v1/authors/{handle}", tags=["library"], summary="An author's papers and S-index")
+    def api_author(handle: str):
+        u = profiles.find(db, s, handle)
+        data = profiles.page_data(db, s, u, None) if u else None
+        if not data:
+            raise HTTPException(404, "No such author.")
+        data.pop("consent", None)
+        data.pop("own", None)
+        return JSONResponse(data, headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.post("/api/account/research-consent")
+    async def api_research_consent(request: Request):
+        """The account's choice: may the cross-study learner (rhweb/god.py) read the swarm records of its studies?"""
+        body = await json_body(request)
+        u = require_user(request)
+        on = body.get("consent") is True        # a privacy switch: only a real `true` turns it on, never a string or a number
+        db.run("UPDATE users SET research_consent=? WHERE id=?", (1 if on else 0, u["id"]))
+        security.audit("research_consent", request, consent=on)
+        return {"ok": True, "consent": on}
+
     @app.get("/fields", response_class=HTMLResponse)
     @app.get("/fields/{node_id:path}", response_class=HTMLResponse)
     def fields_page(request: Request, node_id: str = "", offset: int = 0):
@@ -1213,6 +1256,34 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise
         return {"id": pid}
 
+    @app.post("/api/papers/{paper_id}/fork")
+    async def api_fork(request: Request, paper_id: str):
+        """Fork a paper: a new study of the signed-in person's that starts from this paper (its code and runs are in
+        the address in the new study's seed), with their direction as the seed. It is a study like any other: questions,
+        brief, approval. Once published, the new paper is linked to this one as its fork."""
+        body = await json_body(request)
+        u = require_user(request)
+        if not can_run(u):
+            raise HTTPException(403, "This account cannot start studies.")
+        parent = paper_or_404(paper_id)
+        direction = " ".join(str(body.get("direction", "")).split())
+        if len(direction) < 12:
+            raise HTTPException(400, "Say in a sentence or two what your fork should change or test.")
+        if await run_in_threadpool(github_lapsed, u):
+            return relogin(request, u, f"/papers/{paper_id}")
+        spend(request, u, "study")
+        welcome(u)
+        seed = (f"{direction[:3000]}\n\nThis study is a fork of the {s.brand} paper \"{parent['title'][:300]}\" ({parent['id']}, "
+                f"{base_url(request)}/papers/{parent['id']}). Start from its code and recorded runs (download "
+                f"{base_url(request)}/papers/{parent['id']}/source.tar.gz), reproduce its main result first, and cite it by its id.")
+        try:
+            pid = runner.create_project(u, seed[:MAX_SEED])
+        except Exception:
+            quotas.give_back(u, "study")
+            raise
+        db.update_project(pid, forked_from=parent["id"])
+        return {"id": pid, "url": f"/p/{pid}"}
+
     @app.get("/projects", response_class=HTMLResponse)
     def projects_page(request: Request):
         u = require_user(request)
@@ -1222,7 +1293,10 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
     @app.get("/p/{pid}", response_class=HTMLResponse)
     def project_page(request: Request, pid: str):
         u, p = own_project(request, pid)
-        return page(request, "project.html", p=p, stations=[(k, STATION_LABELS[k]) for k in STATIONS])
+        # the Exploration tab: where the site offers exploring levels, or for a study that has a swarm record already
+        explore_on = swarm_view.enabled(s) or bool(db.one("SELECT 1 FROM swarm_items WHERE project_id=? LIMIT 1", (p["id"],)))
+        return page(request, "project.html", p=p, stations=[(k, STATION_LABELS[k]) for k in STATIONS], explore_on=explore_on,
+                    explore_level=swarm_view.level_of(p))
 
     def project_state(u: dict, p: dict, after: int) -> dict:
         idx = STATIONS.index(p["phase"]) if p["phase"] in STATIONS else 0
@@ -1246,7 +1320,8 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         if p["status"] == "queued":
             out["queue"] = runner.queue_state(p["id"])     # {"position", "waiting", "running", "capacity"}
         if p["brief"]:
-            out["estimate"] = est = billing.estimate("quick", p["brief"].get("hardware", "cpu"), p["brief"].get("est_minutes", 30))
+            # at the exploration level the owner chose: the breakdown on the page adds up to the number they confirm
+            out["estimate"] = est = swarm_view.estimate_for(p["brief"], swarm_view.level_of(p))
             # why a start would be refused for lack of credits or of an open study class, in the words the start itself would use
             bal, gpu = ledger.balances(u["id"]), est["study_class"] == "gpu"
             out["balances"] = bal
@@ -1261,6 +1336,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                                         "message": billing.InsufficientCredits(have, p["est_credits"] or 0, gpu).message()}
             # what the owner confirms before anything is held: this estimate, in credits (`start` takes it back)
             out["confirm"] = {"credits": int(p["est_credits"] or 0), "note": billing.HOLD_NOTE, "usage": billing.USAGE_NOTE}
+            out["explore"] = explore_choice(u, p)
         elif p["status"] == "awaiting_answers":
             # an account that cannot pay the smallest study is told before it types its answers
             need, have = billing.estimate("quick", "cpu", 30)["total"], out["balance"]
@@ -1329,6 +1405,18 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             return e
         return None
 
+    def explore_choice(u: dict, p: dict) -> dict | None:
+        """How widely the study may explore (rhweb/swarm.py: LEVELS), each level with its estimate and whether this
+        account may choose it now. None where only the single pass is offered (RH_SWARM off): the page shows nothing new."""
+        if not swarm_view.enabled(s):
+            return None
+        why = swarm_view.levels_for(db, s, u, billing.plan_of(db, u["id"]), p["id"])
+        level = swarm_view.level_of(p)
+        return {"level": level, "halted": swarm_view.halted(db),
+                "levels": [{"key": k, "label": lv["label"], "what": lv["what"], "swarm": lv["swarm"],
+                            "credits": swarm_view.estimate_for(p["brief"], k)["total"], "available": why[k] is None,
+                            "reason": why[k]} for k, lv in swarm_view.LEVELS.items()]}
+
     def study_cost(p: dict) -> int:
         """What a run of this study holds: its brief's estimate, or the smallest study's before there is a brief."""
         return int(p["est_credits"] or 0) if p["brief"] else billing.estimate("quick", "cpu", 30)["total"]
@@ -1342,8 +1430,65 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/api/projects/{pid}")
     def api_project(request: Request, pid: str, after: int = 0):
+        with db.connection_scope():
+            u, p = own_project(request, pid)
+            return project_state(u, p, max(0, min(after, 2**62)))
+
+    @app.get("/api/projects/{pid}/swarm")
+    def api_swarm(request: Request, pid: str):
+        """The study's research swarm as it runs (rhweb/swarm.py): its agents, every node, the directions given."""
+        with db.connection_scope():
+            u, p = own_project(request, pid)
+            out = swarm_view.state(db, pid)
+            frozen = bool((out.get("meta") or {}).get("frozen"))
+            out["can_steer"] = p["status"] in ("queued", "running") and can_run(u) and not frozen
+            out["media"] = study_media(p)
+            return out
+
+    @app.post("/api/projects/{pid}/swarm/steer")
+    async def api_swarm_steer(request: Request, pid: str):
+        """The owner points at a node: follow (more agents there), adjust (change its idea), avoid (park its agent).
+        The run takes it before its next round."""
+        body = await json_body(request)
         u, p = own_project(request, pid)
-        return project_state(u, p, max(0, min(after, 2**62)))
+        if not can_run(u):
+            raise HTTPException(403, "This account cannot direct studies.")
+        if p["status"] not in ("queued", "running"):
+            raise HTTPException(409, "The swarm takes directions while the study is running.")
+        if ((swarm_view.state(db, pid).get("meta") or {}).get("frozen")):
+            raise HTTPException(409, "The swarm has finished: the study is running its main experiments with the best result now.")
+        if len(db.all("SELECT 1 FROM swarm_steer WHERE project_id=? AND taken IS NULL", (pid,))) >= 10:
+            raise HTTPException(429, "Ten directions are waiting already. Give the swarm a moment to take them.")
+        given = db.all("SELECT created FROM swarm_steer WHERE project_id=? ORDER BY id DESC LIMIT ?", (pid, swarm_view.STEER_PER_STUDY))
+        if len(given) >= swarm_view.STEER_PER_STUDY:
+            raise HTTPException(429, f"This study has had {swarm_view.STEER_PER_STUDY} directions, the most one study takes.")
+        if given and given[0]["created"] >= time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - swarm_view.STEER_GAP_S)):
+            raise HTTPException(429, f"One direction every {swarm_view.STEER_GAP_S} seconds, please.")
+        try:
+            sid = swarm_view.add_steer(db, pid, str(body.get("node") or ""), str(body.get("action") or "follow"),
+                                       str(body.get("text") or ""), u["id"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        db.event(pid, "log", f"You gave a direction on {str(body.get('node'))[:12]} ({body.get('action') or 'follow'}); the swarm "
+                             "takes it before its next round", "experiments")
+        return {"ok": True, "id": sid}
+
+    def study_media(p: dict) -> list[dict]:
+        """What the study has made to look at so far (results/media/manifest.json, results/figures/*.png), for the live
+        panels. Only real files inside the workspace are listed."""
+        ws = Path(p["workspace"]) if p["workspace"] else None
+        if not ws or not ws.exists():
+            return []
+        return media.listing(ws, f"/p/{p['id']}/media/")
+
+    @app.get("/p/{pid}/media/{name}")
+    def study_media_file(request: Request, pid: str, name: str):
+        _, p = own_project(request, pid)
+        ws = Path(p["workspace"]) if p["workspace"] else None
+        f = media.find(ws, name) if ws else None
+        if not f:
+            raise HTTPException(404, "No such file.")
+        return media.response(f)
 
     @app.post("/api/projects/{pid}/answers")
     async def api_answers(request: Request, pid: str):
@@ -1415,6 +1560,25 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
                 chatting.discard(pid)
         return {"ok": True, "messages": db.messages(pid)}
 
+    @app.post("/api/projects/{pid}/explore")
+    async def api_explore(request: Request, pid: str):
+        """The owner chooses how widely the study explores before starting it: the estimate is made again for that
+        level, and the page shows it to be confirmed (nothing is held here)."""
+        body = await json_body(request)
+        u, p = own_project(request, pid)
+        if p["status"] not in ("awaiting_approval", "failed", "cancelled") or not p["brief"] or p["paper_id"]:
+            raise HTTPException(409, "The exploration level is chosen before the study starts.")
+        level = str(body.get("level") or "")
+        if level not in swarm_view.LEVELS:
+            raise HTTPException(400, "Choose single, focused, balanced or wide.")
+        if level != "single":
+            why = swarm_view.levels_for(db, s, u, billing.plan_of(db, u["id"]), pid).get(level)
+            if why:
+                raise HTTPException(409, f"{swarm_view.LEVELS[level]['label']} is not available: {why}.")
+        est = swarm_view.estimate_for(p["brief"], level)
+        db.update_project(pid, explore=level, est_credits=est["total"])
+        return {"ok": True, "level": level, "credits": est["total"]}
+
     @app.post("/api/projects/{pid}/start")
     async def api_start(request: Request, pid: str):
         """The owner confirmed the estimated cost (`confirm_credits`, the number they were shown): hold it and queue the run."""
@@ -1434,6 +1598,13 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             quotas.room(u)                          # as many at work as one account may have: this one waits its turn
         except security.QuotaExceeded as e:
             raise HTTPException(429, str(e))
+        level = swarm_view.level_of(p)
+        if level != "single":                       # the switch, the daily limit and the places, again at the moment of the start
+            why = (swarm_view.levels_for(db, s, u, billing.plan_of(db, u["id"]), pid).get(level)
+                   if swarm_view.enabled(s) else "not offered on this site")
+            if why:
+                raise HTTPException(409, f"{swarm_view.LEVELS[level]['label']} is not available just now: {why}. "
+                                         "Choose another level (Single pass always works).")
         # every start counts, the first one and each restart of a failed or stopped run: a study is not a ticket to
         # an unlimited number of runs (each one sets the author agent to work)
         spend(request, u, "start")
@@ -1454,6 +1625,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         except Exception:
             quotas.give_back(u, "start")
             raise
+        swarm_view.note_start(db, u["id"], pid, level)
         return {"ok": True}
 
     def study_charge(u: dict, p: dict) -> dict:
@@ -1858,12 +2030,44 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
             raise HTTPException(404, "No source snapshot.")
         return FileResponse(f, media_type="application/gzip", filename=f"{pid}-source.tar.gz")
 
+    @app.get("/papers/{pid}/media/{name}")
+    def paper_media(pid: str, name: str):
+        p = paper_or_404(pid)
+        f = media.published_file(s.library_dir / p["id"], name)
+        if not f:
+            raise HTTPException(404, "No such file.")
+        r = media.response(f)
+        r.headers["Cache-Control"] = "public, max-age=3600"
+        r.headers["Access-Control-Allow-Origin"] = "*"
+        return r
+
+    @app.get("/papers/{pid}/swarm.json")
+    def paper_swarm(pid: str):
+        """The research swarm the paper came out of: every agent, every node, kept or reverted."""
+        p = paper_or_404(pid)
+        f = security.inside(s.library_dir / p["id"], s.library_dir / p["id"] / "swarm.json")
+        if not f:
+            raise HTTPException(404, "This paper has no swarm record.")
+        return FileResponse(f, media_type="application/json", headers={"Access-Control-Allow-Origin": "*"})
+
+    @app.get("/api/v1/graph", tags=["library"], summary="The library as a graph: papers and the fork, citation and improvement edges between them")
+    def api_graph():
+        return JSONResponse(links.graph(db, s), headers=cors)
+
     @app.get("/papers/{pid}", response_class=HTMLResponse)
     def paper_page(request: Request, pid: str):
         p = paper_or_404(pid)
         b = base_url(request)
         review = venue.record(db, p, b)
-        return page(request, "paper.html", p=p, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
+        u = current_user(request)
+        ext = {"around": links.around(db, s, p["id"]), "media": [{**m, "url": f"/papers/{p['id']}/media/{m['name']}"}
+                                                                 for m in media.published(s.library_dir / p["id"])],
+               "has_swarm": bool(security.inside(s.library_dir / p["id"], s.library_dir / p["id"] / "swarm.json")),
+               # the author's page: its handle, which never carries an email address (rhweb/profiles.py)
+               "owner_login": profiles.handle(s, owner) if (owner := db.one("SELECT * FROM users WHERE id=?", (p["user_id"],))
+                                                            if p.get("user_id") else None) else None,
+               "can_fork": can_run(u)}
+        return page(request, "paper.html", p=p, ext=ext, jsonld=library.script_json(library.jsonld(p, b)), record=library.public_record(p, b),
                     bibtex=library.bibtex(p, b, s.brand), field_title=(registry().get(p["field"]) or {}).get("title", p["field"]),
                     review=review, criteria=venue.rv.CRITERIA,
                     has_trace=bool(library.paper_file(s, p["id"], "number_trace.json")),

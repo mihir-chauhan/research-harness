@@ -10,6 +10,12 @@ ARG CLOUDFLARED_VERSION=2026.9.3
 RUN arch="$(dpkg --print-architecture)" \
     && curl -fsSL -o /usr/local/bin/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${arch}" \
     && chmod +x /usr/local/bin/cloudflared && cloudflared --version
+# tectonic: the LaTeX engine, so a copy that runs the demo agent itself (staging) builds its papers. The production
+# web service runs no studies (its executor does) and never calls it. A static build, pinned.
+ARG TECTONIC_VERSION=0.15.0
+RUN arch="$(uname -m)" \
+    && curl -fsSL "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40${TECTONIC_VERSION}/tectonic-${TECTONIC_VERSION}-${arch}-unknown-linux-musl.tar.gz" \
+       | tar -xz -C /usr/local/bin tectonic && chmod +x /usr/local/bin/tectonic && tectonic --version
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 WORKDIR /app

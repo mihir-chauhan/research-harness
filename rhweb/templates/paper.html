@@ -13,20 +13,96 @@
 <meta property="og:type" content="article"><meta property="og:title" content="{{ p.title }}">
 <meta property="og:description" content="{{ p.abstract[:200] }}">
 <script type="application/ld+json">{{ jsonld | safe }}</script>
+<link rel="stylesheet" href="/static/paper.css?v={{ v }}">
 {% endblock %}
 {% block main %}
-<article class="paper">
+{% set around = ext.around if ext and ext.around else {} %}
+{% set forks = around.forks or [] %}
+{% set cited_by = around.cited_by or [] %}
+{% set builds_on = around.builds_on or [] %}
+{% set forks_live = around.forks_in_progress or 0 %}
+{% set fork_total = forks | length + forks_live %}
+{% set media_items = ext.media if ext and ext.media else [] %}
+<article class="paper" data-paper="{{ p.id }}">
   <div>
     <p class="pid">{{ p.id }} v{{ p.version }}, submitted {{ p.published_at[:10] }}. {{ field_title }}{% if p.subfield %} / {{ p.subfield }}{% endif %}</p>
     <h1>{{ p.title }}</h1>
-    <p class="authors">{% for a in p.authors %}{% if a.github %}<a href="https://github.com/{{ a.github }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    <p class="authors">{% for a in p.authors %}{% if loop.first and ext and ext.owner_login %}<a href="/u/{{ ext.owner_login }}" title="{{ a.name }}'s papers on {{ brand }}">{{ a.name }}</a>{% elif a.github %}<a href="https://github.com/{{ a.github }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% if builds_on %}
+    <p class="builds-on">Builds on {% for b in builds_on %}<a href="/papers/{{ b.id }}">{{ b.title }}</a> <span class="kind">{{ {'fork': 'as a fork', 'cites': 'as a citation', 'replicates': 'as a replication'}.get(b.kind, '(' ~ b.kind ~ ')') }}</span>{% if not loop.last %}; {% endif %}{% endfor %}</p>
+    {% endif %}
     <h2>Abstract</h2>
     <p class="abstract">{{ p.abstract }}</p>
-    <div class="actions">
+    <div class="actions paper-actions">
       <a class="btn" href="/papers/{{ p.id }}/pdf">Read the PDF</a>
       {% if p.repo_url|http_url %}<a class="btn ghost" href="{{ p.repo_url|http_url }}">Code and runs on GitHub</a>{% endif %}
       <a class="btn ghost" href="/papers/{{ p.id }}/source.tar.gz">Download source</a>
+      <span class="fork-group">
+        {% if user %}
+        <button class="btn ghost fork-btn" type="button" id="fork-open" aria-expanded="false" aria-controls="fork-panel"{% if ext and not ext.can_fork %} disabled{% endif %}>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="4" cy="3.2" r="1.7"/><circle cx="12" cy="3.2" r="1.7"/><circle cx="8" cy="12.8" r="1.7"/><path d="M4 4.9v1.3c0 1.1.9 2 2 2h4c1.1 0 2-.9 2-2V4.9M8 8.2v2.9"/></svg>Fork paper</button>
+        {% else %}
+        <a class="btn ghost fork-btn" href="/login?next=/papers/{{ p.id }}" title="Sign in to fork this paper">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="4" cy="3.2" r="1.7"/><circle cx="12" cy="3.2" r="1.7"/><circle cx="8" cy="12.8" r="1.7"/><path d="M4 4.9v1.3c0 1.1.9 2 2 2h4c1.1 0 2-.9 2-2V4.9M8 8.2v2.9"/></svg>Fork paper</a>
+        {% endif %}
+        <a class="fork-count" href="#forks" title="{{ fork_total }} {{ 'fork' if fork_total == 1 else 'forks' }}"><span class="sr">See the </span>{{ fork_total }}<span class="sr"> {{ 'fork' if fork_total == 1 else 'forks' }}</span></a>
+      </span>
     </div>
+    {% if not user %}
+    <p class="note fork-note"><a href="/login?next=/papers/{{ p.id }}">Sign in to fork</a> this paper: your fork starts a new study from its code and recorded runs.</p>
+    {% elif ext and not ext.can_fork %}
+    <p class="note fork-note">This account cannot start studies, so it cannot fork papers.</p>
+    {% else %}
+    <form class="fork-panel" id="fork-panel" hidden novalidate>
+      <label for="fork-direction">What should your fork change or test?</label>
+      <p class="note" id="fork-help">Your fork is a new study that starts from this paper's code and recorded runs. It reproduces the main result first, then follows your direction. It asks its questions and shows you the brief before anything runs, like any study. Once published, it is listed here as a fork.</p>
+      <textarea class="plain" id="fork-direction" name="direction" rows="4" maxlength="3000" required aria-describedby="fork-help fork-chars fork-error" placeholder="For example: test whether the gain holds at condition number 10, or replace the step-size rule with Nesterov's."></textarea>
+      <p class="fork-chars" id="fork-chars" aria-live="polite"></p>
+      <p class="alert fork-error" id="fork-error" role="alert" hidden></p>
+      <div class="actions">
+        <button class="btn" type="submit" id="fork-submit">Start the fork</button>
+        <button class="btn ghost" type="button" id="fork-cancel">Cancel</button>
+      </div>
+    </form>
+    {% endif %}
+
+    {% if media_items %}
+    <section class="explore" id="explore" aria-labelledby="explore-h">
+      <h2 id="explore-h">Results you can explore</h2>
+      <p class="note">What the study recorded besides the PDF, from its own runs: replays, diagrams, structures and figures.</p>
+      {% set kind_names = {'trajectory': 'Replay', 'diagram': 'Flow chart', 'molecule': '3D structure', 'video': 'Video', 'table': 'Table', 'image': 'Figure'} %}
+      {% for m in media_items %}
+      <figure class="exhibit" id="fig-{{ loop.index }}" data-kind="{{ m.kind }}"{% if loop.index > 6 %} data-extra="1"{% endif %}>
+        <figcaption class="exhibit-head">
+          <span class="exhibit-n">{{ loop.index }}</span>
+          <span class="exhibit-title">{{ m.title or m.name }}</span>
+          <span class="exhibit-kind">{{ kind_names.get(m.kind, 'File') }}</span>
+        </figcaption>
+        <div class="exhibit-stage" data-url="{{ m.url }}" data-kind="{{ m.kind }}" data-name="{{ m.name }}" data-title="{{ m.title or m.name }}">
+          {% if m.kind == 'image' %}<a class="vw-img" href="{{ m.url }}"><img src="{{ m.url }}" alt="{{ m.title or m.name }}" loading="lazy"></a>{% else %}<p class="note"><a href="{{ m.url }}">Open {{ m.name }}</a></p>{% endif %}
+        </div>
+        {% if m.caption %}<p class="exhibit-caption">{{ m.caption }}</p>{% endif %}
+      </figure>
+      {% endfor %}
+      {% if media_items | length > 6 %}<button class="btn ghost exhibits-more" type="button" id="exhibits-more" hidden>Show all {{ media_items | length }} results</button>{% endif %}
+    </section>
+    {% endif %}
+
+    {% if ext and ext.has_swarm %}
+    <section class="found" id="found" aria-labelledby="found-h">
+      <h2 id="found-h">How this paper was found</h2>
+      <p class="note">A swarm of research agents, each with its own bias, proposed changes to the method round by round. A change was kept only when it beat its parent on the validation seeds; the rest were reverted. Select a point to read what was tried.</p>
+      <p class="found-summary" id="swarm-summary" hidden></p>
+      <div class="found-graph" id="swarm-graph" data-src="/papers/{{ p.id }}/swarm.json"><p class="note">Loading the search tree&hellip;</p></div>
+      <div class="found-detail" id="swarm-detail" aria-live="polite" hidden></div>
+      <details class="found-list" id="swarm-list" hidden>
+        <summary>Every change the swarm kept</summary>
+        <ol class="found-kept" id="swarm-kept"></ol>
+      </details>
+      <p class="note found-raw"><a href="/papers/{{ p.id }}/swarm.json">The whole record of the search (JSON)</a></p>
+    </section>
+    {% endif %}
+
     {% include "_reviews.html" %}
 
     {% if p.metrics %}
@@ -37,6 +113,40 @@
       <tbody>{% for m in p.metrics[:40] %}<tr><td>{{ m.task }}</td><td>{{ m.system }}{% if m.kind == 'method' %} (method){% endif %}</td><td>{{ m.metric }}</td><td class="mono">{% if m.mean is number and m.mean == m.mean %}{{ '%.4g' % m.mean }}{% else %}n/a{% endif %}</td><td class="mono">{% if m.std is number and m.std == m.std %}{{ '%.3g' % m.std }}{% endif %}</td><td class="mono">{{ m.n }}</td></tr>{% endfor %}</tbody>
     </table></div>
     {% endif %}
+
+    <section class="lineage" id="forks" aria-labelledby="forks-h">
+      <h2 id="forks-h">Forks <span class="lineage-n">{{ forks | length }}</span></h2>
+      {% if forks_live %}<p class="lineage-live"><span class="badge" data-kind="working">{{ forks_live }} {{ 'fork' if forks_live == 1 else 'forks' }} in progress</span> {{ 'A study' if forks_live == 1 else 'Studies' }} started from this paper, not yet published.</p>{% endif %}
+      {% if forks %}
+      <ul class="lineage-list">
+        {% for f in forks %}
+        <li>
+          <a class="lineage-title" href="/papers/{{ f.id }}">{{ f.title }}</a>
+          <span class="lineage-meta"><span class="mono">{{ f.date }}</span>{% if f.authors %}, {{ f.authors | join(', ') }}{% endif %}</span>
+          {% if f.improves %}<span class="improves"><span class="improves-tag">Improves on this paper</span> {{ f.improves }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% elif not forks_live %}
+      <p class="note">No one has forked this paper yet. A fork reruns it from its code and tests a change of your choosing.</p>
+      {% endif %}
+    </section>
+
+    <section class="lineage" id="cited-by" aria-labelledby="cited-h">
+      <h2 id="cited-h">Cited by on {{ brand }} <span class="lineage-n">{{ cited_by | length }}</span></h2>
+      {% if cited_by %}
+      <ul class="lineage-list">
+        {% for c in cited_by %}
+        <li>
+          <a class="lineage-title" href="/papers/{{ c.id }}">{{ c.title }}</a>
+          <span class="lineage-meta"><span class="mono">{{ c.date }}</span>{% if c.authors %}, {{ c.authors | join(', ') }}{% endif %}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="note">No public paper on {{ brand }} cites this one yet.</p>
+      {% endif %}
+    </section>
 
     {% if p.limitations %}<h2>Limitations stated in the paper</h2><p>{{ p.limitations }}</p>{% endif %}
 
@@ -61,7 +171,7 @@
     </ul>
     <h2>Provenance</h2>
     <dl class="kv">
-      <dt>Runs</dt><dd>{{ p.provenance.runs_ok }} ok{% if p.provenance.runs_failed %}, {{ p.provenance.runs_failed }} failed{% endif %}</dd>
+      <dt>Runs</dt><dd>{{ p.provenance.runs_ok }} ok{% if p.provenance.runs_failed %}, {{ p.provenance.runs_failed }} failed{% endif %}{% if p.provenance.runs_superseded %}, {{ p.provenance.runs_superseded }} superseded (reverted or replaced rounds){% endif %}</dd>
       <dt>Seeds</dt><dd>{{ p.provenance.seeds_per_system_min }} or more per system</dd>
       <dt>Compute</dt><dd>{{ '%.0f' % p.provenance.compute_seconds }} s of experiments</dd>
       <dt>References</dt><dd>{{ p.provenance.citations_verified }}/{{ p.provenance.citations_cited }} verified</dd>
@@ -79,4 +189,9 @@
     </ul>
   </aside>
 </article>
+{% endblock %}
+{% block scripts %}
+<script src="/static/viewers.js?v={{ v }}"></script>
+{% if ext and ext.has_swarm %}<script src="/static/swarmgraph.js?v={{ v }}"></script>{% endif %}
+<script src="/static/paper.js?v={{ v }}"></script>
 {% endblock %}

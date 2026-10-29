@@ -770,7 +770,7 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
 
     # ------------------------------------------------------------------ pages
     TABS = (("", "Overview"), ("users", "Users"), ("research", "Research"), ("log", "Log a flyer"), ("placements", "QR codes"), ("scans", "QR scans"),
-            ("revenue", "Credits"), ("errors", "Errors"), ("security", "Security"))
+            ("revenue", "Credits"), ("errors", "Errors"), ("learner", "Learner"), ("security", "Security"))
 
     def rng_of(request: Request) -> Range:
         q = request.query_params
@@ -1175,6 +1175,50 @@ def create_admin(s: Settings, db: DB, mailer=None, secure: bool = True) -> FastA
     def errors_page(request: Request):
         row, rng = need(request), rng_of(request)
         return view(request, row, "errors", "errors.html", rng=rng, d=data.errors(rng))
+
+    @app.get("/learner", response_class=HTMLResponse)
+    def learner_page(request: Request):
+        """The cross-study learner (rhweb/god.py): what consented swarms say about each starting bias, and the
+        proposals its held-out verifier kept, waiting for a decision here."""
+        from . import god
+        row = need(request)
+        from . import swarm as swarm_view
+        return view(request, row, "learner", "learner.html", d=god.overview(db, s), sw=swarm_view.admin_status(db, s),
+                    msg=request.query_params.get("msg", "")[:200])
+
+    @app.post("/learner/switch")
+    async def swarm_switch(request: Request):
+        """The kill switch for every research swarm on the site (rhweb/swarm.py: halted): takes effect at the next
+        round of each running swarm (its next heartbeat on an executor), no deploy."""
+        from . import swarm as swarm_view
+        row = need(request)
+        form = await form_of(request, row)
+        off = str(form.get("swarms", "")) == "off"
+        swarm_view.set_halt(db, off, "admin")
+        audit("swarm_switch", request, "off" if off else "on")
+        return RedirectResponse(f"/learner?msg=Swarms+{'switched+off' if off else 'switched+on'}", status_code=303)
+
+    @app.post("/learner/run")
+    async def learner_run(request: Request):
+        from . import god
+        row = need(request)
+        await form_of(request, row)
+        made = await run_in_threadpool(god.propose, db, s)
+        audit("learner_run", request, f"{len(made)} proposal(s)")
+        return RedirectResponse(f"/learner?msg={len([m for m in made if not m.get('duplicate')])}+new+proposal(s)", status_code=303)
+
+    @app.post("/learner/{proposal_id}")
+    async def learner_decide(request: Request, proposal_id: int):
+        from . import god
+        row = need(request)
+        form = await form_of(request, row)
+        approve = str(form.get("decision", "")) == "approve"
+        try:
+            god.decide(db, s, proposal_id, approve, "admin")
+        except ValueError as e:
+            return RedirectResponse(f"/learner?msg={str(e)[:80]}", status_code=303)
+        audit("learner_decision", request, f"{proposal_id} {'approved' if approve else 'rejected'}")
+        return RedirectResponse("/learner?msg=Saved", status_code=303)
 
     @app.get("/security", response_class=HTMLResponse)
     def security_page(request: Request):

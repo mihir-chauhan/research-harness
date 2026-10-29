@@ -1,0 +1,167 @@
+/* The published paper page (paper.html) and the result viewers (viewers.js, .vw-*). Uses the tokens of style.css.
+   Every selector here is scoped (.paper-*, .fork-*, .exhibit*, .found*, .lineage*, .vw*), so a page that only wants the
+   viewers can link this file without side effects. */
+
+/* ------------------------------------------------------------ head of the paper: builds on, the actions, fork */
+.paper .builds-on { margin: -0.6rem 0 1.2rem; font-size: 0.9rem; color: var(--graphite); }
+.paper .builds-on a { color: var(--ink); }
+.paper .builds-on .kind { color: var(--graphite); }
+
+.paper-actions { row-gap: 0.55rem; }
+.fork-group { display: inline-flex; align-items: stretch; }
+.fork-group .fork-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 0.95rem; }
+.fork-btn svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.fork-count { display: inline-flex; align-items: center; justify-content: center; min-width: 2.4rem; padding: 0 0.75rem;
+  margin-left: -1px; border: 1px solid var(--edge); border-radius: 0 999px 999px 0; font: 700 0.84rem/1 var(--mono);
+  color: var(--ink); text-decoration: none; background: var(--surface); }
+.fork-count:hover { color: var(--red-ink); border-color: var(--ink); }
+.fork-btn[aria-expanded="true"] { background: var(--wash); border-color: var(--ink); }
+.fork-note { margin: 0.55rem 0 0; }
+
+.fork-panel { margin-top: 1rem; padding: 1rem 1.1rem 1.1rem; background: var(--surface); border: 1px solid var(--ink);
+  border-radius: 14px; box-shadow: var(--lift); }
+.fork-panel label { font-size: 1rem; margin-bottom: 0.25rem; }
+.fork-panel .note { margin: 0 0 0.7rem; font-size: 0.86rem; }
+.fork-panel textarea { resize: vertical; min-height: 6.5rem; line-height: 1.45; }
+.fork-chars { min-height: 1.2em; margin: 0.3rem 0 0; font-size: 0.8rem; color: var(--graphite); }
+.fork-error { margin: 0.6rem 0 0; }
+.fork-error a { margin-left: 0.25rem; }
+.fork-panel .actions { margin-top: 0.7rem; }
+
+/* ------------------------------------------------------------ results you can explore */
+.explore { margin-top: 2.2rem; }
+.explore > h2 { font-family: var(--serif); font-weight: 400; font-size: 1.6rem; margin: 0 0 0.3rem; }
+.explore > .note { margin-bottom: 1rem; }
+.exhibit { margin: 0 0 1.4rem; padding: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; }
+.exhibit-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 0.2rem 0.7rem;
+  padding: 0.8rem 1rem 0.65rem; border-bottom: 1px solid var(--rule); }
+.exhibit-n { font: 700 0.78rem/1 var(--mono); color: var(--red-ink); min-width: 1.4rem; height: 1.4rem; display: inline-grid;
+  place-items: center; border: 1.5px solid var(--red); border-radius: 50%; align-self: center; }
+.exhibit-title { font-family: var(--serif); font-size: 1.22rem; line-height: 1.2; overflow-wrap: anywhere; }
+.exhibit-title:focus { outline: none; }
+.exhibit-kind { font-size: 0.76rem; color: var(--graphite); white-space: nowrap; }
+.exhibit-stage { padding: 0.9rem 1rem; min-height: 4rem; }
+.exhibit[data-kind="image"] .exhibit-stage { background: #fff; padding: 0.6rem; }          /* figures are drawn for white paper */
+.exhibit-caption { margin: 0; padding: 0 1rem 0.95rem; font-size: 0.9rem; color: var(--graphite); }
+.exhibit[data-kind="image"] .exhibit-caption { padding-top: 0.75rem; border-top: 1px solid var(--rule); }
+.exhibits-more { margin-top: 0.2rem; }
+
+/* ------------------------------------------------------------ how this paper was found */
+.found { margin-top: 2.2rem; }
+.found > h2 { font-family: var(--serif); font-weight: 400; font-size: 1.6rem; margin: 0 0 0.3rem; }
+.found-summary { margin: 0.2rem 0 0.8rem; font-size: 0.95rem; }
+.found-metric { white-space: nowrap; }
+.found-from { color: var(--graphite); }
+.found-to { color: var(--red-ink); font-weight: 700; }
+.found-dir { color: var(--graphite); font-size: 0.88rem; }
+.found-graph { min-height: 14rem; background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; position: relative; }
+.found-graph > .note, .found-graph.found-graph-empty > .note { margin: 0; padding: 1rem; }
+.found-graph.found-graph-empty { min-height: 0; }
+.found-detail { margin-top: 0.7rem; padding: 0.8rem 1rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); font-size: 0.92rem; }
+.found-detail p { margin: 0 0 0.4rem; overflow-wrap: anywhere; }
+.found-detail p:last-child { margin-bottom: 0; }
+.found-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.found-list { margin-top: 0.8rem; }
+.found-list > summary { cursor: pointer; font-size: 0.92rem; padding: 0.3rem 0; }
+.found-kept { list-style: none; margin: 0.4rem 0 0; padding: 0; }
+.found-kept li { display: grid; grid-template-columns: 5.2rem minmax(0, 1fr); gap: 0.6rem; padding: 0.55rem 0; border-top: 1px solid var(--rule); font-size: 0.9rem; }
+.found-round { color: var(--graphite); font-size: 0.78rem; padding-top: 0.12rem; }
+.found-change { overflow-wrap: anywhere; }
+.found-sub { display: block; color: var(--graphite); font-size: 0.82rem; margin-top: 0.1rem; }
+.found-raw { margin-top: 0.6rem; font-size: 0.84rem; }
+
+/* ------------------------------------------------------------ forks and cited by */
+.lineage { margin-top: 0.2rem; }
+.lineage h2 { display: flex; align-items: center; gap: 0.5rem; }
+.lineage-n { font: 700 0.76rem/1 var(--mono); color: var(--graphite); border: 1px solid var(--rule); border-radius: 999px; padding: 0.25rem 0.5rem; }
+.lineage-live { margin: 0 0 0.6rem; font-size: 0.88rem; color: var(--graphite); }
+.lineage-live .badge { margin-right: 0.35rem; color: var(--ink); }
+.lineage-list { list-style: none; margin: 0 0 0.6rem; padding: 0; }
+.lineage-list li { padding: 0.65rem 0; border-top: 1px solid var(--rule); display: flex; flex-direction: column; gap: 0.2rem; }
+.lineage-list li:last-child { border-bottom: 1px solid var(--rule); }
+.lineage-title { font-family: var(--serif); font-size: 1.12rem; line-height: 1.25; text-decoration: none; overflow-wrap: anywhere; }
+.lineage-title:hover { text-decoration: underline; text-decoration-color: var(--red); }
+.lineage-meta { font-size: 0.84rem; color: var(--graphite); }
+.lineage-meta .mono { font-size: 0.78rem; }
+.improves { font-size: 0.86rem; overflow-wrap: anywhere; }
+.improves-tag { display: inline-block; font: 700 0.7rem/1 var(--sans); color: var(--red-ink); border: 1px solid var(--red); border-radius: 999px;
+  padding: 0.24rem 0.5rem; margin-right: 0.35rem; vertical-align: 0.08em; }
+
+/* ------------------------------------------------------------ viewers (viewers.js) */
+.vw { position: relative; }
+.vw-loading { margin: 0; color: var(--graphite); font-size: 0.88rem; }
+.vw-fail { padding: 0.9rem 1rem; border: 1px dashed var(--edge); border-radius: 10px; color: var(--graphite); font-size: 0.9rem; background: var(--paper); }
+.vw-fail p { margin: 0 0 0.3rem; }
+.vw-meta { margin: 0.5rem 0 0; font-size: 0.82rem; color: var(--graphite); }
+.vw-hint { margin: 0.35rem 0 0; font-size: 0.8rem; color: var(--graphite); }
+.vw-img { display: block; }
+.vw-img img { display: block; max-width: 100%; height: auto; max-height: 70vh; margin: 0 auto; }
+.vw-video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
+.vw-canvas { display: block; max-width: 100%; border-radius: 8px; }
+.vw-mol-canvas { touch-action: none; cursor: grab; background: radial-gradient(circle at 50% 45%, var(--surface), var(--wash)); }
+.vw-mol-canvas:active { cursor: grabbing; }
+.vw-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem 0.6rem; margin-top: 0.7rem; }
+.vw-btn { font: 700 0.8rem/1 var(--sans); padding: 0.5rem 0.8rem; min-height: 2.1rem; border: 1px solid var(--edge); border-radius: 999px;
+  background: var(--surface); color: var(--ink); cursor: pointer; -webkit-user-select: none; user-select: none; }
+.vw-btn:hover { border-color: var(--ink); background: var(--wash); }
+.vw-btn.vw-play { min-width: 5rem; background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.vw-btn.vw-play:hover { background: var(--red); border-color: var(--red); color: var(--on-red); }
+.vw-btn.vw-icon { min-width: 2.1rem; padding: 0.5rem 0; font-size: 1rem; }
+.vw-btn.vw-speed { font-family: var(--mono); min-width: 3rem; }
+.vw-range { flex: 1 1 8rem; min-width: 6rem; accent-color: var(--red); height: 2.1rem; margin: 0; }
+.vw-step { font: 400 0.78rem/1 var(--mono); color: var(--graphite); min-width: 6.5rem; }
+.vw-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.35rem 0.45rem; margin: 0.6rem 0 0; padding: 0; }
+.vw-key { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.38rem 0.65rem; border: 1px solid var(--rule); border-radius: 999px;
+  background: transparent; color: var(--ink); font: 400 0.82rem/1.1 var(--sans); cursor: pointer; text-align: left; }
+.vw-key:hover { border-color: var(--edge); background: var(--wash); }
+.vw-key[aria-pressed="false"] { opacity: 0.45; text-decoration: line-through; }
+.vw-key-n { font: 400 0.72rem/1 var(--mono); color: var(--graphite); }
+.vw-swatch { width: 0.95rem; height: 0.26rem; border-radius: 2px; flex: none; }
+.vw-ball { width: 0.7rem; height: 0.7rem; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(20, 20, 20, 0.35); }
+.vw-elements li { display: inline-flex; align-items: center; gap: 0.35rem; font: 400 0.78rem/1 var(--mono); color: var(--graphite); padding: 0.2rem 0.4rem 0.2rem 0; }
+.vw-text { margin-top: 0.6rem; font-size: 0.86rem; }
+.vw-text > summary { cursor: pointer; color: var(--graphite); padding: 0.2rem 0; width: max-content; max-width: 100%; }
+.vw-text > summary:hover { color: var(--ink); }
+.vw-text ol, .vw-text ul { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+.vw-text li { margin-bottom: 0.25rem; overflow-wrap: anywhere; }
+.vw-text p { margin: 0.4rem 0 0; }
+.vw-table { max-height: 26rem; overflow: auto; }
+.vw-table table { font-size: 0.84rem; }
+.vw-table thead th { position: sticky; top: 0; background: var(--surface); }
+.vw-table th.num, .vw-table td.num { text-align: right; font-family: var(--mono); font-size: 0.8rem; padding-left: 0.8rem; }
+
+/* the flow chart */
+.vw-diagram { overflow-x: auto; }
+.vw-dg { display: block; margin: 0 auto; max-width: none; }
+.vw-dg-node rect { fill: var(--surface); stroke: var(--ink); stroke-width: 1; }
+.vw-dg-node text { fill: var(--ink); }
+.vw-dg-node.start rect { fill: var(--ink); stroke: var(--ink); }
+.vw-dg-node.start text { fill: var(--paper); font-weight: 700; }
+.vw-dg-node.end rect { fill: var(--surface); stroke: var(--ink); stroke-width: 1.6; }
+.vw-dg-node.end rect.inner { fill: none; stroke-width: 0.8; }
+.vw-dg-node.end text { font-weight: 700; }
+.vw-dg-node.warn rect { fill: color-mix(in srgb, var(--red) 7%, var(--surface)); stroke: var(--red); stroke-dasharray: 5 3; stroke-width: 1.3; }
+.vw-dg-edge { fill: none; stroke: var(--graphite); stroke-width: 1.3; }
+.vw-dg-edge.warn { stroke: var(--red); stroke-dasharray: 5 3; }
+.vw-dg-head { fill: var(--graphite); }
+.vw-dg-head.warn { fill: var(--red); }
+.vw-dg-elabel rect { fill: var(--surface); }
+.vw-dg-elabel text { fill: var(--graphite); }
+.vw-dg-elabel.warn text { fill: var(--red-ink); }
+
+@media (max-width: 860px) {
+  .explore > h2, .found > h2 { font-size: 1.4rem; }
+}
+@media (max-width: 560px) {
+  .paper-actions .btn { flex: 1 1 auto; }
+  .paper-actions > .btn:first-child { flex-basis: 100%; }
+  .fork-group { flex: 1 1 100%; }
+  .fork-group .fork-btn { flex: 1 1 auto; }
+  .exhibit-head { grid-template-columns: auto minmax(0, 1fr); padding: 0.75rem 0.8rem 0.6rem; }
+  .exhibit-kind { grid-column: 2; }
+  .exhibit-stage { padding: 0.75rem 0.7rem; }
+  .exhibit-caption { padding: 0 0.8rem 0.85rem; }
+  .vw-step { min-width: 0; }
+  .found-kept li { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
+}
+.fork-chars:empty { min-height: 0; margin: 0; }

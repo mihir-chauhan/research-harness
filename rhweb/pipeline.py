@@ -30,6 +30,8 @@ from rh.paths import ProjectPaths
 from rh.stats import aggregate
 
 from . import billing, blind, compute
+from . import god
+from . import swarm as swarm_view
 from .agent import gitcred, jail
 from .agent.backends import (AgentError, Cancelled, RunContext, _claude_env, default_python, guard_for, harness_env, jail_for, rh,
                              signal_guard, stop_tree)
@@ -381,8 +383,9 @@ def pick_reexec_rows(ws: Path, n: int) -> list[dict]:
 
     import yaml
     pp = ProjectPaths(ws)
+    # a swarm round ran in an agent's own worktree (rh/swarm.py): that code is on the agent's branch, not in this tree
     rows = [r for r in registry.read_rows(pp.runs)
-            if r.get("status") == "ok" and r.get("metrics") and not registry.is_hand_logged(r)]
+            if r.get("status") == "ok" and r.get("metrics") and not registry.is_hand_logged(r) and r.get("group") != "swarm"]
     if n <= 0 or not rows:
         return []
     seed = hashlib.sha256(pp.runs.read_bytes() + (head_sha(ws) or "").encode()).hexdigest()
@@ -807,7 +810,10 @@ def verify_workspace(ws: Path, resolver=None, waiver: dict | None = None) -> dic
     ok = df[df.status == "ok"] if not df.empty else df
     main = ok[ok.group == "main"] if not ok.empty else ok
     out["runs_ok"] = int(len(ok))
-    out["runs_failed"] = int(len(df) - len(ok)) if not df.empty else 0
+    # failed: a run that did not finish; superseded: a run replaced by a newer one or a reverted hillclimb/swarm round
+    # anything neither ok nor superseded (failed, or a status this code does not know) counts as failed
+    out["runs_failed"] = int(len(df) - len(ok) - (df.status == "superseded").sum()) if not df.empty else 0
+    out["runs_superseded"] = int((df.status == "superseded").sum()) if not df.empty else 0
     out["systems"] = sorted(set(main.name)) if not main.empty else []
     out["seeds"] = int(main.groupby("name").seed.nunique().min()) if not main.empty else 0
     out["compute_seconds"] = round(float(sum((p or {}).get("duration_s") or 0 for p in df.provenance)), 1) if not df.empty else 0.0
@@ -880,6 +886,14 @@ class _Place:
 
 class Runner:
     """Background execution. One instance per app."""
+
+    def _explore(self, p: dict) -> dict:
+        """How this run explores: the level its owner chose and confirmed (rhweb/swarm.py: LEVELS). Exploring needs the
+        site's RH_SWARM=on; with it off, or with the kill switch on, the run is a single pass whatever was chosen."""
+        level = swarm_view.level_of(p)
+        if level != "single" and (not swarm_view.enabled(self.s) or swarm_view.halted(self.db)):
+            level = "single"
+        return swarm_view.run_plan(self.s, level)
 
     def __init__(self, settings, db: DB, backend, github_for, resolver=None):
         self.s, self.db, self.backend, self.github_for, self.resolver = settings, db, backend, github_for, resolver
@@ -1004,7 +1018,7 @@ class Runner:
             b, (cls, names) = again, compute.brief_class(again)
         b["hardware"] = billing.hardware_key(b.get("hardware"))     # one of our price rows, whatever word the brief used
         b["compute"], b["compute_needs"] = cls, names[:5]
-        return b, billing.estimate("quick", b["hardware"], b.get("est_minutes", 30))
+        return b, swarm_view.estimate_for(b, swarm_view.level_of(p))       # at the exploration level the owner chose
 
     def _brief(self, pid: str) -> None:
         with self.intake:
@@ -1366,6 +1380,15 @@ class Runner:
                 with self.meter_lock:           # the total of this attempt, so it only grows; a new executor attempt starts over
                     self.meters[pid] = usd if got.get("reset") else max(usd, self.meters.get(pid, 0.0))
                 return
+            if kind == "swarm":                 # the research swarm's live state (rhweb/swarm.py): kept for the study page
+                try:
+                    said = swarm_view.record(self.db, pid, message)
+                except Exception:
+                    log.exception("study %s: a swarm line could not be kept", pid)
+                    return
+                if said:
+                    self.db.event(pid, "log", said, "experiments")
+                return
             station = PHASE_TO_STATION.get(phase or "", None)
             self.db.event(pid, kind, message, station)
             if kind == "phase" and station:
@@ -1444,7 +1467,11 @@ class Runner:
                 ctx = RunContext(project_id=pid, seed=p["seed"], brief=p["brief"], workspace=ws, python=python, brand=self.s.brand,
                                  emit=emit_and_push, cancel=cancel, resume=resume, credential=credential,
                                  transcript=self.s.data_dir / "logs" / f"{pid}.agent.jsonl", note=self.notes.pop(pid, ""),
-                                 env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"})       # the sandbox closes this machine's own port
+                                 env={"RH_LIBRARY_URL": self.s.public_url or f"http://127.0.0.1:{self.s_port()}"},       # the sandbox closes this machine's own port
+                                 steering=lambda: swarm_view.take_steer(self.db, pid),
+                                 **self._explore(p),
+                                 swarm_halt=swarm_view.Halt(self.db),
+                                 swarm_biases=god.biases_for(self.s, p.get("field") or ""))
                 if remote_ws:
                     ctx.scaffold = {"answers": p["answers"], "questions": p["questions"], "venue": p["venue"], "repo_url": repo_url,
                                     "user": {"login": user["login"], "name": user.get("name"), "provider": user.get("provider")}}

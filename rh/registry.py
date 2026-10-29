@@ -340,8 +340,15 @@ def make_row(kind: str, name: str, group: str, task: str, seed: int, metrics: di
 
 def append(runs_path: Path, row: dict) -> None:
     runs_path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(row) + "\n"
     with runs_path.open("a") as f:
-        f.write(json.dumps(row) + "\n")
+        try:                                # several swarm rounds log at once (rh/swarm.py): one whole line at a time
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            pass
+        f.write(line)
+        f.flush()
 
 
 def supersede(runs_path: Path, *, group: str, name: str, note: str = "", tag: str | None = None) -> dict:
@@ -444,7 +451,8 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
                 group: str, task: str, seed: int, metrics_file: Path | None,
                 cwd: Path | None = None, config: dict | str | None = None,
                 tags: list[str] | None = None, note: str = "", env: dict | None = None,
-                timeout: float | None = None, project_root: Path | None = None) -> dict:
+                timeout: float | None = None, project_root: Path | None = None, wrap: list[str] | None = None,
+                no_links: bool = False) -> dict:
     """Run cmd, tee output to a log, read metrics_file afterwards, append a registry row.
 
     The row can be checked later (`verify_row`): it carries a hash of the code under method/ and
@@ -459,9 +467,13 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
     safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in f"{group}_{name}_{task}_s{seed}")
     log_path = logs_dir / f"{stamp}_{safe}.log"
     n = 1
-    while log_path.exists():                    # two runs of one system in the same second: one log each
-        n += 1
-        log_path = logs_dir / f"{stamp}_{safe}_{n}.log"
+    while True:                                 # two runs of one system in the same second (a swarm's parallel rounds): one log each
+        try:
+            with log_path.open("x"):            # claimed atomically: no other run can take the same name
+                break
+        except FileExistsError:
+            n += 1
+            log_path = logs_dir / f"{stamp}_{safe}_{n}.log"
     code_hash = code_sha256(root)
     command = portable_command(cmd, root, cwd)
     started = time.time()
@@ -472,8 +484,10 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
         lf.write(f"# rh run | {time.ctime(started)}\n# cwd: {rel_path(root, cwd)}\n# cmd: {command}\n\n")
         lf.flush()
         try:
-            proc = subprocess.run(cmd, cwd=cwd, env=full_env, stdout=lf, stderr=subprocess.STDOUT,
-                                  timeout=timeout)
+            # `wrap`: a guard put around the command (a swarm's verifier); it is how the command runs, not what it is,
+            # so the row records the command alone
+            proc = subprocess.run([*(wrap or []), *cmd], cwd=cwd, env=full_env, stdout=lf, stderr=subprocess.STDOUT,
+                                  timeout=timeout, start_new_session=bool(wrap))
             exit_code = proc.returncode
         except subprocess.TimeoutExpired:
             exit_code = -9
@@ -481,6 +495,8 @@ def run_and_log(runs_path: Path, logs_dir: Path, cmd: list[str], *, kind: str, n
     duration = time.time() - started
     status = "ok" if exit_code == 0 else "failed"
     metrics: dict[str, float] = {}
+    if (wrap or no_links) and metrics_file is not None and metrics_file.is_symlink():   # a guarded run's output is a file, not a link
+        status, note = "failed", (note + " | metrics file is a symbolic link: refused").strip(" |")
     if status == "ok" and metrics_file is not None:
         try:
             metrics = load_metrics_file(metrics_file)
