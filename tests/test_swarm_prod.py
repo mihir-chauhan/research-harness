@@ -417,3 +417,80 @@ def test_a_halt_switch_that_raises_stops_the_verifier(tmp_path, monkeypatch):
     t0 = time.time()
     r = ClaudeBackend("claude")._swarm_rh(ctx, "swarm", "finish", "n1", "x", halt=broken)
     assert time.time() - t0 < 15 and r.returncode == 130
+
+
+# Gate round 2: interrupted attempts, live setup halt, and malformed setup output.
+def test_cancelled_attempt_keeps_final_spend_and_resume_cannot_reuse_it(ws):
+    init(ws, "--agents", "2", "--rounds", "100")
+    cancel = threading.Event()
+    spend = {"usd": 0.0}
+
+    def call(*args):
+        return subprocess.run([sys.executable, "-m", "rh.cli", *args], cwd=ws, capture_output=True, text=True,
+                              env={**os.environ, "RH_PROJECT": str(ws)})
+
+    def propose(job):
+        spend["usd"] = 3.0
+        # The orchestrator checkpoints while the model is still running.
+        deadline = time.monotonic() + 3
+        while swarm_view.read_ledger(ProjectPaths(ws)).get("usd", 0) < 3 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert swarm_view.read_ledger(ProjectPaths(ws))["usd"] == 3.0
+        cancel.set()
+        time.sleep(0.1)
+        spend["usd"] = 4.0       # final usage arrives while the executor joins this worker
+        raise backends.Cancelled("lost lease")
+
+    with pytest.raises(backends.Cancelled):
+        swarm_view.Orchestrator(ws, propose, lambda *a: None, cancel, call=call, parallel=1, poll_s=0.02,
+                                spent=lambda: spend["usd"], max_usd=5, max_rounds=10).run()
+    led = swarm_view.read_ledger(ProjectPaths(ws))
+    assert led["usd"] == 4.0 and led["given"] == 1
+    st, events = _orchestrate(ws, spent=lambda: 2.0, max_usd=5, max_rounds=10)
+    assert swarm_view.read_ledger(ProjectPaths(ws))["given"] == 1
+    assert any("spend cap reached" in msg for kind, msg in events if kind == "log")
+
+
+@pytest.mark.parametrize("mode", ["halt", "broken_switch", "cancel", "malformed"])
+def test_setup_halt_and_bad_output_leave_a_usable_single_study(ws, monkeypatch, mode):
+    switch = threading.Event()
+    ctx = RunContext(project_id="p", seed="s", brief={}, workspace=ws, python=sys.executable,
+                     brand="S", emit=lambda *a: None, swarm=True)
+
+    def halt():
+        if switch.is_set() and mode == "broken_switch":
+            raise OSError("switch unavailable")
+        return switch.is_set()
+    ctx.swarm_halt = halt
+    calls = []
+
+    def tier(self, sub, prompt, round_dir=None):
+        calls.append(prompt(sub))
+        if len(calls) == 1:
+            (ws / "results" / "swarm.json").write_text("{broken")
+            sub.usage = {"cpu_seconds": 1.25, "model_usd": 0.5}
+            if mode == "malformed":
+                return {}
+            (ctx.cancel if mode == "cancel" else switch).set()
+            assert sub.cancel.wait(3), "setup was not stopped"
+            raise backends.Cancelled("setup stopped")
+        assert not sub.cancel.is_set()
+        assert swarm.check_problems(ProjectPaths(ws)) == []
+        assert not (ws / "results" / "swarm.json").exists()
+        sub.usage = {"cpu_seconds": 0.75}
+        return {"summary": "single study completed"}
+
+    def call(self, context, *args, **kw):
+        return subprocess.run([sys.executable, "-m", "rh.cli", *args], cwd=ws, capture_output=True, text=True,
+                              env={**os.environ, "RH_PROJECT": str(ws)})
+    monkeypatch.setattr(ClaudeBackend, "_on_a_tier", tier)
+    monkeypatch.setattr(ClaudeBackend, "_swarm_rh", call)
+    if mode == "cancel":
+        with pytest.raises(backends.Cancelled):
+            ClaudeBackend("claude")._swarm_study(ctx)
+        assert len(calls) == 1 and ctx.usage["cpu_seconds"] == 1.25
+        assert ctx.usage["model_usd"] == 0.5
+    else:
+        assert ClaudeBackend("claude")._swarm_study(ctx)["summary"] == "single study completed"
+        assert len(calls) == 2 and ctx.usage["cpu_seconds"] == 2.0
+        assert not ctx.cancel.is_set()

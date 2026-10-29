@@ -1244,17 +1244,49 @@ class ClaudeBackend:
                 n = max(1, int(getattr(ctx, "swarm_agents", 0) or 4))
                 pool_keys = [b for b in (ctx.swarm_biases or []) if b] + [b["key"] for b in engine.BIASES]
                 biases = list(dict.fromkeys(pool_keys))[:n]
-                self._on_a_tier(ctx, lambda c: self._run_prompt(c) + SWARM_SETUP.format(
-                    rounds=int(ctx.swarm_rounds or 12), parallel=int(ctx.swarm_parallel or 3), biases=",".join(biases)))
+                # Setup runs model commands (including the initial verifier), so it needs the same
+                # live switch as rounds. Its local cancellation must not cancel the fallback study.
+                import dataclasses
+                setup_stop, setup_done = threading.Event(), threading.Event()
+                setup_halted = threading.Event()
+                setup = dataclasses.replace(ctx, cancel=setup_stop, usage={})
+
+                def watch_setup():
+                    while not setup_done.is_set():
+                        if ctx.cancel.is_set():
+                            setup_stop.set()
+                            return
+                        if halt is not None and _asked(halt):
+                            setup_halted.set()
+                            setup_stop.set()
+                            return
+                        setup_done.wait(0.2)
+
+                watcher = threading.Thread(target=watch_setup, daemon=True, name="swarm-setup")
+                watcher.start()
+                try:
+                    self._on_a_tier(setup, lambda c: self._run_prompt(c) + SWARM_SETUP.format(
+                        rounds=int(ctx.swarm_rounds or 12), parallel=int(ctx.swarm_parallel or 3), biases=",".join(biases)))
+                except Cancelled:
+                    if ctx.cancel.is_set() or not setup_halted.is_set():
+                        raise
+                finally:
+                    setup_done.set()
+                    watcher.join()
+                    ctx.usage = _add_usage(dict(setup.usage or {}), dict(ctx.usage or {}))
+                if ctx.cancel.is_set():
+                    raise Cancelled("cancelled")
+                if setup_halted.is_set() or (halt is not None and _asked(halt)):
+                    self._swarm_rh(ctx, "swarm", "discard", "swarms were switched off during setup")
+                    return self._single_after_swarm(ctx, "swarms were switched off during setup")
                 used = dict(ctx.usage or {})
                 try:
                     st = engine.load(pp)
                 except SystemExit:
                     st = None
                 if not st:                      # the agent could not set one up: the study goes on with one agent, as before
-                    ctx.emit("log", "The swarm could not be set up for this study; it continues with a single agent", None)
-                    ctx.resume, ctx.note = True, ""
-                    return self._on_a_tier(ctx, self._run_prompt)
+                    self._swarm_rh(ctx, "swarm", "discard", "the swarm could not be set up")
+                    return self._single_after_swarm(ctx, "the swarm could not be set up")
             pool = _MeterPool(ctx)
             pool.prior = float(swarm_view_ledger(ctx.workspace).get("usd", 0.0) or 0.0)    # earlier attempts' swarm spend
             broke = None

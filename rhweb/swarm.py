@@ -461,60 +461,64 @@ class Orchestrator:
         self.send_all()
         running: dict = {}
         stopped = None                          # why the engine allocates no more rounds (budget, target)
-        with ThreadPoolExecutor(max_workers=self.parallel, thread_name_prefix="swarm") as ex:
-            while True:
-                if self.cancel.is_set():
-                    for f in running:
-                        f.cancel()
-                    raise Cancelled("cancelled")
-                if self._steer():
-                    stopped = None              # a direction adds rounds: the swarm may go on
-                    self.bonus = min(self.STEER_BONUS_MAX, self.bonus + 2)
-                    self.save_ledger()
-                cap = self._limit()
-                if cap and cap != stopped:
-                    # with the kill switch the backend's `halt` also stops the rounds going now (their sessions and verifiers)
-                    self.emit("log", f"Swarm: no new rounds: {cap}", None)
-                if cap:
-                    stopped = cap
-                room = self.parallel - len(running)
-                if self.max_rounds:
-                    room = min(room, max(0, self.max_rounds + self.bonus - self.given))
-                if room > 0 and stopped is None:
-                    jobs, stopped = self._plan(room)
-                    self.given += len(jobs)
-                    if jobs:
+        try:
+            with ThreadPoolExecutor(max_workers=self.parallel, thread_name_prefix="swarm") as ex:
+                while True:
+                    self.save_ledger()      # checkpoint live spend, including attempts interrupted mid-round
+                    if self.cancel.is_set():
+                        for f in running:
+                            f.cancel()
+                        raise Cancelled("cancelled")
+                    if self._steer():
+                        stopped = None              # a direction adds rounds: the swarm may go on
+                        self.bonus = min(self.STEER_BONUS_MAX, self.bonus + 2)
                         self.save_ledger()
-                    st = engine.load(self.pp)
-                    for j in jobs:
-                        running[ex.submit(self._round, j)] = j
-                        self.send({"type": "node", "node": compact_node(engine.node(st, j["node"]))})
-                        self.send({"type": "agent", "agent": compact_agent(engine.agent(st, j["agent"]))})
-                    if not jobs and not running and stopped is None:
-                        stopped = "no agent left to run (every agent is parked)"
-                if not running:
-                    break
-                done, _ = wait(list(running), timeout=self.poll_s, return_when=FIRST_COMPLETED)
-                for f in done:
-                    j = running.pop(f)
-                    try:
-                        nid = f.result()
-                    except Cancelled:
-                        raise
-                    except Exception as e:      # one round that breaks is closed as reverted; the swarm goes on
-                        if self.cancel.is_set():
-                            raise Cancelled("cancelled") from None
-                        log.exception("swarm round %s broke", j["node"])
-                        self.emit("log", f"Swarm: round {j['node']} could not be completed ({type(e).__name__}); it counts as reverted", None)
-                        self._rh("swarm", "abandon", "--node", j["node"])
-                        nid = j["node"]
-                    st = engine.load(self.pp)
-                    self.send({"type": "node", "node": compact_node(engine.node(st, nid))})
-                    for a in st["agents"]:      # the round's agent, and any followers its breakthrough made
-                        if a["id"] == j["agent"] or a.get("follower_of") == nid:
-                            self.send({"type": "agent", "agent": compact_agent(a)})
-                    self.send({"type": "meta", "meta": meta_of(st)})
-        self.save_ledger()
+                    cap = self._limit()
+                    if cap and cap != stopped:
+                        # with the kill switch the backend's `halt` also stops the rounds going now (their sessions and verifiers)
+                        self.emit("log", f"Swarm: no new rounds: {cap}", None)
+                    if cap:
+                        stopped = cap
+                    room = self.parallel - len(running)
+                    if self.max_rounds:
+                        room = min(room, max(0, self.max_rounds + self.bonus - self.given))
+                    if room > 0 and stopped is None:
+                        jobs, stopped = self._plan(room)
+                        self.given += len(jobs)
+                        if jobs:
+                            self.save_ledger()
+                        st = engine.load(self.pp)
+                        for j in jobs:
+                            running[ex.submit(self._round, j)] = j
+                            self.send({"type": "node", "node": compact_node(engine.node(st, j["node"]))})
+                            self.send({"type": "agent", "agent": compact_agent(engine.agent(st, j["agent"]))})
+                        if not jobs and not running and stopped is None:
+                            stopped = "no agent left to run (every agent is parked)"
+                    if not running:
+                        break
+                    done, _ = wait(list(running), timeout=self.poll_s, return_when=FIRST_COMPLETED)
+                    for f in done:
+                        j = running.pop(f)
+                        try:
+                            nid = f.result()
+                        except Cancelled:
+                            raise
+                        except Exception as e:      # one round that breaks is closed as reverted; the swarm goes on
+                            if self.cancel.is_set():
+                                raise Cancelled("cancelled") from None
+                            log.exception("swarm round %s broke", j["node"])
+                            self.emit("log", f"Swarm: round {j['node']} could not be completed ({type(e).__name__}); it counts as reverted", None)
+                            self._rh("swarm", "abandon", "--node", j["node"])
+                            nid = j["node"]
+                        st = engine.load(self.pp)
+                        self.send({"type": "node", "node": compact_node(engine.node(st, nid))})
+                        for a in st["agents"]:      # the round's agent, and any followers its breakthrough made
+                            if a["id"] == j["agent"] or a.get("follower_of") == nid:
+                                self.send({"type": "agent", "agent": compact_agent(a)})
+                        self.send({"type": "meta", "meta": meta_of(st)})
+        finally:
+            # ThreadPoolExecutor has joined every worker: their final metering is now available.
+            self.save_ledger()
         self._rh("swarm", "abandon")            # nothing is left running when the swarm is frozen
         st = engine.load(self.pp)
         self.send({"type": "meta", "meta": meta_of(st)})
