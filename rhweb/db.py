@@ -1,8 +1,9 @@
-"""SQLite storage. One connection per call (WAL mode), plain SQL, JSON columns as text."""
+"""SQLite storage. Connections per call or explicit synchronous scope; WAL, plain SQL and JSON text."""
 from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -211,6 +212,7 @@ def now() -> str:
 
 class DB:
     def __init__(self, path: Path):
+        self._scoped = threading.local()
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.conn() as c:
@@ -247,7 +249,29 @@ class DB:
                 logging.getLogger("rhweb.db").warning("blind migration not applied by this process: %s", e)
 
     @contextmanager
+    def connection_scope(self):
+        """Reuse one connection during a synchronous operation on this thread.
+
+        This is not a transaction or a data cache: each query sees committed updates.
+        Never hold this scope across an await. Nested scopes share the outer owner;
+        that owner closes the connection and clears the thread state even on error.
+        """
+        if getattr(self._scoped, "connection", None) is not None:
+            yield
+            return
+        with self.conn() as c:
+            self._scoped.connection = c
+            try:
+                yield
+            finally:
+                del self._scoped.connection
+
+    @contextmanager
     def conn(self):
+        existing = getattr(self._scoped, "connection", None)
+        if existing is not None:
+            yield existing
+            return
         c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA journal_mode=WAL")

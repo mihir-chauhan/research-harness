@@ -1430,18 +1430,20 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
 
     @app.get("/api/projects/{pid}")
     def api_project(request: Request, pid: str, after: int = 0):
-        u, p = own_project(request, pid)
-        return project_state(u, p, max(0, min(after, 2**62)))
+        with db.connection_scope():
+            u, p = own_project(request, pid)
+            return project_state(u, p, max(0, min(after, 2**62)))
 
     @app.get("/api/projects/{pid}/swarm")
     def api_swarm(request: Request, pid: str):
         """The study's research swarm as it runs (rhweb/swarm.py): its agents, every node, the directions given."""
-        u, p = own_project(request, pid)
-        out = swarm_view.state(db, pid)
-        frozen = bool((out.get("meta") or {}).get("frozen"))
-        out["can_steer"] = p["status"] in ("queued", "running") and can_run(u) and not frozen
-        out["media"] = study_media(p)
-        return out
+        with db.connection_scope():
+            u, p = own_project(request, pid)
+            out = swarm_view.state(db, pid)
+            frozen = bool((out.get("meta") or {}).get("frozen"))
+            out["can_steer"] = p["status"] in ("queued", "running") and can_run(u) and not frozen
+            out["media"] = study_media(p)
+            return out
 
     @app.post("/api/projects/{pid}/swarm/steer")
     async def api_swarm_steer(request: Request, pid: str):
