@@ -292,8 +292,9 @@ class Ledger:
             try:
                 done = c.execute(_WELCOMED, (user_id, WELCOME, OWNER_GRANT_NOTE.lower() + "%")).fetchone()
                 wrote = 0
-                if not done and claim is not None:      # the person's first welcome, or nothing
-                    done = c.execute("INSERT OR IGNORE INTO welcome_claims(claim, ts) VALUES (?,?)", (claim, now())).rowcount == 0
+                if claim is not None:                   # the person's first welcome, or nothing (an account that had it claims it too)
+                    first = c.execute("INSERT OR IGNORE INTO welcome_claims(claim, ts) VALUES (?,?)", (claim, now())).rowcount == 1
+                    done = done or not first
                 if not done:
                     wrote = c.execute("INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)",
                                       (user_id, now(), int(credits), "grant", None, WELCOME, FREE, f"welcome:{user_id}")).rowcount

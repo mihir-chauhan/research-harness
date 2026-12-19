@@ -88,10 +88,18 @@ def claim_past_welcomes(db: DB, key: str) -> int:
     from .billing import OWNER_GRANT_NOTE, WELCOME
     users = db.all("SELECT id, login, provider, ext_id FROM users WHERE id IN (SELECT user_id FROM ledger WHERE kind='grant' AND "
                    "(note=? OR (delta > 0 AND ref IS NULL AND lower(note) LIKE ?)))", (WELCOME, OWNER_GRANT_NOTE.lower() + "%"))
-    t, n = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), 0
-    for u in users:
-        n += db.changed("INSERT OR IGNORE INTO welcome_claims(claim, ts) VALUES (?,?)", (welcome_claim(key, u), t))
-    return n
+    t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    rows = [(welcome_claim(key, u), t) for u in users]
+    with db.conn() as c:                    # one connection and one transaction, however many accounts
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            n = c.executemany("INSERT OR IGNORE INTO welcome_claims(claim, ts) VALUES (?,?)", rows).rowcount if rows else 0
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            raise
+    return max(0, n)
 
 
 def without_deleted(db: DB, key: str, spec: str) -> str:

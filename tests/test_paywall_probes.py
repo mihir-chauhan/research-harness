@@ -161,3 +161,32 @@ def test_trial_an_account_welcomed_before_claims_were_kept_is_claimed_at_start(o
     again.base_url = "https://testserver"
     b = email_sign_up(again, outbox, "a.da+2@gmail.com")
     assert ledger.balance(a["id"]) == 500 and again.app_ref.state.ledger.balance(b["id"]) == 0
+
+
+def test_trial_a_deleted_google_account_signed_in_again_gets_no_second_welcome(open_site):
+    from rhweb import account
+    db, ledger, app = open_site.app_ref.state.db, open_site.app_ref.state.ledger, open_site.app_ref
+    key = app.state.settings.token_key
+    db.run("INSERT INTO users(login, name, auth, created, provider, ext_id) VALUES ('ada--g', 'Ada', 'google', '2026-12-18T00:00:00Z', 'google', 'sub-1')")
+    a = db.one("SELECT * FROM users WHERE ext_id='sub-1'")
+    assert ledger.grant_signup(a["id"], 500, claim=account.welcome_claim(key, a))
+    db.run("DELETE FROM ledger WHERE user_id=?", (a["id"],))
+    db.run("DELETE FROM users WHERE id=?", (a["id"],))                 # what deleting the account does to these rows
+    db.run("INSERT INTO users(login, name, auth, created, provider, ext_id) VALUES ('ada--g2', 'Ada', 'google', '2026-12-18T00:00:00Z', 'google', 'sub-1')")
+    b = db.one("SELECT * FROM users WHERE ext_id='sub-1'")
+    assert not ledger.grant_signup(b["id"], 500, claim=account.welcome_claim(key, b)) and ledger.balance(b["id"]) == 0
+    db.run("INSERT INTO users(login, name, auth, created, provider, ext_id) VALUES ('bob--g', 'Bob', 'google', '2026-12-18T00:00:00Z', 'google', 'sub-2')")
+    c = db.one("SELECT * FROM users WHERE ext_id='sub-2'")
+    assert ledger.grant_signup(c["id"], 500, claim=account.welcome_claim(key, c))     # another Google account: its own welcome
+
+
+def test_trial_an_account_welcomed_by_a_hand_grant_claims_its_mailbox_at_once(open_site, outbox):
+    from rhweb import account, billing as b
+    db, ledger = open_site.app_ref.state.db, open_site.app_ref.state.ledger
+    key = open_site.app_ref.state.settings.token_key
+    db.run("INSERT INTO users(login, name, auth, created, provider, ext_id) VALUES ('ada--e', 'Ada', 'email', '2026-12-18T00:00:00Z', 'email', 'ada@example.org')")
+    a = db.one("SELECT * FROM users WHERE login='ada--e'")
+    ledger.add(a["id"], 500, "grant", note=b.OWNER_GRANT_NOTE)       # the owner's hand grant stands in for the welcome
+    assert not ledger.grant_signup(a["id"], 500, claim=account.welcome_claim(key, a))     # nothing more, but the mailbox is claimed
+    alias = email_sign_up(open_site, outbox, "ada+2@example.org")
+    assert ledger.balance(alias["id"]) == 0
