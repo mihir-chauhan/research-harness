@@ -242,6 +242,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         runner.make_panel = lambda: remote_panel(rem, s)
     ledger = billing.Ledger(db)
     account.ensure(db)
+    account.claim_past_welcomes(db, s.token_key)          # accounts welcomed before claims were kept: their aliases are not new people
     ledger.apply_pending_grants(account.without_deleted(db, s.token_key, s.pending_grants))   # the owner's grants from the settings: each once, ever (none for a deleted account)
     venue.rv.review_settings(s)                         # a threshold or rule that cannot be read stops the start, not a later review
     if s.redecide:                                      # the rule changed: stored rounds are decided again from their stored reviews
@@ -596,7 +597,7 @@ def create_app(settings: Settings | None = None, backend=None, github_for=None, 
         """The welcome credits, once per account, at its first sign-in (or, for an account from before open sign-up
         that never got them, when it next signs in or starts its first study)."""
         if can_run(user) and not account.was_deleted(db, s.token_key, user["login"]):     # an account made again gets no second welcome
-            ledger.grant_signup(user["id"], s.signup_credits)
+            ledger.grant_signup(user["id"], s.signup_credits, claim=account.welcome_claim(s.token_key, user))
 
     def finish_login(request: Request, user: dict) -> str:
         carry = {k: request.session[k] for k in ("pending_seed", "next", "src") if k in request.session}

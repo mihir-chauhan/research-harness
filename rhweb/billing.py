@@ -275,14 +275,16 @@ class Ledger:
                 done.append((login, credits))
         return done
 
-    def grant_signup(self, user_id: int, credits: int) -> bool:
+    def grant_signup(self, user_id: int, credits: int, claim: str | None = None) -> bool:
         """The welcome credits, once per account; True when this call gave them. A grant the owner made before the
         person's first sign-in (`rhweb grant` for a login that has no account yet, or a pair in RH_PENDING_GRANTS) does
         not stand in for them: it comes on top. One thing does stand in for them: free credits the owner wrote into the
         ledger by hand under OWNER_GRANT_NOTE (a row with no `ref`; the settings' grants have one) for an account that
         was there already and could not run anything yet. Those were its credits, and letting it in later does not
         give them a second time. Checked and written in one transaction, and the row's unique ref ("welcome:<id>")
-        holds even against a second process: two sign-ins (or two redeemed QR codes) at once give them once."""
+        holds even against a second process: two sign-ins (or two redeemed QR codes) at once give them once.
+        `claim` (rhweb/account.py: welcome_claim) names the person: when another account of theirs had the welcome
+        already (an alias of the same mailbox, or an account deleted and made again), this one gets none."""
         if credits <= 0:
             return False
         with self.db.conn() as c:
@@ -290,6 +292,8 @@ class Ledger:
             try:
                 done = c.execute(_WELCOMED, (user_id, WELCOME, OWNER_GRANT_NOTE.lower() + "%")).fetchone()
                 wrote = 0
+                if not done and claim is not None:      # the person's first welcome, or nothing
+                    done = c.execute("INSERT OR IGNORE INTO welcome_claims(claim, ts) VALUES (?,?)", (claim, now())).rowcount == 0
                 if not done:
                     wrote = c.execute("INSERT OR IGNORE INTO ledger(user_id, ts, delta, kind, project_id, note, pool, ref) VALUES (?,?,?,?,?,?,?,?)",
                                       (user_id, now(), int(credits), "grant", None, WELCOME, FREE, f"welcome:{user_id}")).rowcount

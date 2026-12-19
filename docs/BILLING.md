@@ -62,7 +62,11 @@ Users pay for the compute a study uses. Reading the library, the registry and th
   it below zero. A run that cannot start for lack of credits returns HTTP 402 and holds nothing.
 - **Welcome credits.** An account that can start studies gets `RH_SIGNUP_CREDITS` (default 500 = $5) once: at
   sign-in, or with its first study if it was invited after it last signed in. An account that cannot run anything
-  gets none.
+  gets none. They are once per *person* as well: `welcome_claims` keeps a keyed hash of whom they went to (an email
+  account's mailbox, with the `+tag` taken off and, at Gmail, the dots and googlemail.com; a Google account's id;
+  otherwise the login), so an alias of the same address (`ada+1@`, `a.d.a@gmail.com`) or an account deleted and
+  made again gets none. Accounts welcomed before the claims existed are claimed at every start
+  (`account.claim_past_welcomes`). Separate GitHub, Google and email identities of one person are still separate.
 - **Packs.** Starter $10 = 1000, Lab $50 = 5500, Group $200 = 24000 credits (`PACKS`).
 
 ## What exists in code
@@ -294,7 +298,8 @@ going are stopped first (409 `busy` until they have; the page asks again), then:
   invitation and its request. Card payments that got past `open` are copied to `payments_kept` first, with
   no user id: the books keep the amount, the pack and Stripe's ids.
 - `deleted_accounts` keeps an HMAC of the login (keyed with the token key), not the login: an account made again
-  under that name gets no welcome credits, and `RH_PENDING_GRANTS` does not make it again.
+  under that name gets no welcome credits, and `RH_PENDING_GRANTS` does not make it again. Its `welcome_claims`
+  row (an HMAC of the mailbox, Google id or login) stays too: signing up again under a new login gets no second welcome.
 - Then the files: workspaces, transcripts, push copies, local mirrors, executor copies, deleted papers' folders.
 
 A payment completed after the deletion (an old Checkout tab) finds no account: no credits, and the log line

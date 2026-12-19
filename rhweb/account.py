@@ -11,7 +11,10 @@ What stays, and why:
   - a record of each card payment (what was bought, the amount, Stripe's ids, how it ended), with nothing that
     names the account: payments are accounting records (Stripe keeps its own as well);
   - a keyed hash of the login (`deleted_accounts`): an account made again under that name gets no second
-    welcome grant, and no grant from the settings re-creates it. The login itself is not kept.
+    welcome grant, and no grant from the settings re-creates it. The login itself is not kept;
+  - a keyed hash of the person the welcome credits went to (`welcome_claims`: the mailbox of an email account, the
+    Google id, the login): signing up again, under a new login or an alias of the same address, gets no second
+    welcome. Neither the address nor the id is kept.
 
 Nothing is deleted while anything of the account is still running: `busy` says what, the running studies are
 asked to stop first, and the page asks again until they have. The rows go in one transaction."""
@@ -62,6 +65,33 @@ def login_hash(key: str, login: str) -> str:
 
 def was_deleted(db: DB, key: str, login: str) -> bool:
     return bool(login) and db.one("SELECT 1 AS x FROM deleted_accounts WHERE login_hash=?", (login_hash(key, login),)) is not None
+
+
+def welcome_claim(key: str, user: dict) -> str:
+    """Who an account's welcome credits are for, as a keyed hash: one person, one welcome. An email account is its
+    mailbox (rhweb/emailpin.py: mailbox, so ada+x@ and a.da@gmail.com are ada@ and ada@gmail.com), a Google account
+    its Google id, any other its login."""
+    from .emailpin import mailbox
+    provider, ext = str(user.get("provider") or ""), str(user.get("ext_id") or "")
+    if provider == "email" and mailbox(ext):
+        who = "email:" + mailbox(ext)
+    elif provider == "google" and ext:
+        who = "google:" + ext
+    else:
+        who = "login:" + str(user.get("login") or "").strip().lower()
+    return hmac.new(("welcome " + str(key)).encode(), who.encode(), hashlib.sha256).hexdigest()
+
+
+def claim_past_welcomes(db: DB, key: str) -> int:
+    """Write the claim of every account that had its welcome credits before claims were kept, so that an alias of
+    its address made later is not a new person. Run at every start; a claim already there is left. -> claims written."""
+    from .billing import OWNER_GRANT_NOTE, WELCOME
+    users = db.all("SELECT id, login, provider, ext_id FROM users WHERE id IN (SELECT user_id FROM ledger WHERE kind='grant' AND "
+                   "(note=? OR (delta > 0 AND ref IS NULL AND lower(note) LIKE ?)))", (WELCOME, OWNER_GRANT_NOTE.lower() + "%"))
+    t, n = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), 0
+    for u in users:
+        n += db.changed("INSERT OR IGNORE INTO welcome_claims(claim, ts) VALUES (?,?)", (welcome_claim(key, u), t))
+    return n
 
 
 def without_deleted(db: DB, key: str, spec: str) -> str:
