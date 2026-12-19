@@ -44,6 +44,23 @@ def normal(email: str) -> str:
     return e if len(e) <= 254 and ADDRESS.fullmatch(e) else ""
 
 
+GMAIL = ("gmail.com", "googlemail.com")
+
+
+def mailbox(email: str) -> str:
+    """The mailbox an address delivers to, for telling one person's addresses apart from another's: the "+tag" taken
+    off (every large provider delivers ada+x@ to ada@), and at Gmail the dots too and googlemail.com read as gmail.com
+    (Gmail ignores them). Elsewhere dots are kept: a.da@ and ada@ may be two people. "" when it is not an address."""
+    e = normal(email)
+    if not e:
+        return ""
+    local, _, host = e.rpartition("@")
+    local = local.split("+", 1)[0] or local
+    if host in GMAIL:
+        local, host = local.replace(".", "") or local, GMAIL[0]
+    return f"{local}@{host}"
+
+
 def _h(key: str, *parts: str) -> str:
     return hmac.new(("email pin " + str(key)).encode(), "\x00".join(parts).encode(), hashlib.sha256).hexdigest()
 

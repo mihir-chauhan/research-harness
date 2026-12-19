@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS ledger (
   project_id TEXT, note TEXT
 );
 CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id);
+CREATE TABLE IF NOT EXISTS welcome_claims (         -- whose welcome credits were given: a keyed hash of the person (rhweb/account.py: welcome_claim)
+  claim TEXT PRIMARY KEY, ts TEXT NOT NULL          -- kept when the account is deleted, never the address or the login itself
+);
 CREATE TABLE IF NOT EXISTS payments (              -- one row per card payment page we opened (rhweb/billing.py: StripeCheckout)
   id TEXT PRIMARY KEY,             -- our own name for the payment (also in the processor's metadata)
   user_id INTEGER NOT NULL REFERENCES users(id),
